@@ -351,9 +351,10 @@ closed, smallest scope); the owner may override.*
   hold tool and turns the barrier on for `replication-serve`. Absent, there is
   no gate, log, goroutine or served operation. `all_origin_snapshot_signer`
   (ab5) pins the seal's public key; without it every REPLACE is refused.
-- **Capture.** Without `all_origin_snapshot_checkpoints` A has no checkpoint
+- **Capture.** Without `all_origin_snapshot_checkpoints`, or
+  `all_origin_retirement` [in its place](../Checkpoints-W3-producer.md#a-set-beside-clients), A has no checkpoint
   producer and refuses every request with `barrier-conflict` before any effect.
-  With it A refuses only while nothing is published, so before the
+  With one A refuses only while nothing is published, so before the
   first write. Tests write. What is missing:
   [Evidence for a snapshot barrier](../Checkpoints-W3-producer.md#evidence-for-a-snapshot-barrier).
 - **Gate.** Admission is checked at the one place that submits to the Machine,

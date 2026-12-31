@@ -22,12 +22,13 @@ type ReportHoldings struct {
 	Most uint64
 	// WorkEnds is the last frame of work of each copy. A report of an earlier attempt can stand behind it.
 	WorkEnds []NormalRef `wire:"max=4096"`
-	// Began is of each copy the last frame of which only the beginning came, at its end or set aside since.
+	// Began is of each copy the last frame of which only the beginning came, at its end or set aside since. The seal that comes before a
+	// frame counts as an empty beginning of it.
 	Began []BegunFrame `wire:"max=8192"`
 }
 
 // BegunFrame is a frame of which a power cut left the beginning in a copy. Its creator had it on its disk, or it would not have sent it.
-// Kind is 0 if the beginning is too short to have one.
+// Kind is 0 if the beginning is too short to have one, and if only the seal before the frame came.
 type BegunFrame struct {
 	Stream   OriginStream
 	Sequence uint64 `wire:"min=1"`

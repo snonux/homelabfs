@@ -25,6 +25,8 @@ var (
 	// ErrOtherSurvey: since S5 a journal here got a frame or lost one, or something beside the journals changed. The other
 	// node would choose from something else.
 	ErrOtherSurvey = errors.New("normalnode: this disk does not make the survey any more that both nodes had at S5")
+	// ErrDoorBusy: this node is at work on another ask or on a step. Nothing is wrong, and the caller asks again.
+	ErrDoorBusy    = errors.New("normalnode: this node is at work for a takeover, ask again")
 	errSaidDamaged = errors.New("normalnode: what this node keeps from beside the other one's report is damaged")
 )
 
@@ -64,6 +66,9 @@ func (n *Node) SurveyedPair(ctx context.Context, from record.Launch, p record.Tr
 	case err := <-failed:
 		return none, err
 	default:
+		if said.State == record.ReportBusy {
+			return none, ErrDoorBusy
+		}
 		return none, fmt.Errorf("%w: the door gives nothing (state %d) %s", ErrReportEarly, said.State, said.Detail)
 	}
 }

@@ -25,7 +25,6 @@ const (
 	BlockLostFrames   = "NEEDS_OPERATOR(replica-lost)"
 	BlockEndAside     = "NEEDS_OPERATOR(end-set-aside)"
 	BlockTransaction  = "TRANSACTION"
-	BlockSnapshots    = "SNAPSHOT_HOLDER"
 	BlockFrontEnd     = "MOUNTED_FRONT_END"
 	BlockSlots        = "TOO_MANY_SLOTS"
 	BlockReport       = "REPORT_TOO_LARGE"
@@ -46,7 +45,7 @@ const (
 // ofANode are the names that a node may give. A name that is not here can be of a later build, or be made
 // up: it blocks all the same, and is not shown as something that this build knows.
 var ofANode = map[string]bool{
-	BlockNotInstalled: true, BlockStopped: true, BlockLoss: true, BlockNoSlot: true, BlockNoFrame: true, BlockLostFrames: true, BlockEndAside: true, BlockTransaction: true, BlockSnapshots: true,
+	BlockNotInstalled: true, BlockStopped: true, BlockLoss: true, BlockNoSlot: true, BlockNoFrame: true, BlockLostFrames: true, BlockEndAside: true, BlockTransaction: true,
 	BlockFrontEnd: true, BlockSlots: true, BlockReport: true, BlockNamelessEnd: true, BlockRetirement: true, BlockEmergency: true, BlockEmergencyUnknown: true, BlockEmergencyChanged: true,
 	BlockDiskHangs: true, BlockDiscovery: true, BlockVolumes: true, BlockRoom: true, BlockNoBase: true,
 	BlockAnswerUnread: true, BlockKeptUnread: true, BlockCannotServe: true, BlockAnswers: true, BlockLaunches: true, BlockAttemptLog: true, BlockAskLog: true, BlockMore: true,
@@ -58,8 +57,8 @@ const planThere = "make a takeover-plan at that node: it says what helps there. 
 // notInstalledThere: an answer has the reason and no advice, and one of these reasons is a wait of moments.
 const notInstalledThere = "if the reason is JOIN_RECORD without JOINS_CLOSED, one other node of the authority that runs: then it passes by itself. Else " + planThere
 
-// needsServer: what a node serves with is fixed at its start, and a launch that has rights is not started again for it.
-const needsServer = "nothing in this cluster: what a node serves a successor with comes from its keys, which have to be there from its first start on. " + RestartCost
+// NeedsServer: what a node serves with is fixed at its start, and a launch that has rights is not started again for it.
+const NeedsServer = "nothing in this cluster: what a node serves a successor with comes from its keys, which have to be there from its first start on. " + RestartCost
 
 // bounded has only known names, plain text, and no more than a message takes. What is left out is a block.
 func (f Facts) bounded() Facts {
@@ -108,7 +107,7 @@ func needsThere(name string) string {
 	case BlockAskLog:
 		return NeedsAsksMoved("that the reason names")
 	case BlockCannotServe:
-		return needsServer
+		return NeedsServer
 	case BlockNotInstalled:
 		return notInstalledThere
 	}

@@ -76,6 +76,19 @@ func TestAPowerCutOfTheHostProvesEachEnd(t *testing.T) {
 	b.finish(b.coldly(b.request(10, daemonB, daemonC))) // the log has it all
 }
 
+// All daemons were down, and the host never was: the guests of B and C are over by their later starts, and that of A, which nobody started again, is
+// stopped.
+func TestAColdStartInOneBootOfTheHost(t *testing.T) {
+	b := newBench(t)
+	b.endsAndRises(nodeB, 13, newB)
+	b.endsAndRises(nodeC, 14, newC)
+	b.finish(b.cold(9))
+	b.counts(3, 1, 1)
+	if slices.ContainsFunc(b.rig.Asked, func(q codec.StopQuestion) bool { return !q.HostBoot || !q.LaterStart }) {
+		t.Fatal("a cold start takes both")
+	}
+}
+
 // The same without the word of the operator: C3 does not take a restart for an end, and the broker is not even asked for one.
 func TestOnlyAColdStartTakesARestart(t *testing.T) {
 	b := newBench(t)
@@ -104,11 +117,7 @@ func TestAPowerCutThatProvesNothing(t *testing.T) {
 		do   func(*bench)
 		says string
 	}{
-		"a store of an older guard": {func(b *bench) { b.rig.Forget(); b.dark() }, "no start of launch"},
-		"only B's guest started again, in the same boot": {func(b *bench) {
-			b.rises(nodeB, 13, newB)
-			b.rises(nodeC, 14, newC)
-		}, "present boot"},
+		"a store of an older guard":      {func(b *bench) { b.rig.Forget(); b.dark() }, "no start of launch"},
 		"the records of another machine": {func(b *bench) { b.dark(); b.rig.Kernel.Host = record.Hash{8} }, "another machine"},
 		"somebody started B's guest beside the guard": {func(b *bench) {
 			b.dark()

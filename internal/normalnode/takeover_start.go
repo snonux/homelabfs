@@ -157,6 +157,8 @@ type takeoverStart struct {
 	emergencyChanged func(error) bool // the same
 	successors       *SuccessorFiles  // nil: noSuccessor says why
 	noSuccessor      error
+	space            SpaceSource      // of the control directory
+	besideSpace      SpaceSource      // of the directory of the authority file; both are only for a look at the disk
 	handed           *handedOver      // under reporting: what server was given, nil for nothing
 	serves           *successorServer // Node.SuccessorServer, guarded by mu; nil until somebody asks for one
 	server           SuccessorServer  // what V1 asks, guarded by mu: serves, but in a test
@@ -187,7 +189,7 @@ func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster rec
 	}
 	n.services = append(n.services, root)
 	t := &takeoverStart{pause: o.Pause, barred: o.Barred, held: Held{Reason: HeldNoAuthority, Since: time.Now(), Floor: FloorUnknown}, etcd: map[record.UUID]etcdSays{}, started: time.Now(), root: root,
-		isEmergency: o.IsEmergency, emergencyChanged: o.EmergencyChanged, frontEnd: o.FrontEnd}
+		isEmergency: o.IsEmergency, emergencyChanged: o.EmergencyChanged, frontEnd: o.FrontEnd, space: root.Space, besideSpace: spaceBeside(authorityFile)}
 	t.successors, t.noSuccessor = NewSuccessorFiles(authorityFile, n.lifetime.Identity().Node)
 	if t.pause <= 0 {
 		t.pause = startupPause

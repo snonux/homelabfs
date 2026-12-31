@@ -53,10 +53,11 @@ const ReportLast = ReportServe
 // those of kind 56 as one more, as another one that a node says it in its facts if it can serve no successor, and as a third one that it
 // takes the trigger of a cold start in a manifest: a build before that has every ask of one, and refuses its I2 with the volume closed. The
 // fourth one is that it reads a report with cut ends (OriginCloseReport.Cuts), the fifth one that it says of which frames its copies have
-// only the beginning (ReportHoldings.Began), the sixth one that I3 also prepares what the next takeover reads, and the seventh one that it
-// reads what a partner kept in memory (PartnerKept).
+// only the beginning (ReportHoldings.Began), the sixth one that I3 also prepares what the next takeover reads, the seventh one that it
+// reads what a partner kept in memory (PartnerKept), and the eighth one that the frame behind a seal at the end of a copy is among those
+// beginnings. The eighth stands also for an end of a guest launch that its later start proves (the answer of form 2 in C3 and C4).
 // Whoever changes what an ask means, or adds a record that a survey has to read, raises it.
-const AsksLast = ReportLast + 7
+const AsksLast = ReportLast + 8
 
 // ReportAsk is kind 54, controller to node. Ask is as in StepAsk. Promise is the SHA-256 of the promise that the node
 // gave the attempt, and its predecessor is the authority of the header. Digest and Total are of the whole of which Bytes

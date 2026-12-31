@@ -2,6 +2,8 @@ package exclusion_test
 
 import (
 	"context"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -79,4 +81,52 @@ func TestC3OverASlowCarrier(t *testing.T) {
 	}
 	carried(func() error { _, err := b.again(c); return err })
 	b.counts(3, 1, 1)
+}
+
+// The same slow person, and the broker refuses the request for good, as somebody had the launch stopped meanwhile. The question behind the refusal stays until its
+// answer is carried: the request does not take its place each time. And a request that waits for its answer is not taken away by a question.
+func TestARefusalOverASlowCarrier(t *testing.T) {
+	b, dir := newBench(t), t.TempDir()+"/fence"
+	files, err := brokerfiles.NewClient(t.Context(), dir, transport.WallClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.attach = func(c *exclusion.Config) { c.Broker, c.Clock = files, hasty{c.Clock} }
+	b.open()
+	c := b.attempt(9)
+	lies := func() string {
+		t.Helper()
+		all, err := os.ReadDir(dir + "/ask")
+		if err != nil || len(all) != 1 {
+			t.Fatal(all, err)
+		}
+		return all[0].Name()
+	}
+	serve := func() {
+		t.Helper()
+		if n, err := brokerfiles.Serve(t.Context(), dir, b.rig.Client()); err != nil || n != 1 {
+			t.Fatal(n, err)
+		}
+	}
+	stays := func(kind string) {
+		t.Helper()
+		b.waits(c, 1, waitA, "")
+		name := lies()
+		if !strings.HasPrefix(name, kind) {
+			t.Fatalf("%s lies there, want a %s", name, kind)
+		}
+		if b.waits(c, 3, waitA, "has not answered yet"); lies() != name {
+			t.Fatalf("%s took the place of %s", lies(), name)
+		}
+	}
+	stays("recorded-stop")
+	serve()
+	b.waits(c, 1, waitA, "is stored")
+	stays("submit")
+	b.rig.Fence(id(nodeA), c.Predecessors[0])
+	serve()
+	stays("recorded-stop")
+	serve()
+	b.finish(c)
+	b.counts(2, 1, 1)
 }

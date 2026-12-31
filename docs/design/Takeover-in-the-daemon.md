@@ -225,7 +225,7 @@ its own etcd certificate with the controller's rights).
 Refused, each by name and before anything is written if it can be known then:
 
 - the command on A, on a node outside S, or without the operator naming volume, lost node and the hash of the old authority;
-- more than one volume in the closure, an unknown dependency, a transaction, a snapshot holder, an emergency or a `loss_hold`;
+- more than one volume in the closure, an unknown dependency, a transaction, an emergency or a `loss_hold`;
 - a mounted front end (FUSE or NFS) in the closure: its close is slice 5 and 7 of `9d5`;
 - no broker, no enrolled guest, or a proof that does not verify;
 - A's disk gone: `WAITING(report:A)`, for good. The way out is a separate [accept-loss](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md#accept-loss-command), which the daemon refuses today;

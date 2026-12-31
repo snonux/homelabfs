@@ -50,6 +50,15 @@ type vmSnapshots struct {
 	a, c    string            // the mounts on the client
 	files   map[string]string // what a program wrote and was told is done
 	mounted bool
+	leads   int // the node with the barrier's service
+}
+
+// owner is the user that the daemons run as.
+func (s *vmSnapshots) owner() string {
+	if s.user == "" {
+		return "root"
+	}
+	return s.user
 }
 
 func startVMSnapshots(t *testing.T) *vmSnapshots {
@@ -88,16 +97,18 @@ func (s *vmSnapshots) dataset(m int, role string) string {
 // release sets. The node identity moves into the control dataset.
 func (s *vmSnapshots) datasets(m int) {
 	s.t.Helper()
-	policy, err := admin.EncodePolicy(admin.Policy{Schema: admin.PolicySchema, DaemonUID: snapUID, Realm: uuidN(0x21).String(), Read: []uint32{0, snapUID}, Control: []uint32{snapUID}, Recovery: []uint32{0}})
-	if err != nil {
-		s.t.Fatal(err)
+	if s.user != "" {
+		policy, err := admin.EncodePolicy(admin.Policy{Schema: admin.PolicySchema, DaemonUID: snapUID, Realm: uuidN(0x21).String(), Read: []uint32{0, snapUID}, Control: []uint32{snapUID}, Recovery: []uint32{0}})
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		s.put(m, "policy.json", bytes.NewReader(policy))
 	}
-	s.put(m, "policy.json", bytes.NewReader(policy))
 	script := "set -e; cd " + s.dir + "; mv control before\n"
 	for _, role := range []string{"control", "journal", "data"} { // the journal lies in the control directory
 		name, dir := s.dataset(m, role), roleDir(s.configs[m], role)
 		script += "zfs create -p -o mountpoint=none " + filepath.Dir(name) + "; zfs create -o mountpoint=" + dir + " " + name + "; chmod 700 " + dir +
-			"; chown " + snapUser + " " + dir + "; zfs allow -u " + snapUser + " snapshot,hold,userprop " + name + "\n"
+			"; chown " + s.owner() + " " + dir + "; zfs allow -u " + s.owner() + " snapshot,hold,userprop " + name + "\n"
 	}
 	s.on(m, nil, script+"cp -p before/node.json control/")
 }
@@ -337,14 +348,14 @@ func (s *vmSnapshots) snapshotAt(m int, args string) (admin.SnapshotBarrierStatu
 	return st, err
 }
 
-// barrier asks A for a barrier of set.
+// barrier asks the leading node for a barrier of set.
 func (s *vmSnapshots) barrier(set record.UUID, d admin.SnapshotDeadlines) (admin.SnapshotBarrierStatus, error) {
 	s.t.Helper()
 	h, err := record.NormalAuthorityHash(s.e.auth)
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	return s.snapshotAt(0, fmt.Sprintf("barrier --closure %s --set %s --allowlist %s/allow.json --plan-sha256 %s --expected-authority-sha256 %x --gate-ms %d --cut-ms %d --hold-ms %d",
+	return s.snapshotAt(s.leads, fmt.Sprintf("barrier --closure %s --set %s --allowlist %s/allow.json --plan-sha256 %s --expected-authority-sha256 %x --gate-ms %d --cut-ms %d --hold-ms %d",
 		s.e.auth.Closure, set, s.dir, s.e.allow.PlanSHA256, h, d.GateMS, d.CutMS, d.HoldMS))
 }
 
@@ -364,7 +375,7 @@ func (s *vmSnapshots) started(set record.UUID, d admin.SnapshotDeadlines) {
 func (s *vmSnapshots) phase(set record.UUID, want string) admin.SnapshotBarrierStatus {
 	s.t.Helper()
 	for end := time.Now().Add(vmStep); ; time.Sleep(200 * time.Millisecond) {
-		st, err := s.snapshotAt(0, "status --set "+set.String())
+		st, err := s.snapshotAt(s.leads, "status --set "+set.String())
 		if err != nil {
 			s.t.Fatal(err)
 		}
@@ -388,7 +399,7 @@ func (s *vmSnapshots) set(id byte) *evidenceSet {
 }
 
 // hold runs the hold tool on the hosts at the same time and returns the names of the acks
-// by host. They lie on A then, in the folder of the set.
+// by host. They lie on the leading node then, in the folder of the set.
 func (s *vmSnapshots) hold(set *evidenceSet, st admin.SnapshotBarrierStatus, hosts ...int) map[int][]string {
 	s.t.Helper()
 	status, err := json.Marshal(st)
@@ -400,7 +411,7 @@ func (s *vmSnapshots) hold(set *evidenceSet, st admin.SnapshotBarrierStatus, hos
 	for _, m := range hosts {
 		go func() {
 			var err error
-			out[m], err = s.try(m, bytes.NewReader(status), "set -e; mkdir -m 700 -p "+dir+"; cat >"+dir+"/status.json; chown -R "+snapUser+" "+dir+"\n"+
+			out[m], err = s.try(m, bytes.NewReader(status), "set -e; mkdir -m 700 -p "+dir+"; cat >"+dir+"/status.json; chown -R "+s.owner()+" "+dir+"\n"+
 				s.program()+"snapshot hold --config "+s.dir+"/config.json --set "+set.id.String()+" --allowlist "+s.dir+"/allow.json --out "+dir+" --status "+dir+"/status.json >/dev/null\n"+
 				"tar -C "+dir+" -cf - $(cd "+dir+" && ls | grep -v status.json)")
 			errs <- err
@@ -415,8 +426,8 @@ func (s *vmSnapshots) hold(set *evidenceSet, st admin.SnapshotBarrierStatus, hos
 	for _, m := range hosts {
 		local := s.t.TempDir()
 		untar(s.t, local, out[m])
-		if m != 0 {
-			s.on(0, bytes.NewReader(out[m]), "mkdir -m 700 -p "+dir+" && tar -C "+dir+" -xf - && chown -R "+snapUser+" "+dir)
+		if m != s.leads {
+			s.on(s.leads, bytes.NewReader(out[m]), "mkdir -m 700 -p "+dir+" && tar -C "+dir+" -xf - && chown -R "+s.owner()+" "+dir)
 		}
 		names, err := filepath.Glob(filepath.Join(local, "*.ack.json"))
 		if err != nil || len(names) != 3 {
@@ -453,7 +464,7 @@ func untar(t *testing.T, dir string, raw []byte) {
 }
 
 func (s *vmSnapshots) acknowledge(set *evidenceSet, acks ...string) error {
-	_, err := s.try(0, nil, "for f in "+strings.Join(acks, " ")+"; do "+s.program()+"snapshot hold-ack --config "+s.dir+"/config.json --set "+set.id.String()+" --ack $f >/dev/null || exit 1; done")
+	_, err := s.try(s.leads, nil, "for f in "+strings.Join(acks, " ")+"; do "+s.program()+"snapshot hold-ack --config "+s.dir+"/config.json --set "+set.id.String()+" --ack $f >/dev/null || exit 1; done")
 	return err
 }
 
@@ -575,9 +586,19 @@ func (s *vmSnapshots) restores(set *evidenceSet) (restore.Input, map[string]stri
 	old := evidenceLimits
 	evidenceLimits = segment.OriginLimits{}
 	defer func() { evidenceLimits = old }()
-	target, in, err := set.received(0)
+	target, in, err := set.received(s.leads)
 	if err != nil {
 		s.t.Fatal(err)
+	}
+	m, _, err := closurestore.ReadCurrent(s.t.Context(), openRoot(s.t, set.journalOfA(target)), s.e.auth.Cluster, s.e.auth.Closure)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if m.Predecessor != nil && set.predecessor == nil {
+		set.names(target, *m.Predecessor)
+		if target, in, err = set.received(s.leads); err != nil {
+			s.t.Fatal(err)
+		}
 	}
 	out, err := restore.Validate(s.t.Context(), in)
 	if err != nil || out.Route != restore.RouteRollback || len(out.Nodes) != 3 {

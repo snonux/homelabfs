@@ -298,6 +298,11 @@ func TestLabRestartKey(t *testing.T) {
 			withLabGoesOn(c)
 			c.AllOriginReplicaResync = true
 		},
+		"with a snapshot barrier": func(c *Config) {
+			withLabRestart(c, listen)
+			withLabGoesOn(c)
+			c.AllOriginSnapshotHolder = "holder"
+		},
 		"with inspection":   func(c *Config) { withLabRestart(c, listen); c.AllOriginReplicaInspect = true },
 		"with checkpoints":  func(c *Config) { withLabRestart(c, listen); c.AllOriginCheckpoints = true },
 		"readiness, no key": func(c *Config) { withLabMount(c, listen); c.AllOriginReadiness = true },

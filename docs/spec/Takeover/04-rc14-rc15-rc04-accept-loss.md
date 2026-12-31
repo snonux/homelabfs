@@ -262,6 +262,7 @@ routes exclude a predecessor launch L after a cold reboot:
 | --- | --- | --- |
 | `host-boot-succession` | The fence broker's durable launch guard records the host boot ID with every guarded VM launch. L's VM launch carries a host boot ID that differs from the current host boot ID, the guard registry is continuous (never restored from a copy) and the guarded launcher is the only launch path. A host reboot ends every guest of the earlier host boot. | Enrolled `hfs-test0`–`hfs-test2` only, the existing allowlist. |
 | `guard-recorded-stop` | The same guard records that L's exact VM launch ended, observed by the broker's own supervisor, before any later launch of that guest was granted. The broker signs it as a [recorded stop](../Fence-store.md#recorded-stop). | Same allowlist. |
+| `guard-later-start` | The same guard recorded a later start of that guest by another launch, after it saw the guest stopped, in the same host boot ([below](#a-later-start-of-the-guest)). | Same allowlist. |
 | `native-vm-stop-v1` | The approved [fence](09-v1-authority-and-fence.md#approved-isolated-fence-policy-native-vm-stop-v1) stops a launch that is still running. | Same allowlist. |
 | `lifetime-exclusion` | The four facts of [Positive exclusion](01-recovery-unit-and-restart.md#positive-exclusion-excluding), when the guest kept running and only the daemon restarted. A changed guest boot identity satisfies fact 2 only together with facts 1, 3 and 4. | Any admitted node whose non-local client domains are covered (fact 3). |
 
@@ -311,7 +312,7 @@ is below every tombstone for a floor. The broker signs only if
   that launch would be called over while it runs. A later `rm` of the permit does not hide it. No answer, a late one, or a host that cannot be asked refuses (`ErrStanding`), and
   a person [looks](../../lab/Fence-store.md#a-launch-that-does-not-end).
 
-**`C3` asks so only at a cold start** (`takeover-start --cold`), and takes a form 1 for no other question. Its other rules stay, that of
+**`C3` asks so only at a cold start** (`takeover-start --cold`), and takes such an end for no other question. Its other rules stay, that of
 the [stale join record](11-broker-process.md#c3-at-the-node) too.
 
 **It proves** that the launch is over and starts never again. It says nothing about the present launch, about the next one in the same boot, or about what a disk
@@ -327,6 +328,22 @@ lost with the power. **It rests on this, and nothing checks it:**
 **Shown** on FreeBSD 15.1 in a VM: the reader says what `kenv` and `sysctl` say, the same machine and boot after the clock was set
 forward (`kern.boottime` moved), and another boot of the same machine after a power cut. **Not shown:** a guard and a broker on a host that is cut with real guests. At f3 there is [no store](../Fence-store.md#a-host-with-one-device), so no such proof.
 
+#### A later start of the guest
+
+Task ad5, 2026-12-31, in the same files: a guest that ended by itself (a panic, a power button) and was started again before the broker recorded its end. *Decided as above.*
+**The proof.** The launch guard holds the locks of the helper and of the store, takes the old permit away, sees that the guest is stopped, with no process and no vmm context, and only then records the start of launch M. So when that
+record is synced no run of an earlier launch L is there, and without a permit none can come up. **From then on the guard refuses L for good** (`ErrInhibited`), as it does every launch that shares an identity with a start behind which another launch of
+that guest was started, and the broker refuses a grant for it. Whether M ever came up does not matter. A guard that is killed before the record proves nothing, and L may start again.
+
+**The record is audit kind 12,** `started-in-turn`, with the bytes of kind 11. *Why a new kind:* a guard from before that rule could start L again behind the proof. It refuses a store with this record as newer. A start of kind 11 can be the earlier one, never the later one.
+
+**The answer** is form 2, to a question that says `LaterStart`. That travels as `HFSFSQ3 || takes:u8 || question` (bit 0 `HostBoot`, bit 1 `LaterStart`), and an older broker refuses it, so upgrade the broker first: `C3` waits until then. After `evidence` stands `takes:u8 || host:bytes[32] || ran:uuid || now:uuid || started:u64 || next:u64 || by:NodeLaunch`:
+`next` and `by` are the number of the later start and its launch M, zero for a [restart of the host](#the-host-boot-route-as-built), and all but `takes` is zero for a recorded stop. That comes first here too. The broker signs a later start only if all holds that the list above asks, but for one thing: L's start and M's are
+of the boot that is now. M has another launch **and** another incarnation. Without such an M the answer is *not found*, and `C3` can still order a stop of L, the last launch.
+
+**`C3` asks so at every takeover,** not only at a cold start. *Why that is safe:* the proof is about exactly this launch, whatever else lives. **It rests on** the list above without its restart, and on this: the store is not put back within one boot. An answer that was signed stays true then, but the guard has forgotten M and would start L again for
+whoever names its old identities; without names it draws new ones. **It does not prove** the end of the last launch: start the guest again through the guard. If its stop ended `UNKNOWN`, that start needs the proof given up and a grant first.
+
 **Simulation broker.** RC16 and RC17 run against a sim-only broker in
 `simtest` that enrolls **every** sim node, including an outside-R origin W.
 It implements `host-boot-succession` and `guard-recorded-stop` over a sim host
@@ -335,7 +352,7 @@ simulator: it does not widen the lab allowlist. A lab run (W4) with a node
 outside `hfs-test0`–`hfs-test2` stays `BLOCKED` with `exclusion-unproven`
 unless the owner enrolls that node by a separate decision.
 
-**Owner attention.** `host-boot-succession` and `guard-recorded-stop` are new
+**Owner attention.** `host-boot-succession`, `guard-later-start` and `guard-recorded-stop` are new
 exclusion **evidence** routes. [Recovery](../../Recovery.md#bootstrap-checkpoints-and-safe-publication)
 says additional fence targets or mechanisms need a separate user decision.
 These add no target and no stop action, only new evidence recorded by the

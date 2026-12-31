@@ -98,7 +98,7 @@ func (n *Node) tellFacts(ctx context.Context, asker record.Launch) record.Takeov
 // ownFacts is one look at this node. It ends with ctx, also beside a disk that hangs. An error says nothing of
 // the node; ErrPlanHangs is another look that still runs.
 func (n *Node) ownFacts(ctx context.Context) (takeover.Facts, error) {
-	f := n.planNode(admin.TakeoverPlanRequest{}, PlanOptions{FrontEnd: n.takeover.frontEnd})
+	f := n.planNode(admin.TakeoverPlanRequest{}, PlanOptions{FrontEnd: n.takeover.frontEnd, Whole: true})
 	out := takeover.Facts{By: f.self, Registry: f.registry, Asks: record.AsksLast}
 	if g := n.EtcdGate(); g != nil {
 		out.Gate, out.Etcd = true, g.saw.Load()
@@ -126,9 +126,6 @@ func (n *Node) ownFacts(ctx context.Context) (takeover.Facts, error) {
 	shut := n.factsShut(f)
 	out.Answered = n.factsAnswered(&l)
 	n.factsOfNode(&l, f, shut.unless(out.Answered))
-	if err := n.cannotServe(); err != nil {
-		l.add(takeover.BlockCannotServe, "", "%v", err)
-	}
 	for _, b := range l {
 		out.Blocks = append(out.Blocks, takeover.Line{Name: b.Name, Reason: b.Reason, Needs: b.Needs})
 	}
@@ -143,19 +140,15 @@ func busyLook(err error) error {
 	return err
 }
 
-// factsDisk is planDisk and the room for a successor, in the time that ctx has left: the answer has to leave
+// factsDisk is planDisk and what only a takeover asks, in the time that ctx has left: the answer has to leave
 // before its end.
 func (n *Node) factsDisk(ctx context.Context, a record.NormalAuthority, hash record.Hash) planDisk {
 	ctx, stop, grace := n.lookTime(ctx)
 	defer stop()
 	return n.diskInTime(ctx, stop, grace, hash, func() planDisk {
-		room := n.takeover.noSuccessor
-		if room == nil {
-			room = n.takeover.successors.Room()
-		}
 		kept, keptErr := n.keptActivation()
-		d := n.planDiskFrom(ctx, a, hash, &n.takeover.looks.kept)
-		d.room, d.activated, d.activatedErr = room, kept, keptErr
+		d := n.planDiskWithRoom(ctx, a, hash)
+		d.activated, d.activatedErr = kept, keptErr
 		d.launches, d.launchesErr = n.takeover.begun(ctx, a.Volumes[0].Volume, hash)
 		if x := n.takeover.fence; x != nil {
 			d.joinsOf = a.Sequencer.Node
@@ -327,9 +320,6 @@ func (f planFacts) factsOfDisk(l *planLines) {
 		return
 	}
 	f.diskBlocks(l)
-	if err := f.disk.room; err != nil {
-		l.add(takeover.BlockRoom, "a person: see to the directory of the authority file", "%v", err)
-	}
 	if err := f.disk.activatedErr; err != nil {
 		l.add(takeover.BlockKeptUnread, needsKept, "the activation that this node keeps cannot be used, and it can say that there is a successor: %v", err)
 	}

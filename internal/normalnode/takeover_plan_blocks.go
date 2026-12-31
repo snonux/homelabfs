@@ -46,7 +46,6 @@ const (
 	BlockLostFrames   = takeover.BlockLostFrames
 	BlockEndAside     = takeover.BlockEndAside
 	BlockTransaction  = takeover.BlockTransaction
-	BlockSnapshots    = takeover.BlockSnapshots
 	BlockFrontEnd     = takeover.BlockFrontEnd
 	BlockSlots        = takeover.BlockSlots
 	BlockReport       = takeover.BlockReport
@@ -133,11 +132,11 @@ func (f planFacts) nodeBlocks(l *planLines) {
 	if !f.retires {
 		l.add(BlockRetirement, "none today for this authority: the key changes only with a restart. "+takeover.RestartCost, "this node runs without all_origin_retirement, and the view of a successor needs the permanent ledger that comes with it")
 	}
+	if f.noServer != nil {
+		l.add(takeover.BlockCannotServe, takeover.NeedsServer, "%v", f.noServer)
+	}
 	if f.noBase {
 		l.add(BlockNoBase, "bring the base of this authority from a node that has served it since the last takeover, and put it beside the authority file; this node takes it from there by itself", "manifest version %d and epoch %d say that a takeover made this authority, and this node does not have what it began with", f.authority.ManifestVersion, f.authority.Volumes[0].Epoch)
-	}
-	if f.snapshots {
-		l.add(BlockSnapshots, "none today for this authority: the barrier goes only with a restart. "+takeover.RestartCost, "this node can hold a snapshot, and nothing passes a snapshot on to a next authority yet")
 	}
 	if f.o.FrontEnd {
 		l.add(BlockFrontEnd, "unmount the volume. A front end that is part of the daemon goes only with a restart, and then there is no way today. "+takeover.RestartCost, "this node serves a mounted front end, and nothing closes one in a takeover yet")
@@ -297,6 +296,10 @@ func (f planFacts) diskBlocks(l *planLines) {
 	if err := d.reports(); err != nil {
 		l.add(BlockReport, "none: one takeover takes no more of a node, and no trim runs beside all_origin_retirement. A copy into a new volume keeps the files", "this node could not report behind C1, and then the volume stays closed: %v", err)
 	}
+	if d.room != nil {
+		l.add(takeover.BlockRoom, "a person: see to the directory of the authority file", "%v", d.room)
+	}
+	d.spaceBlocks(l)
 	f.namelessBlock(l)
 }
 

@@ -126,8 +126,9 @@ func (w *whole) from(offset uint64) (out []byte) {
 // transfers are what one launch has of the things that go in parts, one each way. They are gone with it, and
 // whoever asked begins again.
 type transfers struct {
-	out *whole
-	in  incoming
+	out   *whole
+	holds *whole // the last look for ReportHolds. It stands until this node writes a frame (nodeReport.write, storeFrames)
+	in    incoming
 }
 
 // incoming is a thing that comes. left is what it left once it was taken, for an ask that comes twice.
@@ -155,14 +156,9 @@ func (r *nodeReport) answer(ctx context.Context, q record.ReportAsk) record.Repo
 	if q.Gives() {
 		return r.takes(ctx, q)
 	}
-	w := r.memory().parts.out
-	if key := keyOfReport(q); w == nil || w.key != key || q.Offset == 0 && q.What == record.ReportHolds {
-		pieces, err := r.gives(ctx, q)
-		if err != nil {
-			return reportFailure(err)
-		}
-		w = wholeOf(key, pieces...)
-		r.memory().parts.out = w
+	w, err := r.wholeFor(ctx, q)
+	if err != nil {
+		return reportFailure(err)
 	}
 	if w.total > record.MaxReportWhole {
 		return reportFailure(fmt.Errorf("%w: %d bytes in all", survey.ErrTooLarge, w.total))
@@ -171,6 +167,26 @@ func (r *nodeReport) answer(ctx context.Context, q record.ReportAsk) record.Repo
 		return reportFailure(errors.New("it is another one now than when the first part was asked for"))
 	}
 	return w.part(q.Offset)
+}
+
+// wholeFor is what q asks for a part of. What this node holds is asked for again and again under one key, as frames come in between. But a
+// look for it can take longer than an ask may (Door.Report), and with a long journal each one does. Then the asker hears BUSY, and with a
+// look for each ask it would hear that for good. So the look stands until this node writes a frame: nobody else writes here behind C4.
+func (r *nodeReport) wholeFor(ctx context.Context, q record.ReportAsk) (*whole, error) {
+	parts, key := &r.memory().parts, keyOfReport(q)
+	had := &parts.out
+	if q.What == record.ReportHolds {
+		had = &parts.holds
+	}
+	if w := *had; w != nil && w.key == key {
+		return w, nil
+	}
+	pieces, err := r.gives(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	*had = wholeOf(key, pieces...)
+	return *had, nil
 }
 
 func (w *whole) part(offset uint64) record.ReportPart {

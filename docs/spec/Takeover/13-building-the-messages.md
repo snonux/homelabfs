@@ -148,6 +148,12 @@ A gives up claims and memory over the copies on its own disk, and no grant waits
 
 The **beginning** of a frame in a copy is such a word too, at its end or in `replica-v3/torn-evidence`, where a start put it: a node sends its journal only from the disk. The holdings of `S2` name it (`ReportHoldings.Began`), and one behind the end of its journal is `QUARANTINED(conflict)`, as a whole frame there is. What a recovery wrote is no work and says nothing. A beginning too short to show its kind, an empty file too, counts only in a journal that the report names and is not in: elsewhere nothing but a recovery writes behind it.
 
+A **seal** behind which a copy ends, cut or whole, counts as an empty beginning of the next frame: kind 0, by the same rule. One that a start set aside counts until the copy has that frame. If it is too short to name its last frame (under 40 bytes), the copy has to end at that very seal still. No honest end is denied by it:
+
+- No node sends a seal. The receiver makes its own, and only with the next frame in its hand. The sender had read that one behind the return of its append. The one other seal is of the install of a checkpoint, which covers the next frame.
+- The seal in the **own** journal is synced before the next frame is written. A crash between the two leaves it whole with nothing behind it, which is no end and no word. Then nothing was sent, so no copy has a seal there.
+- So of the crash points (own seal, its syncs, own frame, its syncs, send, seal of the copy, its syncs, frame of the copy) a copy has a seal only behind the fifth, and there the own frame is synced.
+
 | Where | What it does |
 | --- | --- |
 | The look for a plan, `D1`, `D5`, `C3`'s list of the creators | the journal ends before the cut frame. A word on this disk against it: `WAITING(discovery)`. The creator that a cut frame names is on the list |
@@ -165,7 +171,7 @@ The end stays where it is, and nobody goes on behind it, as each launch has a jo
 
 **What still waits for a whole journal:** a trim, the release of copies and claims, a checkpoint, the comparison of the copies (`replica-inspect`) and the start of transactions, at a node that serves beside such a journal.
 
-**Shown by** `TestTheSuccessorBehindACutInEachWrite` (a simulated disk: each write of B, of C and of both, and the view of both nodes with every acknowledged write), `TestAnAppendThatReturnedLeavesNoCutEnd`, `TestAReportOfACutEndCutAtEachSync`, `TestAWordHereDeniesTheCutEnd`, `TestWhatIsNoCutEndIsNoReport`; with real daemons those of [part 21](21-a-node-that-comes-back.md#the-cold-start). **Not shown:** power that really goes, and ZFS on FreeBSD.
+**Shown by** `TestTheSuccessorBehindACutInEachWrite` (a simulated disk: each write of B, of C and of both, and the view of both nodes with every acknowledged write), `TestAnAppendThatReturnedLeavesNoCutEnd`, `TestAReportOfACutEndCutAtEachSync`, `TestAWordHereDeniesTheCutEnd`, `TestWhatIsNoCutEndIsNoReport`, `TestARollIsNeverHeldForItsSeal`, `TestALostFrameBehindASealIsDenied`; with real daemons those of [part 21](21-a-node-that-comes-back.md#the-cold-start). **Not shown:** power that really goes, and ZFS on FreeBSD.
 
 ## The messages of S1 and S2
 
@@ -191,7 +197,7 @@ Two control bodies on the takeover session, also for `S5` to `V1`, **built** 202
 - **The controller carries everything.** The nodes of the pair do not call each other. It asks its own node through the same door.
 - **Parts:** 512 KiB in one message, 64 MiB in one whole. Each part names the whole by digest and length, and the receiver checks the digest before it uses a byte. A node holds one whole that comes and one that goes; another ask takes their place, and the controller begins again. An ask that comes twice does nothing twice.
 - **What a node shows of it:** a refused ask is in its log with its asker, as a refused step is, and a report that runs is among the attempts of the status.
-- **States:** told, more, BUSY (ask again), REFUSED, not said (with the reason), too large, a person. The work goes on if the session ends, up to the end of the daemon, which waits for it.
+- **States:** told, more, BUSY (ask again), REFUSED, not said (with the reason), too large, a person. The work goes on if the session ends, up to the end of the daemon, which waits for it. **A look that lasts longer than an ask** (a long journal behind a start of the node) is kept in memory for the next ask, until this node writes a frame itself; else each ask would begin a new one, and `S2` never ended (found 2026-12-31 in VMs). A node that is at work for some seconds is in the status by name, as `WAITING(report:<launch>)` with "is at work", and the step still asks it.
 - **What is brought is not trusted.** A report has to be one, whole and under this promise. A frame goes through the checks of catch-up: the journal has to be of this authority and of another node, the frames follow each other, and one that differs from what the copy has is a conflict that a person ends. **What no check shows:** a journal has no chain of digests, and a report names only the last frame. So the frames before it are the word of the admitted node that sent them, until `S5` holds the two disks against each other.
 - **Limits:** [above](#what-a-report-takes). A copy cannot begin in the middle: if a trim released the first frames at one node and the other has none, `S2` waits.
 

@@ -22,7 +22,7 @@ import (
 // so A counts only a node that has its own: the other one's requests are planned otherwise.
 const (
 	earlierRuleClients   uint8 = 1 // the client path
-	earlierRuleSnapshots uint8 = 2 // the gated producer over the catch-up's copies
+	earlierRuleSnapshots uint8 = 2 // the gated producer over the catch-up's copies, or the snapshot gate with the producer beside clients
 	// Both together are 3.
 
 	// earlierRulePhaseSlots goes beside them. The node has noted durably, before it said so, that
@@ -141,7 +141,7 @@ func (r *Replication) FirstWriteWait() error {
 	}
 	var why []string
 	if len(silent) > 0 {
-		why = append(why, fmt.Sprintf("connected, but did not say that they looked under A's key: %v (that key, all_origin_client_io or all_origin_snapshot_checkpoints, is off there, or the software is older, or A runs transactions and the node has not noted that its journals may hold them; a node that is restarted to change that needs a new authority too)", silent))
+		why = append(why, fmt.Sprintf("connected, but did not say that they looked under A's key: %v (that key, all_origin_client_io, all_origin_snapshot_checkpoints or all_origin_snapshot_holder, is off there, or the software is older, or A runs transactions and the node has not noted that its journals may hold them; a node that is restarted to change that needs a new authority too)", silent))
 	}
 	if len(absent) > 0 {
 		why = append(why, fmt.Sprintf("no session yet: %v (away, or refusing this authority because it holds data; A cannot tell which, only the log of that node does)", absent))

@@ -119,8 +119,8 @@ func TestLabLargeRetires(t *testing.T) {
 	}
 }
 
-// Beside the mount checkpoints come only with retirement, and never with what needs every
-// frame of the run at A.
+// Beside the mount checkpoints come only with retirement, from one producer, and never
+// with what needs every frame of the run at A.
 func TestLabRetirementKeys(t *testing.T) {
 	base := func(set func(*Config)) func(*Config) {
 		return func(c *Config) { withLabMount(c, "127.0.0.1:20490"); withLabRetirement(c); set(c) }
@@ -128,17 +128,23 @@ func TestLabRetirementKeys(t *testing.T) {
 	refusedConfigs(t, map[string]func(*Config){
 		"checkpoints alone":  base(func(c *Config) { c.AllOriginRetirement, c.AllOriginNamelessEnd = false, false }),
 		"without the mount":  base(func(c *Config) { c.AllOriginNFSLabMount = false }),
-		"a snapshot holder":  base(func(c *Config) { c.AllOriginSnapshotHolder = "holder" }),
+		"two producers":      base(func(c *Config) { c.AllOriginSnapshotHolder, c.AllOriginSnapshotCheckpoints = "holder", true }),
+		"a set of the large": base(func(c *Config) { c.AllOriginSnapshotHolder, c.AllOriginNFSLabLarge = "holder", true }),
 		"readiness":          base(func(c *Config) { c.AllOriginReadiness = true }),
 		"trim of old frames": base(func(c *Config) { c.Trim = true }),
 	})
-	for _, large := range []bool{false, true} {
+	for _, x := range []struct {
+		large  bool
+		holder string // the barrier captures with the same producer (cb5)
+	}{{}, {large: true}, {holder: "holder"}} {
+		large := x.large
 		c := newServeCluster(t).configs[0]
 		withLabMount(&c, "127.0.0.1:20490")
 		withLabRetirement(&c)
 		c.AllOriginNFSLabLarge = large
+		c.AllOriginSnapshotHolder = x.holder
 		if err := checkW1Keys(c, false); err != nil {
-			t.Fatalf("large %t: %v", large, err)
+			t.Fatalf("large %t, holder %q: %v", large, c.AllOriginSnapshotHolder, err)
 		}
 		if o := serveReplication(c, nil, nil).Client; !o.Retirement || o.Checkpoints == nil || !o.Barriers || !o.LabMount {
 			t.Fatalf("%+v", o)

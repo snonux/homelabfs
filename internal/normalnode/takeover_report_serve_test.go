@@ -206,6 +206,44 @@ func (p *pairOf) copiesOf(a, at *reported, n int, edit ...func([][]byte)) {
 	}
 }
 
+// A look at the disk takes longer than an ask may, each time: with a long journal, at a node that was started again. The asker hears BUSY, and
+// gets what that look left at its next ask. Before 2026-12-31 that one looked again, and S2 never ended.
+func TestALookThatIsLongerThanAnAsk(t *testing.T) {
+	for name, over := range map[string]error{"the next ask": nil, "the step begins anew": errors.New("the asker gave up")} {
+		t.Run(name, func(t *testing.T) {
+			nodes, _ := servedClosure(t, 43)
+			b, c := nodes[roleB], nodes[roleC]
+			p := pairOfNodes(t, b, c)
+			p.copiesOf(nodes[roleA], b, 5)
+			p.copiesOf(nodes[roleA], c, 3)
+			looks, had := 0, map[*nodeReport]uintptr{}
+			p.after = func(q record.ReportAsk, part *record.ReportPart) error {
+				r := p.nodes[q.To.Node]
+				if at := reflect.ValueOf(r.memory().sources).Pointer(); q.What == record.ReportHolds && had[r] != at {
+					had[r] = at
+					looks++
+					*part = record.ReportPart{Ask: part.Ask, By: part.By, State: record.ReportBusy}
+					return over
+				}
+				return nil
+			}
+			sets, err := p.exchange(b, c)
+			for tries := 0; over != nil && errors.Is(err, over) && tries < 20; tries++ {
+				sets, err = p.exchange(b, c)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ofB, ofC := b.has(sets[0]), c.has(sets[1]); !reflect.DeepEqual(ofB, ofC) || len(ofB) != 3 {
+				t.Fatalf("B has %v and C has %v", ofB, ofC)
+			}
+			if looks < 4 { // each node before and behind what came
+				t.Errorf("%d looks: one from before frames came is no answer behind them", looks)
+			}
+		})
+	}
+}
+
 // Two copies of A's journal that differ are of two histories. Nobody chooses between them.
 func TestTwoCopiesThatDiffer(t *testing.T) {
 	for _, n := range []int{3, 5} { // at the end of the shorter one, and before it
