@@ -24,6 +24,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"golang.org/x/sys/unix"
+
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/storage"
 )
@@ -353,10 +355,8 @@ func (w *writer) finish() error {
 				return err
 			}
 		case fsapi.Symlink:
-			if w.owners && name != "" && a.UID != nobody && a.GID != nobody {
-				if err := given(w.root.Lchown(name, int(a.UID), int(a.GID))); err != nil {
-					return err
-				}
+			if err := w.link(name, a); err != nil {
+				return err
 			}
 		}
 	}
@@ -368,6 +368,30 @@ func (w *writer) finish() error {
 		if err := w.dress(name, of[name]); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// link sets what a link has of its own. Its mode is what the system makes it, as only some can change that.
+func (w *writer) link(name string, a fsapi.Attr) error {
+	if name == "" {
+		return nil // it is only in the listing
+	}
+	if w.owners && a.UID != nobody && a.GID != nobody {
+		if err := given(w.root.Lchown(name, int(a.UID), int(a.GID))); err != nil {
+			return err
+		}
+	}
+	in, err := w.root.Open(path.Dir(name))
+	if err != nil {
+		return err
+	}
+	at, err := unix.TimeToTimespec(modified(a))
+	if err == nil {
+		err = unix.UtimesNanoAt(int(in.Fd()), path.Base(name), []unix.Timespec{at, at}, unix.AT_SYMLINK_NOFOLLOW)
+	}
+	if err = errors.Join(err, in.Close()); err != nil {
+		return fmt.Errorf("the time of %q: %w", name, err)
 	}
 	return nil
 }

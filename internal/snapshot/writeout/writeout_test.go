@@ -102,6 +102,9 @@ func TestFilesComeOutAsTheyAre(t *testing.T) {
 	if to, err := os.Readlink(filepath.Join(dir, "link")); err != nil || to != "../../../../etc/passwd" || lines["link"].Target != to {
 		t.Errorf("%q %v", to, err)
 	}
+	if st, err := os.Lstat(filepath.Join(dir, "link")); err != nil || st.ModTime().UTC().Format(time.RFC3339Nano) != lines["link"].Modified {
+		t.Errorf("the time of the link: %v %v", st.ModTime(), err)
+	}
 	a, err1 := os.Stat(filepath.Join(dir, "z"))
 	b, err2 := os.Stat(filepath.Join(dir, "dir/same"))
 	if err1 != nil || err2 != nil || !os.SameFile(a, b) {

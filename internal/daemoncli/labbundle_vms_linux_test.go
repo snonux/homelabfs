@@ -260,7 +260,14 @@ func (v *vmRestore) restores(shelf []byte) {
 	top.Mode = 0o700 // it stays closed to others
 	want["."] = top
 	delete(want, vmFar)
-	v.compare("the directory", want, v.unpacked(v.on4(nil, "tar -C "+v.at+"/out/"+keptFiles+" --format pax -cf - .")))
+	got := v.unpacked(v.on4(nil, "tar -C "+v.at+"/out/"+keptFiles+" --format pax -cf - ."))
+	for name, e := range want {
+		if e.Kind == "symlink" { // FreeBSD gives a link the mode that it likes
+			e.Mode = got[name].Mode
+			want[name] = e
+		}
+	}
+	v.compare("the directory", want, got)
 }
 
 func (v *vmRestore) compare(what string, want, got map[string]seen) {

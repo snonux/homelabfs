@@ -102,7 +102,7 @@ The holds of ZFS are the operator's and stay until that person lifts them (`zfs 
 - Whether the shelf is a second place, who owns it and how much room it has is not measured. That is a step of [the runbook](../../lab/Runbooks/07-backup-and-restore.md).
 - A volume has no special files; access lists and extended attributes are not kept, as the volume has none.
 - A name that a file system refuses for reasons of its own, such as `utf8only` of ZFS or letters that it takes for the same, was tried on Linux by its length only.
-- `files` gives the time of the last change of the content only. Files that someone had open and that had no name any more are counted (`open_without_a_name`) and left out.
+- `files` sets the time of the last change of the content, no other one. The mode of a link is what the system makes it; the listing has the true one. Files that someone had open and that had no name any more are counted (`open_without_a_name`) and left out.
 - On Linux `files` works too, but the bundle has the package of FreeBSD. A program for Linux can lie beside it as a second `package`.
 - Received streams of ZFS, an outer copy of a VM and the lab's replication are other layers. Nothing here reads or writes them.
 - The [table of a complete manifest](01-policy.md#manifest-completeness-and-trust) asks for more than a set of this kind has; those sections still say `"covered": false`. The bundle has the artifacts and the trust.
