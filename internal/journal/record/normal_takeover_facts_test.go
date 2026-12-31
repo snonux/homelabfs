@@ -46,6 +46,10 @@ func largestFacts(t testing.TB) TakeoverFacts {
 		f.Work = append(f.Work, JournalWork{reportStream(), uint64(i)})
 		f.Space.Journals = append(f.Space.Journals, JournalWork{reportStream(), uint64(i)})
 	}
+	f.Starts = &FactsStarts{Agreed: &AgreedStart{Serial: 1, Digest: Hash{1}}}
+	for i := range MaxFactsStarts {
+		f.Starts.Kept = append(f.Starts.Kept, AgreedStart{Serial: uint64(i + 1), Digest: Hash{1}})
+	}
 	for range MaxFactsBlocks {
 		f.Blocks = append(f.Blocks, FactsBlock{strings.Repeat("N", 64), strings.Repeat("\x01", MaxFactsText)})
 	}
@@ -283,3 +287,46 @@ func TestCheckFacts(t *testing.T) {
 }
 
 func FuzzTakeoverFacts(f *testing.F) { fuzzStep(f, ControlTakeoverFactsKind) }
+
+// What a node says of its starts comes last, and takes no other form than its own.
+func TestTakeoverFactsWithStarts(t *testing.T) {
+	_, back := stepHeader()
+	of := func(starts *FactsStarts) NormalControl {
+		f := factsOf(t)
+		f.Asks, f.Starts = AsksLast, starts
+		return NormalControl{back, f}
+	}
+	short, err := EncodeControl(of(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, starts := range map[string]*FactsStarts{"none": {Kept: []AgreedStart{}}, "not agreed": {Kept: []AgreedStart{{3, Hash{3}}}},
+		"agreed": {Agreed: &AgreedStart{2, Hash{2}}, Kept: []AgreedStart{{2, Hash{2}}, {3, Hash{3}}}}} {
+		raw, err := EncodeControl(of(starts))
+		if err != nil || len(raw) <= len(short) {
+			t.Fatalf("%s: %d bytes behind %d, %v", name, len(raw), len(short), err)
+		}
+		if got, err := DecodeControl(raw); err != nil || !reflect.DeepEqual(got, of(starts)) {
+			t.Errorf("%s: %+v, %v", name, got, err)
+		}
+	}
+	for name, edit := range map[string]func(*TakeoverFacts){
+		"told by nobody": func(f *TakeoverFacts) { *f = TakeoverFacts{Ask: f.Ask, By: f.By, State: FactsBusy, Starts: f.Starts} },
+		"no asks":        func(f *TakeoverFacts) { f.Asks = 0 },
+		"twice a slot":   func(f *TakeoverFacts) { f.Starts.Kept = []AgreedStart{{2, Hash{1}}, {2, Hash{2}}} },
+		"one too many": func(f *TakeoverFacts) {
+			f.Starts.Kept = append(largestFacts(t).Starts.Kept, AgreedStart{MaxFactsStarts + 1, Hash{1}})
+		},
+		"no slot": func(f *TakeoverFacts) { f.Starts.Agreed = &AgreedStart{Digest: Hash{1}} },
+	} {
+		c := of(&FactsStarts{})
+		f := c.Payload.(TakeoverFacts)
+		edit(&f)
+		if _, err := EncodeControl(NormalControl{back, f}); err == nil {
+			t.Errorf("%s is sent", name)
+		}
+		if got, err := DecodeControl(orderEnvelope(byte(ControlTakeoverFactsKind), back, plain(nil, reflect.ValueOf(f)))); err == nil || got.Payload != nil {
+			t.Errorf("%s is taken: %+v", name, got)
+		}
+	}
+}

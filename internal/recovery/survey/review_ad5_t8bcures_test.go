@@ -27,7 +27,7 @@ func (h *history) saidBy(d Disk, keeper Set) Said {
 			last = append(last, *end)
 		}
 	}
-	return Said{append(slices.Clone(d.Statements), statementsOf(EndsOfCopies(keeper, last))...), d.Selected}
+	return Said{Statements: append(slices.Clone(d.Statements), statementsOf(EndsOfCopies(keeper, last))...), Selected: d.Selected}
 }
 
 // digestAt is what a node answers at S5 from its disk d. there is the disk of the other one.

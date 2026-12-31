@@ -20,12 +20,15 @@ import (
 
 // planRuns is that of one node. The zero value is a node without transactions.
 type planRuns struct {
-	on     bool
-	starts bool     // this node makes starts: what lies below one can go at any moment, on the disks and in B's memory
-	lost   bool     // this node is B's, no launch has B's memory any more, and it never came into the journal whole
-	kept   ramBytes // what this node has as B and no disk has
-	began  int64    // the bytes of what the authority began from
-	err    error    // why one of them is not known
+	on    bool
+	lost  bool     // this node is B's, no launch has B's memory any more, and it never came into the journal whole
+	kept  ramBytes // what this node has as B and no disk has
+	began int64    // the bytes of what the authority began from
+	// starts are what a recovery could begin at, nil if they are not known. other are those of the other node of the pair; only a plan asks it.
+	starts, other *record.FactsStarts
+	// gaps are why this node could not begin at a start that it keeps, or that it would need. The zero hash is the one of the evidence.
+	gaps map[record.Hash]error
+	err  error // why one of them is not known
 }
 
 // ramBytes is what frames in B's memory take in its journal (keptSet.write).
@@ -51,9 +54,14 @@ func (n *Node) planRuns(ctx context.Context, a record.NormalAuthority, hash reco
 		return p // a node with the other setting has a block (transactionBlock)
 	}
 	roles := n.repl.roles
-	p.on, p.starts = true, roles.cfg.runs.starts != nil
+	p.on = true
 	if !takeover.First(a) {
 		p.began, p.err = n.takeover.looks.kept.beganBytes(ctx, roles, hash)
+	}
+	if starts, gaps, err := n.takeover.looks.kept.startsOf(ctx, roles, hash, *d); err == nil {
+		p.starts, p.gaps = starts, gaps
+	} else if p.err == nil || errors.Is(p.err, errPlanTime) {
+		p.err = err
 	}
 	if n.repl.local.Node != a.OwnerPartner.Node {
 		return p
@@ -99,6 +107,99 @@ func (k *planKept) beganBytes(ctx context.Context, roles *roleState, hash record
 		return 0, fmt.Errorf("%w: it was there, and is no more", errStoreUnread)
 	}
 	return size, nil
+}
+
+// startsOf are the starts at which a takeover of the authority hash could begin here, and why others are not among them. It reads each one
+// whole, as L1 will, and holds its cuts against the journals of d, as S5 will. Which one is asked for only the two nodes together know: the
+// other one can have noted a later one.
+func (k *planKept) startsOf(ctx context.Context, roles *roleState, hash record.Hash, d planDisk) (*record.FactsStarts, map[record.Hash]error, error) {
+	out, gaps := &record.FactsStarts{}, map[record.Hash]error{}
+	named := roles.evidence.Load()
+	if named != nil && (named.authority != hash || named.start == (record.Hash{})) {
+		named = nil
+	}
+	c := roles.cfg.runs.starts
+	if c == nil {
+		if out.NoBase = named != nil; out.NoBase {
+			gaps[record.Hash{}] = errors.New("this node keeps no starts")
+		}
+		return out, gaps, nil
+	}
+	if now := k.clock(); now.Sub(k.startsSince) >= keptFor {
+		k.starts, k.startsSince = keepstore.PartsCheck{}, now
+	}
+	sound := func(digest record.Hash) error {
+		switch ok, err := c.store.Verify(ctx, digest, &k.starts); {
+		case err != nil && ctx.Err() != nil:
+			return errPlanTime
+		case err == nil && !ok:
+			return errors.New("it is not in the store of starts")
+		default:
+			return err
+		}
+	}
+	kept, agreed, err := c.store.From(hash)
+	if err != nil {
+		return nil, nil, fmt.Errorf("the starts at this node: %w", err)
+	}
+	if named != nil && !agreed {
+		if err := sound(named.start); errors.Is(err, errPlanTime) {
+			return nil, nil, err
+		} else if err != nil {
+			out.NoBase, gaps[record.Hash{}] = true, err
+		}
+	}
+	for i, x := range kept[:min(len(kept), record.MaxFactsStarts)] {
+		at := record.AgreedStart{Serial: x.Serial, Digest: x.Digest}
+		if i == 0 && agreed {
+			out.Agreed = &at
+		}
+		err := sound(x.Digest)
+		if errors.Is(err, errPlanTime) {
+			return nil, nil, err
+		}
+		if err == nil {
+			err = d.reachesCuts(x.Sources())
+		}
+		if err != nil {
+			gaps[x.Digest] = err
+			continue
+		}
+		out.Kept = append(out.Kept, at)
+	}
+	return out, gaps, nil
+}
+
+// reachesCuts is whether every journal that a start cuts is here with the frame at the cut. One that was not read has a block of its own.
+func (d planDisk) reachesCuts(cuts []record.SourceCut) error {
+	for _, c := range cuts {
+		at := func(s planStream) bool { return s.stream == c.Stream && s.first <= c.Through && s.end >= c.Through }
+		if c.Last != nil && d.readsOwn(c.Stream.Origin) && !slices.ContainsFunc(d.streams, at) {
+			return fmt.Errorf("journal %s of node %s is not here at frame %d, where that start ends, as with a new disk, or one that was set back", c.Stream.Journal, c.Stream.Origin, c.Through)
+		}
+	}
+	return nil
+}
+
+// startBlocks says which start this node or the other one lacks. A plan that got no answer from the other node goes by this one alone.
+func (f planFacts) startBlocks(l *planLines) {
+	other, ok := f.other()
+	if !ok {
+		return
+	}
+	runs, needs := f.disk.runs, takeover.NeedsStart
+	if runs.other == nil && f.disk.otherErr != nil {
+		runs.other, needs = runs.starts, "make the plan again once the other node answers: it can have noted a later start. If this stays, see to the store of starts and to the journals here"
+	}
+	for _, gap := range takeover.StartGaps([2]record.UUID{f.self.Node, other}, runs.starts, runs.other) {
+		if gap.Node == other && runs.other == runs.starts {
+			continue
+		}
+		if why := runs.gaps[gap.Start]; gap.Node == f.self.Node && why != nil {
+			gap.Why += fmt.Sprintf(" (%v)", why)
+		}
+		l.add(BlockTransaction, needs, "%s: behind C1 the takeover would end there, with the volume closed", gap.Why)
+	}
 }
 
 // keeps is what B's memory under the authority with hash would bring into B's journal. It ends nothing. has is false if this launch has
@@ -156,14 +257,13 @@ func (p planRuns) journal(a record.NormalAuthority, hash record.Hash) record.Ori
 	return originStream(a, a.Sequencer.Node, authorityID(hash, "what a successor is made of beside the journals"))
 }
 
-// readsOwn is whether every journal of node itself was read, where the end of the set would be.
+// readsOwn is whether every journal of node itself was read: for the one of B, where the end of the set would be.
 func (d planDisk) readsOwn(node record.UUID) bool {
 	return d.unknown == nil && !slices.ContainsFunc(d.streams, func(s planStream) bool { return s.stream.Origin == node && s.err != nil })
 }
 
 // transactionBlock is about what no successor with transactions could be made of.
 func (f planFacts) transactionBlock(l *planLines) {
-	const notYet = "none yet: a takeover does not begin at a start"
 	d := f.disk
 	switch on, _ := f.authority.Runs(); {
 	case nextview.CheckRuns(f.authority, f.runs) != nil:
@@ -180,12 +280,10 @@ func (f planFacts) transactionBlock(l *planLines) {
 	} else if d.runs.err != nil {
 		l.add(BlockDiscovery, "see to what cannot be read; what was not read is never taken for nothing", "%v", d.runs.err)
 	}
-	if d.runs.starts {
-		l.add(BlockTransaction, notYet, "this node makes starts for transactions, and what lies below one can go from its disk and its memory at any moment")
-	}
+	f.startBlocks(l)
 	for _, s := range d.streams {
-		if s.first > 1 && under(f.authority, s.stream) {
-			l.add(BlockTransaction, notYet, "journal %s of node %s begins at frame %d here: what was before it went below a start", s.stream.Journal, s.stream.Origin, s.first)
+		if s.first > 1 && under(f.authority, s.stream) && !sourcesReach(d.start, s.stream, s.first-1) {
+			l.add(BlockTransaction, "a person: this node trims only below a start that it noted as agreed. See why it is not in its store", "journal %s of node %s begins at frame %d here, and no agreed start of this node covers what was before it", s.stream.Journal, s.stream.Origin, s.first)
 			break
 		}
 	}

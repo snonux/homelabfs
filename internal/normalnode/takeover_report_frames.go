@@ -44,7 +44,8 @@ func (r *nodeReport) holdings(ctx context.Context) (h record.ReportHoldings, err
 			h.Copies = append(h.Copies, *last)
 		}
 	}
-	return h, nil
+	h.Start, err = r.agreedStart()
+	return h, err
 }
 
 // lookForSources reads the disk again and notes each journal and copy that can be read whole. One that cannot is an

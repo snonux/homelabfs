@@ -205,7 +205,7 @@ func (s Set) Confirm(a record.NormalAuthority, d Disk) (Report, error) {
 		return Report{}, err
 	}
 	readFor(journals, r)
-	return s.same(r, d)
+	return s.same(r, d, nil)
 }
 
 // resealer seals s once more, of d with journals, which have nothing of its reporter behind the set (cut).
@@ -220,12 +220,14 @@ func (s Set) resealer(a record.NormalAuthority, d Disk, journals []Journal) (*se
 	return sealerOf(a, s.Records[0].Promise, sealed)
 }
 
-// same is the report that again makes, if it is s byte for byte.
-func (s Set) same(again *sealer, d Disk) (Report, error) {
+// same is the report that again makes, if it is s byte for byte. With a start, again has nothing of what lies below it, and what s says of
+// that is taken from s.
+func (s Set) same(again *sealer, d Disk, start *Start) (Report, error) {
 	r, err := again.report(s.Records[0].Promise)
 	if err != nil {
 		return Report{}, err
 	}
+	start.restores(s.Records, r.Records, again.frontiers())
 	first, err := record.DecodeNormal(s.Frames[0])
 	if err != nil {
 		return Report{}, err

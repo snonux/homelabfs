@@ -93,35 +93,39 @@ func (n *Node) planFacts(ctx context.Context, ask admin.TakeoverPlanRequest, o P
 	var wg sync.WaitGroup
 	wg.Go(func() { f.etcd = readPlanEtcd(ctx, n.takeover.attempts, f.authority.Volumes[0].Volume) })
 	wg.Go(func() { f.disk = n.planDiskInTime(ctx, f.authority, f.hash) })
-	var other *record.FactsSpace
+	var other takeover.Facts
 	var otherErr error
 	wg.Go(func() { other, otherErr = n.planOther(ctx, node) })
 	wg.Wait()
-	f.disk.other, f.disk.otherErr = other, otherErr
+	f.disk.other, f.disk.runs.other, f.disk.otherErr = other.Space, other.Starts, otherErr
 	return f
 }
 
-// planOther is what the other node of the pair says of its space, as D1 asks it. That is a look at its disk, and changes nothing there.
+// planOther is what the other node of the pair says, beside an error only what is of this authority, as D1 asks it. That is a look at its disk, and changes nothing there.
 // An error is no block: takeover-start asks again.
 // It is not asked while an attempt of this node runs: there is one session of this node with that one, and a new one ends that of the
 // controller, with the answer that it waits for.
-func (n *Node) planOther(ctx context.Context, f planFacts) (*record.FactsSpace, error) {
+func (n *Node) planOther(ctx context.Context, f planFacts) (none takeover.Facts, _ error) {
 	other, ok := f.other()
 	switch {
 	case !ok:
-		return nil, nil // and a block
+		return none, nil // and a block
 	case n.takeover.fence == nil:
-		return nil, errors.New("this node runs without the keys of a whole takeover, and asks nobody")
+		return none, errors.New("this node runs without the keys of a whole takeover, and asks nobody")
 	case f.o.Attempt:
-		return nil, errors.New("an attempt of this node runs, and a question beside it would break into its session. Its own looks ask for the room")
+		return none, errors.New("an attempt of this node runs, and a question beside it would break into its session. Its own looks ask for the room")
 	case f.installed && !f.ready(other):
-		return nil, fmt.Errorf("there is no session with node %s that is ready", other)
+		return none, fmt.Errorf("there is no session with node %s that is ready", other)
 	}
 	said, err := n.TakeoverFacts(n.takeover.fence.route)(ctx, other)
 	if err != nil {
-		return nil, err
+		return none, err
 	}
-	return spaceSaid(said, f.hash)
+	if its, err := record.NormalAuthorityHash(said.Authority); err == nil && its == f.hash {
+		none.Starts = said.Starts
+	}
+	none.Space, err = spaceSaid(said, f.hash)
+	return none, err
 }
 
 // spaceSaid is the space in what another node said, if it runs under the authority hash.
