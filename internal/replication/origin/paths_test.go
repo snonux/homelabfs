@@ -19,10 +19,11 @@ import (
 
 // Every exported method of the origin, and why it may do what it does.
 func TestEveryMethodOfTheOrigin(t *testing.T) {
-	const right, decline, told = "enters", "writes only a DECLINE", "tells what others noted, or forgets"
+	const right, decline, told, hands = "enters", "writes only a DECLINE", "tells what others noted, or forgets", "is one of the others with an argument fixed"
 	want := map[string]string{
 		"HandleAcceptance": right, "HandleBarrier": right, "HandleBarrierDone": right, "HandleGrant": right, "HandlePublished": right,
-		"HandleSelection": right, "Resume": right, "Submit": right, "SubmitBarrier": right,
+		"HandleSelection": right, "Resume": right, "SubmitOn": right, "SubmitBarrier": right,
+		"Submit": hands, // SubmitOn
 		"Cancel": decline, "Drain": decline,
 		"Away": told, "BarrierStatus": told, "Blocked": told, "Forget": told, "ForgetAnswered": told, "ForgetBarriers": told, "HandleCancelReply": told, "Newest": told, "Outcome": told, "Own": told,
 		"Refused": told, "Return": told, "Revoke": told, "Status": told, "Stop": told, "Unanswered": told, "Unresolved": told, "Wait": told, "WaitBarrier": told,
@@ -70,7 +71,7 @@ func TestWhoChoosesAndWhoTells(t *testing.T) {
 	want := []string{
 		"internal/checkpoint/closure/capture.go newIndex: OriginChoice",                // a map of those that it reads
 		"internal/fsservice/transaction_service.go buildTransactionService: NewOrigin", // not joined, and refused beside the rights (C36)
-		"internal/normalnode/client_calls.go sendOnce: Submit",                         // the answer is made in settle
+		"internal/normalnode/client_calls.go sendOnce: SubmitOn",                       // the answer is made in settle
 		"internal/normalnode/client_calls.go settle: Outcome",
 		"internal/normalnode/client_calls.go settle: Status", // whether it was admitted, and is in doubt
 		"internal/normalnode/client_sync.go syncBarrier: SubmitBarrier",
@@ -167,7 +168,7 @@ var watched = map[string][]string{
 
 // telling are the calls of an origin that give the result of a write once it is done (C48). Outcome
 // gives it to be told; the others have it in their Status.
-var telling = []string{"Outcome", "Status", "Submit", "Resume", "SubmitBarrier", "WaitBarrier"}
+var telling = []string{"Outcome", "Status", "Submit", "SubmitOn", "Resume", "SubmitBarrier", "WaitBarrier"}
 
 // another tells that x is no origin, by the name that the thing has everywhere in normalnode: the
 // copies' receiver, the source of a transition, and A's Machine. Any other name is listed.

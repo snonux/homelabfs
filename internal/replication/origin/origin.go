@@ -280,8 +280,16 @@ func admitted(a record.NormalAuthority, node record.UUID) bool {
 // send error the REQUEST may have arrived and is not sent again: A could deny
 // the first and grant the second.
 func (o *Origin) Submit(ctx context.Context, req record.Request) (Status, error) {
-	o.mu.Lock()
+	return o.SubmitOn(ctx, record.UUID{}, req)
+}
+
+// SubmitOn is Submit for a claim that may go out on the session only and on no later one: there it is ErrNotSent. Zero is any session.
+func (o *Origin) SubmitOn(ctx context.Context, only record.UUID, req record.Request) (Status, error) {
+	o.mu.Lock() // Return, which changes the session, cannot come between the look and the send
 	defer o.mu.Unlock()
+	if only.Valid() && only != o.cfg.Session {
+		return Status{}, fmt.Errorf("%w: a later session", ErrNotSent)
+	}
 	canon, err := o.canonical(req) // reads the session, which Return writes
 	if err != nil {
 		return Status{}, err

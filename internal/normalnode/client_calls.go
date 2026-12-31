@@ -120,7 +120,7 @@ func (c *Client) sendOnce(call clientCall, seen *namedObjects, id record.Request
 	}
 	call.doubt.sends(request.Operation, object, hash, o)
 	var expired bool
-	if _, err = o.Submit(sending(ctx), request); err == nil {
+	if _, err = o.SubmitOn(sending(ctx), call.only, request); err == nil {
 		expired = c.waitForMutation(ctx, o, request.Operation)
 	}
 	reply := c.replies.take(request.Operation, wait)
