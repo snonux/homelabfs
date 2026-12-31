@@ -334,14 +334,14 @@ func TestTheKeyOfTransactions(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	for name, change := range map[string]func(*Config){
-		"no clients":      func(c *Config) { c.AllOriginClientIO = false },
-		"checkpoints":     func(c *Config) { c.AllOriginCheckpoints = true },
-		"retirement":      func(c *Config) { c.AllOriginCheckpoints, c.AllOriginRetirement = true, true },
-		"snapshots":       func(c *Config) { c.AllOriginSnapshotHolder, c.AllOriginSnapshotCheckpoints = testHolder, true },
-		"an M1 export":    func(c *Config) { withLabNFS(c, "127.0.0.1:20490") },
-		"C's restart":     func(c *Config) { withLabMount(c, "127.0.0.1:20490"); c.AllOriginNFSLabRestart = true },
-		"a large volume":  func(c *Config) { withLabMount(c, "127.0.0.1:20490"); c.AllOriginNFSLabLarge = true },
-		"over a takeover": func(c *Config) { withLabMount(c, "127.0.0.1:20490"); c.AllOriginNFSLabTakeover = true },
+		"no clients":     func(c *Config) { c.AllOriginClientIO = false },
+		"checkpoints":    func(c *Config) { c.AllOriginCheckpoints = true },
+		"retirement":     func(c *Config) { c.AllOriginCheckpoints, c.AllOriginRetirement = true, true },
+		"snapshots":      func(c *Config) { c.AllOriginSnapshotHolder, c.AllOriginSnapshotCheckpoints = testHolder, true },
+		"an M1 export":   func(c *Config) { withLabNFS(c, "127.0.0.1:20490") },
+		"C's restart":    func(c *Config) { withLabMount(c, "127.0.0.1:20490"); c.AllOriginNFSLabRestart = true },
+		"a large volume": func(c *Config) { withLabMount(c, "127.0.0.1:20490"); c.AllOriginNFSLabLarge = true },
+		"a mount over a takeover without the keys of one": func(c *Config) { withLabMount(c, "127.0.0.1:20490"); c.AllOriginNFSLabTakeover = true },
 		"a transition":    func(c *Config) { c.AllOriginReadiness, c.AllOriginTransition = true, true },
 		"accepted loss":   func(c *Config) { c.AllOriginAcceptLoss = true },
 		"placement":       func(c *Config) { c.AllOriginPlacement = true },

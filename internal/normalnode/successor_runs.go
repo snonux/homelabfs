@@ -20,6 +20,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
+	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/storage"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -30,6 +31,21 @@ type inheritedRuns struct {
 	start *runStart
 	begun bool // an authority before had a slot, as nextview.View.Began
 	used  atomic.Bool
+}
+
+// answer is EarlierAnswer for an ordinary write, from the history. A transaction has its answer from its session. The history begins at the start
+// that both nodes agreed on, so false also stands for a write below it: that one had its result on the disk of its origin (doubt.itself).
+func (i *inheritedRuns) answer(operation record.UUID) (a nextview.Answer, ok bool, err error) {
+	if i == nil || i.start == nil || i.start.history == nil {
+		return a, false, fmt.Errorf("%w: this launch did not begin the authority", ErrNotReady)
+	}
+	for _, all := range [][]origintxn.OwnWrite{i.start.history.OwnWrites(), i.start.history.OthersWrites()} {
+		if at := slices.IndexFunc(all, func(w origintxn.OwnWrite) bool { return w.Operation == operation }); at >= 0 {
+			w := all[at]
+			return nextview.Answer{Slot: w.Serial, Operation: operation, Grant: w.Grant, Origin: w.Origin, NoEffect: !w.Commit, Value: w.Value}, true, nil
+		}
+	}
+	return a, false, nil
 }
 
 // first is the start for one install. Behind that the roles write what it does not have, and a second one would begin without it.
@@ -132,8 +148,6 @@ func (n *Node) lacksForRuns() error {
 		return fmt.Errorf("%w: transactions whose recovery does not read ordinary writes, and the successor begins with one", ErrServeNotBuilt)
 	case n.repl.snapshot != nil:
 		return fmt.Errorf("%w: transactions beside the snapshot barrier", ErrServeNotBuilt)
-	case n.client.reserved():
-		return fmt.Errorf("%w: a mount that outlives the takeover asks what became of its calls, and with transactions nobody tells it", ErrServeNotBuilt)
 	}
 	if err := roles.secondErr(); err != nil {
 		return fmt.Errorf("%w: %w", ErrServeNotBuilt, err)

@@ -16,8 +16,8 @@ import (
 // NeedsTakeover is the way on where A cannot stay.
 const NeedsTakeover = "a takeover without --owner-stays, at node C, with the node of A as the lost one. It needs the node of B up with its disk"
 
-// NeedsNoStop is for an authority with transactions, whose B had in its memory what no disk has.
-const NeedsNoStop = "leave A and C running, and stop neither: they serve on without B. A takeover at C is possible only while B still runs in the launch that the authority names"
+// NeedsNoStop is for an authority with transactions, whose B had in its memory what no other disk than A's has.
+const NeedsNoStop = "leave A and C running, and stop neither while B may come back: no change ends before that. If B was started again, a takeover at C needs the file that homelabfs takeover-journals writes at the stopped node of A"
 
 // ownerStays is what the command and the authority alone say against a new partner.
 func (l *lines) ownerStays(cmd Command, a record.NormalAuthority, self record.Launch) {

@@ -24,7 +24,7 @@ hangs, without an end if the operator forgets the command. Its log says so at th
 
 - **A that lives is stopped by the takeover**, with an approval. Its export ends before that, when C goes: every call there gets `NFS3ERR_IO`, and
   once A is stopped a hard mount there hangs. `umount -f` it. What these clients were told is there at C.
-- **B alone started again:** B has no export, and the mount at C goes on under A, so nothing is to do while the two serve. But the next takeover needs `--cold`.
+- **B alone started again:** B has no export, and the mount at C goes on under A, so nothing is to do while the two serve (not [with transactions](../Transactions/16-the-takeover-of-a-daemon.md), item 11: there all changes wait then). But the next takeover needs `--cold`.
 - **A alone started again:** the mount at C waits, and goes on behind the takeover (`--stops-recorded`). A's clients mount at C.
 - **Before the volume was open.** A second start of a node *without an authority file* is refused. With the file, but before C's log first said `lab NFS export ready`,
   the node starts, and `takeover-start` names `no-selected-slot`: nothing was ever written, and no takeover will be possible. In both cases a new run with a new
