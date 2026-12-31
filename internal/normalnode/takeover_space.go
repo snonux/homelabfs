@@ -99,6 +99,7 @@ func (n *Node) planDiskWithRoom(ctx context.Context, a record.NormalAuthority, h
 	room, spaces := n.takeover.roomForSuccessor(), n.takeover.spaces(ctx, n.journalSpace()) // first, as they take the least time
 	d := n.planDiskFrom(ctx, a, hash, &n.takeover.looks.kept)
 	d.room, d.spaces = room, spaces
+	d.runs = n.planRuns(ctx, a, hash, &d)
 	if n.repl == nil || n.repl.roles == nil {
 		return d
 	}
@@ -124,14 +125,14 @@ func (d planDisk) needs(s spaceAt) uint64 {
 		return need
 	}
 	seals, frames := d.ownReports()
-	if need += seals; s.place == record.PlaceControl {
+	if need += seals + d.runs.space(); s.place == record.PlaceControl {
 		return need
 	}
 	work := uint64(record.ReportWorkMargin)
 	if d.stopped {
 		work = record.ReportWorkUnderWay
 	}
-	return need + frames + work*spaceOfWork + d.floor
+	return need + frames + d.runs.kept.disk + work*spaceOfWork + d.floor
 }
 
 func (d planDisk) slots() uint64 { return max(d.slot, d.base()) }
@@ -161,6 +162,9 @@ func (d planDisk) told() *record.FactsSpace {
 		if s.disk > 0 {
 			out.Journals = append(out.Journals, record.JournalWork{Stream: s.stream, Bytes: s.disk})
 		}
+	}
+	if d.runs.kept.disk > 0 { // S1 writes it here, and S2 brings it to the other node
+		out.Journals = append(out.Journals, record.JournalWork{Stream: d.runs.journal(d.authority, d.hash), Bytes: d.runs.kept.disk})
 	}
 	if len(out.Journals) > record.MaxFactsJournals {
 		return nil // and REPORT_TOO_LARGE

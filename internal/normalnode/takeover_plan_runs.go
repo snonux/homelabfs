@@ -1,0 +1,166 @@
+package normalnode
+
+// What a plan has to know of transactions before anything is closed (r15 slice 7d, second half;
+// docs/spec/Transactions/16-the-takeover-of-a-daemon.md, items 3 and 6): how much B still has in memory alone, how large the evidence of the
+// successor can get, and what no node can make that evidence of. Behind C1 each of them would keep the volume closed.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/ctxlock"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/nextview"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
+)
+
+// planRuns is that of one node. The zero value is a node without transactions.
+type planRuns struct {
+	on     bool
+	starts bool      // this node makes starts: what lies below one can go at any moment, on the disks and in B's memory
+	lost   bool      // this node is B's, no launch has B's memory any more, and it never came into the journal whole
+	kept   keptBytes // what this node has as B and no disk has
+	began  int64     // the bytes of what the authority began from
+	err    error     // why one of them is not known
+}
+
+// keptBytes is what frames in B's memory take in its journal (keptSet.write).
+type keptBytes struct {
+	work int64
+	disk uint64
+}
+
+func (k *keptBytes) add(frame int) {
+	k.work += keptFixed + int64(frame)
+	k.disk += uint64(record.MaxFrame-record.MaxKeptFrame+frame) + spaceFrame //nolint:gosec // lengths
+}
+
+// keptFixed is what a record of the set counts for beside its frame.
+const keptFixed = record.MaxFrame - record.MaxKeptFrame + record.ReportFrameRoom
+
+// planRuns asks the memory and the store. It is no part of the look that a report makes: that one has the lock of the set.
+func (n *Node) planRuns(ctx context.Context, a record.NormalAuthority, hash record.Hash, d *planDisk) (p planRuns) {
+	on, _ := a.Runs()
+	if !on || n.repl == nil || n.repl.roles == nil || n.repl.roles.cfg.runs == nil {
+		return p // a node with the other setting has a block (transactionBlock)
+	}
+	roles := n.repl.roles
+	p.on, p.starts = true, roles.cfg.runs.starts != nil
+	if !takeover.First(a) {
+		p.began, p.err = beganBytes(roles.cfg.runs.takeovers, hash)
+	}
+	if n.repl.local.Node != a.OwnerPartner.Node {
+		return p
+	}
+	kept, has, err := roles.partners.keeps(ctx, hash)
+	p.kept, p.err = kept, errors.Join(p.err, err)
+	// A launch that the authority names and that never had B's roles accepted nothing, and says so (KeptPartners.never).
+	p.lost = err == nil && !has && !d.keptWhole && (n.repl.local != a.OwnerPartner || roles.partners.of(hash) != nil)
+	return p
+}
+
+// beganBytes is the size of what the authority hash began from. That this node has none of it is another block (BlockNoBase).
+func beganBytes(kept takeovers, hash record.Hash) (int64, error) {
+	if kept == nil {
+		return 0, nil // and ErrServeNotBuilt
+	}
+	s, ok := kept.(interface {
+		Size(record.Hash) (int64, bool)
+	})
+	if !ok {
+		return 0, errors.New("the store of what the authority began from does not say how large that is")
+	}
+	size, _ := s.Size(hash)
+	return size, nil
+}
+
+// keeps is what B's memory under the authority with hash would bring into B's journal. It ends nothing. has is false if this launch has
+// no roles of B, or lost what they kept.
+func (k *KeptPartners) keeps(ctx context.Context, hash record.Hash) (out keptBytes, has bool, err error) {
+	p := k.of(hash)
+	if p == nil {
+		return out, false, nil
+	}
+	if !p.set.mu.TryLock() {
+		return out, true, nil // it is on its way into the journal, so C1 is over
+	}
+	defer p.set.mu.Unlock()
+	if p.set.taken {
+		for _, raw := range p.set.frames {
+			out.add(len(raw))
+		}
+		if p.set.next.Place <= p.set.next.Of+1 {
+			out.add(0)
+		}
+		return out, true, nil
+	}
+	if err := ctxlock.Lock(ctx, &p.lock); err != nil {
+		return out, false, fmt.Errorf("what this node keeps in memory of the sequencer's work is not known: %w", late(err))
+	}
+	defer p.lock.Unlock()
+	if has = p.Kept(out.add); !has {
+		return keptBytes{}, false, nil
+	}
+	for _, choice := range p.receipts.choices {
+		out.add(len(choice))
+	}
+	out.add(0) // the closing one
+	return out, true, nil
+}
+
+// more is what the evidence of the successor has beside the work on the disks: what the authority began from, and each frame of B's memory
+// twice, as it is in B's journal and once more for the journal of A. It counts against the limit of a report, which is that of the
+// evidence too (maxEvidence).
+func (p planRuns) more() int64 { return p.began + 2*p.kept.work }
+
+// space is what the two files of the evidence take in the control directory: beside the seals, and in the store of takeovers.
+// How much the other node brings to them is not known to one node, so it is the limit.
+func (p planRuns) space() uint64 {
+	if !p.on {
+		return 0
+	}
+	return 2 * (maxEvidence + spaceFrame)
+}
+
+// journal stands in the list of the journals for what is in none. Both nodes give it the same name, so what both have counts once.
+func (p planRuns) journal(a record.NormalAuthority, hash record.Hash) record.OriginStream {
+	return originStream(a, a.Sequencer.Node, authorityID(hash, "what a successor is made of beside the journals"))
+}
+
+// readsOwn is whether every journal of node itself was read, where the end of the set would be.
+func (d planDisk) readsOwn(node record.UUID) bool {
+	return d.unknown == nil && !slices.ContainsFunc(d.streams, func(s planStream) bool { return s.stream.Origin == node && s.err != nil })
+}
+
+// transactionBlock is about what no successor with transactions could be made of.
+func (f planFacts) transactionBlock(l *planLines) {
+	const notYet = "none yet: a takeover does not begin at a start"
+	d := f.disk
+	switch on, _ := f.authority.Runs(); {
+	case nextview.CheckRuns(f.authority, f.runs) != nil:
+		l.add(BlockTransaction, "a person: both nodes have to be set as the authority says", "%v", nextview.CheckRuns(f.authority, f.runs))
+		return
+	case !on && d.transaction != "":
+		l.add(BlockTransaction, "none: no takeover reads transactions of an authority that does not say that it has them", "a journal here has a transaction: %s", d.transaction)
+		return
+	case !on:
+		return
+	}
+	if d.runs.err != nil {
+		l.add(BlockDiscovery, "see to what cannot be read; what was not read is never taken for nothing", "%v", d.runs.err)
+	}
+	if d.runs.starts {
+		l.add(BlockTransaction, notYet, "this node makes starts for transactions, and what lies below one can go from its disk and its memory at any moment")
+	}
+	for _, s := range d.streams {
+		if s.first > 1 && under(f.authority, s.stream) {
+			l.add(BlockTransaction, notYet, "journal %s of node %s begins at frame %d here: what was before it went below a start", s.stream.Journal, s.stream.Origin, s.first)
+			break
+		}
+	}
+	if d.runs.lost && d.readsOwn(f.authority.OwnerPartner.Node) {
+		l.add(BlockTransaction, "a person: start the lost node again with its disk. Nobody else has what it did itself last", "this node is B, and what the launch that the authority names kept in memory of the sequencer's own work is gone: a takeover would wait for it behind C1, with the volume closed")
+	}
+}

@@ -27,9 +27,11 @@ import (
 // of takeovers because an attempt can end without a successor, and that store takes only authorities of one line.
 const evidenceFile = "successor.evidence"
 
-// maxEvidence bounds that file: the frames of this survey, and what the authority before began from. A node has all of it in memory. The
-// plan has to count it before anything is closed (r15 slice 7d).
-const maxEvidence = record.MaxReportWork
+// maxEvidence bounds that file: the frames of this survey, what both disks say of them, and what the authority before began from. A node has
+// all of it in memory. The plan counts it as work of a report before anything is closed (planRuns.more). There a frame has 1 KiB beside its
+// bytes, and here two statements of 295 bytes and as much for each acceptance that only a memory had: so what the plan lets through has
+// room, with a margin above the most that it does.
+const maxEvidence = record.MaxReportWork + 2*record.ReportWorkMargin
 
 var errOtherEvidence = errors.New("normalnode: the evidence of this attempt on this disk is not the one that both nodes agreed on")
 

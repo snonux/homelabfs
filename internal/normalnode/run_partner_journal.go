@@ -130,12 +130,12 @@ func (s *keptSet) take(hash record.Hash, frames [][]byte) error {
 
 // work is what the records of the set count for in a report (record.WorkOf).
 func (s *keptSet) work() int64 {
-	fixed := record.WorkOf(nil) + record.MaxFrame - record.MaxKeptFrame
-	sum := fixed // the closing one
+	var sum keptBytes
 	for _, raw := range s.frames {
-		sum += fixed + int64(len(raw))
+		sum.add(len(raw))
 	}
-	return sum
+	sum.add(0) // the closing one
+	return sum.work
 }
 
 // write hands on what is not written yet, in its order, and lets go of each frame that is. The caller has mu.

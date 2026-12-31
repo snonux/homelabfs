@@ -641,6 +641,10 @@ func TestWhoRunsTheService(t *testing.T) {
 			"takeover_install.go nodeReport.installedOn: q.Writes",
 			"successor_prepare.go nodeReport.prepares: q.Writes",
 		},
+		"A plan of a takeover asks how much B's roles keep, under their lock, and steps none": {
+			"takeover_plan_runs.go Node.planRuns: partners.keeps",
+			"takeover_plan_runs.go Node.planRuns: partners.of",
+		},
 		"B's roles, which the End steps under PartnerMemory": {
 			"run_partners.go KeptPartners.For: p.Partner",
 			"run_partners.go a declaration: origintxn.Partner",

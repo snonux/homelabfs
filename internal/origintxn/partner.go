@@ -128,6 +128,16 @@ func (p *Partner) Seal() ([][]byte, error) {
 	return frames, nil
 }
 
+// Kept gives the length of each frame that Seal would give, for a look at how much a takeover brings to B's disk. ok is false where Seal
+// gives ErrLost. It ends nothing.
+func (p *Partner) Kept(frame func(int)) (ok bool) {
+	if !p.phases.kept(frame) {
+		return false
+	}
+	p.writes.RetainedLengths(frame)
+	return true
+}
+
 // Phases is the memory role of the phase engine.
 func (p *Partner) Phases() *Memory { return p.phases }
 

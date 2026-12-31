@@ -142,6 +142,16 @@ func (s *Takeovers) Digest(successor record.Hash) (digest record.Hash, ok bool) 
 	return record.Hash{}, false
 }
 
+// Size is how many bytes the evidence has that is kept for successor.
+func (s *Takeovers) Size(successor record.Hash) (bytes int64, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if i := s.of(successor); i >= 0 && s.err == nil {
+		return s.sizes[i], true
+	}
+	return 0, false
+}
+
 func (s *Takeovers) of(successor record.Hash) int {
 	return slices.IndexFunc(s.kept, func(k keptTakeover) bool { return k.successor == successor })
 }

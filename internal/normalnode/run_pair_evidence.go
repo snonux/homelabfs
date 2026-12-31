@@ -76,7 +76,7 @@ func pairEvidence(old, next record.NormalAuthority, b survey.Both, before *origi
 		} else {
 			out.Journals = append(out.Journals, own)
 		}
-		out.Witnesses = append(out.Witnesses, origintxn.Witness{Authority: hash, Disk: b.Reports[i].Disk})
+		out.Witnesses = append(out.Witnesses, origintxn.Witness{Authority: hash, Disk: eachOnce(b.Reports[i].Disk)})
 	}
 	out.Equivalents = append(out.Equivalents, origintxn.Equivalent{Authority: hash, Holder: old.OwnerPartner, Missing: old.Sequencer.Node, Frames: frames})
 	out.Gone = slices.Clone(out.Gone)
@@ -87,6 +87,29 @@ func pairEvidence(old, next record.NormalAuthority, b survey.Both, before *origi
 	}
 	out.Lost = append(slices.Clone(out.Lost), hash)
 	return out, out.Check()
+}
+
+// eachOnce is d with each statement one time: every frame that names another one makes the same one again, and all of them would take more
+// room than the frames. The plan counts on it (planRuns.more).
+func eachOnce(d selection.Disk) selection.Disk {
+	type said struct {
+		stream  record.OriginStream
+		through uint64
+		frame   record.NormalRef // zero for none
+	}
+	has, all := map[said]bool{}, d.Statements
+	d.Statements = nil
+	for _, s := range all {
+		k := said{stream: s.Stream, through: s.Through}
+		if s.Frame != nil {
+			k.frame = *s.Frame
+		}
+		if !has[k] {
+			has[k] = true
+			d.Statements = append(d.Statements, s)
+		}
+	}
+	return d
 }
 
 // fromItsStart refuses a journal that was trimmed: without the start that it was trimmed for, nothing says what is gone.

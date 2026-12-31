@@ -301,18 +301,6 @@ func (f planFacts) diskBlocks(l *planLines) {
 	f.namelessBlock(l)
 }
 
-// transactionBlock: nobody serves behind a takeover with transactions yet (r15 slice 7d).
-func (f planFacts) transactionBlock(l *planLines) {
-	needs := "none: the first version does not take over a volume with transactions"
-	if err := nextview.CheckRuns(f.authority, f.runs); err != nil {
-		l.add(BlockTransaction, "a person: both nodes have to be set as the authority says", "%v", err)
-	} else if f.disk.transaction != "" {
-		l.add(BlockTransaction, needs, "a journal here has a transaction: %s", f.disk.transaction)
-	} else if on, _ := f.authority.Runs(); on {
-		l.add(BlockTransaction, needs, "the nodes of this authority may run transactions")
-	}
-}
-
 // namelessBlock: the setting under which the old authority wrote has to be known from its own
 // evidence, never from this node's key. A checkpoint that is here and cannot be read may say
 // something else than the authority, so it blocks also if the authority speaks.
