@@ -46,6 +46,48 @@ func (x *takeoverVMs) notReady(m int) {
 	}
 }
 
+// R03: B loses its power, and so its memory, while A stays healthy and C goes on writing. The clients of B have no call open then, as
+// one would stop the writes of all. B starts again. A's count of what B has stands still at what the launch before had on its disk, B gets
+// no frame and is not READY, and no takeover begins as if B still knew what it knew. B comes back by a takeover that says
+// that B was started again: the broker stops A, B gets every frame, and only then the volume goes on, at C. It has every call that was
+// confirmed, also those of B's clients before.
+func TestLabRowPartnerRestartsThreeVMs(t *testing.T) {
+	x := newRowVMs(t)
+	x.on(1, nil, "touch "+x.client(1)+"/hold "+x.client(1)+"/rows-hold")
+	x.restsWell(1)
+	x.gone[1] = true
+	x.host("cut", 1)
+	t.Log("B has lost its power, and A has not")
+	was := x.behind(0, 1)
+	x.goesOn(2, 2*vmFiles)
+	x.rowsGoOn(2, 5)
+	x.comesUp(1)
+	atB := x.oldBytes(1, "replica-v3")
+	x.goesOn(2, 2*vmFiles)
+	x.rowsGoOn(2, 5)
+	x.quiet("B is back without its memory", 1)
+	x.notReady(1)
+	if is := x.behind(0, 1); is.Through != was.Through || is.FramesBehind <= was.FramesBehind {
+		t.Errorf("A says of B %+v, and said %+v before it came back", is, was)
+	} else {
+		t.Logf("A counts %d frames of its journal as those that B has, as before, and B lacks %d", is.Through, is.FramesBehind)
+	}
+	x.blocked(normalnode.BlockOtherLaunch, normalnode.BlockPartner)
+	if n := x.oldBytes(1, "replica-v3"); n > atB { // a copy whose end the cut tore may go away
+		t.Errorf("B has %d bytes of A's journal, and had %d as it came back", n, atB)
+	}
+
+	attempt := x.begins(" --cold")
+	x.gone[0] = true // the broker stops it
+	x.ends(attempt, nil)
+	x.rowsGoOn(2, 5)
+	x.saysNothing(1)
+	if is, atC := x.oldBytes(1, "replica-v3"), x.oldBytes(2, "replica-v3"); is != atC || is <= atB {
+		t.Errorf("B has %d bytes of A's journal and C %d. As B came back it had %d", is, atC, atB)
+	}
+	x.rowsShow(2, "bc")
+}
+
 // saysNothing holds that no client of the daemon at m was ever told of a call, but for those of its first launch.
 func (x *takeoverVMs) saysNothing(m int) {
 	x.t.Helper()
