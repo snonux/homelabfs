@@ -95,3 +95,23 @@ person or a command will look into a guest, as that is not built.
 - **4:** refused, and the comment is gone.
 
 The three tests of 2 and 4 are turned round.
+
+## Second look (the reviewer)
+
+2026-12-31, only `add2040c3`, with [several volumes in one cluster](../spec/Static-cluster.md) in mind (branch of `8r3`, not merged then).
+**Verdict: PASS.** Findings 1, 2 and 4 are cured. 3 stays open where it was, and the spec now says what to write down. Nothing is due before this merge.
+
+- **`agree`, a stop that hits an unplanned volume:** only if **no** guest lists that volume. One that lists it is enough to refuse. A person who looks at one daemon for each guest and copies the
+  block makes just that slip, and with several volumes it is easier. The two files cannot show it, but the policy in etcd names every volume.
+  *Low, due with the command that writes the document:* it compares the lists with that policy while etcd answers.
+- **`agree`, a right takeover held up:** with the same lists everywhere, a takeover of either volume goes on. It also does if another guest lacks the volume that is not asked for. If the **target**
+  lacks it, the takeover of the healthy setup is refused too: so while a second volume is configured at B and C and not yet at A. It ends when A gets the configuration or the others
+  lose it. That is the choice of the cluster file, and it fails closed. *Low, due when both branches are together, words:* configure a further volume on all three nodes before the inventory is written.
+- **One cluster file for all daemons of a guest.** `loaded_cluster_sha256` is one digest, so the files of all volumes have to be the same bytes, or every takeover is refused. *Low, same time, words.*
+- **The paragraph "Open: the broker's own inventory does not fit yet"** of that branch is untrue with this change. *Low, due with whichever branch is merged second.*
+- **`next.go`:** text only. The wait is still `discovery`, `nextOf` still finds the launch (`%w`), and the broker's refusal goes in by `%v`, so nobody above takes it for a word about the launch
+  that was asked for. The same stored request is sent again, no new one.
+- **The three tests** that were turned round expect the refusal for its reason, and one also that nothing was stopped. None is weaker.
+- **The words** in the spec match the code.
+
+New tests, once with `-race`: `TestReviewInventoryTwoSeveralVolumes`, `TestReviewInventoryTwoTheRefusalIsOnlyText`. Not run: the other tests again, anything of the other branch.

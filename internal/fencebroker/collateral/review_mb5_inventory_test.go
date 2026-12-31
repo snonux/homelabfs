@@ -194,3 +194,33 @@ func TestReviewInventoryTheRecordedStopStays(t *testing.T) {
 		}
 	}
 }
+
+// Second look, several volumes in one cluster: a takeover of either goes on, also if another guest lacks the volume that is not asked for. If the
+// target lacks it, it refuses, as while a second volume is set up on the other two guests first. That is the narrow choice of agree.
+func TestReviewInventoryTwoSeveralVolumes(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		has   [][]byte
+		asked byte
+		right bool
+	}{
+		"both everywhere, the first":         {everywhere(allOrigin, second), allOrigin, true},
+		"both everywhere, the second":        {everywhere(allOrigin, second), second, true},
+		"in another order":                   {[][]byte{{second, allOrigin}, {allOrigin, second}, {allOrigin, second}}, second, true},
+		"the other one is not at C":          {[][]byte{{allOrigin, second}, {allOrigin, second}, {allOrigin}}, allOrigin, true},
+		"the other one is at the target":     {[][]byte{{allOrigin, second}, {allOrigin}, {allOrigin}}, allOrigin, true},
+		"the other one is not at the target": {[][]byte{{allOrigin}, {allOrigin, second}, {allOrigin, second}}, allOrigin, false},
+		"the asked one is not at C":          {[][]byte{{allOrigin, second}, {allOrigin, second}, {allOrigin}}, second, false},
+	} {
+		r := newRig(t)
+		r.ofAllOrigin(c.has...)
+		r.req.Form1.Predecessors[0].Volume = uid(c.asked)
+		got, err := r.look()
+		if (err == nil) != c.right || err != nil && !errors.Is(err, ErrInventory) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if c.right && len(got.Roles) != 3+3*len(c.has[0]) { // etcd, view, workload, and each volume whole
+			t.Errorf("%s: %v", name, got.Roles)
+		}
+	}
+}

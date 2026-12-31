@@ -1,13 +1,16 @@
 package exclusion_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fencebroker"
 	"git.buetow.org/homelabfs/internal/fencebroker/collateral"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/recovery/exclusion"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/exclusiontest"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 )
 
 // FINDING 3 of docs/reviews/REVIEW-mb5-inventory.md, known in part 11 of the takeover spec as "a view that no record names", now met with the broker's
@@ -65,6 +68,45 @@ func TestReviewInventoryAGuestThatCameBackIdle(t *testing.T) {
 	}
 	if n := b.rig.Stops(id(nodeA)); n != 1 {
 		t.Fatal(n)
+	}
+	idle = false
+	b.finish(c)
+	if n := b.rig.Stops(id(nodeA)); n != 2 {
+		t.Fatal(n)
+	}
+}
+
+// Second look: the refusal that is shown now is text only. The wait keeps its name, and nobody above can take the broker's word about the later launch
+// for one about the launch that is asked for. A refusal costs no further request, and with the cure the stored one is sent.
+func TestReviewInventoryTwoTheRefusalIsOnlyText(t *testing.T) {
+	b, idle := newBench(t), false
+	realInventory(b, func(v *collateral.Inventory) {
+		if idle {
+			v.Guests[0].AllOriginVolumes = []string{}
+		}
+	})
+	b.finish(b.attempt(9))
+	b.end(9)
+	b.rig.Boot(id(nodeA), 40, true)
+	idle = true
+	c, shown := b.attempt(10), 0
+	_, _ = b.step(c) // stores the request
+	for range 5 {
+		_, err := b.step(c)
+		if takeover.WaitReason(err) != "discovery" || errors.Is(err, exclusion.ErrRefused) || errors.Is(err, exclusion.ErrNotStopped) {
+			t.Fatal(takeover.WaitReason(err), err)
+		}
+		if strings.Contains(err.Error(), "its configuration counts") {
+			shown++
+		}
+	}
+	for _, raw := range b.rig.Sent[1:] {
+		if string(raw) != string(b.rig.Sent[1]) {
+			t.Fatal("another request")
+		}
+	}
+	if shown != 5 {
+		t.Errorf("shown %d times of 5", shown)
 	}
 	idle = false
 	b.finish(c)
