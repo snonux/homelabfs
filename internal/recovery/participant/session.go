@@ -74,6 +74,7 @@ func NewSessions(door *Door, log *slog.Logger, events secevent.Hook) (*Sessions,
 	if door == nil || log == nil {
 		return nil, fmt.Errorf("%w: sessions without a door or a log", ErrInvalid)
 	}
+	door.log.Store(log) // what fails behind an ask of this node itself is told there too
 	return &Sessions{door: door, log: log, events: events, said: map[record.UUID]*nodeSaid{}}, nil
 }
 

@@ -161,5 +161,5 @@ func checkAuthorityNode(c Config, a record.NormalAuthority) error {
 	if !slices.ContainsFunc(a.Volumes, func(v record.NormalVolume) bool { return v.Volume == volume }) {
 		return fmt.Errorf("authority does not name volume %s", c.VolumeID)
 	}
-	return nextview.CheckStated(a, c.AllOriginNamelessEnd)
+	return nextview.CheckStated(a, c.AllOriginNamelessEnd, false) // no key turns transactions on
 }

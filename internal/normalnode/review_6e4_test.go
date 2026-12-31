@@ -55,8 +55,6 @@ func (c *cutTake) SyncDir(ctx context.Context, name string) error {
 
 // given6e4 is given beside a catch-up that reads the same stores.
 func (w *cutWorld) given6e4() []byte {
-	w.takeovers.mu.Lock()
-	defer w.takeovers.mu.Unlock()
 	return w.given(w.authority)
 }
 
@@ -212,7 +210,7 @@ func TestReview6e4ANewDiskWithinAnAuthorityWithoutAStart(t *testing.T) {
 			}
 			hash := review6bHash(t, w.authority)
 			var said time.Time // C can say it for a moment too while its copies are a little behind, so go on for a while
-			for end := time.Now().Add(6 * time.Second); time.Now().Before(end) && (said.IsZero() || time.Since(said) < time.Second); time.Sleep(time.Millisecond) {
+			for end := time.Now().Add(gcWait); time.Now().Before(end) && (said.IsZero() || time.Since(said) < time.Second); time.Sleep(time.Millisecond) {
 				for _, svc := range w.svc {
 					svc.step(t.Context())
 				}

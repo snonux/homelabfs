@@ -174,6 +174,9 @@ func (r *Replication) answerBarrier(ctx context.Context, msg record.NormalContro
 func (c *closure) barrierData(ctx context.Context, h record.ControlHeader, ref record.NormalRef, raw []byte) error {
 	return c.sequence(ctx, func(ctx context.Context) error {
 		s := c.syncRoute
+		if s != nil && s.header != h {
+			return c.lostBarrier(h, ref, raw)
+		}
 		if s == nil || !s.issued || s.header != h || ref.Creator != h.Sender || ref.Stream != s.request.Origin || s.frame != nil {
 			return fsapi.Stale
 		}
@@ -183,6 +186,26 @@ func (c *closure) barrierData(ctx context.Context, h record.ControlHeader, ref r
 		s.frame = slices.Clone(raw)
 		return c.finishBarrier(ctx)
 	})
+}
+
+// lostBarrier takes the frame of a Sync whose session ended, on a later one. The Sync has
+// failed, and its CANCEL follows, which ends the cut as ever. But the frame stays in its
+// origin's journal, so the memory role keeps it until A's copy has it, as that of any Sync.
+// Without it that copy could not be filled (copy_fill.go). An origin sends a barrier's frame
+// only once it is synced, so the frame is its own DURABLE.
+//
+// If the cut has ended already, or the role takes nothing now, the frame goes: it is late, and
+// no fault of the session. The caller holds the stream lock.
+func (c *closure) lostBarrier(h record.ControlHeader, ref record.NormalRef, raw []byte) error {
+	s := c.syncRoute
+	if ref.Creator != h.Sender || ref.Stream.Origin != h.Sender.Node {
+		return fsapi.Stale
+	}
+	if !s.issued || s.header.Sender != h.Sender || ref.Stream != s.request.Origin || c.machine.CheckBarrierFrame(s.request.Operation, raw) != nil {
+		return nil
+	}
+	_, _ = c.recipient.RetainBarrier(memory.BarrierRetain{Barrier: raw, Durable: record.Durable{Stream: ref.Stream, Through: ref.Sequence, Last: ref}})
+	return nil
 }
 
 func (c *closure) barrierDurable(ctx context.Context, h record.ControlHeader, d record.Durable) error {

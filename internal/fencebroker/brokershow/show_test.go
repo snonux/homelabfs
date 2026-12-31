@@ -31,7 +31,7 @@ func TestStatusOfARefusedRead(t *testing.T) {
 		{other, other, ""},
 	} {
 		var out bytes.Buffer
-		err := Show(&out, func() (fencebroker.Reader, error) { return nil, c.err }, time.Now)
+		err := Show(&out, func() (fencebroker.Reader, error) { return nil, c.err }, time.Now, nil)
 		if !errors.Is(err, c.want) || !strings.Contains(out.String(), c.say) || (c.say == "") != (out.Len() == 0) || c.say != "" && !strings.Contains(out.String(), "store-check") {
 			t.Errorf("%v: %v\n%s", c.err, err, &out)
 		}

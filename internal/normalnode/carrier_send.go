@@ -115,6 +115,11 @@ func (s *SessionCarrier) Control(ctx context.Context, to record.Launch, c record
 	if err != nil {
 		return err
 	}
+	if _, durable := c.Payload.(record.Durable); durable {
+		if tell := s.tells.Load(); tell != nil {
+			(*tell)(ctx, l)
+		}
+	}
 	return s.send(ctx, l, transport.NormalControl, controlClass(c.Payload), raw)
 }
 

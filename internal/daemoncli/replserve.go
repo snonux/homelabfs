@@ -391,6 +391,7 @@ func (s *replicationServe) replication(c Config) normalnode.ReplicationConfig {
 	}
 	if r.Client != nil {
 		r.Client.Journal, r.Client.Space = s.journal, s.journal.Space
+		r.Client.LabAgain = s.lab != nil && s.lab.waits != labStarts
 		s.clientCheckpoints(r.Client.Checkpoints)
 	}
 	if c.AllOriginSnapshotCheckpoints {

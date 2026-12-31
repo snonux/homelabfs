@@ -104,15 +104,17 @@ func TestASuccessorBeginsOverAnothersWriteOnlyWithTheReading(t *testing.T) {
 
 // asksOfC sends a create of C to A and returns its operation. Unlike create it does not
 // end the test if A is dark.
-func (w *powerWorld) asksOfC(name string) record.UUID {
+func (w *powerWorld) asksOfC(name string) record.UUID { return w.asksOf(roleC, name) }
+
+func (w *powerWorld) asksOf(role int, name string) record.UUID {
 	w.t.Helper()
-	q, p := w.net.b.claim(roleC, name)
+	q, p := w.net.b.claim(role, name)
 	w.net.mu.Lock()
 	w.net.plans[q.Operation] = p
 	w.net.mu.Unlock()
 	q.Document.Internal.Intent = createIntent(p)
-	if err := w.net.send(roleC, roleA, q); err != nil {
-		w.t.Logf("C's request: %v", err)
+	if err := w.net.send(role, roleA, q); err != nil {
+		w.t.Logf("the request: %v", err)
 	}
 	w.net.settle()
 	return q.Operation
@@ -121,7 +123,12 @@ func (w *powerWorld) asksOfC(name string) record.UUID {
 // toldC is what C's client was answered for operation, and whether that is an effect.
 func (w *powerWorld) toldC(operation record.UUID) (s origin.Status, effect bool) {
 	w.t.Helper()
-	o, err := w.nodes[roleC].r.Origin()
+	return w.toldAt(roleC, operation)
+}
+
+func (w *powerWorld) toldAt(role int, operation record.UUID) (s origin.Status, effect bool) {
+	w.t.Helper()
+	o, err := w.nodes[role].r.Origin()
 	if err != nil {
 		return s, false
 	}

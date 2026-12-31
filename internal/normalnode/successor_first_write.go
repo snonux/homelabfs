@@ -57,7 +57,10 @@ func (c *Client) lacksFirst(hash record.Hash) bool {
 
 // root is the root of the files that the old authority left, with its access time.
 func (k *succession) root() (id fsapi.ObjectID, atime fsapi.Timestamp, ok bool) {
-	image := k.view.Inherited().Files.Image
+	image := k.image()
+	if image == nil {
+		return id, atime, false
+	}
 	for _, o := range image.Objects {
 		if o.Attr.Object == image.Root {
 			return image.Root, o.Attr.Atime, true

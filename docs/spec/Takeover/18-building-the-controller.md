@@ -61,14 +61,14 @@ Cut on 2026-12-29 (task `ad5`): `takeover-start` up to `D5`. Each slice is a cha
 
 `normalnode/takeover_facts.go`, `takeover.Question`, and kinds 52 and 53. *Decided under the owner's delegation, the safest default each time; the owner may override.*
 
-**The own node** says what its [plan](15-the-status-of-a-takeover.md#the-plan-of-a-takeover) reads, without etcd and without what the operator named, of one look. Beside it: `SuccessorFiles.Room`, asked in the same look; the floors of the promise store; and the attempts that it answered. **Unknown is never *no block*.**
+**The own node** says what its [plan](15-the-status-of-a-takeover.md#the-plan-of-a-takeover) reads, without etcd and without what the operator named, of one look. That has the room too: for one more successor file (`Room`), and [in bytes](21-a-node-that-comes-back.md#the-free-space), a block by the same name. Beside it: the floors of the promise store; and the attempts that it answered. **Unknown is never *no block*.**
 
 **The other node** is asked on a [takeover session](12-participant-messages.md#the-takeover-session). The question stops and writes nothing. It counts among the four open asks of the session and has the time of one.
 
 | Kind | Body after `ControlHeader` |
 | ---: | --- |
 | 52 `TakeoverQuestion` | `Ask uuid`. Controller to node. The header has the authority and the closure of the asker, and asks for nothing by them |
-| 53 `TakeoverFacts` | `Ask uuid`; `State u8 enum=1:4`; `By Launch`; `Authority bytes` (max 262,144, empty if the node knows none); `Members []uuid` (max 64); `Blocks []{Name string; Reason string}` (max 32; 64 and 128 bytes); `Room bool`; `Gate bool`; `Etcd u64`; `Registry u64`; `Epoch u64`; `Term u64`; `Answered []uuid` (max 1,024); `Launches []Launch` (max 1,024); `Work []{Stream; Bytes u64}` (max 1,024: what each journal and copy counts for a report, of which `D1` [adds up both nodes](13-building-the-messages.md#what-a-report-takes)); `Detail string` (max 128 bytes); `Asks u8`, the last byte, left out if zero. Lists of IDs and launches rise strictly |
+| 53 `TakeoverFacts` | `Ask uuid`; `State u8 enum=1:4`; `By Launch`; `Authority bytes` (max 262,144, empty if the node knows none); `Members []uuid` (max 64); `Blocks []{Name string; Reason string}` (max 32; 64 and 128 bytes); `Room bool`; `Gate bool`; `Etcd u64`; `Registry u64`; `Epoch u64`; `Term u64`; `Answered []uuid` (max 1,024); `Launches []Launch` (max 1,024); `Work []{Stream; Bytes u64}` (max 1,024: what each journal and copy counts for a report, of which `D1` [adds up both nodes](13-building-the-messages.md#what-a-report-takes)); `Detail string` (max 128 bytes); `Asks u8`; an optional `SeenActivation`; an optional `FactsSpace`: `Places []{Place u8 enum=1:3; Free u64; Wants u64}`, `Slots u64`, `Report u64`, `Journals []{Stream; Bytes u64}` (max 1,024), for [the room](21-a-node-that-comes-back.md#the-free-space). These three are left out from the end if they say nothing. Lists of IDs and launches rise strictly |
 
 `State` is *told*, *busy* (a look there still runs), *refused* or *not said*, with the reason in `Detail`. Only *told* has facts. `By` is the launch that looked, and has to be the sender. `Gate`: it runs with `all_origin_etcd_gate`; `Etcd`: the ID of the etcd that its gate saw last, 0 for none.
 

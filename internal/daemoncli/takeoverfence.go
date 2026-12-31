@@ -173,7 +173,7 @@ func (t *takeoverControl) behindD5(s *replicationServe, cfg *takeover.Config) er
 	// While B lives, only B says that A had no client of its own. Behind a cold start it is that no sequencer serves one
 	// (TestNoSequencerServesAClient).
 	cfg.Close = &takeover.CloseConfig{Selected: s.node.TakeoverSelected, Exclusion: excluder.Exclusion(),
-		Survey: &takeover.SurveyConfig{Ask: t.reports.Ask, Equivalents: takeover.Equivalents(true)}}
+		Survey: &takeover.SurveyConfig{Ask: t.reports.Ask, Equivalents: takeover.Equivalents(true, s.node.TakeoverKept)}}
 	return nil
 }
 

@@ -71,7 +71,8 @@ type CatchUp struct {
 	self      record.Launch
 	repl      *Replication
 	roles     RoleConfig
-	follows   bool // this node can be in a whole takeover, so a journal of its own has to have a frame (FollowSuccessor)
+	takeover  *takeoverStart // of the node, nil without ReplicationConfig.Takeover (replica_base.go)
+	follows   bool           // this node can be in a whole takeover, so a journal of its own has to have a frame (FollowSuccessor)
 	journals  *SharedJournals
 	transport *catchUpTransport
 	holders   []receiver.StageSource // tests set in-process holders; production uses the transport
@@ -173,7 +174,7 @@ func (n *Node) StartCatchUp(o CatchUpOptions) (*CatchUp, error) {
 		return nil, err
 	}
 	c.journals.cuts.Store(n.takesCuts())
-	c.follows = n.takesCuts()
+	c.follows, c.takeover = n.takesCuts(), n.takeover
 	ctx, cancel := context.WithCancel(context.Background())
 	c.cancel = cancel
 	go c.run(ctx)
@@ -209,7 +210,9 @@ func newCatchUp(repl *Replication, carrier *SessionCarrier, o CatchUpOptions) (*
 	}
 	c := &CatchUp{o: o, late: clientPassLimit, self: repl.local, repl: repl, roles: repl.roles.cfg, journals: journals, done: make(chan struct{}), trims: map[record.OriginStream]*RetentionObservation{}, releases: map[record.OriginStream]releaseState{}}
 	c.transport = newCatchUpTransport(carrier, o.Dial, c.ingest, o.Report)
-	c.transport.catchUp = c
+	c.transport.catchUp, c.transport.own = c, &journals.frames
+	tell := tellOwn(c.transport.tellBefore)
+	carrier.tells.Store(&tell)
 	heard := takeStart(c.heardStart)
 	carrier.starts.Store(&heard)
 	if !o.Returns {
@@ -344,6 +347,8 @@ func (c *CatchUp) step(ctx context.Context) {
 	if r.receiver == nil {
 		return
 	}
+	c.transport.kept.drop(r.volume.Epoch, func(s record.OriginStream) uint64 { return r.receiver.Status(s).Through })
+	c.journals.frames.drop(r.own.Stream(), c.transport.confirmed(r.replicas, r.own.Stream()))
 	err := r.flush(ctx)
 	checkpoints, cerr := r.receiver.Checkpoints()
 	c.o.Report("receiver checkpoints", record.UUID{}, errors.Join(err, cerr))
@@ -466,6 +471,7 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		CheckpointLoan: true, // else a node that writes little stops confirming (task sc5)
 		// step asked whether this launch may append at all; a promise can close a since.
 		Permitted: func() bool { return c.repl.auth.Closed(a) == nil },
+		Wrote:     c.journals.frames.wrote, // own_frames.go
 		// Another authority can come without a promise. The last checkpoints of the round are
 		// still written then, but no copy is changed for the authority that ended.
 		MayInstall: func() bool { return c.repl.stillInstalled(r.generation) },

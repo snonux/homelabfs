@@ -89,6 +89,9 @@ type Config struct {
 	// Permitted is asked before each frame that r appends to Own, and before a resync install
 	// changes the copies; nil means always. It must not call r.
 	Permitted func() bool
+	// Wrote, if set, gets each frame that r appended to Own, once it is synced. It must not
+	// call r, nor wait.
+	Wrote func(ref record.NormalRef, frame []byte)
 	// MayInstall is asked beside Permitted before a resync install changes the first copy, and at
 	// no other place; nil means always. The node says no once it installs another authority: no
 	// promise needs to come before that. It is asked under the locks of r and must not call r.

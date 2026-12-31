@@ -62,14 +62,45 @@ func TestAFloorWithoutATombstone(t *testing.T) {
 	}
 }
 
-// The log tells a question that takes a restart from one that does not, and the bytes of every other question are what they were.
+// An answer by a later start of the guest is a floor as any other one, also over a restart of the node.
+func TestAFloorByALaterStart(t *testing.T) {
+	disk := newDisk(t, 1, vfs.Lose)
+	s := openFloors(t, disk)
+	if err := s.Settle(t.Context(), guestA.VM, [2][]byte{}); err != nil {
+		t.Fatal(err)
+	}
+	by := codec.NodeLaunch{Node: guestA.Launch.Node, Incarnation: id(0x78), Launch: id(0x79)}
+	raw, err := codec.SignRecordedStop(codec.RecordedStop{Question: codec.StopQuestion{Run: id(0x70), Attempt: id(9), Promise: record.Hash{1}, Nonce: record.Hash{2}, Target: guestA, LaterStart: true},
+		AllowlistSHA256: record.Hash{1}, History: codec.History{Length: 4, SHA256: record.Hash{4}}, Present: []codec.GuestViews{{Target: codec.Target{VM: guestA.VM, Launch: by}}}, Evidence: "x",
+		Succession: codec.Succession{Host: record.Hash{5}, Ran: id(0x76), Now: id(0x76), Started: 1, Next: 3, By: by}}, brokerKey)
+	if err == nil {
+		err = s.Keep(t.Context(), guestA.VM, raw)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	if s = openFloors(t, disk); keeps(t, s, guestA) != "0/0.4" {
+		t.Fatal(keeps(t, s, guestA))
+	}
+	if err := s.Keep(t.Context(), guestA.VM, restartedAt(t, guestA, 0, 9, 4)); !errors.Is(err, ErrFloorConflict) {
+		t.Error(err)
+	}
+}
+
+// The log tells what a question takes, a restart of the host, a later start of the guest, both or neither, and the bytes of every other question are what they were.
 func TestTheLogHoldsWhatAQuestionTakes(t *testing.T) {
 	plain := questionAbout(t, guestA, 1).Sent
-	taking := questionAbout(t, guestA, 1, func(q *codec.StopQuestion) { q.HostBoot = true })
-	if !bytes.Equal(taking.Sent, append(bytes.Clone(plain), 1)) {
-		t.Error("the bytes of a question changed")
-	}
-	if err := checkSent(id(9), taking); err != nil {
-		t.Error(err)
+	for takes := range byte(4) {
+		taking, want := questionAbout(t, guestA, 1, func(q *codec.StopQuestion) { q.HostBoot, q.LaterStart = takes&1 != 0, takes&2 != 0 }), bytes.Clone(plain)
+		if takes != 0 {
+			want = append(want, takes)
+		}
+		if !bytes.Equal(taking.Sent, want) {
+			t.Error(takes, "the bytes of a question changed")
+		}
+		if err := checkSent(id(9), taking); err != nil {
+			t.Error(err)
+		}
 	}
 }

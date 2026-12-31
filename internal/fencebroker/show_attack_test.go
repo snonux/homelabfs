@@ -36,7 +36,7 @@ func TestAWorkingBrokerDoesNotPutTheClockBehind(t *testing.T) {
 			return nil, err
 		}
 		return filestore.ReadUnprivileged(s.dir, s.copyDir)
-	}, s.Now)
+	}, s.Now, nil)
 	if err != nil || strings.Contains(out.String(), "BEHIND") || !strings.Contains(out.String(), "open        nothing") {
 		t.Errorf("%v\n%s", err, &out)
 	}
@@ -188,7 +188,7 @@ func TestShowAsAnotherUser(t *testing.T) {
 		store, copied, _ := strings.Cut(dirs, ":")
 		for _, read := range []func(string, string) (fencebroker.Reader, error){filestore.Read, filestore.ReadUnprivileged} {
 			var out bytes.Buffer
-			err := brokershow.Show(&out, func() (fencebroker.Reader, error) { return read(store, copied) }, time.Now)
+			err := brokershow.Show(&out, func() (fencebroker.Reader, error) { return read(store, copied) }, time.Now, nil)
 			if err == nil || errors.As(err, new(brokershow.Status)) || out.Len() != 0 {
 				t.Errorf("%v\n%s", err, &out)
 			}

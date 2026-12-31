@@ -63,6 +63,7 @@ type nodeReport struct {
 	mostNames   int64 // the same of what earlier attempts left, zero is maxNames
 	batch       int   // of frames that go at once, zero is frameBatch
 	settings    viewSettings
+	roles       *roleState      // for an authority with transactions
 	base        *succession     // what the authority began with; nil for the empty volume, and at a node that lacks it
 	successors  *SuccessorFiles // nil: noSuccessor says why
 	ahead       *preparation    // what I3 does beside the file of the authority
@@ -112,7 +113,7 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 	self := record.Launch{Node: id.Node, Incarnation: id.Incarnation}
 	r := &nodeReport{authority: a, promise: p, self: self, current: c.roles.Journal, journals: c.journals, seals: reportSeals{n.takeover.root, p.Transition},
 		look: func(ctx context.Context) planDisk { return n.planDisk(ctx, a, hash) }, now: time.Now, remembers: &n.takeover.reports,
-		settings: settingsOf(c.roles), base: n.repl.roles.succeeds(hash), successors: n.takeover.successors, noSuccessor: n.takeover.noSuccessor, server: n.takeover.serving(), handed: &n.takeover.handed}
+		settings: settingsOf(c.roles), roles: n.repl.roles, base: n.repl.roles.succeeds(hash), successors: n.takeover.successors, noSuccessor: n.takeover.noSuccessor, server: n.takeover.serving(), handed: &n.takeover.handed}
 	if n.takeover.successors != nil {
 		r.ahead = n.preparation(c.journals, c.roles.Journal)
 	}
@@ -152,6 +153,16 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 	}
 	r.room = func(size int, frame receiver.CopyFrame) bool {
 		return c.roles.room.with(c.hold()).sparesCopy(context.Background(), size, frame)
+	}
+	if on, _ := a.Runs(); on && partner && n.repl.roles != nil {
+		if partners := &n.repl.roles.partners; partners.of(hash) == nil { // also one that served an earlier authority
+			r.kept, err = partners.never(hash)
+		} else if !served { // its install failed behind the roles
+			err = r.keepsOf(ctx, partners, hash)
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	if served && !r.lostRAM {
 		_, ram, err := n.ledgerFor(a, self).Preserve(ctx)
@@ -338,6 +349,7 @@ func (r *nodeReport) own() record.OriginStream {
 
 // write appends the frames, each synced. One that is there already is taken again.
 func (r *nodeReport) write(ctx context.Context, frames [][]byte) error {
+	r.memory().parts.holds = nil
 	j, err := r.journals.Journal(ctx, r.own())
 	if err != nil {
 		return err

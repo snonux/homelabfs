@@ -91,16 +91,25 @@ func (c scope) journal(s record.OriginStream) bool {
 // Seal makes the report of d. A frame that cannot be read makes the disk one that was not
 // read whole; it is no error, since the rest is still evidence.
 func Seal(a record.NormalAuthority, p record.TransitionPromise, d Disk) (Report, error) {
-	c, err := scopeOf(a)
+	s, err := sealerOf(a, p, d)
 	if err != nil {
 		return Report{}, err
 	}
+	readFor(d.Journals, s)
+	return s.report(p)
+}
+
+func sealerOf(a record.NormalAuthority, p record.TransitionPromise, d Disk) (*sealer, error) {
+	c, err := scopeOf(a)
+	if err != nil {
+		return nil, err
+	}
 	if p.PredecessorAuthority != c.hash {
-		return Report{}, fmt.Errorf("%w: the promise is of another authority", ErrInput)
+		return nil, fmt.Errorf("%w: the promise is of another authority", ErrInput)
 	}
 	if len(d.Lifetimes) == 0 || !slices.Contains(a.Admitted, d.Reporter.Node) ||
 		slices.ContainsFunc(d.Lifetimes, func(l record.Launch) bool { return l.Node != d.Reporter.Node }) {
-		return Report{}, fmt.Errorf("%w: a disk needs an admitted node and that node's lifetimes", ErrInput)
+		return nil, fmt.Errorf("%w: a disk needs an admitted node and that node's lifetimes", ErrInput)
 	}
 	s := &sealer{sayings: sayings{scope: c, statements: slices.Clone(d.Statements), selected: d.Selected}, disk: d,
 		lifetimes: map[record.Launch]*lifetime{}, seen: map[record.OriginStream]bool{}}
@@ -109,11 +118,40 @@ func Seal(a record.NormalAuthority, p record.TransitionPromise, d Disk) (Report,
 	}
 	s.out.slots = map[record.NormalRef]record.NormalGrant{}
 	s.out.Disk = selection.Disk{Node: d.Reporter.Node, Unread: d.Unread, Mark: d.Mark}
-	for _, j := range d.Journals {
-		if err := s.journalFrames(j); err != nil {
-			s.unread(err)
+	return s, nil
+}
+
+// readFor hands the journals to each of the sealers, which are of disks with exactly these. To decode a frame is most of the work of
+// a seal, so it is done once for all of them.
+func readFor(journals []Journal, sealers ...*sealer) {
+	for _, j := range journals {
+		var open []*reading
+		for _, s := range sealers {
+			if r := s.begins(j); r != nil {
+				open = append(open, r)
+			}
+		}
+		if len(open) == 0 {
+			continue
+		}
+		for i, f := range j.inOrder() {
+			var frame record.NamedFrame
+			var err error
+			if f.left == nil {
+				frame, err = record.DecodeNamed(f.raw)
+			}
+			for _, r := range open {
+				r.takes(i, f.left, frame, err)
+			}
+		}
+		for _, r := range open {
+			r.ends()
 		}
 	}
+}
+
+// report is what s makes of the journals that it was handed.
+func (s *sealer) report(p record.TransitionPromise) (Report, error) {
 	if s.unknown != nil {
 		s.unread(s.unknown)
 	}
@@ -146,57 +184,78 @@ func (s *sealer) unread(err error) {
 	}
 }
 
-// journalFrames takes one journal. What it reads before an error counts.
-func (s *sealer) journalFrames(j Journal) error {
+// reading is one journal at one sealer.
+type reading struct {
+	*sealer
+	stream record.OriginStream
+	own    bool
+	end    selection.End
+	last   record.NormalRef
+	by     writers
+	err    error // the first one; what was read before it counts
+}
+
+// begins is nil for a journal of which s takes no frame.
+func (s *sealer) begins(j Journal) *reading {
 	if !s.journal(j.Stream) {
 		return nil // another authority's; no slot of this one can be in it
 	}
 	if s.seen[j.Stream] {
-		return fmt.Errorf("journal %s is there twice", j.Stream.Journal)
+		s.unread(fmt.Errorf("journal %s is there twice", j.Stream.Journal))
+		return nil
 	}
 	s.seen[j.Stream] = true
-	own := j.Stream.Origin == s.disk.Reporter.Node
-	end := selection.End{Stream: j.Stream, First: 1, Frames: map[uint64]record.NormalRef{}}
-	var last record.NormalRef
-	var err error
-	by := writers{authority: s.hash}
-	for i, f := range j.inOrder() {
-		var ref record.NormalRef
-		if ref, err = s.either(j.Stream, f, own, &by); err != nil {
-			err = fmt.Errorf("journal %s, frame %d of those there: %w", j.Stream.Journal, i+1, err)
-			break
-		}
-		if i == 0 {
-			end.First = ref.Sequence
-		} else if ref.Sequence != end.Through+1 {
-			err = fmt.Errorf("journal %s: frame %d follows frame %d", j.Stream.Journal, ref.Sequence, end.Through)
-			break
-		}
-		end.Through, end.Frames[ref.Sequence], last = ref.Sequence, ref, ref
+	return &reading{sealer: s, stream: j.Stream, own: j.Stream.Origin == s.disk.Reporter.Node, by: writers{authority: s.hash},
+		end: selection.End{Stream: j.Stream, First: 1, Frames: map[uint64]record.NormalRef{}}}
+}
+
+// takes is for frame i of those that are there: left, or f if left is nil, which could not be decoded for err.
+func (r *reading) takes(i int, left *Left, f record.NamedFrame, err error) {
+	if r.err != nil {
+		return
 	}
-	if own {
-		s.out.Disk.Ends = append(s.out.Disk.Ends, end)
+	ref := f.Ref
+	if left != nil {
+		ref = left.Ref
 	}
-	if end.Through > 0 && end.First == 1 {
-		s.out.sources = append(s.out.sources, record.SourceCoverage{Stream: j.Stream, Holder: s.disk.Reporter, Through: end.Through, Last: last})
+	if err == nil {
+		err = r.either(r.stream, left, f, r.own, &r.by)
 	}
-	return err
+	switch {
+	case err != nil:
+		r.err = fmt.Errorf("journal %s, frame %d of those there: %w", r.stream.Journal, i+1, err)
+		return
+	case i == 0:
+		r.end.First = ref.Sequence
+	case ref.Sequence != r.end.Through+1:
+		r.err = fmt.Errorf("journal %s: frame %d follows frame %d", r.stream.Journal, ref.Sequence, r.end.Through)
+		return
+	}
+	r.end.Through, r.end.Frames[ref.Sequence], r.last = ref.Sequence, ref, ref
+}
+
+func (r *reading) ends() {
+	if r.own {
+		r.out.Disk.Ends = append(r.out.Disk.Ends, r.end)
+	}
+	if r.end.Through > 0 && r.end.First == 1 {
+		r.out.sources = append(r.out.sources, record.SourceCoverage{Stream: r.stream, Holder: r.disk.Reporter, Through: r.end.Through, Last: r.last})
+	}
+	if r.err != nil {
+		r.unread(r.err)
+	}
 }
 
 // either takes one frame of a journal, whole or by its name.
-func (s *sealer) either(stream record.OriginStream, f held, own bool, by *writers) (record.NormalRef, error) {
-	if l := f.left; l != nil { // no work, so it says nothing of who writes here
+func (s *sealer) either(stream record.OriginStream, l *Left, f record.NamedFrame, own bool, by *writers) error {
+	if l != nil { // no work, so it says nothing of who writes here
 		s.statements, s.selected = append(append(s.statements, l.says...), l.frontiers...), max(s.selected, l.selected)
-		return l.Ref, s.place(stream, l.Ref, own)
+		return s.place(stream, l.Ref, own)
 	}
-	r, ref, err := decode(f.raw)
-	if err == nil {
-		err = errors.Join(s.place(stream, ref, own), by.wrote(ref, r))
+	if err := errors.Join(s.place(stream, f.Ref, own), by.wrote(f.Ref, f.NormalRecord)); err != nil {
+		return err
 	}
-	if err != nil {
-		return ref, err
-	}
-	return ref, s.payload(ref, r, own)
+	return s.payload(f, own)
 }
 
 // place takes that the frame ref is in the journal stream.
@@ -215,22 +274,23 @@ func (s *sealer) place(stream record.OriginStream, ref record.NormalRef, own boo
 }
 
 func decode(raw []byte) (record.NormalRecord, record.NormalRef, error) {
-	r, err := record.DecodeNormal(raw)
-	if err != nil {
-		return r, record.NormalRef{}, err
-	}
-	ref, err := record.NormalReference(raw)
-	return r, ref, err
+	f, err := record.DecodeNamed(raw)
+	return f.NormalRecord, f.Ref, err
 }
 
 // payload takes what a frame says, and the frames enclosed in it.
-func (s *sealer) payload(ref record.NormalRef, r record.NormalRecord, own bool) error {
+func (s *sealer) payload(f record.NamedFrame, own bool) error {
+	ref, r := f.Ref, f.NormalRecord
 	s.walk(reflect.ValueOf(r.Payload))
 	switch p := r.Payload.(type) {
 	case record.OriginFragment:
-		return s.enclosed(p.GrantBytes, own)
+		s.enclosed(*f.Grant, own)
 	case record.ForwardedReport:
-		return s.enclosed(p.Frame, false)
+		inner, err := decodeEnclosed(p.Frame)
+		if err != nil {
+			return err
+		}
+		s.enclosed(inner, false)
 	case record.PartnerKept:
 		return s.kept(p)
 	case record.OriginChoice:
@@ -262,26 +322,29 @@ func (s *sealer) kept(p record.PartnerKept) error {
 	if p.Closes() {
 		return nil
 	}
-	r, ref, err := decode(p.Frame)
+	f, err := decodeEnclosed(p.Frame)
 	if err != nil {
-		return fmt.Errorf("the enclosed frame: %w", err)
+		return err
 	}
-	if s.journal(ref.Stream) {
+	if ref := f.Ref; s.journal(ref.Stream) {
 		s.statements = append(s.statements, selection.Statement{Stream: ref.Stream, Through: ref.Sequence, Frame: &ref})
 	}
-	return s.payload(ref, r, false)
+	return s.payload(f, false)
+}
+
+func decodeEnclosed(raw []byte) (record.NamedFrame, error) {
+	f, err := record.DecodeNamed(raw)
+	if err != nil {
+		return f, fmt.Errorf("the enclosed frame: %w", err)
+	}
+	return f, nil
 }
 
 // enclosed takes a whole frame within another one.
-func (s *sealer) enclosed(raw []byte, own bool) error {
-	r, ref, err := decode(raw)
-	if err != nil {
-		return fmt.Errorf("the enclosed frame: %w", err)
-	}
-	s.ref(ref)
-	s.walk(reflect.ValueOf(r.Payload))
-	s.grant(ref, r, own)
-	return nil
+func (s *sealer) enclosed(f record.NamedFrame, own bool) {
+	s.ref(f.Ref)
+	s.walk(reflect.ValueOf(f.Payload))
+	s.grant(f.Ref, f.NormalRecord, own)
 }
 
 // grant takes a grant of the authority, of whatever kind.

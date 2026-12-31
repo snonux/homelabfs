@@ -384,6 +384,9 @@ func (c client) Submit(ctx context.Context, request []byte) (exclusion.Result, e
 	}
 	c.r.Sent = append(c.r.Sent, bytes.Clone(request))
 	res, err := c.r.Broker.Submit(ctx, request)
+	if err != nil {
+		err = fmt.Errorf("%w: %w", exclusion.ErrRefused, err)
+	}
 	if err == nil && res.Outcome == fencebroker.Completed && record.Hash(sha256.Sum256(res.Attestation)) != res.Ref {
 		c.r.T.Error("the broker names another attestation")
 	}

@@ -132,6 +132,9 @@ func (f planFacts) nodeBlocks(l *planLines) {
 	if !f.retires {
 		l.add(BlockRetirement, "none today for this authority: the key changes only with a restart. "+takeover.RestartCost, "this node runs without all_origin_retirement, and the view of a successor needs the permanent ledger that comes with it")
 	}
+	if f.noServer != nil {
+		l.add(takeover.BlockCannotServe, takeover.NeedsServer, "%v", f.noServer)
+	}
 	if f.noBase {
 		l.add(BlockNoBase, "bring the base of this authority from a node that has served it since the last takeover, and put it beside the authority file; this node takes it from there by itself", "manifest version %d and epoch %d say that a takeover made this authority, and this node does not have what it began with", f.authority.ManifestVersion, f.authority.Volumes[0].Epoch)
 	}
@@ -270,9 +273,7 @@ func (f planFacts) diskBlocks(l *planLines) {
 	if d.aside != "" {
 		l.add(BlockEndAside, "a person: keep this disk. Nothing clears the mark yet", "an end of journal %s of this node was set aside, and somebody may have been told of what was in it. The report of this node has to carry that mark, and then a takeover waits for a person behind C1, with both nodes closed", d.aside)
 	}
-	if d.transaction != "" {
-		l.add(BlockTransaction, "none: the first version does not take over a volume with transactions", "a journal here has a transaction: %s", d.transaction)
-	}
+	f.transactionBlock(l)
 	switch out := f.discover(); {
 	case out.Reason == "discovery" && d.onlyLate():
 		l.add(BlockDiscovery, needsMoreTime, "%s", d.goesOn())
@@ -293,6 +294,10 @@ func (f planFacts) diskBlocks(l *planLines) {
 	if err := d.reports(); err != nil {
 		l.add(BlockReport, "none: one takeover takes no more of a node, and no trim runs beside all_origin_retirement. A copy into a new volume keeps the files", "this node could not report behind C1, and then the volume stays closed: %v", err)
 	}
+	if d.room != nil {
+		l.add(takeover.BlockRoom, "a person: see to the directory of the authority file", "%v", d.room)
+	}
+	d.spaceBlocks(l)
 	f.namelessBlock(l)
 }
 

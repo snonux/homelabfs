@@ -15,6 +15,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/recovery/resolved"
 	"git.buetow.org/homelabfs/internal/recovery/selection"
@@ -110,6 +111,12 @@ func (r *nodeReport) chosen(ctx context.Context, what uint8, q record.ReportChoi
 	if err == nil && ref == nil && what == record.ReportView {
 		err = endsHere("no-recovery", errors.New("the recovery that this node wrote for this attempt is not on its disk"))
 	}
+	if err == nil && what == record.ReportRecover {
+		err = r.keepsEvidence(ctx, m)
+	}
+	if err == nil {
+		err = r.holdsEvidence(ctx, m)
+	}
 	if err == nil && ref == nil {
 		ref, err = r.appendsOwn(ctx, m.both, m.recovery)
 	}
@@ -122,6 +129,9 @@ type madeChoice struct {
 	says     record.ReportChosen
 	recovery record.NormalRecovery
 	both     bothDisks
+	evidence []byte // what the successor begins from, under an authority with transactions alone, as are taken and start
+	taken    origintxn.Takeover
+	start    *runStart
 }
 
 // readsAgain gives the disks of both nodes, if they are still those of S5.
@@ -137,6 +147,11 @@ func (r *nodeReport) readsAgain(ctx context.Context, q record.ReportChoice) (b b
 
 // makesOf chooses from b, and gives all but b itself.
 func (r *nodeReport) makesOf(ctx context.Context, b bothDisks, q record.ReportChoice) (m madeChoice, err error) {
+	if on, err := r.withRuns(); err != nil {
+		return m, err
+	} else if on {
+		return r.makesWithRuns(ctx, b, q)
+	}
 	s, d, err := r.decides(b, q)
 	if err != nil {
 		return m, err
@@ -253,10 +268,11 @@ func (m madeChoice) kept(self record.Launch) (*record.NormalRef, error) {
 			continue
 		}
 		for _, raw := range j.Frames {
-			ref, err := record.NormalReference(raw)
-			if err != nil || ref.Kind != record.NormalRecoveryKind {
+			at, err := record.PlaceOf(raw) // read decoded it
+			if err != nil || at.Kind != record.NormalRecoveryKind {
 				continue
 			}
+			ref := at.Ref(raw)
 			f, err := record.DecodeNormal(raw)
 			if err != nil {
 				return nil, err

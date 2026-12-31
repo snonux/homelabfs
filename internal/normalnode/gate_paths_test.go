@@ -180,6 +180,8 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"client_checkpoint.go cutWish.take: c.serial",
 			"client_checkpoint.go cutWish.take: machine.Between",
 			"client_checkpoint.go cutWish.take: machine.Coverage",
+			"copy_fill.go checkpointEvidence.awaitNew: machine.Coverage",
+			"copy_fill.go checkpointEvidence.awaitNew: serial.Sequence",
 			"client_retire.go checkpointer.takeTurn: serial.Sequence",
 			"run_retire.go CatchUp.takeBelow: serial.Sequence",
 			"run_retire.go closure.forgetPhases: serial.Sequence",
@@ -228,6 +230,8 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"sync_route.go Replication.submitBarrier: machine.SubmitBarrier",
 			"sync_route.go closure.barrierData: c.sequence",
 			"sync_route.go closure.barrierData: machine.CheckBarrierFrame",
+			"sync_route.go closure.lostBarrier: machine.CheckBarrierFrame", // inside that c.sequence
+			"sync_route.go closure.lostBarrier: recipient.RetainBarrier",
 			"sync_route.go closure.barrierDurable: c.sequence",
 			"sync_route.go closure.checkSyncHolder: machine.DenyQueued",
 			"sync_route.go closure.finishBarrier: machine.CompleteBarrier",
@@ -288,6 +292,8 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"client_release.go closure.releaseSyncs: recipient.ReleaseBarrier",
 			"client_replies.go remoteReads.Serve: carrier.Control",
 			"client_retire.go checkpointer.giveUp: recipient.Holding",
+			"copy_fill.go copyFiller.missing: recipient.Barrier", // memory only; what it fills is A's own copy, as a delivery does
+			"copy_fill.go copyFiller.missing: recipient.HeldBarriers",
 			"run_retire.go closure.giveUpBelow: recipient.Holding",
 			"closure.go closure.release: c.machine",
 			"closure.go closure.release: c.serial",
@@ -366,6 +372,12 @@ func TestWhoShowsACut(t *testing.T) {
 		"the admin socket: a digest of the view that this node rebuilt from its disk, at a slot that A said is published": {
 			"catchup_inspect.go CatchUp.InspectReplica: view.Close",
 		},
+		"nobody by itself: the same rebuild begins with what the old authority left, read from this disk, and shows a slot only at a cut that A said is published": {
+			"replica_base.go viewRun.provenBase: view.Digest",
+			"replica_base.go CatchUp.baseDigest: view.Digest",
+			"replica_base.go viewRun.fromBase: view.Digest",
+			"replica_base.go viewRun.fromBase: view.Replay",
+		},
 		"nobody: A checks publication under Sequence before sealing": {
 			"serial_seal.go closure.firstHistory: view.Frontiers",
 			"published_seal.go closure.retainedReport: machine.Coverage",
@@ -382,25 +394,30 @@ func TestWhoShowsACut(t *testing.T) {
 			"takeover_choice.go nodeReport.view: view.Inherited",
 			"successor_roles.go inheritedTrust.same: view.Digest",
 			"successor_roles.go inheritedTrust.same: view.Parts",
-			"successor_roles.go roleState.rootOf: view.Inherited",
+			"closure.go roleState.view: after.view", // these ask only whether there is one: with transactions there is none
+			"successor_base.go Node.SaveBase: succeeds().view",
+			"successor_base.go Node.WriteBase: k.view",
+			"successor_roles.go Replication.earlierAnswer: k.view",
+			"successor_roles.go succession.opens: k.view",
+			"successor_roles.go succession.trust: k.view",
+			"successor_serve.go successorServer.serves: k.view",
 			"successor_roles.go succession.begins: view.Inherited",
 			"successor_roles.go succession.rootMode: view.Inherited",
 			"successor_roles.go succession.opens: view.Digest",
 			"successor_roles.go succession.opens: view.Succeed",
-			"successor_first_write.go succession.root: view.Inherited", // for the first write, which has it from no reply
+			"successor_runs.go succession.image: k.view",
+			"successor_runs.go succession.image: view.Inherited", // for the root and for the first write, which has it from no reply
 			"successor_serve.go nodeReport.viewUnder: r.view",
-			"successor_serve.go nodeReport.inherits: view.Digest",
-			"successor_serve.go nodeReport.inherits: view.Through",
+			"successor_serve.go nodeReport.leaves: view.Digest",
+			"successor_serve.go nodeReport.leaves: view.Through",
 		},
 		"the disk of a new node before it has an authority: the view of a snapshot set, which the operator approved, as its base": {
 			"restored_install.go SuccessorFiles.InstallRestored: view.Digest",
 			"restored_install.go SuccessorFiles.putBase: view.WriteBase",
 		},
 		"takeover-plan and the controller of a takeover: the number of the last slot of the authority before, and nothing of a file": {
-			"takeover_plan_disk.go Node.planMemory: k.view",
-			"takeover_plan_disk.go Node.planMemory: view.Began",
-			"takeover_selected.go Node.beganWith: k.view",
-			"takeover_selected.go Node.beganWith: view.Began",
+			"successor_runs.go succession.began: k.view",
+			"successor_runs.go succession.began: view.Began",
 		},
 		"what an old call was told, at a node under the successor: the old authority is over, so it can never become another answer": {
 			"successor_roles.go Replication.earlierAnswer: view.Answer",
@@ -473,6 +490,7 @@ func TestWhoShowsACut(t *testing.T) {
 		"refused: a snapshot, a checkpoint": {
 			"snapshot_gate.go Node.SnapshotConflict: published.Newest",
 			"client_checkpoint.go cutWish.take: machine.Coverage",
+			"copy_fill.go checkpointEvidence.awaitNew: machine.Coverage", // which copies to fill
 			"client_checkpoint.go cutWish.take: published.Newest",
 			"client_checkpoint.go cutWish.take: view.CheckpointState",
 			"snapshot_view.go SnapshotGate.cut: machine.Coverage",

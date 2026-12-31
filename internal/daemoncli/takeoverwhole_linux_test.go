@@ -25,6 +25,7 @@ import (
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/approvals"
@@ -81,6 +82,18 @@ func newWholeLab(t *testing.T) *wholeLab {
 // newWholeLabWith has nobody who writes. set may change each config before the start.
 func newWholeLabWith(t *testing.T, set func(m int, c *Config), more ...func(*serveOptions)) *wholeLab {
 	t.Helper()
+	return newWholeLabBetween(t, set, labSteps{}, more...)
+}
+
+// labSteps are what a test does while a lab begins.
+type labSteps struct {
+	start     func(*wholeLab)                                        // before the first start
+	installed func(*wholeLab)                                        // the authority is on each disk, and nobody is READY yet
+	first     func(m int, below transport.Network) transport.Network // the network of the first launch of each daemon
+}
+
+func newWholeLabBetween(t *testing.T, set func(m int, c *Config), do labSteps, more ...func(*serveOptions)) *wholeLab {
+	t.Helper()
 	l := &wholeLab{commandLab: newCommandLab(t), at: 2}
 	l.lost = l.node(0)
 	l.retirement(true)
@@ -93,6 +106,7 @@ func newWholeLabWith(t *testing.T, set func(m int, c *Config), more ...func(*ser
 		if set != nil {
 			l.set(m, func(c *Config) { set(m, c) })
 		}
+		l.set(m, func(c *Config) { c.AllOriginReplicaInspect = !c.AllOriginNamelessEnd }) // these two exclude each other
 	}
 	l.settings = record.SettingsManifest(l.configs[0].AllOriginNamelessEnd)
 	l.p = &proof{catchUpCluster: l.catchUpCluster, e: l.e, stop: make(chan struct{})}
@@ -100,6 +114,12 @@ func newWholeLabWith(t *testing.T, set func(m int, c *Config), more ...func(*ser
 	opts := l.opts()
 	for _, set := range more {
 		set(&opts)
+	}
+	if do.start != nil {
+		do.start(l)
+	}
+	if do.installed != nil {
+		l.behindInstall = func() { do.installed(l) }
 	}
 	l.up(opts)
 	for m := range l.p.lives {
@@ -164,7 +184,7 @@ func (l *wholeLab) floors() {
 		if _, _, err := l.give(m, "takeover-floors", "--volume", l.configs[m].VolumeID, "--new-guests"); err != nil {
 			l.t.Fatal(err)
 		}
-		if got := planNamesOf(l.plan(m, l.named()...).Blocks); slices.Contains(got, blockNoFloor) {
+		if got := planNamesOf(l.plan(m, l.named()...).Blocks); slices.Contains(got, blockNoFloor) || slices.Contains(got, takeover.BlockCannotServe) {
 			l.t.Fatalf("daemon %d: %v", m, got)
 		}
 	}
@@ -220,7 +240,9 @@ func (l *wholeLab) approves(want *admin.TakeoverApproval, attempt string) {
 // waitsForAPerson is the approval that the status of the controller names for the stop of the guest of the lost node.
 func (l *wholeLab) waitsForAPerson() *admin.TakeoverApproval {
 	l.t.Helper()
-	c := l.comesTo(l.at, "the wait for a person", func(c *admin.TakeoverController) bool { return c.Approval != nil })
+	c := l.comesTo(l.at, "the wait for a person", func(c *admin.TakeoverController) bool {
+		return c.Approval != nil && c.State != "RUNNING("+c.Step+")" // the file is asked for a moment before the step says that it waits
+	})
 	target := approvals.TargetOf(l.rig.Guest(l.lost).Target)
 	if a := c.Approval; c.State != "WAITING("+takeover.WaitsForApproval+l.lost.String()+")" || c.Step != "C3" || a.VM != target.VM || a.Node != target.Node || a.Incarnation != target.Incarnation ||
 		a.Launch != target.Launch || a.File != "approval/"+c.Attempt+"-1" || !strings.Contains(c.Needs, "approval/") || !c.Runs || c.Over {
@@ -236,7 +258,7 @@ func (l *wholeLab) isOver() (c *admin.TakeoverController) {
 	for end := time.Now().Add(5 * time.Minute); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 		c = l.controller(l.at)
 		if now := c.State + " " + c.Detail + c.LastError; now != said {
-			said = now
+			said, end = now, time.Now().Add(5*time.Minute) // for each step: how many there are says nothing about one that hangs
 			l.t.Logf("%s: %s", c.Step, now)
 		}
 		if c.Over && !c.Runs { // it is over a moment before its work ends
@@ -342,6 +364,11 @@ func TestAWholeTakeoverWaitsForThePersonAndTheBroker(t *testing.T) {
 		t.Fatalf("%+v, %+v", c, a)
 	}
 	l.nobodyServes()
+	if p := l.plan(2, l.named()...); !slices.ContainsFunc(p.NotKnown, func(u admin.PlanLine) bool { // it would break into the session of the attempt
+		return u.Name == normalnode.UnknownSpace && strings.Contains(u.Reason, "an attempt of this node runs")
+	}) {
+		t.Fatalf("a plan beside the attempt: %+v", p.NotKnown)
+	}
 	l.isAway(true)
 	l.approves(c.Approval, attempt)
 	c = l.comesTo(2, "the wait for the broker", func(c *admin.TakeoverController) bool { return strings.HasPrefix(c.State, "WAITING(close:") })

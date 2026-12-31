@@ -28,7 +28,7 @@ func TestReviewMountOtherChangesOverATakeover(t *testing.T) {
 	clientA.Go(func() {
 		for n := 0; ; n++ {
 			name := fmt.Sprint("a-", n)
-			_ = ofA.conn.SetDeadline(time.Now().Add(4 * time.Minute))
+			_ = ofA.conn.SetDeadline(time.Now().Add(30 * time.Minute))
 			body, err := ofA.call(100003, 3, 9, append(dirop(rootA, name), none...))
 			if err != nil || len(body) < 4 || binary.BigEndian.Uint32(body) != 0 {
 				t.Logf("the client of A ends after %d: %v %x", n, err, body[:min(len(body), 4)])

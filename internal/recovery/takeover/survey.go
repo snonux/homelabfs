@@ -51,6 +51,9 @@ type Survey struct {
 type surveyed struct {
 	sets map[record.UUID]survey.Set
 	kept map[record.UUID][]record.NormalRef // where a node keeps the report of the other one
+	// closed is what S5 just had from both nodes. To ask them the same again right behind it would never end at disks that need longer than a
+	// whole try: each try would use up what the one before left. L1 reads both disks again and holds them against this digest.
+	closed []transition.Evidence
 }
 
 // surveyor is the action of S1 to S5.
@@ -83,7 +86,9 @@ func (s surveyor) Perform(ctx context.Context, r transition.Request) (out transi
 	case codeS4:
 		ev, err = a.givenUp(ctx)
 	case codeS5:
+		a.survey.closed = nil
 		ev, err = a.surveyCloses(ctx)
+		a.survey.closed = ev
 	default:
 		err = errNotBuilt
 	}
@@ -110,7 +115,9 @@ func (s surveyor) Verify(ctx context.Context, r transition.Request, ev []transit
 	case codeS4:
 		now, err = s.a.givenUp(ctx)
 	case codeS5:
-		now, err = s.a.surveyCloses(ctx)
+		if now = s.a.survey.closed; now == nil {
+			now, err = s.a.surveyCloses(ctx)
+		}
 	}
 	if end := new(surveyEnd); errors.As(err, &end) {
 		return false, nil // the step rule names the step whose evidence is gone
@@ -205,7 +212,21 @@ func (a *Attempt) courier() (c Courier, p record.TransitionPromise, err error) {
 	call := ReportCall{Authority: a.cmd.Authority, Closure: a.seen.authority.Closure}
 	call.Ask.Attempt, call.Ask.Promise = a.id, sha256.Sum256(stored[0].Promise)
 	p, err = record.DecodeTransitionPromise(stored[0].Promise)
-	return Courier{Ask: a.c.cfg.Close.Survey.Ask, NewID: a.c.cfg.NewID, Wait: a.c.wait, Call: call}, p, err
+	return Courier{Ask: a.c.cfg.Close.Survey.Ask, NewID: a.c.cfg.NewID, Wait: a.c.wait, Busy: a.busy, Looks: a.looks, Call: call}, p, err
+}
+
+// busy tells what a step waits for while it still asks, which can take minutes: a node reads all of a long journal.
+// Once that node gives another answer the line is gone, as the asks behind it can be of the other node.
+func (a *Attempt) busy(node record.UUID, err error) {
+	if err == nil {
+		if a.busyAt == node {
+			a.busyAt = record.UUID{}
+			a.tell(Stand{Attempt: a.id, Step: a.now})
+		}
+		return
+	}
+	a.busyAt = node
+	a.tell(Stand{Attempt: a.id, Step: a.now, Hold: transition.Waiting, Reason: WaitReason(err), Detail: reasonText(err.Error())})
 }
 
 // pairAt gives the launch of the pair at node, and the other one.

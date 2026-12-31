@@ -34,7 +34,7 @@ func largestFacts(t testing.TB) TakeoverFacts {
 	f := factsOf(t)
 	f.Authority, f.Members, f.Blocks, f.Answered, f.Launches, f.Work = factsAuthority(t, 4096), nil, nil, nil, nil, nil
 	id := func(i int) UUID { return UUID{1, byte(i >> 8), byte(i)} }
-	f.Asks = 255
+	f.Asks, f.Space = 255, &FactsSpace{Places: []FactsPlace{{PlaceJournals, 1, 1}, {PlaceControl, 1, 1}, {PlaceBeside, 1, 1}}}
 	for i := range 64 {
 		f.Members = append(f.Members, id(i))
 	}
@@ -44,6 +44,7 @@ func largestFacts(t testing.TB) TakeoverFacts {
 	for i := range MaxFactsLaunches {
 		f.Launches = append(f.Launches, Launch{fixtureUUID(5), id(i)})
 		f.Work = append(f.Work, JournalWork{reportStream(), uint64(i)})
+		f.Space.Journals = append(f.Space.Journals, JournalWork{reportStream(), uint64(i)})
 	}
 	for range MaxFactsBlocks {
 		f.Blocks = append(f.Blocks, FactsBlock{strings.Repeat("N", 64), strings.Repeat("\x01", MaxFactsText)})
@@ -132,6 +133,55 @@ func TestTakeoverFactsOfAKeptActivation(t *testing.T) {
 		bad.Activated = &x
 		if edit(&bad); validateFacts(bad) == nil {
 			t.Errorf("%s: taken", name)
+		}
+	}
+}
+
+// The room comes last, also of a node that keeps no activation. A build from before it ends its facts earlier, and those are read as
+// before; the same message with an empty end would be a second form.
+func TestTakeoverFactsOfTheRoom(t *testing.T) {
+	_, back := stepHeader()
+	older := factsOf(t)
+	older.Asks = ReportLast
+	short, err := EncodeControl(NormalControl{back, older})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, end := range map[string][]byte{"no activation": {0}, "and no room": {0, 0}} {
+		body := append(plain(nil, reflect.ValueOf(factsOf(t))), append([]byte{ReportLast}, end...)...)
+		if got, err := DecodeControl(orderEnvelope(byte(ControlTakeoverFactsKind), back, body)); err == nil || got.Payload != nil {
+			t.Errorf("%s is taken: %+v", what, got)
+		}
+	}
+	activated := &SeenActivation{Attempt: fixtureUUID(1), Authority: Hash{1}, Manifest: Hash{2}, Revision: 7, Sequencer: Launch{fixtureUUID(2), fixtureUUID(3)}, Partner: Launch{fixtureUUID(4), fixtureUUID(5)}, Lineage: []Hash{{3}}}
+	for _, a := range []*SeenActivation{nil, activated} {
+		f := older
+		f.Activated, f.Space = a, &FactsSpace{Places: []FactsPlace{{PlaceJournals, ^uint64(0), 7}, {PlaceBeside, 0, 1}}, Slots: 3, Report: 4, Journals: []JournalWork{{reportStream(), 9}}}
+		raw, err := EncodeControl(NormalControl{back, f})
+		if err != nil || len(raw) <= len(short) {
+			t.Fatalf("%d bytes behind %d, %v", len(raw), len(short), err)
+		}
+		if got, err := DecodeControl(raw); err != nil || !reflect.DeepEqual(got.Payload, f) {
+			t.Fatalf("%+v %v", got, err)
+		}
+		for name, edit := range map[string]func(*TakeoverFacts, *FactsSpace){
+			"no asks": func(f *TakeoverFacts, _ *FactsSpace) { f.Asks, f.Activated = 0, nil },
+			"twice a place": func(_ *TakeoverFacts, s *FactsSpace) {
+				s.Places = []FactsPlace{{PlaceBeside, 1, 1}, {PlaceBeside, 1, 1}}
+			},
+			"wants too much": func(_ *TakeoverFacts, s *FactsSpace) { s.Places = []FactsPlace{{PlaceBeside, 1, maxPlaceBytes + 1}} },
+			"a huge report":  func(_ *TakeoverFacts, s *FactsSpace) { s.Report = maxPlaceBytes + 1 },
+			"many slots":     func(_ *TakeoverFacts, s *FactsSpace) { s.Slots = maxPlaceBytes },
+			"a huge journal": func(_ *TakeoverFacts, s *FactsSpace) { s.Journals = []JournalWork{{reportStream(), maxPlaceBytes + 1}} },
+			"of a busy one": func(f *TakeoverFacts, s *FactsSpace) {
+				*f = TakeoverFacts{Ask: f.Ask, By: f.By, State: FactsBusy, Space: s}
+			},
+		} {
+			bad, s := f, *f.Space
+			bad.Space = &s
+			if edit(&bad, &s); validateFacts(bad) == nil {
+				t.Errorf("%s: taken", name)
+			}
 		}
 	}
 }

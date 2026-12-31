@@ -36,7 +36,11 @@ func (r *Replication) AttachRoles(c RoleConfig) error {
 // from role state when attached, else from Dependencies.
 func (r *Replication) coverageLocked(peer record.Launch) (Coverage, error) {
 	if r.roles != nil {
-		return r.roles.coverage(r.hash, r.local == r.authority.Sequencer)
+		c, err := r.roles.coverage(r.hash, r.local == r.authority.Sequencer)
+		if j, ok := r.roles.cfg.Journals.(interface{ Shared() *SharedJournals }); ok && err == nil {
+			c.Sources = j.Shared().frames.begun(originStream(*r.authority, r.local.Node, r.roles.cfg.Journal))
+		}
+		return c, err
 	}
 	if r.deps == nil {
 		return Coverage{}, fmt.Errorf("%w: no role state attached", ErrNotReady)

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -68,6 +69,11 @@ func writePrivateTemp(dir string, raw []byte) (string, error) {
 // writePrivateTempAs is writePrivateTemp with the path before the random part of the name,
 // and with the sync, which a test can cut.
 func writePrivateTempAs(prefix string, raw []byte, sync func(*os.File) error) (string, error) {
+	return writesPrivateTemp(prefix, func(w io.Writer) error { _, err := w.Write(raw); return err }, sync)
+}
+
+// writesPrivateTemp is it for what need not be in memory whole.
+func writesPrivateTemp(prefix string, write func(io.Writer) error, sync func(*os.File) error) (string, error) {
 	var suffix [8]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
 		return "", err
@@ -79,7 +85,7 @@ func writePrivateTempAs(prefix string, raw []byte, sync func(*os.File) error) (s
 	}
 	err = f.Chmod(0o600) // the mode is exact whatever the umask
 	if err == nil {
-		_, err = f.Write(raw)
+		err = write(f)
 	}
 	if err == nil {
 		err = sync(f)

@@ -104,11 +104,17 @@ func (s *roleState) begin(ctx context.Context, a record.NormalAuthority, mayKeep
 			return nil, err // no disk helps this process
 		}
 	}
+	if start := s.succeeds(hash).first(); start != nil {
+		return start, nil // made of this disk behind the end of all work on it (nodeReport.runsUnder)
+	}
+	first := &runStart{hash: hash}
+	if s.order.repl.onlyCopies(hash) {
+		return first, nil // it has no role and shows nothing of what is on its disk (FollowSuccessor)
+	}
 	journals, ok := s.cfg.Journals.(*SharedJournals)
 	if !ok {
 		return nil, fmt.Errorf("normalnode: runs over journals that do not roll, and whose disk nobody can look at: %w: %w", segment.ErrLimit, fsapi.Unsupported)
 	}
-	first := &runStart{hash: hash}
 	refusal := CheckEarlierData(ctx, journals.backend, a)
 	if refusal == nil && s.local != a.Sequencer && s.local != a.OwnerPartner {
 		return first, nil // nothing, or something of a: this node took the authority before and restarted

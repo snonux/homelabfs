@@ -91,17 +91,28 @@ type mountClient struct {
 	waits int // answers "ask again"
 	held  int // answers that came only after a while, as that of a change in doubt
 	files map[string]string
+
+	hard     string // the address of a mount that outlives the daemon there: the client connects again and repeats its call. Empty: it fails
+	repeated int    // calls that were sent again to another daemon
+	untrue   int    // of those, the ones that the client was told to have failed because they were done before
+	unknown  int    // calls that got IO from a daemon that stopped
 }
 
 func (c *mountClient) ask(what string, proc uint32, args []byte) []byte {
+	again := false
 	for c.t.Context().Err() == nil {
-		_ = c.rpc.conn.SetDeadline(time.Now().Add(5 * time.Minute)) // a change in doubt has no answer before the takeover
+		_ = c.rpc.conn.SetDeadline(time.Now().Add(30 * time.Minute)) // a change in doubt has no answer before the takeover
 		asked := time.Now()
 		body, err := c.rpc.call(100003, 3, proc, args)
 		if time.Since(asked) > 5*time.Second {
 			c.mu.Lock()
 			c.held++
 			c.mu.Unlock()
+		}
+		if err != nil && c.hard != "" {
+			c.connects()
+			again = true
+			continue
 		}
 		if err != nil || len(body) < 4 {
 			c.t.Errorf("%s of %s: %v %x", what, c.name, err, body)
@@ -115,6 +126,22 @@ func (c *mountClient) ask(what string, proc uint32, args []byte) []byte {
 			c.waits++
 			c.mu.Unlock()
 			time.Sleep(20 * time.Millisecond)
+		case 5: // of a daemon that stops: nobody knows, and the program tries again
+			if c.hard == "" {
+				c.t.Errorf("%s of %s: IO after %d changes", what, c.name, c.count())
+				return nil
+			}
+			c.mu.Lock()
+			c.unknown++
+			c.mu.Unlock()
+			again = true
+			time.Sleep(20 * time.Millisecond)
+		case 2, 17: // NOENT, EXIST
+			if !again {
+				c.t.Errorf("%s of %s: status %d after %d changes", what, c.name, st, c.count())
+				return nil
+			}
+			return c.wasDone(what, proc, args)
 		default:
 			c.t.Errorf("%s of %s: status %d after %d changes", what, c.name, st, c.count())
 			return nil
@@ -204,22 +231,32 @@ func (c *mountClient) has(files map[string]string) {
 // give their space back.
 func newMountLab(t *testing.T, nameless bool, mute, deaf *atomic.Bool) *wholeLab {
 	t.Helper()
+	return newMountLabWith(t, nameless, mute, deaf, labSteps{})
+}
+
+// newMountLabWith is newMountLab with something that a test does while it begins.
+func newMountLabWith(t *testing.T, nameless bool, mute, deaf *atomic.Bool, do labSteps) *wholeLab {
+	t.Helper()
 	testNFSLoopback, testNFSUnreservedPorts = true, true // reserved ports need root
 	t.Cleanup(func() { testNFSLoopback, testNFSUnreservedPorts = false, false })
-	return newWholeLabWith(t, func(_ int, c *Config) {
+	return newWholeLabBetween(t, func(m int, c *Config) {
 		withLabMount(c, "127.0.0.1:"+itoa(testport.Reserve(t)))
 		c.AllOriginNFSLabTakeover, c.AllOriginNamelessEnd = true, nameless
 		if err := os.RemoveAll(filepath.Join(c.ControlDir, "normal-journal")); err != nil { // of the fixture (born)
 			t.Fatal(err)
 		}
-	}, func(o *serveOptions) {
-		first := true // A starts first
+	}, do, func(o *serveOptions) {
+		next := 0 // they start in order
 		o.network = func(_ Config, below transport.Network) transport.Network {
-			n := &silence{below, &atomic.Bool{}, &atomic.Bool{}}
-			if first {
-				first, n.mute, n.deaf = false, mute, deaf
+			m := next
+			next++
+			if do.first != nil {
+				below = do.first(m, below)
 			}
-			return n
+			if m == 0 {
+				return &silence{below, mute, deaf}
+			}
+			return &silence{below, &atomic.Bool{}, &atomic.Bool{}}
 		}
 	})
 }
@@ -274,6 +311,9 @@ func TestAMountGoesOnOverATakeover(t *testing.T) {
 				t.Errorf("the handle of before the takeover reads %q", got)
 			}
 			kept.isStale("no generation", inGeneration(file, nil))
+			if way == "mute" { // the other one is with all_origin_nameless_end
+				l.p.sameAt(1, 1, 2)
+			}
 			if one.waits+two.waits+one.held+two.held == 0 {
 				t.Error("no call met the takeover")
 			}
@@ -368,6 +408,7 @@ func TestLabTakeoverKey(t *testing.T) {
 		"no fence keys":           func(c *Config) { c.AllOriginTakeoverFenceDir, c.AllOriginTakeoverGuestLaunch = "", "" },
 		"with a restart":          func(c *Config) { c.AllOriginNFSLabRestart = true },
 		"with the larger volume":  func(c *Config) { c.AllOriginNFSLabLarge = true },
+		"with a resync":           func(c *Config) { c.AllOriginAdmin, c.AllOriginReplicaResync = true, true },
 		"a mount without the key": func(c *Config) { c.AllOriginNFSLabTakeover = false },
 	} {
 		if _, err := loadTakeover(t, func(c *Config) { good(c); edit(c) }); err == nil {

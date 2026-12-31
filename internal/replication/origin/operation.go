@@ -203,7 +203,9 @@ func (o *Origin) write(ctx context.Context, op *operation, payload any) (record.
 // transfer of the same bytes to M; DURABLE follows only a successful sync.
 // A cancelled op is DECLINEd at once. The send starts inside the encoder, so
 // a frame that Place then refuses (or fails to sync) has already been sent
-// to M; the origin gates as uncertain.
+// to M; the origin gates as uncertain. It goes to the memory role of A alone,
+// never into a copy: a copy with a frame that its origin has not synced would
+// deny a cut end that is honest (Takeover part 13).
 func (o *Origin) stage(ctx context.Context, op *operation) error {
 	var sendErr chan error
 	send := func(frame []byte) {

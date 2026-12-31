@@ -43,6 +43,11 @@ func TestBrokerShowCommand(t *testing.T) {
 		t.Errorf("%v\n%s", err, &out)
 	}
 	out.Reset()
+	c.kernel = func() (fencebroker.Kernel, error) { return fencebroker.Kernel{}, errors.New("no sysctl") }
+	if err := c.run(t.Context(), args); err != nil || !strings.Contains(out.String(), "proves no later start: no sysctl") {
+		t.Errorf("%v\n%s", err, &out)
+	}
+	out.Reset()
 	for _, more := range [][]string{{"-apply"}, {"-plans", "x"}, {"-key", "x"}, {"x"}} {
 		if err := c.run(t.Context(), append(args[:5:5], more...)); err == nil || errors.As(err, new(brokershow.Status)) || out.Len() != 0 {
 			t.Errorf("%q: %v\n%s", more, err, &out)

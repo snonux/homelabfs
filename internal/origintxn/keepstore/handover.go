@@ -34,15 +34,17 @@ const fileCost = 256
 // ErrHandover refuses bytes that are not a start for this authority with its evidence.
 var ErrHandover = errors.New("these are not the bytes of a start for this authority")
 
-// Give writes the evidence and the start of authority for another node. Both have to be here whole.
+// Give writes the evidence and the start of authority for another node. Both have to be here whole. starts is nil at a node that keeps none.
 func Give(ctx context.Context, w io.Writer, authority record.Hash, takeovers *Takeovers, starts *Starts) error {
 	t, ok, err := takeovers.Load(ctx, authority)
 	if err != nil {
 		return err
 	}
 	digest := t.Start
-	if at, agreed := starts.Agreed(); agreed && at.Authority == authority {
-		digest = at.Digest
+	if starts != nil {
+		if at, agreed := starts.Agreed(); agreed && at.Authority == authority {
+			digest = at.Digest
+		}
 	}
 	var raw []byte
 	if ok {
@@ -51,7 +53,9 @@ func Give(ctx context.Context, w io.Writer, authority record.Hash, takeovers *Ta
 		}
 	}
 	var parts []part
-	if digest != (record.Hash{}) {
+	if digest != (record.Hash{}) && starts == nil {
+		return fmt.Errorf("keepstore: start %x, as this node keeps no starts: %w", digest[:4], ErrNotKept)
+	} else if digest != (record.Hash{}) {
 		k, all, err := starts.partsFor(ctx, digest)
 		if err != nil {
 			return err
@@ -129,7 +133,7 @@ func (s *Starts) partsFor(ctx context.Context, digest record.Hash) (keptStart, [
 //
 // It is no proof. The caller trusts whoever gave it as it trusts the A that led the takeover (Takeover). A start that
 // is wrong here is found when this node proves the next one: that names this one, and has another digest than on the others.
-// If it is one of authority, this node trims for it before that.
+// If it is one of authority, this node trims for it before that. A node that keeps no starts, with nil for them, takes evidence without one.
 func Take(ctx context.Context, r io.Reader, authority record.Hash, takeovers *Takeovers, starts *Starts) error {
 	h, err := readHandover(ctx, r, authority, takeovers.limits.Bytes, starts)
 	if err != nil {
@@ -169,9 +173,14 @@ func readHandover(ctx context.Context, r io.Reader, authority record.Hash, limit
 		in.err = fmt.Errorf("%w: another form", ErrHandover)
 	}
 	raw := in.some(in.number(), limit)
-	count, room := uint64(in.number()), starts.limits.Bytes //nolint:gosec // not negative
-	if in.err == nil && count > uint64(room/fileCost) {     //nolint:gosec // not negative
-		in.err = fmt.Errorf("%w: %d files, and there is room for %d", ErrFull, count, room/fileCost)
+	count, room := uint64(in.number()), int64(0) //nolint:gosec // not negative
+	if starts != nil {
+		room = starts.limits.Bytes
+	} else if in.err == nil && count > 0 {
+		in.err = fmt.Errorf("%w: a start is among them, and this node keeps none", ErrHandover)
+	}
+	if in.err == nil && count > uint64(room/fileCost) { //nolint:gosec // not negative
+		in.tooLong(int64(min(count, math.MaxInt64/8))*8, fmt.Errorf("%w: %d files, and there is room for %d", ErrFull, count, room/fileCost)) //nolint:gosec // it fits
 	}
 	var frame []byte
 	files := map[string][]byte{}
@@ -267,12 +276,24 @@ func (h *handoverReader) number() int64 {
 	return int64(n)
 }
 
+// tooLong is for a length above the room here: full if so many bytes are there, else the length itself is damaged.
+func (h *handoverReader) tooLong(n int64, full error) {
+	switch _, err := io.CopyN(io.Discard, h.r, n); {
+	case err == nil:
+		h.err = full
+	case errors.Is(err, io.EOF):
+		h.err = fmt.Errorf("%w: a length of %d is more than there is", ErrHandover, n)
+	default:
+		h.err = err
+	}
+}
+
 func (h *handoverReader) some(n, limit int64) []byte {
 	if h.err == nil {
 		h.err = h.ctx.Err()
 	}
 	if h.err == nil && n > limit {
-		h.err = fmt.Errorf("%w: %d bytes, and there is room for %d", ErrFull, n, limit)
+		h.tooLong(n, fmt.Errorf("%w: %d bytes, and there is room for %d", ErrFull, n, limit))
 	}
 	if h.err != nil {
 		return nil

@@ -464,6 +464,9 @@ type Attempt struct {
 	sends    bool                 // its log has a promise, and an INTENT may name it
 	over     *Stand
 	detail   string                     // of the wait that the last step came to
+	looks    Looks                      // of the step now
+	busyAt   record.UUID                // the node that the last line of a busy one named, zero once it gave another answer
+	now      string                     // the step that is made, for what runs within it: the lock of steps is taken then
 	told     string                     // the step of the last wait that Progress heard of, empty after any other word
 	asked    []participant.AskedAttempt // as the log had it last, for a Stand while it cannot be read
 }
@@ -572,7 +575,15 @@ func (a *Attempt) once(ctx context.Context) (s Stand, moved bool, err error) {
 	if s, err := a.stand(); err != nil || s.Over {
 		return s, false, err
 	}
-	if now := a.steps.Status().Transition; now != nil && now.Step != a.told { // a wait stays as it is until the step is done
+	now := a.steps.Status().Transition
+	step := ""
+	if now != nil {
+		step = now.Step
+	}
+	if step != a.now {
+		a.now, a.looks = step, Looks{} // no question goes from one step to the next
+	}
+	if now != nil && now.Step != a.told { // a wait stays as it is until the step is done
 		a.tell(Stand{Attempt: a.id, Step: now.Step})
 	}
 	a.detail = ""
@@ -737,7 +748,7 @@ func (a *Attempt) reopen(ctx context.Context) (err error) {
 	if a.c.cfg.Close != nil {
 		closes = closer{discoverer{a}}
 		if a.c.cfg.Close.Survey != nil {
-			surveys, a.survey = surveyor{discoverer{a}}, surveyed{}
+			surveys, a.survey, a.looks = surveyor{discoverer{a}}, surveyed{}, Looks{}
 			selects, materializes, a.choice = chooser{discoverer{a}}, chooser{discoverer{a}}, chosen{}
 			installs, a.asksPast, a.past = installer{discoverer{a}}, true, false
 		}

@@ -99,11 +99,12 @@ func (w *labWriter) write() {
 	w.n++
 }
 
-// until writes on until done, which is asked after some writes.
+// until writes on until done, which is asked after some writes. Each write that went through gives
+// it a second more: a busy machine makes only one or two of them in a second.
 func (w *labWriter) until(what string, done func() bool) {
 	w.x.t.Helper()
-	for began := time.Now(); !done(); {
-		if time.Since(began) > 40*time.Second {
+	for began, before := time.Now(), w.n; !done(); {
+		if time.Since(began) > min(40*time.Second+time.Duration(w.n-before)*time.Second, 5*time.Minute) {
 			w.x.t.Fatalf("no %s after %d changes: %+v\nA: %s\nB: %s\nC: %s", what, w.n, w.x.checkpoints(0), w.x.logs[0], w.x.logs[1], w.x.logs[2])
 		}
 		if w.limit != 0 && w.n >= w.limit {

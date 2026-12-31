@@ -175,6 +175,18 @@ func (d *asyncDelivery) pass(ctx context.Context) error {
 	return nil
 }
 
+// owes runs one more pass, and reports whether a replica that takes frames still lacks one
+// that counts. After a failure, or once ctx has ended, there is nothing to wait for.
+func (d *asyncDelivery) owes(ctx context.Context, counts func(delivery.Obligation) bool) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	rep, err := d.sender.Pass(ctx)
+	return err == nil && slices.ContainsFunc(rep.Obligations, func(o delivery.Obligation) bool {
+		return counts(o) && !slices.Contains(rep.Disconnected, o.Replica)
+	})
+}
+
 // observe returns a copy of the last finished pass.
 func (d *asyncDelivery) observe() DeliveryObservation {
 	d.mu.Lock()

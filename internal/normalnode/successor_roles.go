@@ -17,11 +17,13 @@ import (
 	"git.buetow.org/homelabfs/internal/storage"
 )
 
-// succession is the view that the authority before left to the authority hash. Nobody changes it. Nil is an authority that came of
-// no takeover, and each method says what holds there.
+// succession is what the authority before left to the authority hash. Nobody changes it. Nil is an authority that came of
+// no takeover, and each method says what holds there. With transactions it has runs and no view: the roles then begin from the
+// history, as behind every recovery (runStart), and what that rests on is in the store of takeovers.
 type succession struct {
 	hash   record.Hash
 	view   *nextview.View
+	runs   *inheritedRuns
 	limits logicalview.Limits
 	gone   []record.UUID // the nodes that S4 gave up, for good
 	before []record.Hash // every authority that this one came of, as the kept activation of this node names them
@@ -63,10 +65,11 @@ func (k *succession) begins(ctx context.Context, a record.NormalAuthority) (file
 
 // rootMode is the mode of the root in the files that the old authority left.
 func (k *succession) rootMode() (uint16, error) {
-	files := k.view.Inherited().Files.Image
-	for _, o := range files.Objects {
-		if o.Attr.Object == files.Root {
-			return o.Attr.Mode, nil
+	if files := k.image(); files != nil {
+		for _, o := range files.Objects {
+			if o.Attr.Object == files.Root {
+				return o.Attr.Mode, nil
+			}
 		}
 	}
 	return 0, fmt.Errorf("normalnode: %w: the files of the old authority have no root", fsapi.Stale)
@@ -74,7 +77,7 @@ func (k *succession) rootMode() (uint16, error) {
 
 // opens opens A's view with c, whose baseline is what baseline or begins gave.
 func (k *succession) opens(ctx context.Context, c logicalview.Config) (*logicalview.Store, error) {
-	if k == nil {
+	if k == nil || k.view == nil {
 		return logicalview.New(ctx, c)
 	}
 	c.Baseline = nil
@@ -84,7 +87,7 @@ func (k *succession) opens(ctx context.Context, c logicalview.Config) (*logicalv
 
 // trust is inner, which also takes exactly what this node made of its own disk. The daemon's inner takes no recovered view.
 func (k *succession) trust(inner logicalview.Verifier, files storage.Snapshot) logicalview.Verifier {
-	if k == nil {
+	if k == nil || k.view == nil {
 		return inner
 	}
 	return inheritedTrust{inner, k, files}
@@ -145,8 +148,8 @@ func (t inheritedTrust) same(c logicalview.Check, files []storage.Snapshot) erro
 
 // rootOf is the root of the one volume of a. It is made of the first authority, and each later one takes it over with the files.
 func (s *roleState) rootOf(a record.NormalAuthority, hash record.Hash) fsapi.ObjectID {
-	if k := s.succeeds(hash); k != nil {
-		return k.view.Inherited().Files.Image.Root
+	if image := s.succeeds(hash).image(); image != nil {
+		return image.Root
 	}
 	return fsapi.ObjectID{Home: a.Volumes[0].Volume, Allocation: authorityID(hash, "ROOT")}
 }
@@ -167,6 +170,9 @@ func (r *Replication) earlierAnswer(ctx context.Context, operation record.UUID) 
 	k := r.roles.succeeds(hash)
 	if !ok || k == nil {
 		return nextview.Answer{}, false, fmt.Errorf("%w: no authority that came of a takeover", ErrNotReady)
+	}
+	if k.view == nil { // the sessions of the transactions answer for themselves; a mount that outlives a takeover is refused beside them
+		return nextview.Answer{}, false, fmt.Errorf("normalnode: the answers to ordinary calls from before a takeover with transactions: %w", fsapi.Unsupported)
 	}
 	a, ok, err := k.view.Answer(ctx, operation)
 	if err == nil && !ok && (k.restored || k.view.RolledBack()) {

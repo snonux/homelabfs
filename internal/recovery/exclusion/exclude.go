@@ -77,7 +77,7 @@ func (e *Excluder) proven(attempt record.UUID, t codec.Target) (participant.Exch
 
 // prove comes back without an error only when the proof of g's end is in the log of the attempt, and its floor at both
 // nodes of the pair.
-func (e *Excluder) prove(ctx context.Context, c takeover.Case, g guest, all []guest) error {
+func (e *Excluder) prove(ctx context.Context, c takeover.Case, g guest, all []guest) (why error) {
 	x, ok, err := e.proven(c.Attempt, g.Target)
 	if err != nil {
 		return err
@@ -89,13 +89,16 @@ func (e *Excluder) prove(ctx context.Context, c takeover.Case, g guest, all []gu
 	if err != nil {
 		return err
 	}
-	var stale error // why the attestation of the open request is not taken
+	var stale error // why the open request gave no proof
 	if open != nil {
-		if stale = e.submit(ctx, c, g, *open); !errors.Is(stale, codec.ErrGuard) && !errors.Is(stale, errNotAbove) {
+		defer func() { e.refusalEnds(open.Nonce, why) }()
+		if stale = e.submit(ctx, c, g, *open); !errors.Is(stale, codec.ErrGuard) && !errors.Is(stale, errNotAbove) && !errors.Is(stale, ErrRefused) {
 			return stale
 		}
 		// The guest was stopped for this very request, and the guard went on since, as by a recovery launch, or the floor is not
-		// below the attestation. A recorded stop says what is true now, and is held against the same floor.
+		// below the attestation. Or the broker refused the request, perhaps for good, as the launch was stopped for somebody else. A
+		// recorded stop says what is true now, and is held against the same floor. Without an answer the request can be under way still,
+		// and then nothing is asked beside it.
 	}
 	err = e.question(ctx, c, g)
 	if n, bad := e.behind(c.Attempt, g, err); n != nil || bad != nil {
@@ -187,8 +190,8 @@ func (e *Excluder) run(ctx context.Context, c takeover.Case, g guest) (record.UU
 	return run, err
 }
 
-// alone: every other launch of the guest that has to have ended is proven. Only one of two can still run. The other one ended,
-// and if nobody recorded that, a stop of this one would not help.
+// alone: every other launch of the guest that has to have ended is proven, as by the start of this one. Only one of two can still run. The other
+// one ended, and if no record says that, a stop of this one would not help.
 func (e *Excluder) alone(ctx context.Context, c takeover.Case, g guest, guests []guest) error {
 	for _, o := range guests {
 		if o.VM != g.VM || o.Target == g.Target {
@@ -199,7 +202,7 @@ func (e *Excluder) alone(ctx context.Context, c takeover.Case, g guest, guests [
 			err = e.question(ctx, c, o)
 		}
 		if errors.Is(err, ErrNotStopped) {
-			return waitClose(g.node(), "exclusion: two launches of the guest of node %v have no recorded stop, %v and %v: no stop proves both", g.node(), g.Launch.Launch, o.Launch.Launch)
+			return waitClose(g.node(), "exclusion: two launches of the guest of node %v have no recorded stop, %v and %v, and neither is over by a later start: no stop proves both (%v)", g.node(), g.Launch.Launch, o.Launch.Launch, err)
 		}
 		if err != nil {
 			return err
@@ -263,6 +266,17 @@ func (e *Excluder) submit(ctx context.Context, c takeover.Case, g guest, x parti
 	return err
 }
 
+// refusalEnds forgets that the broker refused a request, so that the next try sends it again, unless a question behind the refusal waits for its
+// answer: one ask lies there at a time, and the request would take its place each time.
+func (e *Excluder) refusalEnds(nonce record.Hash, why error) {
+	if errors.Is(why, ErrStillAsked) || errors.Is(why, ErrNotSent) {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.refused, nonce)
+}
+
 func (e *Excluder) drop(nonce record.Hash) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -270,40 +284,48 @@ func (e *Excluder) drop(nonce record.Hash) {
 }
 
 // sends gives how the operation of x ended. An attestation is kept until it is accepted. Whoever carries the files slowly brings no word
-// about its guard in the time of a call. Then the recorded stop is asked for, and each try comes that far only without a new submit.
+// about its guard in the time of a call. Then the recorded stop is asked for, and each try comes that far only without a new submit. So
+// it is with a refusal, up to the answer to the question behind it.
 func (e *Excluder) sends(ctx context.Context, x participant.Exchange) (Result, error) {
 	e.mu.Lock()
-	had := e.taken[x.Nonce]
+	had, refused := e.taken[x.Nonce], e.refused[x.Nonce]
 	e.mu.Unlock()
-	if had != nil {
-		return Result{Attestation: had}, nil
+	if had != nil || refused != nil {
+		return Result{Attestation: had}, refused
 	}
 	call, cancel := e.cfg.Clock.WithTimeout(ctx, stopTime)
 	defer cancel()
 	res, err := e.cfg.Broker.Submit(call, bytes.Clone(x.Sent))
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	if err == nil && !res.Unknown && len(res.Attestation) > 0 {
-		e.mu.Lock()
 		e.taken[x.Nonce] = bytes.Clone(res.Attestation)
-		e.mu.Unlock()
+	}
+	if errors.Is(err, ErrRefused) {
+		e.refused[x.Nonce] = err
 	}
 	return res, err
 }
 
-// question asks whether the broker recorded a stop of g, or at a cold start whether the host started again since g ran.
+// question asks whether the broker recorded a stop of g, or whether the guest was started again since, or at a cold start the host. A later
+// start of the guest needs no word of the operator: it says of this launch what a stop says, whatever else runs.
 // ErrNotStopped comes through as it is.
 func (e *Excluder) question(ctx context.Context, c takeover.Case, g guest) error {
 	q, err := e.ask(ctx, c, g)
 	if err != nil {
 		return err
 	}
-	call, cancel := e.cfg.Clock.WithTimeout(ctx, shortTime)
-	defer cancel()
-	answer, err := e.cfg.Broker.RecordedStop(call, q)
-	if errors.Is(err, ErrNotSent) || errors.Is(err, ErrStillAsked) {
-		e.mu.Lock()
-		e.open[q.Nonce] = q
-		delete(e.next, of{c.Attempt, g.Target, g.again})
-		e.mu.Unlock()
+	answer, err := e.sendQuestion(ctx, c.Attempt, g, q)
+	if q.LaterStart && errors.Is(err, ErrNotUnderstood) && ctx.Err() == nil {
+		// An older broker. What it can read takes less for an end, so its answer is no weaker, and it means what it meant to a node of its build.
+		// The next question has the new form again, as the broker can be another one by then.
+		q.LaterStart = false
+		if q, err = e.draw(ctx, c.Attempt, g, q); err != nil {
+			return err
+		}
+		if answer, err = e.sendQuestion(ctx, c.Attempt, g, q); err != nil {
+			err = fmt.Errorf("%w, so it was asked for less: %w", ErrNotUnderstood, err)
+		}
 	}
 	e.mu.Lock()
 	e.unstopped[of{c.Attempt, g.Target, g.again}] = errors.Is(err, ErrNotStopped)
@@ -326,8 +348,22 @@ func (e *Excluder) question(ctx context.Context, c takeover.Case, g guest) error
 	return e.accept(ctx, c, g, q.Nonce, answer)
 }
 
+// sendQuestion asks once. A question that still waits for its answer, or never left, is kept for the next try.
+func (e *Excluder) sendQuestion(ctx context.Context, attempt record.UUID, g guest, q codec.StopQuestion) ([]byte, error) {
+	call, cancel := e.cfg.Clock.WithTimeout(ctx, shortTime)
+	defer cancel()
+	answer, err := e.cfg.Broker.RecordedStop(call, q)
+	if errors.Is(err, ErrNotSent) || errors.Is(err, ErrStillAsked) {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.open[q.Nonce] = q
+		delete(e.next, of{attempt, g.Target, g.again})
+	}
+	return answer, err
+}
+
 // ask gives the question to send, which is in the log. It is a new one, with a new nonce, unless the last one still waits for its
-// answer or surely never left this node, and the floor is still the same.
+// answer or surely never left this node, and the floor is still the same. That one can be in the older form.
 func (e *Excluder) ask(ctx context.Context, c takeover.Case, g guest) (q codec.StopQuestion, err error) {
 	floor, err := e.floor(ctx, c, g)
 	if err != nil {
@@ -348,19 +384,26 @@ func (e *Excluder) ask(ctx context.Context, c takeover.Case, g guest) (q codec.S
 	if err != nil {
 		return q, err
 	}
-	q = codec.StopQuestion{Run: run, Attempt: c.Attempt, Promise: sha256.Sum256(c.Promise), Target: g.Target, Views: g.views, Floor: floor, HostBoot: c.Cold}
+	q = codec.StopQuestion{Run: run, Attempt: c.Attempt, Promise: sha256.Sum256(c.Promise), Target: g.Target, Views: g.views, Floor: floor, HostBoot: c.Cold, LaterStart: true}
 	if old, ok := e.again(last); ok {
-		if q.Nonce = last; bytes.Equal(participant.QuestionBytes(old), participant.QuestionBytes(q)) {
-			return q, nil
+		same := q
+		same.Nonce, same.LaterStart = last, old.LaterStart
+		if bytes.Equal(participant.QuestionBytes(old), participant.QuestionBytes(same)) {
+			return same, nil
 		}
 	}
 	if err := e.pause(c.Attempt, g, n); err != nil {
 		return q, err
 	}
+	return e.draw(ctx, c.Attempt, g, q)
+}
+
+// draw gives q a nonce of its own and stores it.
+func (e *Excluder) draw(ctx context.Context, attempt record.UUID, g guest, q codec.StopQuestion) (_ codec.StopQuestion, err error) {
 	if q.Nonce, err = e.nonce(); err != nil {
 		return q, err
 	}
-	return q, e.cfg.Asks.StoreSent(ctx, c.Attempt, participant.Exchange{Question: true, Again: g.again, Target: g.Target, Nonce: q.Nonce, Sent: participant.QuestionBytes(q)})
+	return q, e.cfg.Asks.StoreSent(ctx, attempt, participant.Exchange{Question: true, Again: g.again, Target: g.Target, Nonce: q.Nonce, Sent: participant.QuestionBytes(q)})
 }
 
 // again takes a question that is to be sent as it is, once.

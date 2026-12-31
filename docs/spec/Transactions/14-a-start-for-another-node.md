@@ -4,7 +4,7 @@
 > there, that has a new disk, or that lost its store.
 > **When:** before changing `keepstore/handover.go`, `Starts.adopt` or the note where a store begins.
 
-Status: 2026-12-30. Built, off by default, in Go only. No command and no daemon calls it.
+Status: 2026-12-30. Built, off by default, in Go only. A daemon gives and takes it as [the base of a successor](16-the-takeover-of-a-daemon.md) (item 8 there).
 [Part 12](12-a-checkpoint-while-a-runs.md), items 11, 13 and 15, has what this rests on.
 
 1. **Who needs it.** Each node of an authority proves each start, or no start is agreed and nobody trims. For
@@ -45,7 +45,7 @@ Status: 2026-12-30. Built, off by default, in Go only. No command and no daemon 
    - *A new disk, and the next takeover before the first agreed start.* That recovery begins at the older start and needs the
      journal that was on the old disk. It waits, by the name of the journal.
    - *How the file gets there.* In a daemon a command writes it beside the authority file and a person copies it,
-     like [the base](../Takeover/21-a-node-that-comes-back.md#the-base) without transactions. That comes with the takeover of a node with transactions.
+     like [the base](../Takeover/21-a-node-that-comes-back.md#the-base) without transactions: `takeover-base` ([part 16](16-the-takeover-of-a-daemon.md), item 8). In the first authority, of which there is no base, nothing does it yet.
 
 6. **The handoff behind a start stays refused** (`UNSUPPORTED`, part 12, item 12). *Decided 2026-12-30, the smallest scope:* only a
    planned move of the sequencer (`lz3`) would use it, which is not started, and no daemon calls `ExportTransfer`. Whoever builds it

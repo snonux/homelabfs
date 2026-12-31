@@ -122,7 +122,7 @@ only tests can open a store without a copy.
 | The [isolated exercise](../lab/Fence-exercise.md) and its helper | works at f3 and needs no store. It can stop a lab guest and see it end; every result says `fence_proof: false` |
 | Codecs, verifiers, file store, record checks, broker, guard, recorded stop, `broker-show`, `broker-end` | of use in tests, and in a VM with two virtual disks. They hold the rules for the takeover's code and its fake broker. At f3 they have no store to work on |
 | `store-check` at f3 | can only say `FAIL` |
-| Installation, the closed configurations of the guests, 5c, `Submit`, a [recorded stop](#recorded-stop) and `host-boot-succession` at f3 | not possible. The last two need the guard's own records |
+| Installation, the closed configurations of the guests, 5c, `Submit`, a [recorded stop](#recorded-stop), `guard-later-start` and `host-boot-succession` at f3 | not possible. The last three need the guard's own records |
 
 **What depends on it** ([slices of the takeover](../design/Takeover-in-the-daemon.md#slices)). A test or a VM can show the code; it says nothing about f3:
 
@@ -154,7 +154,7 @@ that. It would lose: availability (no stop and no launch while that host or the 
 **Permission.** Only nil from `PermitLaunch` permits a launch, and the guard's `RecordStart` asks it; the broker's `CheckLaunch` is the same function. It demands a VM of the allowlist and a launch of that VM's node, records that agree, no
 open operation, and either no tombstone or the newest confirmed grant for exactly that launch. A readable guard (`ReadGuard`) or agreeing records (`CheckRecords`) permit nothing.
 
-**`hfs-fence broker-show`** reads this way: it takes no lock, writes nothing and opens no key. It lists the open operations and what a run of `broker-end` would do; [the
+**`hfs-fence broker-show`** reads this way: it takes no lock, writes nothing and opens no key. It lists the open operations, what a run of `broker-end` would do, and which launches of each guest a broker could prove over; [the
 runbook](../lab/Fence-store.md#what-is-open) has its exit statuses.
 
 ## Launch guard
@@ -179,7 +179,7 @@ before a fence agrees with itself and has locks of its own.
    killed guard left shows only as a process. A `doas` or `ssh` command line with
    the guest's name refuses as well: type a launch in a root shell.
 4. `filestore.Read`, then `RecordStart`: `PermitLaunch`, and the [record of the start](Takeover/04-rc14-rc15-rc04-accept-loss.md#the-host-boot-route-as-built)
-   with the boot of the host. Only its nil permits. The VM UUID comes from the allowlist, so nobody can mistype it.
+   with the boot of the host. A launch [behind which another one was started](Takeover/04-rc14-rc15-rc04-accept-loss.md#a-later-start-of-the-guest) is refused for good. Only its nil permits. The VM UUID comes from the allowlist, so nobody can mistype it.
 5. Make the permit file, `vm start NAME`, and wait until `inspect` reports the PID
    of a bhyve.
 6. Remove the permit file, then let go of both locks.
@@ -306,7 +306,7 @@ runbook forbids it, and `observe` still sees such a guest's process.
 - An old clone mounted at the installed paths is believed.
 - One grant can start its launch again after it has ended, in the same boot of the host. The helper's
   supervision is tied to the process and refuses the second one, so there is no
-  attestation, but nothing enforces "one identity, one process" here.
+  attestation nor a [later start](Takeover/04-rc14-rc15-rc04-accept-loss.md#a-later-start-of-the-guest), but nothing enforces "one identity, one process" here. The guard only says it.
 - The UUIDs of a launch are recorded and printed. Nothing here tells them to the
   daemon in the guest. So a stop closes no daemon launch yet: that needs a
   [join record](Takeover/08-rc01-close-and-notes.md#t2-launch-join), which
@@ -463,7 +463,7 @@ a person has to resolve.
 
 **A recovery launch waits for the proof** (F1). While no stop of the launch that was revoked last
 is COMPLETED, whatever the reason, `AuthorizeRecoveryLaunch` refuses with `ErrUnproven`, because the
-grant would lose that proof for good. Two things end this:
+grant would lose that proof for good. A [later start](Takeover/04-rc14-rc15-rc04-accept-loss.md#a-later-start-of-the-guest) of kind 12 is a proof too, and no grant loses it. Else two things end this:
 
 - a new request about that launch, with the right documents, that ends COMPLETED;
 - `GiveUpProof`: a person gives the proof up by name. The audit gets the record *proof given up* with
@@ -504,7 +504,7 @@ asks `FirstCheck`, the same function as `Current` (L1).
 launch is another thing with an incarnation of its own. Without a join record of the two, which
 does not exist yet, **the answer says nothing about any daemon launch**.
 
-**Bytes.** Kind 4, version 1.0, form 0 ([form 1](Takeover/04-rc14-rc15-rc04-accept-loss.md#the-host-boot-route-as-built): also by a restart of the host) of the
+**Bytes.** Kind 4, version 1.0, form 0 (forms [1](Takeover/04-rc14-rc15-rc04-accept-loss.md#the-host-boot-route-as-built) and [2](Takeover/04-rc14-rc15-rc04-accept-loss.md#a-later-start-of-the-guest): also by a restart of the host or a later start) of the
 [envelope](Takeover/09-v1-authority-and-fence.md#pinned-fence-artefact-formats-sn18), then
 `key_id || signature` as for an attestation, by the same key, over
 `HFS native-vm-stop-v1 recorded stop`, NUL and the body. The payload is
@@ -590,7 +590,7 @@ the broker ends that. Who does:
 | a stop still open, no plan, a wrong or old inventory | the operator puts it right, and the attempt asks again |
 | the views differ although the inventory is right | the operator starts an attempt whose inventory names the views of the stop. A view that lives on elsewhere needs its own close |
 | L's stop ended UNKNOWN and L is down | the operator lets the attempt ask for a new stop; the supervisor may still show the exit |
-| a grant before the end was seen; a new allowlist | the operator, by a restart of f3 and `COLD` with [`host-boot-succession`](Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot), off as all of this |
+| a grant before the end was seen; a new allowlist | the start of another launch by the launch guard, which [proves L over](Takeover/04-rc14-rc15-rc04-accept-loss.md#a-later-start-of-the-guest); or the operator, by a restart of f3 and `COLD` with [`host-boot-succession`](Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot). Both off as all of this |
 | an incident after the end, other than an interrupted write; the floor is not in the records | nobody by a proof: that route wants a continuous guard too. The owner gives the volume up, and the lab starts with a new store, key and guests |
 
 The broker refuses a grant while the stop of the launch before is UNKNOWN, unless a person

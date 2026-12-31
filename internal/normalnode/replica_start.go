@@ -21,7 +21,8 @@ import (
 	"git.buetow.org/homelabfs/internal/storage"
 )
 
-// viewStart is the checkpoint that a view begins from. Nil is the empty volume.
+// viewStart is the checkpoint that a view begins from. Nil is what the authority began with: the
+// empty volume, or what the authority before a takeover left (replica_base.go).
 type viewStart struct {
 	digest record.Hash
 	m      record.ClosureCheckpoint
@@ -103,7 +104,7 @@ func (r *viewRun) startFor(ctx context.Context, slot uint64) (*viewStart, error)
 		return r.ownStart(root, store, slot)
 	}
 	switch {
-	case store != nil:
+	case store != nil && !r.cameAfter(store.Checkpoint().Manifest.Authority):
 		return nil, fmt.Errorf("%w: this node has a checkpoint of a time as A", errViewStart)
 	case root == nil:
 		return nil, nil
@@ -129,6 +130,9 @@ func (r *viewRun) ownStart(root *receiver.Root, store *closurestore.Reader, slot
 	}
 	at := store.Checkpoint()
 	if at.Manifest.Authority != r.hash {
+		if r.cameAfter(at.Manifest.Authority) { // A leads again and published none since
+			return nil, nil
+		}
 		return nil, fmt.Errorf("%w: the published checkpoint is of another authority", errViewStart)
 	}
 	if at.Manifest.Cut.Slot.Serial > slot {

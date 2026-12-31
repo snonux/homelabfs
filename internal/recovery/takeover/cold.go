@@ -9,6 +9,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/selection"
+	"git.buetow.org/homelabfs/internal/recovery/survey"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 )
 
@@ -43,8 +44,13 @@ func (l *lines) coldPair(s *seen, here, there Facts) {
 // Equivalents is SurveyConfig.Equivalents for a sequencer that gives no report. A B that lives says whether it accepted a write of the
 // sequencer's own clients, and no other word is taken in its place. Behind a cold start there is none, so it rests on noOwnClients: no
 // build that can have run under any authority of this daemon lets a sequencer serve a client. Whoever changes that has to pass false.
-func Equivalents(noOwnClients bool) func(context.Context, Survey) ([]selection.Equivalent, error) {
+// Under an authority with transactions each of them is such work, so nothing rests on that word, and kept reads what B wrote of its
+// memory. It is asked under no other one: there nobody writes that.
+func Equivalents(noOwnClients bool, kept func(context.Context, Survey) (survey.KeptWord, error)) func(context.Context, Survey) ([]selection.Equivalent, error) {
 	return func(ctx context.Context, s Survey) ([]selection.Equivalent, error) {
-		return WithoutSequencer(s.Cold && noOwnClients)(ctx, s)
+		if on, _ := s.Authority.Runs(); on {
+			return WithoutSequencer(false, kept)(ctx, s)
+		}
+		return WithoutSequencer(s.Cold && noOwnClients, nil)(ctx, s)
 	}
 }

@@ -96,26 +96,40 @@ func Pair(a record.NormalAuthority, d Disk, own, other Set, said Said) (disks []
 		}
 	}
 	mine := slices.Concat(d.Statements, statementsOf(EndsOfCopies(other, copies)))
-	for _, x := range []struct {
+	pair := []struct {
 		set  Set
 		said Said
 		cuts []record.TornTail // of the other disk only its report has them. That one holds itself against its disk
-	}{{own, Said{mine, d.Selected}, d.Cuts}, {other, said, other.Cuts()}} {
+	}{{own, Said{mine, d.Selected}, d.Cuts}, {other, said, other.Cuts()}}
+	var again []*sealer
+	for _, x := range pair {
 		it := Disk{Reporter: x.set.Reporter(), LostRAM: x.set.lostRAM(), Journals: journals, Statements: x.said.Statements, Selected: x.said.Selected, Cuts: x.cuts}
 		for _, r := range x.set.Records {
 			it.Lifetimes = append(it.Lifetimes, r.Origin)
 		}
-		r, err := x.set.Confirm(a, it)
+		s, err := x.set.resealer(a, it, journals) // shared cut them for both
 		if err != nil {
-			return nil, nil, fmt.Errorf("%w: node %s: %w", ErrPair, it.Reporter.Node, err)
+			return nil, nil, notPair(it, err)
 		}
-		disks, reports = append(disks, it), append(reports, r)
+		disks, again = append(disks, it), append(again, s)
+	}
+	readFor(journals, again...)
+	for i, x := range pair {
+		r, err := x.set.same(again[i], disks[i])
+		if err != nil {
+			return nil, nil, notPair(disks[i], err)
+		}
+		reports = append(reports, r)
 	}
 	if compareID(disks[0].Reporter.Node, disks[1].Reporter.Node) > 0 {
 		slices.Reverse(disks)
 		slices.Reverse(reports)
 	}
 	return disks, reports, nil
+}
+
+func notPair(d Disk, err error) error {
+	return fmt.Errorf("%w: node %s: %w", ErrPair, d.Reporter.Node, err)
 }
 
 // shared are the journals that both nodes have: those of each up to its report, and every copy of anybody else's. One
@@ -178,7 +192,7 @@ type Both struct {
 
 // Attempt is what a decision over b is held against, with what S3 and S4 proved: every launch that does not report is over.
 func (b Both) Attempt(a record.NormalAuthority, p record.TransitionPromise) Attempt {
-	out := Attempt{Authority: a, Promise: p, Excluded: slices.Clone(b.Basis.GivenUp), NoOwnWrites: b.Basis.Own == selection.OwnNone}
+	out := Attempt{Authority: a, Promise: p, Excluded: slices.Clone(b.Basis.GivenUp), NoOwnWrites: b.Basis.Own == selection.OwnNone, Kept: KeptWord{Whole: b.Basis.Own == selection.OwnKept}}
 	for _, d := range b.Disks {
 		for _, l := range d.Lifetimes {
 			if l != d.Reporter {
@@ -201,7 +215,15 @@ func (b Both) Check(a record.NormalAuthority, p record.TransitionPromise) error 
 	for _, r := range b.Reports {
 		said = append(said, r.Records...)
 	}
-	if own, err := b.Attempt(a, p).lost(said); err != nil || own != b.Basis.Own || own == selection.OwnUnknown {
+	attempt := b.Attempt(a, p)
+	attempt.Kept = KeptWord{}
+	if len(b.Disks) > 0 { // both have the same journals; without any there is no set, whatever is said
+		var err error
+		if attempt.Kept, err = KeptWordOf(a, b.Disks[0].Journals); err != nil {
+			return fmt.Errorf("%w: %w", ErrPair, err)
+		}
+	}
+	if own, err := attempt.lost(said); err != nil || own != b.Basis.Own || own == selection.OwnUnknown {
 		return fmt.Errorf("%w: what is said to be proven of the lost sequencer is not so by the reports: %w", ErrPair, errors.Join(err, ErrNotProven))
 	}
 	return nil

@@ -97,6 +97,10 @@ tag 11 `FormationVote` after them, bb5 tags 12 and 13, 9d5 tags 14â€“17; tags 1â
   one that is not the session's. `Visible` is no newer than
   `Selected` (the `NormalFrontier` cut rule). `Unresolved` holds only grant refs
   and `Retained` only acceptance refs. Ref sets sort by (stream, sequence).
+  `Sources` was always empty before 2026-12-31. Now it names the first frame of the
+  sender's own journal (`Through` 1), if this launch wrote it. Older nodes ignore it.
+  A node that names its own takes a `NormalFrontier` as PROGRESS that is older than one it has,
+  and the `NormalBarrier` of a barrier whose session ended, on a later one before its `Cancel`.
 - `SessionReady`: `Local` differs from `Peer`. `CheckSessionReady(ready, local,
   peer)` checks the "valid only when" rule against the exact manifest frames:
   both hashes, the same authority, closure and session in opposite directions,

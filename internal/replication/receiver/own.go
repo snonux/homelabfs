@@ -279,7 +279,11 @@ func (r *Receiver) appendOwn(ctx context.Context, data []byte) (record.NormalRef
 	if !r.permitted() {
 		return record.NormalRef{}, ErrNotPermitted
 	}
-	return r.cfg.Own.Append(ctx, data)
+	ref, err := r.cfg.Own.Append(ctx, data)
+	if err == nil && r.cfg.Wrote != nil {
+		r.cfg.Wrote(ref, data)
+	}
+	return ref, err
 }
 
 // OpeningOf is the first frame of the stream own of self, for whoever has to have one there before a receiver writes.

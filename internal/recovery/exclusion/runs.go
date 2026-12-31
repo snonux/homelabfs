@@ -189,7 +189,7 @@ func spare(guests []guest, runs []Run, pair [2]record.Launch) error {
 				continue
 			}
 			if guests[i].mayStop = false; g.Target == r.Guest {
-				return waitCommand(l.Node, "exclusion: launch %v of node %v is open, and it ran in the guest in which the pair of the attempt lives: only a stop of that guest closes it, and then another attempt",
+				return waitCommand(l.Node, "exclusion: launch %v of node %v is open, and it ran in the guest in which the pair of the attempt lives: only a stop of that guest or its start in another launch closes it, and then another attempt",
 					g.daemons[0].Incarnation, l.Node)
 			}
 		}

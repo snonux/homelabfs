@@ -91,6 +91,21 @@ func TestReplicaInspectNamesItsStart(t *testing.T) {
 	}
 }
 
+// Behind a takeover the answer also names what the authority began with, behind all that was there before.
+func TestReplicaInspectNamesItsBase(t *testing.T) {
+	want := inspectAnswer()
+	want.Base = strings.Repeat("b", 64)
+	c := inspectConfig(t, func(context.Context, string, uint64) (ReplicaInspection, error) { return want, nil })
+	testServer(t, c)
+	got := raws(t, c, `{"version":1,"operation":"replica-inspect","volume":"`+inspectVolume+`","slot":7}`)
+	if end := `,"bytes":3,"base":"` + want.Base + `"}}`; !strings.HasSuffix(got, end) {
+		t.Fatal(got)
+	}
+	if a, err := CallReplicaInspect(t.Context(), c.SocketPath, inspectRequest()); err != nil || a != want {
+		t.Fatalf("%+v, %v", a, err)
+	}
+}
+
 // Without the hook, and so on every daemon that does not know the request, there is no
 // answer about a replica: the fields make the request invalid, and the bare name is an
 // unknown operation, denied and audited.
@@ -175,6 +190,7 @@ func TestReplicaInspectFailures(t *testing.T) {
 		"durable before it":   {bad(func(a *ReplicaInspection) { a.Durable-- }), "before its slot"},
 		"applied before it":   {bad(func(a *ReplicaInspection) { a.Applied-- }), "before its slot"},
 		"begins behind it":    {bad(func(a *ReplicaInspection) { a.Checkpoint = CheckpointOfView{strings.Repeat("e", 64), 8} }), "begins with a checkpoint"},
+		"a base that is none": {bad(func(a *ReplicaInspection) { a.Base = "b" }), "no digest"},
 		"begins nowhere":      {bad(func(a *ReplicaInspection) { a.Checkpoint.Slot = 5 }), "begins with a checkpoint"},
 		"certificate not yet": {bad(func(a *ReplicaInspection) { a.JournalDurable = 20 }), "before its slot"},
 	} {

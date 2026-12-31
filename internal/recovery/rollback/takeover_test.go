@@ -3,8 +3,12 @@ package rollback
 import (
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/recovery/nextview"
 )
 
 // A takeover has reserved the volume and can never end, as with an etcd that was restored from the middle of it. The plan wants it by name, and then
@@ -29,4 +33,12 @@ func TestATakeoverThatCanNeverEnd(t *testing.T) {
 		t.Errorf("epoch %d, and the takeover has %d", got, old)
 	}
 	w.over(a)
+}
+
+// The answers and IDs of transactions are in no checkpoint that a rollback reads.
+func TestNoRollbackOfAVolumeWithTransactions(t *testing.T) {
+	a := newWorld(t).set
+	a.ManifestSHA256 = record.RunsManifest()
+	_, err := nextview.Restored(t.Context(), a, baseline.Baseline{}, logicalview.Limits{})
+	wants(t, "a set with transactions", err, nextview.ErrTransactions)
 }

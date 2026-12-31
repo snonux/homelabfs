@@ -14,6 +14,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 )
 
 // What B kept in memory goes into its own journal before its report for a takeover
@@ -54,6 +55,59 @@ func (k *KeptPartners) forReport(ctx context.Context, hash record.Hash) (s *kept
 	return &p.set, true, p.set.take(hash, frames)
 }
 
+// never is the set of a launch that B's authority names and that had no roles under the one with hash: it accepted nothing, and only
+// a whole set says so. The roles cannot begin any more behind it.
+func (k *KeptPartners) never(hash record.Hash) (*keptSet, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.kept[hash] != nil {
+		return nil, fmt.Errorf("normalnode: this launch has roles for this authority: %w", origintxn.ErrRole)
+	}
+	if s := k.none[hash]; s != nil {
+		return s, nil
+	}
+	s := new(keptSet)
+	if err := s.take(hash, nil); err != nil {
+		return nil, err
+	}
+	if k.none == nil {
+		k.none = map[record.Hash]*keptSet{}
+	}
+	k.none[hash] = s
+	return s, nil
+}
+
+// TakeoverKept is what S4 rests on under an authority with transactions: the word about the set that B wrote, from the disk of this
+// node, which has the journals of both since S2. Each node reads it again at S5. The controller asks it of its own node, through the
+// door as every ask.
+func (n *Node) TakeoverKept(ctx context.Context, s takeover.Survey) (survey.KeptWord, error) {
+	id := n.lifetime.Identity()
+	return throughDoor(ctx, n, record.Launch{Node: id.Node, Incarnation: id.Incarnation}, s.Promise, record.ReportSurvey,
+		func(ctx context.Context, r *nodeReport) (survey.KeptWord, error) { return r.keptWord(ctx) })
+}
+
+// keptWord remembers the word for the attempt: the look can take longer than one ask, and the next one gets what it left. Behind S2
+// no record of a set comes any more.
+func (r *nodeReport) keptWord(ctx context.Context) (none survey.KeptWord, err error) {
+	if k := r.memory().kept; k != nil && k.attempt == r.promise.Transition {
+		return k.word, nil
+	}
+	d, _, err := r.standing(ctx)
+	if err != nil {
+		return none, err
+	}
+	word, err := survey.KeptWordOf(r.authority, d.disk.Journals)
+	if err == nil {
+		r.memory().kept = &keptOf{r.promise.Transition, word}
+	}
+	return word, err
+}
+
+type keptOf struct {
+	attempt record.UUID
+	word    survey.KeptWord
+}
+
 // take puts the frames in the order of their digests: the roles give them in none.
 func (s *keptSet) take(hash record.Hash, frames [][]byte) error {
 	if uint64(len(frames)) >= math.MaxUint32 {
@@ -76,12 +130,12 @@ func (s *keptSet) take(hash record.Hash, frames [][]byte) error {
 
 // work is what the records of the set count for in a report (record.WorkOf).
 func (s *keptSet) work() int64 {
-	fixed := record.WorkOf(nil) + record.MaxFrame - record.MaxKeptFrame
-	sum := fixed // the closing one
+	var sum ramBytes
 	for _, raw := range s.frames {
-		sum += fixed + int64(len(raw))
+		sum.add(len(raw))
 	}
-	return sum
+	sum.add(0) // the closing one
+	return sum.work
 }
 
 // write hands on what is not written yet, in its order, and lets go of each frame that is. The caller has mu.

@@ -9,6 +9,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 )
 
@@ -25,6 +26,7 @@ const (
 	UnknownController      = "RIGHTS_OF_THE_CONTROLLER"
 	UnknownFrames          = "FRAMES_NOT_READ_HERE"
 	UnknownClaims          = "CLAIMS_OF_THE_CHECKPOINT"
+	UnknownSpace           = "FREE_SPACE"
 	UnknownRest            = "ETCD_AND_JOURNALS"
 )
 
@@ -35,10 +37,15 @@ func (f planFacts) notKnown() []admin.PlanLine {
 	l.add(UnknownTransactionsOfA, later, "a transaction that only A's journal has")
 	l.add(UnknownDiskOfA, "look at the disk of A; without its report a takeover waits as WAITING(report:A), for good", "whether A's disk is there and can be read")
 	l.add(UnknownLifeOfA, "see to A by its host; only a proof of its stop counts", "%s", f.lifeOfA())
-	l.add(UnknownBroker, "see to the broker by its host: a takeover asks it only once both nodes are stopped", "the fence broker, the guard of A's guest, and whether a proof would verify: a plan asks no broker")
+	l.add(UnknownBroker, "see to the broker by its host: a takeover asks it only once both nodes are stopped. takeover-start looks at the join records and the floors before it stops anything, and refuses by CANNOT_FENCE",
+		"the fence broker, the guard of A's guest, and whether a proof would verify: a plan asks no broker. Nor does it know whether each guest can be fenced (CANNOT_FENCE): the records of the other nodes say that too, as of a guest that was started again while nobody recorded the stop before")
 	l.add(UnknownOther, "make the plan at that node too, and compare authority, keys and slots", "what the other node that lives has: its keys (all_origin_retirement and all_origin_nameless_end too; without all_origin_etcd_gate at both nodes takeover-start is refused, NO_ETCD_GATE), its stopped steps, its journals")
 	l.add(UnknownFrontEnds, "look at every node", "whether another node serves a FUSE or NFS front end or holds a snapshot of the volume")
-	l.add(UnknownController, "takeover-start asks etcd for them first. At a daemon without all_origin_takeover_fence_dir it is refused (TAKEOVER_NOT_BUILT)", "whether the etcd certificate for a reservation is there and has its rights: this plan uses the rights of the daemon, which can only read")
+	rights := "takeover-start asks etcd for them first"
+	if !f.o.Whole {
+		rights = "nothing: this daemon runs without all_origin_takeover_fence_dir, so takeover-start is refused here (TAKEOVER_NOT_BUILT)"
+	}
+	l.add(UnknownController, rights, "whether the etcd certificate for a reservation is there and has its rights: this plan uses the rights of the daemon, which can only read")
 	if !f.known {
 		l.add(UnknownRest, "bring this node to an authority first", "etcd and the journals were not looked at, as this node knows no authority")
 		return l
@@ -48,6 +55,14 @@ func (f planFacts) notKnown() []admin.PlanLine {
 	}
 	if f.disk.onlyLate() {
 		l.add(UnknownFrames, needsMoreTime, "the slots and transactions in at least %d frames here, as %v", f.disk.left(), errPlanTime)
+	}
+	for _, s := range f.disk.spaces {
+		if s.unmeasured() {
+			l.add(UnknownSpace, "see to it by hand before a takeover: behind C1 a full disk keeps the volume closed until there is room", "how much is free in %s, as its file system does not say it: %v. A takeover may need %d MiB. It is no block, or none could ever begin here", takeover.PlaceName(s.place), s.err, inMiB(f.disk.needs(s)))
+		}
+	}
+	if err := f.disk.otherErr; err != nil {
+		l.add(UnknownSpace, "make the plan again when the reason is over. takeover-start asks it before it stops anything, and refuses by NO_ROOM_FOR_SUCCESSOR", "how much the other node has that this one lacks, and whether there is room for it here: %v", err)
 	}
 	if f.disk.checkpoint != nil {
 		l.add(UnknownClaims, "nothing now", "whether every claim that the checkpoint names can be read, and what its baseline holds: the plan verifies its bytes and reads its header only")

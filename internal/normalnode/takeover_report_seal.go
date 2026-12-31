@@ -144,10 +144,19 @@ func checkSeal(attempt, launch record.UUID, frames [][]byte) (p record.Transitio
 	return p, nil
 }
 
+// IsTakeoverEvidence says that a file beside the seals is what a successor with transactions begins from, whole or not. It is as large as
+// the journals of both nodes and says no more of those here than the seals, which name their ends: its other frames are of
+// authorities before, whose journals can have been removed.
+func IsTakeoverEvidence(file string) bool { return strings.TrimSuffix(file, ".tmp") == evidenceFile }
+
 // ReadReportSeal gives the frames of one file below ReportSealDirectory, for a reader without the authority. ok is false for a temporary
 // file: it was never a seal, and nothing was written behind it. It is false too for what this node keeps of the other one's
-// checkpoint, which is no frame.
+// checkpoint, which is no frame, and for the evidence of a successor (IsTakeoverEvidence).
 func ReadReportSeal(attempt, file string, raw []byte) (frames [][]byte, ok bool, err error) {
+	if IsTakeoverEvidence(file) {
+		_, err := fsapi.ParseUUID(attempt)
+		return nil, false, err
+	}
 	name, kind := file, ""
 	for _, suffix := range []string{sealSuffix, saidSuffix, saidSuffix + ".tmp", ".tmp"} {
 		if of, ok := strings.CutSuffix(file, suffix); ok {

@@ -61,6 +61,9 @@ func Build(ctx context.Context, in Input) (*View, error) {
 	if in.Decided != nil {
 		in.Survey = in.Decided.survey
 	}
+	if on, _ := in.Old.Runs(); on { // only origintxn repeats those
+		return nil, fmt.Errorf("%w: the old authority has them", ErrTransactions)
+	}
 	hash, err := in.ofOld()
 	if err != nil {
 		return nil, err

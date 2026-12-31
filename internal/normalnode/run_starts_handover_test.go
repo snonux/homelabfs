@@ -39,6 +39,8 @@ func newHandoverWorld(t *testing.T, seed uint64) (w *cutWorld, ofC func() *keeps
 // given are the bytes that B gives for a.
 func (w *cutWorld) given(a record.NormalAuthority) (raw []byte) {
 	w.t.Helper()
+	w.takeovers.mu.Lock() // the nodes look into the same store
+	defer w.takeovers.mu.Unlock()
 	if err := w.takeovers.on(w.takeovers.disks[roleB], func(s *keepstore.Takeovers) error {
 		var out bytes.Buffer
 		err := keepstore.Give(w.t.Context(), &out, review6bHash(w.t, a), s, w.stores[roleB])

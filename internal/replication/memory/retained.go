@@ -40,3 +40,19 @@ func (r *Recipient) Retained() []Retained {
 	slices.SortFunc(out, func(a, b Retained) int { return cmp.Compare(a.Slot.Serial, b.Slot.Serial) })
 	return out
 }
+
+// RetainedLengths gives the length of each frame that Retained lists, but for the acceptances, and copies none.
+func (r *Recipient) RetainedLengths(frame func(int)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, h := range r.held {
+		if h.phase < ChoiceAccepted {
+			continue
+		}
+		frame(len(h.fragment))
+		frame(len(h.choice))
+		if h.phase == ResultAccepted {
+			frame(len(h.result))
+		}
+	}
+}
