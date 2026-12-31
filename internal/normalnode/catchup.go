@@ -148,7 +148,7 @@ type catchUpRound struct {
 	replicas  []record.Launch                  // as delivery has them
 	resync    *resyncRun                       // the latest one, or nil (resync_run.go)
 	starts    *startRound                      // run_starts.go
-	passed    map[record.OriginStream]passedOn // run_gone.go
+	passed    map[record.OriginStream]*passedOn // run_gone.go
 	// stays are own journals of an earlier authority with records that nobody else has (retention_ended.go).
 	stays map[record.OriginStream]bool
 	// ended: all others of those are gone. No new ones come while this round lasts.
