@@ -247,9 +247,9 @@ func TestAColdStartWaitsForARecordedStop(t *testing.T) {
 	l.nowStops(1, 0, 1)
 }
 
-// Only the daemons ended, and their guests run on. No stop of the guest of B is possible beside a pair that lives in it, so the command is
-// refused before anything is written.
-func TestNoColdStartInALivingGuest(t *testing.T) {
+// Only the daemons ended, and their guests run on. Each daemon of the pair says itself that the ones before it in its guest are over, so the
+// cold start needs no stop of their guests, and stops the guest of A alone.
+func TestAColdStartInLivingGuests(t *testing.T) {
 	l := newColdLab(t)
 	for _, m := range []int{0, 1, 2} {
 		l.stopOne(m)
@@ -259,14 +259,13 @@ func TestNoColdStartInALivingGuest(t *testing.T) {
 		l.startsHere(m)
 	}
 	l.settled(1, 2)
-	l.p.await("the refusal", func() bool {
-		r, _, err := l.give(2, "takeover-start", append(l.named(), "--cold")...)
-		return refusedWith(r, err, takeover.BlockCannotFence)
-	})
-	l.nowStops(0, 0, 0)
-	if got := l.reserved(2); got != "" {
-		t.Fatalf("attempt %s was reserved", got)
+	attempt := l.cold(2)
+	l.approvesEach(attempt)
+	if c := l.isOver(); c.State != "FINISHED" || c.Attempt != attempt {
+		t.Fatalf("%+v", c)
 	}
+	l.nowStops(1, 0, 0)
+	l.servesAgain()
 }
 
 // B lives, so the start is no cold one, whatever the operator says.

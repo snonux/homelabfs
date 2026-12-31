@@ -99,7 +99,8 @@ func TestATakeoverCommandIsServed(t *testing.T) {
 		if _, err := command(t, c, TakeoverRequest{Operation: OpEtcdAccept, ExpectedNode: c.NodeID, Volume: "v", Etcd: "e", Revision: 9}); err != nil || got.Etcd != "e" || got.Revision != 9 {
 			t.Fatal(got, err)
 		}
-		if _, err := command(t, c, TakeoverRequest{Operation: OpTakeoverFloors, ExpectedNode: c.NodeID, Volume: "v", NewGuests: true}); err != nil || !got.NewGuests || !a.events[len(a.events)-1].Takeover.NewGuests {
+		if _, err := command(t, c, TakeoverRequest{Operation: OpTakeoverFloors, ExpectedNode: c.NodeID, Volume: "v", NewGuests: true, NodeGone: []string{"g"}}); err != nil || !got.NewGuests ||
+			!reflect.DeepEqual(a.events[len(a.events)-1].Takeover, &TakeoverAudit{Volume: "v", NewGuests: true, NodeGone: []string{"g"}}) {
 			t.Fatal(got, err)
 		}
 		if e := a.events[len(a.events)-3]; e.Operation != OpEtcdAccept || !reflect.DeepEqual(e.Takeover, &TakeoverAudit{Volume: "v", Etcd: "e", Revision: 9}) {
@@ -136,6 +137,9 @@ func TestATakeoverCommandIsRefusedBeforeTheHook(t *testing.T) {
 		"new guests": func(r *TakeoverRequest) { r.NewGuests = true },
 		"floors of an attempt": func(r *TakeoverRequest) {
 			*r = TakeoverRequest{Operation: OpTakeoverFloors, ExpectedNode: c.NodeID, Volume: "v", Attempt: "i"}
+		},
+		"floors with two nodes gone": func(r *TakeoverRequest) {
+			*r = TakeoverRequest{Operation: OpTakeoverFloors, ExpectedNode: c.NodeID, Volume: "v", NodeGone: []string{"a", "b"}}
 		},
 		"an accept without a revision": func(r *TakeoverRequest) {
 			*r = TakeoverRequest{Operation: OpEtcdAccept, ExpectedNode: c.NodeID, Volume: "v", Etcd: "e"}

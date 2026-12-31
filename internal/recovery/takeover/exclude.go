@@ -143,6 +143,9 @@ func (a *Attempt) needs(ctx context.Context) (n need, err error) {
 	if n.own, err = a.answers(ctx); err == nil {
 		n.own, err = promised(n.own, n.promises)
 	}
+	if err == nil {
+		n.own, err = a.withEnded(ctx, n.inventory, n.own)
+	}
 	if err != nil {
 		return n, err
 	}

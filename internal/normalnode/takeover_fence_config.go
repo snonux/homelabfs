@@ -80,6 +80,36 @@ func runsOf(all []participant.Join) (out []exclusion.Run, err error) {
 	return out, nil
 }
 
+// TakeoverEnded is exclusion.Config.Ended at this node: what fenceSide.endedHere says here, and at the other node of the pair by a message.
+func (n *Node) TakeoverEnded(r TakeoverRoute) func(context.Context, record.NormalAuthority, record.UUID) ([]exclusion.Run, error) {
+	return func(ctx context.Context, a record.NormalAuthority, node record.UUID) ([]exclusion.Run, error) {
+		f, err := n.fenced()
+		if err != nil {
+			return nil, err
+		}
+		hash, err := record.NormalAuthorityHash(a)
+		if err != nil {
+			return nil, err
+		}
+		if node == f.self.Node {
+			all, err := f.endedHere(ctx, hash)
+			if err != nil {
+				return nil, err
+			}
+			return runsOf(all)
+		}
+		raw, err := f.asks(ctx, r, node, hash, a.Closure, record.FenceAsk{What: record.FenceEnded})
+		if err != nil {
+			return nil, err
+		}
+		all, err := participant.DecodeJoins(f.cluster, hash, raw)
+		if err != nil {
+			return nil, err
+		}
+		return runsOf(all)
+	}
+}
+
 // TakeoverCreators is exclusion.Config.Creators at this node. It goes on where the looks for a plan and for D1 stopped, so after
 // those it reads only the new frames. What a release took is not looked at any more: this list is the second look, and the join
 // records are the first.
@@ -160,15 +190,28 @@ func (x farFloors) Keep(ctx context.Context, vm record.UUID, signed []byte) erro
 	return err
 }
 
-// ErrNotNew: a guest that a person called new is not.
-var ErrNotNew = errors.New("normalnode: the guest is not new")
+// FloorWords are what only a person knows about the floors.
+type FloorWords struct {
+	// New: a guest that no node which answers has a floor of never had one. Without it that is an error: a control root that was taken away looks
+	// the same. A floor that anybody ever signed refuses the word.
+	New bool
+	// Gone is the one other node whose disk is gone for good, zero if both answer. Its floor can have been the higher one. That costs no proof: a
+	// launch that was stopped never comes back, so what a lower floor lets in is still true. It costs the notice that the store of the
+	// broker was put back to between the two.
+	Gone record.UUID
+}
+
+var (
+	// ErrNotNew: a guest that a person called new is not.
+	ErrNotNew = errors.New("normalnode: the guest is not new")
+	// ErrNotGone: a node that a person called gone is not.
+	ErrNotGone = errors.New("normalnode: the node is not gone")
+)
 
 // TakeoverSettleFloors gives this node a first floor of each guest of its allowlist that has none here, from what both other
-// nodes keep. isNew is a person's word that a guest which no node has a floor of never had one. Without it that is an error: a
-// control root that was taken away looks the same. A floor that anybody ever signed refuses the word. It is for a command, never
-// for a start.
-func (n *Node) TakeoverSettleFloors(r TakeoverRoute) func(ctx context.Context, isNew bool) error {
-	return func(ctx context.Context, isNew bool) error {
+// nodes keep, but for what a person says. It is for a command, never for a start.
+func (n *Node) TakeoverSettleFloors(r TakeoverRoute) func(context.Context, FloorWords) error {
+	return func(ctx context.Context, words FloorWords) error {
 		f, err := n.fenced()
 		if err != nil {
 			return err
@@ -177,9 +220,17 @@ func (n *Node) TakeoverSettleFloors(r TakeoverRoute) func(ctx context.Context, i
 		if !ok || len(a.Admitted) != 3 || !slices.Contains(a.Admitted, f.self.Node) {
 			return errors.New("normalnode: this node knows no authority of three nodes to ask")
 		}
+		if gone := words.Gone; gone != (record.UUID{}) {
+			if gone == f.self.Node || !slices.Contains(a.Admitted, gone) {
+				return fmt.Errorf("%w: %v is not one of the two others", ErrNotGone, gone)
+			}
+			if f.answers(ctx, r, gone) {
+				return fmt.Errorf("%w: %v answers, so ask it", ErrNotGone, gone)
+			}
+		}
 		var all error
 		for _, t := range f.allow.Targets {
-			if err := n.settleFloor(ctx, r, a, t.VM, isNew); err != nil {
+			if err := n.settleFloor(ctx, r, a, t.VM, words); err != nil {
 				all = errors.Join(all, fmt.Errorf("guest %s: %w", t.Name, err))
 			}
 		}
@@ -187,7 +238,19 @@ func (n *Node) TakeoverSettleFloors(r TakeoverRoute) func(ctx context.Context, i
 	}
 }
 
-func (n *Node) settleFloor(ctx context.Context, r TakeoverRoute, a record.NormalAuthority, vm record.UUID, isNew bool) error {
+// answers: a daemon of node takes a session. That it does not is no proof of anything, but a node that does is not gone.
+func (f *fenceSide) answers(ctx context.Context, r TakeoverRoute, node record.UUID) bool {
+	ctx, end := context.WithTimeout(ctx, f.askTime)
+	defer end()
+	_, c, err := r.Dial(ctx, node)
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
+}
+
+func (n *Node) settleFloor(ctx context.Context, r TakeoverRoute, a record.NormalAuthority, vm record.UUID, words FloorWords) error {
 	f := n.takeover.fence
 	if _, err := f.floors.Floor(ctx, vm); !errors.Is(err, participant.ErrNoFloor) {
 		return err // one is here, or a person has to see to it first
@@ -195,14 +258,14 @@ func (n *Node) settleFloor(ctx context.Context, r TakeoverRoute, a record.Normal
 	var kept [2][]byte
 	none, i := 0, 0
 	for _, node := range a.Admitted {
-		if node == f.self.Node {
+		if node == f.self.Node || node == words.Gone {
 			continue
 		}
 		at, err := n.TakeoverFloors(r)(node)
 		if err == nil {
 			kept[i], err = at.Floor(ctx, vm)
 		}
-		if errors.Is(err, participant.ErrNoFloor) && isNew {
+		if errors.Is(err, participant.ErrNoFloor) && words.New {
 			none, err = none+1, nil
 		}
 		if err != nil {

@@ -153,6 +153,32 @@ func TestLabTakeoverMountBackThreeVMs(t *testing.T) {
 	t.Run("all", func(t *testing.T) { mountComesBack(t, " --cold", 0, 1, 2) })
 }
 
+// The same client. The daemon of B ends in order and that of C by kill -9, and each starts again in its VM, which runs on. Then A loses its
+// power. The daemons say themselves that the ones before them are over, so the broker stops no VM of the pair and is asked for none.
+func TestLabTakeoverMountDaemonsBackThreeVMs(t *testing.T) {
+	x, c := roundsAtC(t, " again")
+	for i, signal := range []string{"TERM", "KILL"} {
+		m := i + 1
+		t.Logf("the daemon of %s ends by %s", x.names[m], signal)
+		x.gone[m] = true
+		x.on(m, nil, "p=$(cat "+x.dir+"/pid) && kill -"+signal+" $p && { pwait -t 120 $p || ! kill -0 $p; }")
+		x.relaunches(m)
+		x.logged(m, "started again")
+	}
+	x.gone[0] = true
+	x.host("cut", 0)
+	x.brokerStops(0)
+	x.noRound()
+	x.finishes(x.begins(" --cold"), x.noRound)
+	x.logged(2, labReady)
+	x.roundsEnd(c)
+	for _, m := range []int{1, 2} {
+		if _, fenced, err := x.fences.Fenced(x.names[m]); err != nil || fenced {
+			t.Errorf("the VM of %s was stopped: %v, %v", x.names[m], fenced, err)
+		}
+	}
+}
+
 // mountComesBack cuts these nodes, and starts all but A again.
 func mountComesBack(t *testing.T, how string, cut ...int) {
 	x, c := roundsAtC(t, " again")

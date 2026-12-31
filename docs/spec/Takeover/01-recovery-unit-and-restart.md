@@ -446,7 +446,9 @@ The old lifetime's rights end only with all four of these facts:
    This uses no new message: the incarnation is already in the handshake, and
    the confirmation is the session reaching recovery-only state. The
    [takeover session](12-participant-messages.md#the-takeover-session) is another
-   one and confirms no revocation.
+   one and confirms no revocation. In a takeover the old authority itself is closed
+   instead: [how the four facts hold there](21-a-node-that-comes-back.md#a-daemon-that-was-started-again-in-its-guest),
+   for B and C only.
 
    **A rollback** ([design](../../design/Rollback-in-the-daemon.md#what-keeps-the-old-history-out)) shows the four facts so:
    (1) `rollback-shut` holds the lock of the old directory, and no later start gets past its mark; (2, 3) no handle of

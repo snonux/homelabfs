@@ -179,8 +179,8 @@ func distinct(ids []record.UUID) []record.UUID {
 	return slices.Compact(out)
 }
 
-// spare keeps the pair out of it. A launch in the very guest in which the pair lives cannot be proven to have ended: the stop
-// would end the attempt. One in an earlier launch of such a guest can only be a stop that is recorded already.
+// spare keeps the pair out of it. A launch in the very guest in which the pair lives that its node does not call over (Ended) cannot be proven to
+// have ended: the stop would end the attempt. One in an earlier launch of such a guest can only be a stop that is recorded already.
 func spare(guests []guest, runs []Run, pair [2]record.Launch) error {
 	for _, l := range pair {
 		r, _ := runOf(runs, l)

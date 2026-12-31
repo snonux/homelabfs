@@ -315,6 +315,95 @@ func TestTheRunsOfBothNodesOfThePair(t *testing.T) {
 	}
 }
 
+// A daemon that was started again in its guest says of each one before it that it is over, here and to the other node. It says it of none in
+// another launch of the guest, and of none whose start its control root does not have: that one ran somewhere else.
+func TestWhatADaemonSaysOfTheOnesBeforeIt(t *testing.T) {
+	w := newFenceWorld(t)
+	b, first := w.start(4), w.start(2)
+	w.installs(b)
+	w.installs(first)
+	one := w.joinOf(first, 2)
+	w.stop[2]()
+	second := w.start(2)
+	w.installs(second)
+	w.stop[2]()
+	c := w.start(2)
+	w.installs(c)
+	ended := func(n *Node, m byte) []record.UUID {
+		t.Helper()
+		got, err := n.TakeoverEnded(w.route(n))(t.Context(), w.hosts[2].auth, id(m))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []record.UUID
+		for _, r := range got {
+			if r.Daemon.Node != id(m) || r.Guest != w.rig.Guest(id(m)).Target {
+				t.Fatalf("%+v", r)
+			}
+			out = append(out, r.Daemon.Incarnation)
+		}
+		return out
+	}
+	elsewhere, older := one, one
+	elsewhere.Daemon.Incarnation, elsewhere.Generation = id(50), id(50)
+	older.Daemon.Incarnation, older.Generation, older.Guest.Launch.Launch = id(51), id(51), id(52)
+	if err := errors.Join(c.takeover.fence.joins.Keep(t.Context(), elsewhere, nil), c.takeover.fence.joins.Keep(t.Context(), older, nil)); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []*Node{b, c} {
+		if got := ended(n, 2); len(got) != 2 || !slices.Contains(got, one.Daemon.Incarnation) || !slices.Contains(got, second.Identity().Incarnation) {
+			t.Fatal(got)
+		}
+		if got := ended(n, 4); len(got) != 0 {
+			t.Fatal(got)
+		}
+	}
+	w.stop[4]()
+	if got, err := c.TakeoverEnded(w.route(c))(t.Context(), w.hosts[2].auth, id(4)); err == nil {
+		t.Fatal("the other node is away:", got)
+	}
+}
+
+// With one node gone for good the floor of the third one is enough, but only by the word of a person, and not while the node that is called
+// gone answers. If the third one has none, the guests have to be new too.
+func TestAFloorWithOneNodeGone(t *testing.T) {
+	w := newFenceWorld(t)
+	c, b, a := w.start(2), w.start(4), w.start(3)
+	vm := w.rig.Guest(id(3)).Target.VM
+	settle := func(n *Node, words FloorWords) error {
+		return n.TakeoverSettleFloors(w.route(n))(t.Context(), words)
+	}
+	for _, m := range []byte{2, 9} { // itself, and no node of the authority
+		if err := settle(c, FloorWords{New: true, Gone: id(m)}); !errors.Is(err, ErrNotGone) {
+			t.Fatal(m, err)
+		}
+	}
+	if err := settle(c, FloorWords{New: true, Gone: a.Identity().Node}); !errors.Is(err, ErrNotGone) {
+		t.Fatal("it answers:", err)
+	}
+	w.stop[3]()
+	gone := FloorWords{Gone: id(3)}
+	if err := settle(c, FloorWords{New: true}); err == nil || errors.Is(err, participant.ErrFloorLost) {
+		t.Fatal("nobody said that it is gone:", err)
+	}
+	if err := settle(c, gone); !errors.Is(err, participant.ErrNoFloor) {
+		t.Fatal("the third one has none either:", err)
+	}
+	if err := settle(b, FloorWords{New: true, Gone: id(3)}); err != nil {
+		t.Fatal(err)
+	}
+	signed := w.stopped(3)
+	if err := b.takeover.fence.floors.Keep(t.Context(), vm, signed); err != nil {
+		t.Fatal(err)
+	}
+	if err := settle(c, gone); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := c.takeover.fence.floors.Floor(t.Context(), vm); err != nil || !slices.Equal(raw, signed) {
+		t.Fatal("not that of the third one:", err)
+	}
+}
+
 // stopped is what the broker signs about a stop of the guest of node m.
 func (w *fenceWorld) stopped(m byte) []byte {
 	w.t.Helper()
@@ -334,7 +423,7 @@ func TestTheFloorsOfTheOtherNode(t *testing.T) {
 	w := newFenceWorld(t)
 	nodes := map[byte]*Node{2: w.start(2), 3: w.start(3)}
 	settle := func(m byte, isNew bool) error {
-		return nodes[m].TakeoverSettleFloors(w.route(nodes[m]))(t.Context(), isNew)
+		return nodes[m].TakeoverSettleFloors(w.route(nodes[m]))(t.Context(), FloorWords{New: isNew})
 	}
 	vm := w.rig.Guest(id(3)).Target.VM
 	if err := settle(2, true); err == nil || errors.Is(err, participant.ErrFloorLost) {
@@ -405,7 +494,7 @@ func TestAGuestWithAFloorIsNotNew(t *testing.T) {
 	if err := b.takeover.fence.floors.Keep(t.Context(), vm, w.stopped(3)); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.TakeoverSettleFloors(w.route(c))(t.Context(), true); !errors.Is(err, ErrNotNew) {
+	if err := c.TakeoverSettleFloors(w.route(c))(t.Context(), FloorWords{New: true}); !errors.Is(err, ErrNotNew) {
 		t.Fatal(err)
 	}
 	if _, err := c.takeover.fence.floors.Floor(t.Context(), vm); !errors.Is(err, participant.ErrNoFloor) {
@@ -437,7 +526,7 @@ func TestAFenceThatIsNotOfThisNode(t *testing.T) {
 	_, runs := n.TakeoverRuns(TakeoverRoute{})(t.Context(), record.NormalAuthority{})
 	_, creators := n.TakeoverCreators()(t.Context(), record.NormalAuthority{})
 	_, floors := n.TakeoverFloors(TakeoverRoute{})(id(2))
-	for _, err := range []error{runs, creators, floors, n.TakeoverSettleFloors(TakeoverRoute{})(t.Context(), true)} {
+	for _, err := range []error{runs, creators, floors, n.TakeoverSettleFloors(TakeoverRoute{})(t.Context(), FloorWords{New: true})} {
 		if !errors.Is(err, ErrNoFence) {
 			t.Error(err)
 		}

@@ -267,8 +267,8 @@ func (s *FloorStore) Keep(ctx context.Context, vm record.UUID, signed []byte) er
 }
 
 // Settle writes the first floor of vm on this node: the highest of what both other nodes keep, each as its Floor gave it.
-// One of them is not enough, as each takeover leaves the floor at two of the three, and this node may have been one. For a
-// guest that is new to all three, a person says so, and all are empty.
+// Each takeover leaves the floor at two of the three, and this node may have been one, so one of them can be too low: it is enough only if a person
+// says that the other node is gone, and then that one is empty here. For a guest that is new to all three, a person says so, and all are empty.
 func (s *FloorStore) Settle(ctx context.Context, vm record.UUID, others [2][]byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

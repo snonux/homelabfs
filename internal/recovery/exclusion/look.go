@@ -3,6 +3,7 @@ package exclusion
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -19,9 +20,13 @@ func (e *Excluder) Look(ctx context.Context, a record.NormalAuthority, pair [2]r
 	if err != nil {
 		return takeover.WaitFor("discovery", err)
 	}
+	ended, err := e.ended(ctx, a, runs, pair)
+	if err != nil {
+		return err
+	}
 	c := takeover.Case{Authority: a, Pair: pair}
 	for _, r := range runs {
-		if r.Daemon != pair[0] && r.Daemon != pair[1] {
+		if r.Daemon != pair[0] && r.Daemon != pair[1] && !slices.Contains(ended, r.Daemon) {
 			c.Open = append(c.Open, fence.Domain{Key: fence.Key{Launch: r.Daemon}})
 		}
 	}

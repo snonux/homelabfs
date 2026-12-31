@@ -34,7 +34,8 @@ func (s State) String() string { return stateNames[s] }
 type Method uint8
 
 const (
-	// Cooperative: CLOSED(P) from the domain after its synced floor.
+	// Cooperative: CLOSED(P) from the domain after its synced floor, or from a later launch of the same node for one that is over
+	// (docs/spec/Takeover/21-a-node-that-comes-back.md, "A daemon that was started again in its guest").
 	Cooperative Method = iota + 1
 	// Fenced: a verified physical fence attestation covering the domain.
 	Fenced
@@ -71,6 +72,7 @@ const (
 // (CLOSED and CONFLICT); Epoch and Term are the refusing floor (SUPERSEDED and
 // REFUSED(registry-revision)).
 // Frontier is the domain's issued frontier for CLOSED.
+// For a launch that is over, a later one of the same node gives it (Cooperative).
 type Reply struct {
 	Domain      Key
 	Answer      Answer

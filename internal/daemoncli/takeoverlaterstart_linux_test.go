@@ -76,3 +76,25 @@ func TestTheControllersGuestEndsByItselfInATakeover(t *testing.T) {
 		return l.serves[1].node.Replication().Ready() == nil && l.serves[2].node.Replication().Ready() == nil
 	})
 }
+
+// The daemon of C is started again in its guest, which runs on, in the middle of a takeover. The daemon that runs says itself that the one
+// before it is over, so the new command ends the takeover, and the one stop is that of A.
+func TestADaemonThatWasStartedAgainInItsGuest(t *testing.T) {
+	l := newWholeLab(t)
+	l.stopOne(0)
+	first := l.begins(2)
+	l.waitsForAPerson()
+	l.stopOne(2)
+	l.startOne(2, l.opts())
+	var attempt string
+	l.p.await("a command that is taken", func() bool {
+		r, _, err := l.give(2, "takeover-start", append(l.named(), "--supersede", first)...)
+		attempt = r.Attempt
+		return err == nil && attempt != ""
+	})
+	l.approvesEach(attempt)
+	if c := l.isOver(); c.State != "FINISHED" || c.Attempt != attempt {
+		t.Fatalf("%+v", c)
+	}
+	l.nowStops(1, 0, 0)
+}

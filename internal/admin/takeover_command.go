@@ -32,7 +32,7 @@ const (
 )
 
 // TakeoverRequest is what the operator names. Attempt is only for an end; LostNode, Authority, Supersede,
-// NodeGone, OnB, Cold, Recorded and OwnerStays are only for a start, Etcd (its ID, 16 hexadecimal digits) and Revision only for an accept, NewGuests only for the floors. ExpectedNode has to be the node that is asked.
+// OnB, Cold, Recorded and OwnerStays are only for a start, NodeGone for that and, with one node, for the floors, Etcd (its ID, 16 hexadecimal digits) and Revision only for an accept, NewGuests only for the floors. ExpectedNode has to be the node that is asked.
 type TakeoverRequest struct {
 	Version      int      `json:"version"`
 	Operation    string   `json:"operation"`
@@ -154,7 +154,10 @@ func decodeTakeover(raw []byte) (r TakeoverRequest, err error) {
 			return r, errors.New("etcd-accept without a revision")
 		}
 	case OpTakeoverFloors:
-		exact = append(exact, "new_guests")
+		exact = append(exact, "new_guests", "node_gone")
+		if len(r.NodeGone) > 1 {
+			return r, errors.New("takeover-floors with more than one node that is gone")
+		}
 	case OpTakeoverBase:
 	default:
 		exact, need = append(exact, "attempt"), append(need, r.Attempt)
