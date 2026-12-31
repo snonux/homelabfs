@@ -185,6 +185,35 @@ func (o *Orders) of(ctx context.Context, attempt record.UUID) (out []file, err e
 	return out, nil
 }
 
+// Paper is what a file with these exact bytes approves, and how a request names it.
+type Paper struct {
+	Run           record.UUID
+	Plan          record.Hash
+	Target        codec.Target
+	Authorization record.Artifact
+}
+
+// Read is the file number of an attempt, for whoever has its bytes: the node, and the host of the broker, to which a person brings the same
+// ones. It refuses every other attempt or number than those in them.
+func Read(raw []byte, attempt record.UUID, number int) (Paper, error) {
+	f := file{number: number, raw: raw}
+	if err := f.read(attempt); err != nil {
+		return Paper{}, err
+	}
+	return Paper{Run: f.run, Plan: f.plan, Target: f.target, Authorization: f.authorization}, nil
+}
+
+// NumberOf is the number of the file that a request names, 0 if it names none of these.
+func NumberOf(a record.Artifact) int {
+	if n := binary.BigEndian.Uint32(a.ID[12:]); a.Kind == authorizationKind && n <= maxNumber {
+		return int(n)
+	}
+	return 0
+}
+
+// FileName is that of a file.
+func FileName(attempt record.UUID, number int) string { return fmt.Sprintf("%s-%d", attempt, number) }
+
 func (f *file) read(attempt record.UUID) error {
 	var a Approval
 	if _, err := admin.StrictJSONKeys(f.raw, maxFile, &a); err != nil {

@@ -1,0 +1,60 @@
+package fencehost
+
+import (
+	"context"
+	"crypto/ed25519"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+
+	"git.buetow.org/homelabfs/internal/fencebroker"
+	"git.buetow.org/homelabfs/internal/fencebroker/brokerend"
+	"git.buetow.org/homelabfs/internal/fencebroker/brokerrun"
+)
+
+// Run is one run of "hfs-fence broker-run" on this host, with the files that a person gives it: plans is the plans file, calls the folder of the asks
+// and the answers, and approvals that of the approvals. Beside it no broker of Plan may run. What differs from the command: the way to the guests is
+// this host's own, the key is in memory, and whether the clock is synchronized is not asked.
+func (h *Host) Run(ctx context.Context, out io.Writer, plans, calls, approvals string) error {
+	if h.cfg.Read == nil {
+		return errors.New("fencehost: nothing reads the store")
+	}
+	raw, err := os.ReadFile(plans) //nolint:gosec // of who runs the test
+	if err != nil {
+		return err
+	}
+	approved, err := brokerend.DecodePlans(raw)
+	if err != nil {
+		return err
+	}
+	h.mu.Lock()
+	if h.broker != nil {
+		h.mu.Unlock()
+		return errors.New("fencehost: another broker holds the store")
+	}
+	h.plans = approved // for the grant of a later start
+	h.mu.Unlock()
+	store, second := filepath.Join(h.cfg.Dir, "store"), filepath.Join(h.cfg.Dir, "copy")
+	return brokerrun.Run{Out: out, Clock: h.cfg.Clock, Synchronized: func() error { return nil }, Plans: approved, Host: executor{h}, Inventory: h.inventory(), Calls: calls,
+		Kernel:   func() (fencebroker.Kernel, error) { return *h.kernel.Load(), nil },
+		Read:     func() (fencebroker.Reader, error) { return h.cfg.Read(store, second) },
+		Open:     func() (brokerend.Store, error) { return h.open() },
+		Key:      func() (ed25519.PrivateKey, error) { return h.key, nil },
+		Approval: func(name string) ([]byte, error) { return os.ReadFile(filepath.Join(approvals, name)) }, //nolint:gosec // of who runs the test
+	}.Do(ctx)
+}
+
+// ArmLaunch implements brokerrun.Host. This host watches each VM from its start.
+func (x executor) ArmLaunch(_ context.Context, c fencebroker.Call) error {
+	g, err := x.hold(c)
+	if err != nil {
+		return err
+	}
+	defer g.mu.Unlock()
+	if g.isOver() {
+		return fmt.Errorf("fencehost: launch %v of %s has ended", c.Launch.Launch, g.name)
+	}
+	return nil
+}

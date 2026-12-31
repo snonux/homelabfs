@@ -85,9 +85,15 @@ type tailFixture struct {
 }
 
 func newTailFixture(t *testing.T, check PrefixCheck) *tailFixture {
+	return newTailFixtureOn(t, check, func(s storage.Filesystem) storage.Filesystem { return s })
+}
+
+// newTailFixtureOn is newTailFixture on the source that wrap returns. A test may not exchange the source
+// later: the check of the prefix reads it from the start of the service on.
+func newTailFixtureOn(t *testing.T, check PrefixCheck, wrap func(storage.Filesystem) storage.Filesystem) *tailFixture {
 	f := setup(t, "sim")
 	x := &tailFixture{fixture: f, sim: f.c.Source.(*vfs.Simulator)}
-	x.src = &faultSource{Filesystem: f.c.Source}
+	x.src = &faultSource{Filesystem: wrap(f.c.Source)}
 	f.c.Source = x.src
 	f.c.PrefixCheck = check
 	f.start()

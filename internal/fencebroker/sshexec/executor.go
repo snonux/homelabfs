@@ -79,6 +79,15 @@ func (x *Executor) Arm(ctx context.Context) error {
 	return nil
 }
 
+// ArmLaunch is Arm for the one launch that a call names. A launch that has ended is an error.
+func (x *Executor) ArmLaunch(ctx context.Context, c fencebroker.Call) error {
+	g, err := x.guest(c)
+	if err != nil {
+		return err
+	}
+	return x.client.arm(ctx, x.left(c), g)
+}
+
 // left is the time that a call may take: also after a clock that went back never more than
 // the bound of one call.
 func (x *Executor) left(c fencebroker.Call) time.Duration {

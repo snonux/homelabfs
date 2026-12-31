@@ -25,12 +25,13 @@ import (
 	"git.buetow.org/homelabfs/internal/fencebroker"
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/fencebroker/filestore"
-	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/approvals"
+	"git.buetow.org/homelabfs/internal/recovery/exclusion/brokerfiles"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/fencehost"
+	"git.buetow.org/homelabfs/internal/transport"
 )
 
 const vmTakeoverPatience = 10 * time.Minute // for one step of a takeover, on emulated VMs: a second one has more journals to read
@@ -43,7 +44,8 @@ type takeoverVMs struct {
 	fences *fencehost.Host
 	found  *fencehost.Statements // the inventory of the broker, from what each guest says
 	beside []*takeoverVMs        // the other volumes on these VMs
-	stated bool                  // each guest has said once what it is, so from now on it says so at each start
+	papers brokerPapers
+	stated bool // each guest has said once what it is, so from now on it says so at each start
 	auth   record.NormalAuthority
 	hash   record.Hash // of the authority that a takeover ends
 	gone   [3]bool     // the VM has lost its power, or its daemon was ended
@@ -254,8 +256,8 @@ func (x *takeoverVMs) starts3() {
 		vms = filepath.Join(os.Getenv("HOME"), "hfs-vms")
 	}
 	var err error
-	x.found = &fencehost.Statements{Dir: x.t.TempDir()}
-	if x.fences, err = fencehost.New(fencehost.Config{Inventory: x.found, Dir: x.t.TempDir(), VMs: vms, Script: "../../tools/cloud/vm.sh", Names: x.names[:3], Say: func(text string, a ...any) { x.t.Logf(text, a...); _, _ = fmt.Fprintf(&x.said, text+"\n", a...) }, Open: filestore.OpenCopiedUnprivileged}); err != nil {
+	x.found = &fencehost.Statements{Dir: x.t.TempDir(), Source: ownFiles}
+	if x.fences, err = fencehost.New(fencehost.Config{Inventory: x.found, Dir: x.t.TempDir(), VMs: vms, Script: "../../tools/cloud/vm.sh", Names: x.names[:3], Say: func(text string, a ...any) { x.t.Logf(text, a...); _, _ = fmt.Fprintf(&x.said, text+"\n", a...) }, Open: filestore.OpenCopiedUnprivileged, Read: filestore.ReadUnprivileged}); err != nil {
 		x.t.Fatal(err)
 	}
 	x.t.Cleanup(func() { // off, for the next run needs them so; what is on their disks stays
@@ -508,26 +510,41 @@ func (x *takeoverVMs) rises(m int) {
 // brokerStops is a person who has the broker prove and record that the guest of VM m has ended, for no takeover.
 func (x *takeoverVMs) brokerStops(m int) {
 	x.t.Helper()
-	x.runs++
-	run, recovery, paper, plan := uuidN(76+x.runs), uuidN(176+x.runs), []byte{x.runs}, sha256.Sum256([]byte("a stop by hand"))
 	target, err := x.fences.Target(x.names[m])
-	if err = errors.Join(err, x.fences.Plan(run, recovery, plan)); err != nil {
+	if err != nil {
 		x.t.Fatal(err)
 	}
-	x.fences.Approve(paper, fencehost.Approval{Run: run, Attempt: recovery, Target: target})
+	x.runs++
+	attempt := uuidN(176 + x.runs)
+	paper, err := approvals.Read(x.signs(attempt.String(), 1, approvals.TargetOf(target)), attempt, 1)
+	if err != nil {
+		x.t.Fatal(err)
+	}
 	v := x.auth.Volumes[0]
 	old := record.Authority{Volume: v.Volume, Generation: v.Generation, Configuration: v.Configuration, Epoch: v.Epoch, Owner: x.auth.Sequencer.Node, Partner: x.auth.OwnerPartner.Node, Members: v.Replicas,
 		CoordinatorTerm: 1, OwnerIncarnation: x.auth.Sequencer.Incarnation, PartnerIncarnation: x.auth.OwnerPartner.Incarnation}
 	next := old
 	next.Epoch, next.CoordinatorTerm = old.Epoch+1, 2
-	raw, err := codec.EncodeRequest(codec.Request{Form: codec.Form1, Run: run, PolicySHA256: codec.PolicyDigest(), AllowlistSHA256: sha256.Sum256(x.fences.Allowlist()), Recovery: recovery, Target: target,
-		Form1:              codec.Form1Binding{PlanSHA256: plan, Predecessors: []record.Authority{old}, Successors: []record.Authority{next}},
-		ServingGenerations: []record.UUID{x.volume}, Nonce: record.Hash{5, x.runs}, Authorization: record.Artifact{Kind: 6, ID: uuidN(200 + x.runs), Length: 1, SHA256: sha256.Sum256(paper)}})
+	raw, err := codec.EncodeRequest(codec.Request{Form: codec.Form1, Run: paper.Run, PolicySHA256: codec.PolicyDigest(), AllowlistSHA256: sha256.Sum256(x.fences.Allowlist()), Recovery: attempt, Target: target,
+		Form1:              codec.Form1Binding{PlanSHA256: paper.Plan, Predecessors: []record.Authority{old}, Successors: []record.Authority{next}},
+		ServingGenerations: []record.UUID{x.volume}, Nonce: record.Hash{5, x.runs}, Authorization: paper.Authorization})
 	if err != nil {
 		x.t.Fatal(err)
 	}
-	looks := x.found.Looks()
-	if res, err := x.fences.Client().Submit(x.t.Context(), raw); err != nil || res.Unknown {
+	looks, calls := x.found.Looks(), x.t.TempDir()
+	node, err := brokerfiles.NewClient(x.t.Context(), calls, transport.WallClock())
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	asks, cancel := context.WithTimeout(x.t.Context(), time.Second)
+	defer cancel()
+	if _, err := node.Submit(asks, raw); !errors.Is(err, exclusion.ErrStillAsked) {
+		x.t.Fatal(err)
+	}
+	if err := x.runsBroker(x.t.Context(), calls); err != nil {
+		x.t.Fatal(err)
+	}
+	if res, err := node.Submit(x.t.Context(), raw); err != nil || res.Unknown {
 		x.t.Fatalf("the broker does not prove that %s has ended: %+v, %v", x.names[m], res, err)
 	}
 	if x.found.Looks() == looks {
@@ -795,20 +812,13 @@ func (x *takeoverVMs) comesTo(attempt, what string, is func(*admin.TakeoverContr
 // approves is the person at the fence host and at the controller: the plan of a run, and the paper for the one stop that it asks for.
 func (x *takeoverVMs) approves(want admin.TakeoverApproval, attempt string) {
 	x.t.Helper()
-	x.runs++
-	run, plan := uuidN(76+x.runs), sha256.Sum256([]byte("the takeover of this test"))
 	target := approvals.Target{VM: want.VM, Node: want.Node, Incarnation: want.Incarnation, Launch: want.Launch}
-	raw, err1 := json.Marshal(approvals.Approval{Version: 1, Attempt: attempt, Number: want.Number, Run: run.String(), PlanSHA256: hex.EncodeToString(plan[:]), Target: target})
-	id, err2 := fsapi.ParseUUID(attempt)
-	stops, err3 := target.Codec()
-	of, err4 := x.fences.Target(x.names[x.lost])
-	if err := errors.Join(err1, err2, err3, err4); err != nil || want.Stop && stops != of { // else the broker is only asked what it recorded
+	stops, err1 := target.Codec()
+	of, err2 := x.fences.Target(x.names[x.lost])
+	if err := errors.Join(err1, err2); err != nil || want.Stop && stops != of { // else the broker is only asked what it recorded
 		x.t.Fatalf("the controller wants to stop %+v, and the lost node is %+v: %v", stops, of, err)
 	}
-	if err := x.fences.Plan(run, id, plan); err != nil {
-		x.t.Fatal(err)
-	}
-	x.fences.Approve(raw, fencehost.Approval{Run: run, Attempt: id, Target: stops})
+	raw := x.signs(attempt, want.Number, target)
 	name := x.fence() + "/" + want.File
 	x.on(x.at, bytes.NewReader(raw), "umask 077; cat >"+name+".new && mv "+name+".new "+name)
 	x.t.Log("approved: ", want.File)

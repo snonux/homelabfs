@@ -55,6 +55,7 @@ type Guest struct {
 	Hangs   bool // it does not follow a stop
 	Unseen  bool // its supervisor did not see how it ended
 	Permit  bool // anybody can start it, by a permit that the launch guard left
+	Open    bool // its launch guard does not close every way
 	Views   []record.UUID
 	stops   int
 }
@@ -346,12 +347,33 @@ func (h host) Observe(_ context.Context, c fencebroker.Call) (fencebroker.Observ
 	return fencebroker.Observation{Launch: c.Launch, Exited: gone, NoDomain: gone, NoReplacement: mine, Continuous: !g.Unseen, HostBoot: h.Kernel.Boot, Stopped: h.Clock.Now()}, nil
 }
 
+// ArmLaunch implements brokerrun.Host: only a launch that runs can be watched from now on.
+func (h host) ArmLaunch(_ context.Context, c fencebroker.Call) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if g := h.on(c.Target.VM); !g.Running || g.Target.Launch != c.Launch {
+		return errors.New("this launch does not run")
+	}
+	return nil
+}
+
+// Host is the way of a broker process to the guests, which is also what it finds in them.
+type Host interface {
+	fencebroker.Executor
+	fencebroker.Looker
+	fencebroker.Collateral
+	ArmLaunch(ctx context.Context, c fencebroker.Call) error
+}
+
+// Host gives it for a broker of the test's own.
+func (r *Rig) Host() Host { return host{r} }
+
 // Look implements fencebroker.Looker. A guest that runs is there, whoever started it.
 func (h host) Look(_ context.Context, t codec.EnrolledTarget, _ time.Time) (fencebroker.Standing, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	g := h.on(t.VM)
-	return fencebroker.Standing{HostBoot: h.Kernel.Boot, NoPermit: !g.Permit, Closed: true, NoProcess: !g.Running, NoContext: !g.Running}, nil
+	return fencebroker.Standing{HostBoot: h.Kernel.Boot, NoPermit: !g.Permit, Closed: !g.Open, NoProcess: !g.Running, NoContext: !g.Running}, nil
 }
 
 // Roles implements fencebroker.Collateral.

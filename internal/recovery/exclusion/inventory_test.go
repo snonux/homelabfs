@@ -12,6 +12,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fencebroker"
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/fencebroker/collateral"
+	"git.buetow.org/homelabfs/internal/fencebroker/filestore"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/exclusiontest"
@@ -69,11 +70,11 @@ type perRun struct {
 }
 
 func (p perRun) Roles(ctx context.Context, a codec.Allowlist, t codec.EnrolledTarget, r codec.Request) (fencebroker.Found, error) {
-	return collateral.NewUnprivileged(p.write(r.Run), p.clusterFile).Roles(ctx, a, t, r)
+	return collateral.NewForTest(p.write(r.Run), p.clusterFile, filestore.ReadFileUnprivileged).Roles(ctx, a, t, r)
 }
 
 func (p perRun) Present(ctx context.Context, a codec.Allowlist, t codec.EnrolledTarget, run record.UUID) ([]codec.GuestViews, string, error) {
-	return collateral.NewUnprivileged(p.write(run), p.clusterFile).Present(ctx, a, t, run)
+	return collateral.NewForTest(p.write(run), p.clusterFile, filestore.ReadFileUnprivileged).Present(ctx, a, t, run)
 }
 
 // Every node of an all-origin volume serves it, and no cluster file names it: C3 has to come through the broker's own inventory all
