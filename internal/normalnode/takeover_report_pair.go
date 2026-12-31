@@ -25,7 +25,8 @@ var (
 	// ErrOtherSurvey: since S5 a journal here got a frame or lost one, or something beside the journals changed. The other
 	// node would choose from something else.
 	ErrOtherSurvey = errors.New("normalnode: this disk does not make the survey any more that both nodes had at S5")
-	// ErrDoorBusy: this node is at work on another ask or on a step. Nothing is wrong, and the caller asks again.
+	// ErrDoorBusy: this node does not look now, and the caller asks again. Mostly it is at work, on this ask or another one. It is also that
+	// etcd does not say yet whose the attempt is, an install, or the end of the daemon: the text behind it says which.
 	ErrDoorBusy    = errors.New("normalnode: this node is at work for a takeover, ask again")
 	errSaidDamaged = errors.New("normalnode: what this node keeps from beside the other one's report is damaged")
 )
@@ -34,6 +35,9 @@ var (
 // proved, and only if that is what S5 found at both nodes. agreed is the digest in the evidence of S5. Whoever decides
 // from it decides by Both.Attempt, and by no word of his own. It is for a caller in this process, and goes through the door as an
 // ask of L1 does: from has to be the controller of the attempt, the place has to be free, and the end of the daemon waits.
+//
+// It keeps no result, as that is all frames of both disks. So if its work lasts longer than one ask, each call is an ErrDoorBusy, for good.
+// Whoever wants to call it in a daemon with long journals has to change that first.
 func (n *Node) SurveyedPair(ctx context.Context, from record.Launch, p record.TransitionPromise, agreed record.Hash) (none survey.Both, err error) {
 	raw, err := record.EncodeTransitionPromise(p)
 	if err != nil {
@@ -67,7 +71,7 @@ func (n *Node) SurveyedPair(ctx context.Context, from record.Launch, p record.Tr
 		return none, err
 	default:
 		if said.State == record.ReportBusy {
-			return none, ErrDoorBusy
+			return none, fmt.Errorf("%w: %s", ErrDoorBusy, said.Detail)
 		}
 		return none, fmt.Errorf("%w: the door gives nothing (state %d) %s", ErrReportEarly, said.State, said.Detail)
 	}
