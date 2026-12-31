@@ -4,7 +4,7 @@
 > HomelabFS, exported from the task database on 2026-12-27; from now on this
 > file is the task list. When: to choose the next piece of work. Sections: How to
 > use it, Milestone M1, Questions only Paul can answer, 1 to 5 the tasks by
-> group, Done.
+> group, 6 a later version, Done.
 
 ## How to use it
 
@@ -48,7 +48,6 @@ None of them blocks M1. Do not wait for an answer; take the default.
 | Question | Default until then |
 |---|---|
 | How does lab work on f3 go on, now that it carries production? | No lab work. VMs instead. |
-| May transactions across volumes (`8w3`, `9w3`), moving the preferred owner (`lz3`) and the emergency mode (`lr3`, `mr3`, `rw3`, `e65`) wait for a later version? The observer suggested it on 2026-12-27. | They stay in the scope, but come last. |
 | `qc5`: is a limit of 128 VM restarts for each volume acceptable? Suggested: yes for test volumes. | The flag stays off. |
 | `cl5`: does he accept the six named losses of the repair tool? | Disposable data only. |
 
@@ -107,13 +106,6 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 - State: G1 and G2 merged; the guard is off. The variant `mb5-5c-on` is parked for good (needs a second disk, which f3 does not get).
 - Next: Takeover side and broker process (slices 6 to 9), after `ad5` has a real caller.
-
-### lz3: Move a volume's preferred owner to the node that uses it most
-
-[notes](docs/todo-notes/lz3.md) · needs `205`
-
-- State: Not started. Five facts it needs have no source yet (branch `gap-qr3-lz3`).
-- Next: After `205`. Candidate for a later version, see Questions.
 
 ### 205: Native suite: failures, recovery and durability with three real nodes
 
@@ -182,13 +174,6 @@ None of them blocks M1. Do not wait for an answer; take the default.
 - State: Plan written, all 17 cases passed in four VMs with k3s ([results](docs/lab/results/20261229-csi-vms/about.txt)).
 - Next: The lab step, for Paul: two isolated worker VMs ([what it needs](docs/design/Canary-plan/10-csi-cases.md#the-lab-step-for-paul)).
 
-### e65: Emergency mode: local writes, boot gate and controllers in the daemon
-
-[notes](docs/todo-notes/e65.md) · needs `205`
-
-- State: C1 to C5 merged, off by default.
-- Next: C6 to C9 after `205`.
-
 ## 3. Later phases, each waits for the core
 
 ### m15: Rolling upgrade: version negotiation and refusal of unknown formats
@@ -231,35 +216,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/pr3.md) · needs `o15`
 
 - State: Each row compared with its tests on 2026-12-29, what was missing for the wired daemon added ([map](docs/Security.md#sec-coverage-map-em22)). `all_origin_replication_interface` ties replication to the [WireGuard interface](docs/Security.md#the-interface-of-the-replication), off by default.
-- Next: What is open waits for others: a removal without a restart for `nr3`, SEC05 in a daemon for `lr3`, `mr3` and `e65`, the real hosts for a lab step.
-
-### rw3: Emergency mode: record formats
-
-[notes](docs/todo-notes/rw3.md) · needs `rr3`
-
-- State: The parts EM01 to EM06 are done.
-- Next: Reader and upgrade gates on top of `m15`.
-
-### lr3: Emergency mode: switch it on when most nodes are gone
-
-[notes](docs/todo-notes/lr3.md) · needs `rw3`
-
-- State: Not started as a command.
-- Next: After `rw3`. Never without proof of a fence, never by itself.
-
-### mr3: Emergency mode: let nodes back in and leave it
-
-[notes](docs/todo-notes/mr3.md) · needs `lr3`
-
-- State: Not started.
-- Next: After `lr3`.
-
-### 8w3: Transactions across volumes
-
-[notes](docs/todo-notes/8w3.md) · needs `r15`
-
-- State: Not started.
-- Next: After `r15`. Candidate for a later version, see Questions.
+- Next: What is open waits for others: a removal without a restart for `nr3`, SEC05 in a daemon for `lr3`, `mr3` and `e65` (a [later version](#6-a-later-version), so it stays open in this one), the real hosts for a lab step.
 
 ### u15: Transaction tests on real FUSE with several mounts
 
@@ -267,13 +224,6 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 - State: Not started.
 - Next: After `r15`; Linux first (CI or a VM), then FreeBSD.
-
-### 9w3: Suite for transactions and aliases over several mounts
-
-[notes](docs/todo-notes/9w3.md) · needs `8w3`, `u15`
-
-- State: Not started.
-- Next: After `8w3` and `u15`.
 
 ### or3: Snapshot from outside: barrier, checked restore, rollback
 
@@ -306,10 +256,10 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 ### ov3: Scripts for canary deployment, fencing, power and restore
 
-[notes](docs/todo-notes/ov3.md) · needs `cw3`, `lv3`, `lz3`, `mv3`, `nv3`
+[notes](docs/todo-notes/ov3.md) · needs `cw3`, `lv3`, `mv3`, `nv3`
 
 - State: Not started.
-- Next: After the five tasks it needs.
+- Next: After the four tasks it needs. It also needed `lz3`, now in a [later version](#6-a-later-version): the scripts leave out moving the preferred owner.
 
 ## 4. Runs in Paul's lab
 
@@ -329,10 +279,10 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 ### aw3: Transactions
 
-**lab** · [notes](docs/todo-notes/aw3.md) · needs `9w3`, `jr3`
+**lab** · [notes](docs/todo-notes/aw3.md) · needs `jr3`
 
 - State: Not started.
-- Next: After `9w3` and `jr3`.
+- Next: After `jr3`. It also needed `9w3`, now in a [later version](#6-a-later-version): this run then covers transactions within one volume only, and `r15` and `u15` have to be done first.
 
 ### cb5: Snapshot barrier S01 and S02
 
@@ -343,10 +293,10 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 ### sr3: Emergency, membership, snapshot, security and operations
 
-**lab** · [notes](docs/todo-notes/sr3.md) · needs `jr3`, `lz3`, `mr3`, `nr3`, `or3`, `pr3`, `rr3`
+**lab** · [notes](docs/todo-notes/sr3.md) · needs `jr3`, `nr3`, `or3`, `pr3`, `rr3`
 
 - State: Not started.
-- Next: After the tasks it needs.
+- Next: After the tasks it needs. It also needed `lz3` and `mr3`, now in a [later version](#6-a-later-version): the emergency cases (E01 to E04, that part of M02, SEC05) and moving the preferred owner stay "not run".
 
 ### zk5: First canary on f3 with Rocky, 24 hours, synthetic data
 
@@ -357,26 +307,26 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 ### pv3: Later canary with fencing, power, restore and takeover
 
-**lab** · [notes](docs/todo-notes/pv3.md) · needs `lz3`, `ov3`, `sr3`, `zk5`
+**lab** · [notes](docs/todo-notes/pv3.md) · needs `ov3`, `sr3`, `zk5`
 
 - State: Not started.
-- Next: Last of all runs.
+- Next: Last of all runs. It also needed `lz3`, now in a [later version](#6-a-later-version): this canary keeps its preferred owner.
 
 ## 5. Closing
 
 ### mz3: Check that every finding of the audit of 30 October is repaired
 
-[notes](docs/todo-notes/mz3.md) · needs `lz3`
+[notes](docs/todo-notes/mz3.md) · needs `lz3`, which is in a [later version](#6-a-later-version)
 
 - State: Not started.
-- Next: Go through [the review](docs/reviews/20261030-multiwriter-review.md) finding by finding against the final code.
+- Next: D7 (moving the preferred owner) stays open until `lz3`, and so do the parts of D3 (emergency mode) and D4 (`8w3`) that are in the later version. So this task cannot close in this one; the other findings can be checked. Go through [the review](docs/reviews/20261030-multiwriter-review.md) finding by finding against the final code.
 
 ### nz3: Set the audit marker after `mz3`
 
 [notes](docs/todo-notes/nz3.md) · needs `mz3`
 
 - State: Not started.
-- Next: Start tag `audit/2026-10-30`; ask Paul before the tag is pushed.
+- Next: Waits with `mz3` for the later version. Start tag `audit/2026-10-30`; ask Paul before the tag is pushed.
 
 ### u35: Reminder for Paul: undo the temporary hold of package updates
 
@@ -384,6 +334,61 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 - State: Waits for the end of the project.
 - Next: Only Paul can do it, in his own configuration repository; the reminder also stays in his task list.
+
+## 6. A later version
+
+Paul, 2026-12-31: transactions across volumes, moving a volume's preferred owner and the emergency
+mode wait for a later version. The time until then goes to the failure tests. Do not start these
+before this version is done. What is merged of them stays as it is, off by default.
+
+### 8w3: Transactions across volumes
+
+[notes](docs/todo-notes/8w3.md) · needs `r15`
+
+- State: Not started.
+- Next: After `r15`.
+
+### 9w3: Suite for transactions and aliases over several mounts
+
+[notes](docs/todo-notes/9w3.md) · needs `8w3`, `u15`
+
+- State: Not started.
+- Next: After `8w3` and `u15`.
+
+### lz3: Move a volume's preferred owner to the node that uses it most
+
+[notes](docs/todo-notes/lz3.md) · needs `205`
+
+- State: Not started. Five facts it needs have no source yet (branch `gap-qr3-lz3`).
+- Next: After `205`.
+
+### rw3: Emergency mode: record formats
+
+[notes](docs/todo-notes/rw3.md) · needs `rr3`
+
+- State: The parts EM01 to EM06 are done.
+- Next: Reader and upgrade gates on top of `m15`.
+
+### lr3: Emergency mode: switch it on when most nodes are gone
+
+[notes](docs/todo-notes/lr3.md) · needs `rw3`
+
+- State: Not started as a command.
+- Next: After `rw3`. Never without proof of a fence, never by itself.
+
+### mr3: Emergency mode: let nodes back in and leave it
+
+[notes](docs/todo-notes/mr3.md) · needs `lr3`
+
+- State: Not started.
+- Next: After `lr3`.
+
+### e65: Emergency mode: local writes, boot gate and controllers in the daemon
+
+[notes](docs/todo-notes/e65.md) · needs `205`
+
+- State: C1 to C5 merged, off by default.
+- Next: C6 to C9 after `205`.
 
 ## Done
 
