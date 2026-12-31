@@ -234,7 +234,7 @@ func (r *Run) answers(o Order, order []byte, a Answer) error {
 		return bad("it is for another order")
 	}
 	old := o.Step == StepShut || o.Step == StepRetire
-	if a.By != o.Transition && !(old && slices.Contains(o.Supersedes, a.By)) {
+	if a.By != o.Transition && (!old || !slices.Contains(o.Supersedes, a.By)) {
 		return bad("it is by transition " + a.By.String())
 	}
 	want := a.What // of a mark and a retirement only the node knows the bytes

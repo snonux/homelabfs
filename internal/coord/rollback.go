@@ -429,7 +429,7 @@ func (c *Client) asPlanned(req RollbackRequest, v []value) (s Snapshot, known []
 		return s, known, reserved, err
 	}
 	hold := s.Policy.LossHold
-	if hold != nil && !(slices.Contains(req.Supersedes, hold.Transition) && hold.Closure == req.Closure && slices.Equal(hold.Members, []fsapi.UUID{req.Volume})) {
+	if hold != nil && (!slices.Contains(req.Supersedes, hold.Transition) || hold.Closure != req.Closure || !slices.Equal(hold.Members, []fsapi.UUID{req.Volume})) {
 		return s, known, reserved, fmt.Errorf("%w: transition %s, which is not superseded here", ErrLossHold, hold.Transition)
 	}
 	for i, want := range []int64{req.PolicyRevision, req.GrantRevision, req.ActivationRevision, req.ReservationRevision} {

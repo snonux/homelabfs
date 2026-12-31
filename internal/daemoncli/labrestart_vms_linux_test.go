@@ -54,6 +54,13 @@ func (v *labVMs) register() {
 func (v *labVMs) formOrdered() record.NormalAuthority {
 	v.t.Helper()
 	a := v.form()
+	v.carriesFormation()
+	return a
+}
+
+// carriesFormation carries the records of the first launch.
+func (v *labVMs) carriesFormation() {
+	v.t.Helper()
 	dir := uuidN(101).String()
 	for _, kind := range []string{"attestation", "receipt"} {
 		for m := range v.configs {
@@ -68,7 +75,6 @@ func (v *labVMs) formOrdered() record.NormalAuthority {
 			}
 		}
 	}
-	return a
 }
 
 // host runs a command of tools/cloud/vm.sh on the VM m itself.

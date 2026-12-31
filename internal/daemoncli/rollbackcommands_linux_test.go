@@ -22,6 +22,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
 	"git.buetow.org/homelabfs/internal/recovery/rollback"
+	"git.buetow.org/homelabfs/internal/snapshot/restore"
 )
 
 // ran is a command of the operator. Its answer is what it printed.
@@ -89,26 +90,32 @@ func (o *operator) writes(name string, raw []byte, err error) string {
 // receives puts the set where rollback-check looks for it. The records and the authority come with the statements.
 func (o *operator) receives() {
 	o.set = o.target
-	in := o.received
+	laysOut(o.t, o.set, o.received)
+}
+
+// laysOut writes what belongs to the set in beside its components, which are in dir.
+func laysOut(t *testing.T, dir string, in restore.Input) {
+	t.Helper()
 	var all []rollback.SetComponent
 	for _, c := range in.Components {
-		rel, err := filepath.Rel(o.set, c.Target)
+		rel, err := filepath.Rel(dir, c.Target)
 		if err != nil {
-			o.t.Fatal(err)
+			t.Fatal(err)
 		}
 		all = append(all, rollback.SetComponent{Node: c.Node.String(), Dataset: c.Dataset, Target: rel, DatasetGUID: c.DatasetGUID, SnapshotGUID: c.SnapshotGUID})
 	}
-	raw, err := json.Marshal(all)
-	o.writes(filepath.Join(o.set, rollback.SetComponents), raw, err)
-	for name, raw := range map[string][]byte{rollback.SetAllowlist: in.Allowlist, rollback.SetManifest: in.Manifest, rollback.SetSeal: in.Seal, rollback.SetCoordination: in.Coordination} {
-		o.writes(filepath.Join(o.set, name), raw, nil)
+	components, err := json.Marshal(all)
+	if err = errors.Join(err, os.Mkdir(filepath.Join(dir, rollback.SetInventory), 0o700)); err != nil {
+		t.Fatal(err)
 	}
-	inventory := filepath.Join(o.set, rollback.SetInventory)
-	if err := os.Mkdir(inventory, 0o700); err != nil {
-		o.t.Fatal(err)
-	}
+	files := map[string][]byte{rollback.SetComponents: components, rollback.SetAllowlist: in.Allowlist, rollback.SetManifest: in.Manifest, rollback.SetSeal: in.Seal, rollback.SetCoordination: in.Coordination}
 	for i, raw := range in.Inventory {
-		o.writes(filepath.Join(inventory, "00000"+itoa(i)+".json"), raw, nil)
+		files[rollback.SetInventory+"/00000"+itoa(i)+".json"] = raw
+	}
+	for name, raw := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
