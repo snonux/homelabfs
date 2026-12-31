@@ -5,23 +5,70 @@ package daemoncli
 // Attacks of the review of copy_fill.go, with real daemons.
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
 
+// TestReviewUndeliveredSlowHelper is TestUndeliveredHelper with the second of a released daemon between two rounds of the catch-up.
+func TestReviewUndeliveredSlowHelper(t *testing.T) {
+	config := os.Getenv(liveDaemon)
+	if config == "" {
+		t.Skip("only a helper")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	defer stop()
+	c, err := loadConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := undeliveredOptions()
+	opts.tick = time.Second
+	cut := &bulkCut{to: os.Args[len(os.Args)-1]}
+	opts.bulk = cut.dial
+	go func() {
+		for ; !present(filepath.Join(filepath.Dir(config), noDelivery)) && ctx.Err() == nil; time.Sleep(proofPause) {
+		}
+		cut.set(true)
+		fmt.Println("cut off")
+	}()
+	serve, err := startReplicationServe(ctx, c, slog.New(slog.NewJSONHandler(os.Stderr, nil)), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Println("launch", serve.node.Identity().Incarnation)
+	go victimClient(ctx, serve, func(int) bool { return present(filepath.Join(filepath.Dir(config), noWrite)) })
+	if err := serve.run(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // endsUndelivered lets the client at daemon m write, ends the delivery to A, and kills m. early: in the first seconds of the session.
-// busy: in the middle of its writes.
-func endsUndelivered(t *testing.T, m int, early, busy bool) *proof {
+// busy: in the middle of its writes. delivered: how long an early one writes before the end of the delivery.
+func endsUndelivered(t *testing.T, m int, early, busy bool, delivered ...time.Duration) *proof {
 	t.Helper()
 	p := newProof(t, startEtcdMembers(t, 1), "", func(c *catchUpCluster) { c.retirement(true) })
 	p.often = true
-	p.serveBeside(m, exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestUndeliveredHelper$", p.configs[0].NodeID))
+	helper := "TestUndeliveredHelper"
+	if early {
+		helper = "TestReviewUndeliveredSlowHelper"
+	}
+	p.serveBeside(m, exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+helper+"$", p.configs[0].NodeID))
 	b := p.victim()
+	if early {
+		p.await("the session", func() bool { return p.acknowledged(m) > 0 })
+		for _, d := range delivered {
+			time.Sleep(d)
+		}
+	}
 	puts := func(name string) {
 		if err := os.WriteFile(filepath.Join(filepath.Dir(configName(p.configs[m])), name), nil, 0o600); err != nil {
 			t.Fatal(err)
@@ -61,11 +108,25 @@ func TestReviewCopyFillOfC(t *testing.T) {
 	p.goesOnFar(1, 150)
 }
 
-// B is killed in the first seconds of its session with A. Its checkpoints of that time never came as PROGRESS (progressSteady).
-func TestReviewCopyFillFindingEarlyInASession(t *testing.T) {
+// B is killed before its first delivery to A: A has no copy of B's journal at all. The pass
+// ends in checkpointEvidence.complete, before anything is filled.
+func TestReviewCopyFillFindingBeforeTheFirstDelivery(t *testing.T) {
 	p := endsUndelivered(t, 1, true, false)
 	if wrote, last := p.lastPass(2); wrote < 150 {
 		t.Errorf("C wrote %d; A says %q", wrote, last)
+	}
+}
+
+// B is killed after a delivery, but in the first seconds of its session with A. Its
+// checkpoints of that time do not come as PROGRESS (progressSteady).
+func TestReviewCopyFillFindingEarlyInASession(t *testing.T) {
+	for _, d := range []time.Duration{1700, 2000, 2300, 2600} {
+		t.Run(fmt.Sprint(int(d)), func(t *testing.T) {
+			p := endsUndelivered(t, 1, true, false, d*time.Millisecond)
+			if wrote, last := p.lastPass(2); wrote < 150 {
+				t.Errorf("C wrote %d; A says %q", wrote, last)
+			}
+		})
 	}
 }
 
