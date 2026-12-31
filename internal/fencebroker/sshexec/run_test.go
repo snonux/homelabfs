@@ -80,7 +80,9 @@ func newRunFixture(t *testing.T) *runFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.c = cli{out: f.out, clock: &fastClock{}, read: filestore.ReadUnprivileged, file: filestore.ReadFileUnprivileged, folder: filestore.CheckFolderUnprivileged, found: func(inventory, clusterFile string) collateral.Source { return collateral.NewForTest(inventory, clusterFile, filestore.ReadFileUnprivileged) },
+	f.c = cli{out: f.out, clock: &fastClock{}, read: filestore.ReadUnprivileged, file: filestore.ReadFileUnprivileged, folder: filestore.CheckFolderUnprivileged, found: func(inventory, clusterFile string) collateral.Source {
+		return collateral.NewForTest(inventory, clusterFile, filestore.ReadFileUnprivileged)
+	},
 		synced: func() error { return nil }, kernel: func() (fencebroker.Kernel, error) { return fencebroker.Kernel{Host: record.Hash{1}, Boot: boot}, nil },
 		open: func(dir, copyDir string) (brokerend.Store, error) {
 			return filestore.OpenCopiedUnprivileged(dir, copyDir)
