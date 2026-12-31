@@ -295,3 +295,47 @@ func TestReviewNoControlCharacters(t *testing.T) {
 		t.Errorf("%q", err)
 	}
 }
+
+// Second look: the guest starts between the two looks. The one under the lock refuses, and nothing is written.
+func TestReviewTheHostIsAskedUnderTheLock(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	g := b.again()
+	g.Running = false
+	paper, puts := b.paper(g, nil), b.Store.Puts()
+	b.onOpen = func() { b.onOpen, g.Running = nil, true }
+	if err := b.grants(paper); !errors.Is(err, grantrun.ErrRefused) || b.Store.Puts() != puts {
+		t.Fatal(err, b.Store.Puts()-puts)
+	}
+	g.Running = false
+	if err := b.grants(paper); err != nil {
+		t.Fatal("wedged: ", err)
+	}
+}
+
+// Second look: a granted launch is stopped before it ever started. Newest stays the one that ran, so an old approval with other white space is
+// for the newest launch again. It gives another launch, and still one start.
+func TestReviewAStopOfAGrantThatNeverStarted(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	g := b.fenced(true)
+	ran := g.Target
+	paper := b.paper(g, nil)
+	if err := b.grants(paper); err != nil {
+		t.Fatal(err)
+	}
+	never := b.granted(g)
+	g.Target.Launch = never
+	b.fenced(true)
+	g.Target = ran
+	b.refuses(paper, "was used")
+	if err := b.grants(append(bytes.Clone(paper), ' ')); err != nil {
+		t.Fatal(err)
+	}
+	if b.permits(g, never) == nil || b.permits(g, b.granted(g)) != nil {
+		t.Error("two launches may start")
+	}
+	b.starts(g, b.granted(g))
+	g.Running = false
+	b.refuses(append(bytes.Clone(paper), '\n'), "the newest one")
+}

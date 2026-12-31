@@ -77,3 +77,20 @@ By the author, all before the merge.
 ## Not checked
 
 A real host, FreeBSD, `vm-bhyve`, a file store with a power cut (I used the store in RAM; the file store had its own reviews), the VM tests, which I only read, and the race detector.
+
+## Second look
+
+2026-12-31, by the same reviewer, of `badce18cc`, the cures alone. **Verdict: PASS.** All five cures hold, and I found nothing new that loses a proof, grants a second start or wedges a guest. One sentence is left (S1, text, at the next change of part 11).
+
+- **G1, the host look.** The look under the store's lock decides: a guest that starts between the two looks is refused, and nothing is written (`TestReviewTheHostIsAskedUnderTheLock`). It reads the guest by the same function as the launch guard. A stopped guest passes; a start without a bhyve yet, a locked guest and other disks refuse, only as long as they last (`TestReviewDownIsWhatTheGuardAsks`).
+  - **No deadlock with the guard.** It takes the helper's lock and then the store's, the grant the other way round. But the guard tries the store's lock once and gives up, and the helper waits 2 s for its own. So one or both refuse, and the next try goes through.
+  - It also refuses where the guard's look would: Rocky runs, other memory, autostart. It does not ask for a closed configuration or a left permit; the guard does, before the start. A start by hand behind the look stays unseen, as before.
+- **G2.** The open operation comes first in both forms, before *may start* and *was used*. It ends by the same commands as before, so nobody is held longer.
+- **G3.** `Newest` is what ran last by the records. `Proof` is still about the launch that was revoked last, as the broker asks, and the others are named. A start by an older guard without a record is not seen, as before; its stop is, by `Proof`.
+- **G4.** The same file goes through after a kill, as it says `true` already. Once a new stop is COMPLETED, `false` is wanted again.
+- **The changed tests** are right. The one for G1 now shows that the grant is refused and the stop proven. `blind` stands for a start that the host does not show, and keeps the way out and G2 tested.
+- **G5.** The sentences are right, and the order of the runbook works.
+
+**S1, text, low.** Point 3 of part 11 says that an approval of before a later *stop* names an old launch. With the new `Newest` only a later *start* does that. If a granted launch is stopped before it ever started, an old approval is for the newest launch again, also a used one with other white space. It gives one launch more, but the one before is revoked and never ran, so it is still one start (`TestReviewAStopOfAGrantThatNeverStarted`). **Cure:** strike "or a later stop".
+
+Not checked: as above; the takeovers in VMs run beside this.
