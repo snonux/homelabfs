@@ -83,12 +83,16 @@ func TestTakeoverFactsAtThreeDaemons(t *testing.T) {
 			if f.Space == nil || len(f.Space.Places) == 0 || f.Space.Places[0].Free == 0 || len(f.Space.Journals) < len(f.Work) {
 				t.Fatalf("daemon %d has no word of its room: %+v", to, f.Space)
 			}
+			if f.Ends == nil || len(f.Ends.Joined) != 0 {
+				t.Fatalf("daemon %d: %+v", to, f.Ends)
+			}
+			f.Ends.Joined = nil // decoded, none is an empty list
 			for i := range f.Space.Places {
 				f.Space.Places[i].Free = 0 // others use this disk too
 			}
 		}
 		if !reflect.DeepEqual(own, asked) {
-			t.Fatalf("daemon %d says of itself\n%+v\nand to the other one\n%+v", to, own, asked)
+			t.Fatalf("daemon %d says of itself\n%+v\n%+v\n%+v\nand to the other one\n%+v\n%+v\n%+v", to, own, own.Space, own.Ends, asked, asked.Space, asked.Ends)
 		}
 	}
 	if now := l.revision(); now != revision {
