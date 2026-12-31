@@ -64,6 +64,7 @@ type nodeReport struct {
 	mostNames   int64 // the same of what earlier attempts left, zero is maxNames
 	batch       int   // of frames that go at once, zero is frameBatch
 	settings    viewSettings
+	roles       *roleState      // for an authority with transactions
 	base        *succession     // what the authority began with; nil for the empty volume, and at a node that lacks it
 	successors  *SuccessorFiles // nil: noSuccessor says why
 	ahead       *preparation    // what I3 does beside the file of the authority
@@ -113,7 +114,7 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 	self := record.Launch{Node: id.Node, Incarnation: id.Incarnation}
 	r := &nodeReport{authority: a, promise: p, self: self, current: c.roles.Journal, journals: c.journals, seals: reportSeals{n.takeover.root, p.Transition},
 		look: func(ctx context.Context) planDisk { return n.planDisk(ctx, a, hash) }, now: time.Now, remembers: &n.takeover.reports,
-		settings: settingsOf(c.roles), base: n.repl.roles.succeeds(hash), successors: n.takeover.successors, noSuccessor: n.takeover.noSuccessor, server: n.takeover.serving(), handed: &n.takeover.handed}
+		settings: settingsOf(c.roles), roles: n.repl.roles, base: n.repl.roles.succeeds(hash), successors: n.takeover.successors, noSuccessor: n.takeover.noSuccessor, server: n.takeover.serving(), handed: &n.takeover.handed}
 	if n.takeover.successors != nil {
 		r.ahead = n.preparation(c.journals, c.roles.Journal)
 	}
