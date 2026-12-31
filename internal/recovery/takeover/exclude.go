@@ -83,7 +83,7 @@ func (c *Controller) fences(ctx context.Context, l *lines, cmd Command, own reco
 	case reason == "discovery" || strings.HasPrefix(reason, FloorUnknown): // it can pass, and at D5 it must not end the attempt
 		l.add(BlockDiscovery, "see to what that node cannot read", "what C3 needs is not known now (%s): %v", reason, err)
 	case strings.HasPrefix(reason, NoRecordedStop):
-		l.add(BlockCannotFence, "a person: look at the records of the fence broker. If it recorded the stop of that launch, give the command again with --stops-recorded. If it did not, nothing in this version closes it. "+RestartCost, "C3 could not come to its end (%s): %v", reason, err)
+		l.add(BlockCannotFence, "a person: look at the records of the fence broker (hfs-fence broker-show). If it recorded the stop of that launch, or its launch guard started that guest again since in the same boot of the host, give the command again with --stops-recorded. If neither, nothing in this version closes it. "+RestartCost, "C3 could not come to its end (%s): %v", reason, err)
 	default:
 		l.add(BlockCannotFence, "a person: see to the guest or the floor that reason names, before anything is stopped. "+RestartCost, "C3 could not come to its end (%s): %v", reason, err)
 	}

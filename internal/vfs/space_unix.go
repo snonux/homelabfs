@@ -22,7 +22,16 @@ func fileSystemSpace(d *os.File) (Space, error) {
 		}
 		break
 	}
-	return spaceIn(&stat)
+	s, err := spaceIn(&stat)
+	if err != nil {
+		return s, err
+	}
+	var of unix.Stat_t
+	if unix.Fstat(int(d.Fd()), &of) == nil {
+		s.Device = uint64(of.Dev) //nolint:unconvert // the types differ between the systems
+	}
+	runtime.KeepAlive(d)
+	return s, nil
 }
 
 // spaceIn takes Bavail and not Bfree, which counts what only root may use. The types differ

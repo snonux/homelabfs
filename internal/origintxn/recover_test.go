@@ -35,6 +35,25 @@ func (w *world) outcome(t testing.TB, number uint64) record.TxnOutcome {
 	return *p.Reply.Outcome
 }
 
+// A takeover changes no membership, so its successor has the registry revision of the authority before. The epoch alone goes up.
+func TestASuccessorKeepsTheRegistryRevision(t *testing.T) {
+	for _, r := range []struct {
+		revision, epochs uint64
+		follows          bool
+	}{{5, 1, true}, {6, 1, true}, {4, 1, false}, {5, 0, false}, {6, 0, false}} {
+		a := record.NormalAuthority{Volumes: []record.NormalVolume{{Volume: id(9), Epoch: 1}, {Volume: id(10), Epoch: 3}}}
+		b := a
+		a.RegistryRevision, b.RegistryRevision = 5, r.revision
+		b.Volumes = slices.Clone(a.Volumes)
+		for i := range b.Volumes {
+			b.Volumes[i].Epoch += r.epochs
+		}
+		if err := succeeds(a, b); (err == nil) != r.follows || err != nil && !errors.Is(err, ErrContradiction) {
+			t.Errorf("%+v: %v", r, err)
+		}
+	}
+}
+
 // Missing evidence waits, conflicting evidence quarantines, and neither ever
 // decides anything.
 func TestRecoverRefusesIncompleteOrConflictingEvidence(t *testing.T) {
@@ -83,7 +102,7 @@ func TestRecoverRefusesIncompleteOrConflictingEvidence(t *testing.T) {
 			in.Successor.Volumes[1].Epoch = w.a.Volumes[1].Epoch
 		}, ErrContradiction},
 		{"a successor with an old registry revision", func(_ *testing.T, w *world, in *RecoverInput) {
-			in.Successor.RegistryRevision = w.a.RegistryRevision
+			in.Successor.RegistryRevision = w.a.RegistryRevision - 1
 		}, ErrContradiction},
 		{"another closure", func(_ *testing.T, _ *world, in *RecoverInput) { in.Successor.Closure = id(0x5e) }, ErrContradiction},
 		{"a damaged frame", func(_ *testing.T, _ *world, in *RecoverInput) {

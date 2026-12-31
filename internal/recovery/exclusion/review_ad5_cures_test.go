@@ -5,10 +5,13 @@ package exclusion_test
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
+	"git.buetow.org/homelabfs/internal/recovery/exclusion"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/exclusiontest"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
 )
 
 // twist is what the storm of the first review did not have: a request that the network delivers again much later, also behind
@@ -107,10 +110,9 @@ func TestReviewCuresAForgottenStopIsNoWayRoundTheFloor(t *testing.T) {
 }
 
 // A request that is stored and did not reach the broker, and then a person has the stop recorded: the broker refuses the request
-// for good, and has a recorded stop of this very launch. Shows: C3 sends the refused request again and again, and asks for the
-// recorded stop only behind an attestation. The text calls it a limit ("a request that the broker refuses for good stays
-// open"). A new command helps.
-func TestReviewCuresShowsARefusedRequestHidesARecordedStop(t *testing.T) {
+// for good, and has a recorded stop of this very launch. While nobody answers only the request goes, and behind the refusal the recorded stop is
+// asked for, which ends it. (K3; the test had Shows in its name.)
+func TestReviewCuresARefusedRequestHidesNoRecordedStop(t *testing.T) {
 	b := newBench(t)
 	c := b.attempt(9)
 	b.waits(c, 1, waitA, "is stored")
@@ -120,18 +122,38 @@ func TestReviewCuresShowsARefusedRequestHidesARecordedStop(t *testing.T) {
 		}
 		return nil
 	}
+	asked := len(b.rig.Asked)
 	b.waits(c, 2, waitA, "did not say")
+	if len(b.rig.Asked) != asked {
+		t.Fatal("a question beside a request that can be under way")
+	}
 	b.rig.Before = nil
 	b.rig.Fence(id(nodeA), c.Predecessors[0])
-	asked := len(b.rig.Asked)
-	b.waits(c, 10, waitA, "launch already stopped by")
-	if len(b.rig.Asked) != asked {
-		t.Fatal("the recorded stop was asked for")
-	}
-	b.end(9)
-	c = b.attempt(10)
 	b.finish(c)
-	if b.rig.Stops(id(nodeA)) != 1 {
-		t.Fatal("stops")
+	if len(b.rig.Asked) != asked+1 || len(b.rig.Sent) != 1 || b.rig.Stops(id(nodeA)) != 1 {
+		t.Fatal(len(b.rig.Asked), "questions,", len(b.rig.Sent), "requests,", b.rig.Stops(id(nodeA)), "stops")
+	}
+}
+
+// The broker refuses the request, and it knows no stop: as when the plan of the run is not there yet. Nothing else is ordered, however often it says so,
+// and the same request goes on once it is taken.
+func TestARefusedRequestIsNoReasonForAnotherOne(t *testing.T) {
+	b := newBench(t)
+	c := b.attempt(9)
+	b.waits(c, 1, waitA, "is stored")
+	b.rig.Before = func(call string, _ any) error {
+		if call == "submit" {
+			return exclusion.ErrRefused
+		}
+		return nil
+	}
+	b.waits(c, 5, waitA, "answered with an error")
+	if all, err := b.asks.Exchanges(c.Attempt); err != nil || slices.ContainsFunc(all[1:], func(x participant.Exchange) bool { return !x.Question && x.Nonce != all[1].Nonce }) {
+		t.Fatal("another request:", err)
+	}
+	b.rig.Before = nil
+	b.finish(c)
+	if b.rig.Stops(id(nodeA)) != 1 || len(b.rig.Sent) != 1 {
+		t.Fatal(b.rig.Stops(id(nodeA)), len(b.rig.Sent))
 	}
 }

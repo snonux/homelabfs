@@ -46,7 +46,7 @@ func TestAViewThatIsNotInTheGuest(t *testing.T) {
 	c := b.attempt(9)
 	b.waits(c, 1, waitA, "is stored")
 	b.waits(c, 2, waitA, "did not say how the stop ended")
-	if b.counts(1, 2, 0); len(b.closed(c)) != 0 {
+	if b.counts(3, 2, 0); len(b.closed(c)) != 0 { // a question behind each refusal
 		t.Fatal("closed")
 	}
 }

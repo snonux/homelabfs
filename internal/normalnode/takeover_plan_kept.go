@@ -82,6 +82,7 @@ type frameFacts struct {
 	creators       []record.Launch // of the frames of whichever node (Node.TakeoverCreators)
 	work           uint64
 	workEnd        *record.NormalRef
+	disk           uint64
 	sum            record.Hash // of the bytes of the last of them
 	denials        []factDenial
 }
@@ -100,6 +101,7 @@ type factWord struct {
 // then adds older, the frames right before these, as a reader that comes from the end would.
 func (f *frameFacts) then(older frameFacts) {
 	f.slot, f.selected, f.work = max(f.slot, older.slot), max(f.selected, older.selected), f.work+older.work
+	f.disk += older.disk
 	if f.slotAt == 0 {
 		f.slotAt = older.slotAt
 	}
@@ -238,7 +240,7 @@ func (k *keptStream) stands(ctx context.Context, s *planStream) error {
 
 // read goes from the end of s to its first frame, over those that are kept, with slotOnly as far as the last frame that
 // names a slot. says is what one frame says. It leaves in k all that is known of s.
-func (k *keptStream) read(ctx context.Context, s *planStream, slotOnly bool, now time.Time, says func([]byte, record.NormalRef) (frameFacts, error)) error {
+func (k *keptStream) read(ctx context.Context, s *planStream, slotOnly bool, now time.Time, says func([]byte, record.NamedFrame) (frameFacts, error)) error {
 	first, next, err := s.src.BoundsWithin(ctx)
 	if err != nil {
 		return err
@@ -258,11 +260,12 @@ func (k *keptStream) read(ctx context.Context, s *planStream, slotOnly bool, now
 			continue
 		}
 		named := false
-		at, err := s.src.EachBackIn(ctx, max(first, below+1), n, func(raw []byte, ref record.NormalRef) (bool, error) {
-			one, err := says(raw, ref)
+		at, err := s.src.EachDecodedBackIn(ctx, max(first, below+1), n, func(raw []byte, f record.NamedFrame) (bool, error) {
+			one, err := says(raw, f)
 			if err != nil {
 				return false, err
 			}
+			ref := f.Ref
 			one.sum = ref.SHA256
 			k.add(ref.Sequence, one, now)
 			n, named = ref.Sequence-1, slotOnly && one.slotAt > 0
@@ -343,7 +346,7 @@ func (k *keptStream) tell(s *planStream) {
 	if len(k.spans) > 0 {
 		s.through = k.spans[0].last
 	}
-	s.facts, s.slot, s.work, s.workEnd = all, all.slot, all.work, all.workEnd
+	s.facts, s.slot, s.work, s.workEnd, s.disk = all, all.slot, all.work, all.workEnd, all.disk
 	switch s.unread = s.end + 1 - s.first - known; {
 	case s.first == 0:
 		s.unread = 1 // or more: nobody could ask how far it goes
@@ -353,7 +356,8 @@ func (k *keptStream) tell(s *planStream) {
 }
 
 // factsOf is what one frame of s says.
-func (d *planDisk) factsOf(s *planStream, raw []byte, ref record.NormalRef, hash record.Hash) (f frameFacts, err error) {
+func (d *planDisk) factsOf(s *planStream, raw []byte, n record.NamedFrame, hash record.Hash) (f frameFacts, err error) {
+	ref := n.Ref
 	if ref.Kind >= record.TxnSessionKind && ref.Kind <= record.TxnCompleteKind {
 		f.transaction = ref.Sequence
 	}
@@ -363,19 +367,15 @@ func (d *planDisk) factsOf(s *planStream, raw []byte, ref record.NormalRef, hash
 	if !segment.RecoveryKind(ref.Kind) {
 		f.work, f.workEnd = uint64(record.WorkOf(raw)), &ref
 	}
-	f.creators = []record.Launch{ref.Creator}
+	f.disk, f.creators = record.DiskOf(raw), []record.Launch{ref.Creator}
 	if ref.Stream.Origin == d.self {
 		f.launches = []record.UUID{ref.Creator.Incarnation}
 	}
-	n, err := record.DecodeNormal(raw)
-	if err == nil {
-		f.denials, err = d.deniesCuts(raw)
-	}
-	if err != nil {
+	if f.denials, err = d.deniesCuts(raw); err != nil {
 		return f, err
 	}
 	if s.own && ref.Kind == record.NormalFrontierKind {
-		c, err := receiver.ValidateCheckpoint(n)
+		c, err := receiver.ValidateCheckpoint(n.NormalRecord)
 		if err != nil {
 			return f, err
 		}
@@ -386,13 +386,24 @@ func (d *planDisk) factsOf(s *planStream, raw []byte, ref record.NormalRef, hash
 	for _, dep := range transition.TransactionDependencies([]any{n.Payload}) {
 		f.then(frameFacts{dependencies: []factDependency{{at: ref.Sequence, Dependency: dep}}})
 	}
-	slot, named, err := slotOf(n.Payload)
+	payload := n.Payload
+	if n.Grant != nil {
+		payload = n.Grant.Payload // it is decoded, and a fragment has the slot of its grant
+	}
+	slot, named := phaseSlot(payload) // of a transaction, which the copies of A's journal have as fragments
+	if named {
+		f.transaction = ref.Sequence
+	} else if g, ok := payload.(record.NormalGrant); ok {
+		slot, named = g.Slot, true
+	} else if slot, named, err = slotOf(n.Payload); err != nil {
+		return f, err
+	}
 	_, selected := n.Payload.(record.SlotSelection)
 	if p, ok := n.Payload.(record.NormalResult); ok {
 		slot, named, selected = p.Selected.Slot, true, true
 	}
-	if err != nil || !named || slot.Authority != hash {
-		return f, err
+	if !named || slot.Authority != hash {
+		return f, nil
 	}
 	if f.slot, f.slotAt = slot.Serial, ref.Sequence; selected {
 		f.selected = slot.Serial

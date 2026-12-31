@@ -77,10 +77,10 @@ func (v vmRecords) givenUp(r revocation) bool {
 	return given
 }
 
-// checkProof refuses a recovery launch that would lose the proof about the launch before.
+// checkProof refuses a recovery launch that would lose the proof about the launch before. That of a later start stays in the records whatever is granted.
 func (v vmRecords) checkProof() error {
 	last := v.guard.last()
-	if v.proven(last.Launch) || v.givenUp(last) {
+	if v.proven(last.Launch) || v.givenUp(last) || v.endedByStart(codec.Target{VM: v.guard.VM, Launch: last.Launch}) {
 		return nil
 	}
 	return fmt.Errorf("%w: there is no proof that launch %v ended, and a recovery launch loses it for good: send a new request about it, or a person gives the proof up",

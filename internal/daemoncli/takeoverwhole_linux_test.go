@@ -25,6 +25,7 @@ import (
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/approvals"
@@ -164,7 +165,7 @@ func (l *wholeLab) floors() {
 		if _, _, err := l.give(m, "takeover-floors", "--volume", l.configs[m].VolumeID, "--new-guests"); err != nil {
 			l.t.Fatal(err)
 		}
-		if got := planNamesOf(l.plan(m, l.named()...).Blocks); slices.Contains(got, blockNoFloor) {
+		if got := planNamesOf(l.plan(m, l.named()...).Blocks); slices.Contains(got, blockNoFloor) || slices.Contains(got, takeover.BlockCannotServe) {
 			l.t.Fatalf("daemon %d: %v", m, got)
 		}
 	}
@@ -236,7 +237,7 @@ func (l *wholeLab) isOver() (c *admin.TakeoverController) {
 	for end := time.Now().Add(5 * time.Minute); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 		c = l.controller(l.at)
 		if now := c.State + " " + c.Detail + c.LastError; now != said {
-			said = now
+			said, end = now, time.Now().Add(5*time.Minute) // for each step: how many there are says nothing about one that hangs
 			l.t.Logf("%s: %s", c.Step, now)
 		}
 		if c.Over && !c.Runs { // it is over a moment before its work ends
@@ -342,6 +343,11 @@ func TestAWholeTakeoverWaitsForThePersonAndTheBroker(t *testing.T) {
 		t.Fatalf("%+v, %+v", c, a)
 	}
 	l.nobodyServes()
+	if p := l.plan(2, l.named()...); !slices.ContainsFunc(p.NotKnown, func(u admin.PlanLine) bool { // it would break into the session of the attempt
+		return u.Name == normalnode.UnknownSpace && strings.Contains(u.Reason, "an attempt of this node runs")
+	}) {
+		t.Fatalf("a plan beside the attempt: %+v", p.NotKnown)
+	}
 	l.isAway(true)
 	l.approves(c.Approval, attempt)
 	c = l.comesTo(2, "the wait for the broker", func(c *admin.TakeoverController) bool { return strings.HasPrefix(c.State, "WAITING(close:") })

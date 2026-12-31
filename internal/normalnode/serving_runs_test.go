@@ -638,7 +638,7 @@ func TestWhoRunsTheService(t *testing.T) {
 		},
 		"The manifest of a takeover names the partner's launch, and an ask of I2 or I3 says whether to write; both open no service": {
 			"takeover_install.go nodeReport.against: m.Partner",
-			"takeover_install.go nodeReport.installed: q.Writes",
+			"takeover_install.go nodeReport.installedOn: q.Writes",
 			"successor_prepare.go nodeReport.prepares: q.Writes",
 		},
 		"B's roles, which the End steps under PartnerMemory": {
@@ -677,6 +677,8 @@ func TestWhoRunsTheService(t *testing.T) {
 			"replica_history.go Replication.receiptsGiven: partners.of",
 		},
 		"B's roles, ended or asked what they hold": {
+			"takeover_report.go Node.newReport: partners.of", // S1 at a B that never had roles
+			"takeover_report.go Node.newReport: partners.never",
 			"run_partner_journal.go nodeReport.keepsOf: partners.forReport", // S1, once every right of this launch has stopped
 			"run_partners.go KeptPartners.sealWithin: p.Seal",               // S1: both roles
 			"takeover_ledger.go Node.ledgerFor: roles.partners",

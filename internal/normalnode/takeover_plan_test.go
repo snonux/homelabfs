@@ -131,8 +131,49 @@ func checkPlanBlocks(t *testing.T, blocks []planBlock) {
 	}
 }
 
+// What takeover-start would refuse for the fence, no plan can tell: it says so, and who looks. Whether this daemon has the keys it knows.
+func TestThePlanSaysWhatOnlyTheCommandLooksAt(t *testing.T) {
+	line := func(f planFacts, name string) admin.PlanLine {
+		l := f.notKnown()
+		i := slices.IndexFunc(l, func(b admin.PlanLine) bool { return b.Name == name })
+		if i < 0 {
+			t.Fatalf("no %s in %v", name, planNames(l))
+		}
+		return l[i]
+	}
+	f := planGood(t)
+	if b := line(f, UnknownBroker); !strings.Contains(b.Reason, takeover.BlockCannotFence) || strings.HasSuffix(b.Reason, "...") || !strings.Contains(b.Needs, "takeover-start looks") {
+		t.Errorf("%+v", b)
+	}
+	const refused = "takeover-start is refused here (TAKEOVER_NOT_BUILT)"
+	if b := line(f, UnknownController); !strings.Contains(b.Needs, refused) {
+		t.Errorf("without the keys: %+v", b)
+	}
+	f.o.Whole = true
+	if b := line(f, UnknownController); strings.Contains(b.Needs, "TAKEOVER_NOT_BUILT") {
+		t.Errorf("with the keys: %+v", b)
+	}
+}
+
+// Only a daemon with the keys of a whole takeover is asked whether it can serve a successor. The facts ask at each.
+func TestThePlanSaysWhoCannotServe(t *testing.T) {
+	h := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond})
+	n := h.start()
+	for _, whole := range []bool{false, true} {
+		p, err := n.TakeoverPlan(t.Context(), admin.TakeoverPlanRequest{}, PlanOptions{Whole: whole})
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(p.Blocks, func(b admin.PlanLine) bool { return b.Name == takeover.BlockCannotServe })
+		if i >= 0 != whole || whole && (p.Blocks[i].Reason != ErrServeNotBuilt.Error() || p.Blocks[i].Needs != takeover.NeedsServer) {
+			t.Errorf("with the keys %t: %+v", whole, p.Blocks)
+		}
+	}
+}
+
 func TestPlanBlocksOfTheRequestAndTheNode(t *testing.T) {
 	checkPlanBlocks(t, []planBlock{
+		{"nothing to serve a successor with", func(f *planFacts) { f.noServer = ErrServeNotBuilt }, []string{takeover.BlockCannotServe}},
 		{"nothing named", func(f *planFacts) { f.ask = admin.TakeoverPlanRequest{} }, []string{BlockNotNamed}},
 		{"no authority named", func(f *planFacts) { f.ask.Authority = "" }, []string{BlockNotNamed}},
 		{"another volume", func(f *planFacts) { f.ask.Volume = planID(8).String() }, []string{BlockVolume}},
@@ -236,6 +277,9 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 		{"starts that cannot be listed", func(f *planFacts) { f.disk.starts = errors.New("too many") }, []string{BlockReport}},
 		{"no permanent ledger", func(f *planFacts) { f.retires = false }, []string{BlockRetirement}},
 		{"another setting", func(f *planFacts) { f.nameless = true }, []string{BlockNamelessEnd}},
+		{"transactions, by the authority alone", func(f *planFacts) { f.authority.ManifestSHA256 = record.RunsManifest(); f.runs = true }, []string{BlockTransaction}},
+		{"transactions, and this node has none", func(f *planFacts) { f.authority.ManifestSHA256 = record.RunsManifest() }, []string{BlockTransaction}},
+		{"a node with transactions, and an authority without", func(f *planFacts) { f.says(false); f.runs = true }, []string{BlockTransaction}},
 		{"another setting, by the authority", func(f *planFacts) { f.says(true); f.disk.checkpoint = nil }, []string{BlockNamelessEnd}},
 		{"a checkpoint that contradicts the authority", func(f *planFacts) { f.says(true) }, []string{BlockNamelessEnd}},
 		{"a bad checkpoint, and the authority says it", func(f *planFacts) {

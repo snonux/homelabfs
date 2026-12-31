@@ -22,12 +22,13 @@ type ReportHoldings struct {
 	Most uint64
 	// WorkEnds is the last frame of work of each copy. A report of an earlier attempt can stand behind it.
 	WorkEnds []NormalRef `wire:"max=4096"`
-	// Began is of each copy the last frame of which only the beginning came, at its end or set aside since.
+	// Began is of each copy the last frame of which only the beginning came, at its end or set aside since. The seal that comes before a
+	// frame counts as an empty beginning of it.
 	Began []BegunFrame `wire:"max=8192"`
 }
 
 // BegunFrame is a frame of which a power cut left the beginning in a copy. Its creator had it on its disk, or it would not have sent it.
-// Kind is 0 if the beginning is too short to have one.
+// Kind is 0 if the beginning is too short to have one, and if only the seal before the frame came.
 type BegunFrame struct {
 	Stream   OriginStream
 	Sequence uint64 `wire:"min=1"`
@@ -59,7 +60,7 @@ func DecodeReportHoldings(data []byte) (h ReportHoldings, err error) {
 
 // ReportSaid is what one node of the pair keeps for the survey beside the two reports (ReportSurvey): what the other one says
 // outside of its report, and what S4 proved. Look is new for each time that the controller wants the survey, so that no node
-// answers with what its disk made earlier.
+// answers with what its disk made earlier. It stays while a node only says BUSY (takeover.Looks).
 type ReportSaid struct {
 	Look       UUID
 	Selected   uint64
@@ -68,7 +69,7 @@ type ReportSaid struct {
 	// GivenUp are the launches that have no report and never will, and Own what is proven of the own clients of such a sequencer
 	// (selection.OwnWrites). Both nodes get the same.
 	GivenUp []Launch `wire:"max=4096"`
-	Own     uint8    `wire:"enum=0:2"`
+	Own     uint8    `wire:"enum=0:3"`
 }
 
 // EncodeReportSaid gives the canonical bytes of s.

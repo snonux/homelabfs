@@ -13,14 +13,22 @@ import (
 // WithoutSequencer is S4 for an old sequencer whose disk never comes (SurveyConfig.Equivalents). noOwnWrites says that it
 // never had a client of its own nor ran a transaction under the old authority (survey.Attempt.NoOwnWrites). A partner that lives
 // and knows better ends the attempt. Without that, and without a partner
-// that kept its RAM, the attempt waits by the name of these clients.
-func WithoutSequencer(noOwnWrites bool) func(context.Context, Survey) ([]selection.Equivalent, error) {
-	return func(_ context.Context, s Survey) ([]selection.Equivalent, error) {
+// that kept its RAM, the attempt waits by the name of these clients. kept, if there is one, reads the set of a partner that kept
+// its RAM in the journals of this node, which has those of both since S2 (survey.KeptWordOf); nil: nobody wrote one.
+func WithoutSequencer(noOwnWrites bool, kept func(context.Context, Survey) (survey.KeptWord, error)) func(context.Context, Survey) ([]selection.Equivalent, error) {
+	return func(ctx context.Context, s Survey) ([]selection.Equivalent, error) {
 		var said []record.OriginCloseReport
 		for _, set := range s.Sets {
 			said = append(said, set.Records...)
 		}
 		a := survey.Attempt{Authority: s.Authority, Promise: s.Promise, Excluded: s.Excluded, NoOwnWrites: noOwnWrites}
+		if kept != nil {
+			word, err := kept(ctx, s)
+			if err != nil {
+				return nil, err
+			}
+			a.Kept = word
+		}
 		proven, err := survey.LostSequencer(a, s.Missing, said)
 		name := "own-writes:" + s.Authority.Sequencer.Incarnation.String()
 		switch {

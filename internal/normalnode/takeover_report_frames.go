@@ -84,28 +84,54 @@ func (r *nodeReport) lookForSources(ctx context.Context, h *record.ReportHolding
 	return nil
 }
 
-// began gives, for each copy, the last frame of which only the beginning is here: at its end, or where an open put it. What a recovery
-// wrote is no work, and one that does not show its kind is given beside the last one that does.
+// began gives, for each copy, the last frame of which only the beginning is here: at its end, or where an open put it. A seal behind which
+// the copy ends is as good as an empty beginning of the next frame. What a recovery wrote is no work, and one that does not show its kind is
+// given beside the last one that does.
 func (r *nodeReport) began(ctx context.Context, streams []planStream) (out []record.BegunFrame, err error) {
-	all, err := receiver.BegunAside(ctx, r.journals.backend, r.authority, r.self.Node)
-	if err != nil {
-		return nil, err
-	}
+	copies := map[record.OriginStream]*segment.OriginSource{}
+	var all []record.BegunFrame
 	for _, s := range streams {
+		if s.src == nil || s.stream.Origin == r.self.Node {
+			continue
+		}
+		copies[s.stream] = s.src
+		next, sealed, err := s.src.SealedFor(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if sealed || s.begun != nil && s.begun.Seal {
+			all = append(all, record.BegunFrame{Stream: s.stream, Sequence: next})
+		}
 		if s.begun != nil && !s.begun.Seal {
 			all = append(all, record.Begun(s.stream, s.begun.Sequence, s.begun.Bytes))
 		}
 	}
+	aside, err := receiver.BegunAside(ctx, r.journals.backend, r.authority, r.self.Node, func(s record.OriginStream) *segment.OriginSource { return copies[s] })
+	if err != nil {
+		return nil, err
+	}
+	return lastBegun(append(all, aside...)), nil
+}
+
+// lastBegun leaves of each stream the last frame with a kind and the last one without. One without a kind that is there with it, too, is
+// no other frame.
+func lastBegun(all []record.BegunFrame) (out []record.BegunFrame) {
 	slices.SortFunc(all, func(x, y record.BegunFrame) int {
-		return cmp.Or(compareStreams(x.Stream, y.Stream), cmp.Compare(y.Sequence, x.Sequence))
+		return cmp.Or(compareStreams(x.Stream, y.Stream), cmp.Compare(y.Sequence, x.Sequence), cmp.Compare(y.Kind, x.Kind))
 	})
+	var known record.BegunFrame
 	for _, f := range all {
+		if f.Kind != 0 {
+			known = f
+		} else if known.Stream == f.Stream && known.Sequence == f.Sequence {
+			continue
+		}
 		alike := func(o record.BegunFrame) bool { return o.Stream == f.Stream && (o.Kind == 0) == (f.Kind == 0) }
 		if !segment.RecoveryKind(f.Kind) && !slices.ContainsFunc(out, alike) {
 			out = append(out, f)
 		}
 	}
-	return out, nil
+	return out
 }
 
 // readFrames gives the frames of stream behind after and up to through, as many as go at once.
@@ -160,6 +186,7 @@ func (r *nodeReport) storeFrames(ctx context.Context, stream record.OriginStream
 	if err != nil {
 		return err
 	}
+	r.memory().parts.holds, r.memory().kept = nil, nil // a word from before the other's set was here says too little
 	for _, raw := range frames {
 		got, err := ingest(ctx, stream.Origin, raw)
 		if errors.Is(err, receiver.ErrReleased) {

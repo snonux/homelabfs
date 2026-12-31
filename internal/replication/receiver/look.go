@@ -96,21 +96,21 @@ func (c *LookedCopy) look(ctx context.Context, b segment.Backend, limits segment
 	}
 }
 
-// BegunAside gives the frames of which an open of the copies of a's one volume at node self set the beginning aside. A beginning of a seal
-// says nothing of a frame that the copy does not have.
-func BegunAside(ctx context.Context, b segment.Backend, a record.NormalAuthority, self record.UUID) (out []record.BegunFrame, err error) {
+// BegunAside gives the frames of which an open of the copies of a's one volume at node self set the beginning aside, and without a kind
+// those behind a seal of which it did (segment.SealAside). copied is the copy of a stream as it is now, or nil.
+func BegunAside(ctx context.Context, b segment.Backend, a record.NormalAuthority, self record.UUID, copied func(record.OriginStream) *segment.OriginSource) (out []record.BegunFrame, err error) {
 	if len(a.Volumes) != 1 {
 		return nil, fmt.Errorf("receiver: a look at the copies of %d volumes, not one", len(a.Volumes))
 	}
 	v := a.Volumes[0]
 	base := record.OriginStream{Cluster: a.Cluster, Volume: v.Volume, Generation: v.Generation, Configuration: v.Configuration, Epoch: v.Epoch}
-	b = replicaBackend{segment.ReadOnly(b)}
+	b = segment.ReadOnly(b)
 	for _, origin := range a.Admitted {
 		if origin == self {
 			continue
 		}
 		base.Origin = origin
-		journals, err := listNames(ctx, b, path.Dir(segment.TornEvidenceDirectory(base)))
+		journals, err := listNames(ctx, replicaBackend{b}, path.Dir(segment.TornEvidenceDirectory(base)))
 		if err != nil {
 			return nil, err
 		}
@@ -120,34 +120,60 @@ func BegunAside(ctx context.Context, b segment.Backend, a record.NormalAuthority
 			if err != nil || path.Base(dir) != j {
 				return nil, fmt.Errorf("receiver: %s is of no journal", path.Join(path.Dir(dir), j))
 			}
-			files, err := listNames(ctx, b, dir)
+			begun, err := begunIn(ctx, b, s, copied(s))
 			if err != nil {
 				return nil, err
 			}
-			for _, name := range files {
-				at, ok := segment.AsidePlace(name)
-				if !ok || at == math.MaxUint64 || !strings.HasSuffix(name, ".partial") {
-					continue
-				}
-				begins, err := beginning(ctx, b, dir+"/"+name)
-				if err != nil {
-					return nil, err
-				}
-				out = append(out, record.Begun(s, at, begins))
-			}
+			out = append(out, begun...)
 		}
 	}
 	return out, nil
 }
 
-// beginning is as much of a file as shows of what kind its frame is.
+// begunIn is BegunAside for one stream.
+func begunIn(ctx context.Context, b segment.Backend, s record.OriginStream, copied *segment.OriginSource) (out []record.BegunFrame, err error) {
+	moved, err := exists(ctx, b, evidenceRoot+"/"+streamSuffix(s)) // setCopyAside: the instances of the new copy count from 0 again
+	if err != nil {
+		return nil, err
+	}
+	b = replicaBackend{b}
+	dir := segment.TornEvidenceDirectory(s)
+	files, err := listNames(ctx, b, dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range files {
+		at, ok := segment.AsidePlace(name)
+		if !ok || !strings.HasSuffix(name, ".partial") {
+			continue
+		}
+		begins, err := beginning(ctx, b, dir+"/"+name)
+		if err != nil {
+			return nil, err
+		}
+		if at != math.MaxUint64 {
+			out = append(out, record.Begun(s, at, begins))
+			continue
+		}
+		next, ok, err := segment.SealAside(ctx, name, begins, copied, moved)
+		if err != nil {
+			return nil, fmt.Errorf("receiver: %s: %w", dir, err)
+		}
+		if ok {
+			out = append(out, record.BegunFrame{Stream: s, Sequence: next})
+		}
+	}
+	return out, nil
+}
+
+// beginning is as much of a file as shows of what kind its frame is. All of a cut seal is in it.
 func beginning(ctx context.Context, b segment.Backend, name string) (_ []byte, retErr error) {
 	f, err := b.Open(ctx, name, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { retErr = errors.Join(retErr, f.Close()) }()
-	out := make([]byte, 16)
+	out := make([]byte, segment.OriginSealSize)
 	n, err := f.ReadAt(ctx, out, 0)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err

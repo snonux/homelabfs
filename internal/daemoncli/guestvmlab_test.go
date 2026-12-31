@@ -49,8 +49,6 @@ const (
 	labPrefix = "LAB "
 	labWorker = "r0"
 	labView   = "canary"
-	// labCertLife outlives a window; the keys are worthless after it.
-	labCertLife = 24 * time.Hour
 )
 
 // labSaid is the one line that a role prints. A field that does not belong to it is absent.

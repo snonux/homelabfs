@@ -47,7 +47,7 @@ func TestReview6e2ANewAThatKnowsOneAgreedStartLess(t *testing.T) {
 	w.serve()
 	w.more()
 	hash := review6bHash(t, w.authority)
-	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+	for end := time.Now().Add(gcWait); time.Now().Before(end); time.Sleep(time.Millisecond) {
 		for _, svc := range w.svc {
 			svc.step(t.Context())
 		}

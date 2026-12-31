@@ -104,7 +104,7 @@ func (s *storm) boot() {
 		record.Artifact{Kind: 6, ID: exclusiontest.ID(8, s.life), Length: 9, SHA256: record.Hash{8, s.life}}); err != nil {
 		return
 	}
-	g.Target.Launch, g.Running, g.Unseen = l, true, false
+	s.rig.Boot(id(nodeA), s.life, false) // the grant is there
 	s.daemon()
 }
 

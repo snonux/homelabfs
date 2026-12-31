@@ -74,6 +74,7 @@ type planStream struct {
 	begun          *segment.OwnCutEnd // the same behind through of a copy that nobody opened: its origin has that frame
 	work           uint64             // what a report counts of its frames (record.WorkOf), as far as they were read
 	workEnd        *record.NormalRef  // the last frame of them
+	disk           uint64             // what all its frames take on a disk (record.DiskOf), those of a recovery too
 }
 
 // planDisk is what is known of the disk. unknown is why there may be more streams than these.
@@ -84,8 +85,12 @@ type planDisk struct {
 	stopped       bool                   // a step stopped this node before the look: no write here comes behind it
 	closed        bool                   // and a promise of this node closed the authority
 	busy          bool                   // or as another look still runs: this one did not begin
-	room          error                  // why there is no room for a successor; only a look for facts asks
-	activated     *record.SeenActivation // so too
+	room          error                  // why there is no room for one more file of a successor
+	spaces        []spaceAt              // what is free, and what the bound of needs is made of beside the streams
+	other         *record.FactsSpace     // what the other node of the pair has; only a plan asks it
+	otherErr      error                  // why it did not say it
+	files, floor  uint64                 // the most that a base has beside its slots, and what copies leave free
+	activated     *record.SeenActivation // only a look for facts asks
 	activatedErr  error                  // why it cannot be read
 	unknown       error
 	lost          bool            // the trace of a loss is on this disk (receiver.LostRoot)
@@ -353,7 +358,7 @@ func (d *planDisk) read(ctx context.Context, s *planStream, hash record.Hash, sl
 		return
 	}
 	k := d.kept.of(s)
-	err := k.read(ctx, s, slotOnly, d.kept.clock(), func(raw []byte, ref record.NormalRef) (frameFacts, error) { return d.factsOf(s, raw, ref, hash) })
+	err := k.read(ctx, s, slotOnly, d.kept.clock(), func(raw []byte, f record.NamedFrame) (frameFacts, error) { return d.factsOf(s, raw, f, hash) })
 	k.tell(s)
 	k.settle()
 	switch {
@@ -372,20 +377,27 @@ const (
 	recordRoom = 2 << 10
 )
 
-// reports is why this node could not make its report (S1), as far as what was read shows. It is asked before C1, as behind
-// that the old authority is closed for good.
-func (d planDisk) reports() error {
-	own, all := 0, 0
+// reportSize is how many journals of its own this node has, and the most that its report takes.
+func (d planDisk) reportSize() (own int, size int64) {
 	for _, s := range d.streams {
-		if s.through > 0 {
-			all++
-		}
 		if s.stream.Origin == d.self && s.stream.Journal.Valid() {
 			own++
 		}
 	}
+	return own, int64(d.begun)*recordRoom + int64(len(d.wrote))*int64(own)*frontierRoom
+}
+
+// reports is why this node could not make its report (S1), as far as what was read shows. It is asked before C1, as behind
+// that the old authority is closed for good.
+func (d planDisk) reports() error {
+	all := 0
+	for _, s := range d.streams {
+		if s.through > 0 {
+			all++
+		}
+	}
 	_, most := d.limits()
-	switch size := int64(d.begun)*recordRoom + int64(len(d.wrote))*int64(own)*frontierRoom; {
+	switch own, size := d.reportSize(); {
 	case d.starts != nil:
 		return d.starts
 	case d.begun > d.mostStarts():

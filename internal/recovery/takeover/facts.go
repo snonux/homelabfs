@@ -57,8 +57,8 @@ const planThere = "make a takeover-plan at that node: it says what helps there. 
 // notInstalledThere: an answer has the reason and no advice, and one of these reasons is a wait of moments.
 const notInstalledThere = "if the reason is JOIN_RECORD without JOINS_CLOSED, one other node of the authority that runs: then it passes by itself. Else " + planThere
 
-// needsServer: what a node serves with is fixed at its start, and a launch that has rights is not started again for it.
-const needsServer = "nothing in this cluster: what a node serves a successor with comes from its keys, which have to be there from its first start on. " + RestartCost
+// NeedsServer: what a node serves with is fixed at its start, and a launch that has rights is not started again for it.
+const NeedsServer = "nothing in this cluster: what a node serves a successor with comes from its keys, which have to be there from its first start on. " + RestartCost
 
 // bounded has only known names, plain text, and no more than a message takes. What is left out is a block.
 func (f Facts) bounded() Facts {
@@ -107,7 +107,7 @@ func needsThere(name string) string {
 	case BlockAskLog:
 		return NeedsAsksMoved("that the reason names")
 	case BlockCannotServe:
-		return needsServer
+		return NeedsServer
 	case BlockNotInstalled:
 		return notInstalledThere
 	}
@@ -126,7 +126,7 @@ func Distinct(launches []record.Launch) []record.Launch {
 // Message is f as the answer to ask. What does not fit is no answer with a part of it.
 func (f Facts) Message(ask record.UUID) record.TakeoverFacts {
 	f = f.bounded()
-	m := record.TakeoverFacts{Ask: ask, State: record.FactsTold, By: f.By, Room: f.Room, Gate: f.Gate, Etcd: f.Etcd, Registry: f.Registry, Epoch: f.Epoch, Term: f.Term, Answered: f.Answered, Launches: f.Launches, Work: f.Work, Asks: f.Asks, Activated: f.Activated}
+	m := record.TakeoverFacts{Ask: ask, State: record.FactsTold, By: f.By, Room: f.Room, Gate: f.Gate, Etcd: f.Etcd, Registry: f.Registry, Epoch: f.Epoch, Term: f.Term, Answered: f.Answered, Launches: f.Launches, Work: f.Work, Asks: f.Asks, Activated: f.Activated, Space: f.Space}
 	if f.Authority.Cluster != (record.UUID{}) {
 		raw, err := record.EncodeNormalAuthority(f.Authority)
 		if err == nil && len(raw) > record.MaxFactsAuthority {
@@ -164,7 +164,7 @@ func factsOf(m record.TakeoverFacts) (Facts, error) {
 	default:
 		return Facts{}, fmt.Errorf("that node could not say it: %s", reasonText(m.Detail))
 	}
-	f := Facts{By: m.By, Members: m.Members, Room: m.Room, Gate: m.Gate, Etcd: m.Etcd, Registry: m.Registry, Epoch: m.Epoch, Term: m.Term, Answered: m.Answered, Launches: m.Launches, Work: m.Work, Asks: m.Asks, Activated: m.Activated}
+	f := Facts{By: m.By, Members: m.Members, Room: m.Room, Gate: m.Gate, Etcd: m.Etcd, Registry: m.Registry, Epoch: m.Epoch, Term: m.Term, Answered: m.Answered, Launches: m.Launches, Work: m.Work, Asks: m.Asks, Activated: m.Activated, Space: m.Space}
 	if len(m.Authority) > 0 {
 		var err error
 		if f.Authority, err = record.DecodeNormalAuthority(m.Authority); err != nil {

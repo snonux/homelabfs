@@ -38,6 +38,11 @@ func (r *nodeReport) installed(ctx context.Context, what uint8, q record.ReportI
 	if err != nil {
 		return out, err
 	}
+	return r.installedOn(ctx, b, what, q)
+}
+
+// installedOn is installed over b, which this same ask read a moment ago.
+func (r *nodeReport) installedOn(ctx context.Context, b bothDisks, what uint8, q record.ReportInstall) (out record.ReportInstalled, err error) {
 	if b.sets[0].Reporter() != r.self {
 		return out, errOtherLaunch
 	}
@@ -178,11 +183,11 @@ func findOwn[P any](b bothDisks, self record.Launch, want func(P) bool) (*record
 			continue
 		}
 		for _, raw := range j.Frames {
-			ref, err := record.NormalReference(raw)
+			at, err := record.PlaceOf(raw) // read decoded it
 			if err != nil {
 				return nil, none, err
 			}
-			if ref.Creator != self || ref.Kind != record.NormalRecoveryKind && ref.Kind != record.NormalTransitionManifestKind {
+			if at.Creator != self || at.Kind != record.NormalRecoveryKind && at.Kind != record.NormalTransitionManifestKind {
 				continue
 			}
 			f, err := record.DecodeNormal(raw)
@@ -190,6 +195,7 @@ func findOwn[P any](b bothDisks, self record.Launch, want func(P) bool) (*record
 				return nil, none, err
 			}
 			if p, ok := f.Payload.(P); ok && want(p) {
+				ref := at.Ref(raw)
 				return &ref, p, nil
 			}
 		}

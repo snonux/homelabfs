@@ -148,6 +148,10 @@ type RecoverInput struct {
 	// Start, if set, lets the recovery begin behind an authority that an earlier recovery
 	// proved, or behind a slot inside one, see Start. Baseline is not used then: the start has the history's hash.
 	Start *Start
+	// Lost are the predecessors whose sequencer's disk never comes back: the disk of every other admitted node is a whole one
+	// under one takeover, and the copy for A's node has all that its memory holder B kept, and what these disks have of
+	// A's journal. The caller vouches for both. Then nobody waits for the ledger of A (lost.go).
+	Lost []record.Hash
 
 	skipped []record.NormalAuthority // the predecessors up to Start
 	inside  *inside                  // of the first of Predecessors, if Start is inside it
@@ -238,6 +242,7 @@ type Recovered struct {
 	alive             []record.MixedAlive      // the nodes with a trace under each predecessor
 	below             *record.MixedChain       // what RecoverInput.Start says
 	start             *Start                   // RecoverInput.Start
+	last              decision                 // see LastDecided
 }
 
 // Transactions lists every claimed transaction in the closure's order.
@@ -360,6 +365,8 @@ type lineage struct {
 	ledger           []grant          // on the disk of its sequencer
 	cut              []selection.Slot
 	verdicts         []selection.TxnVerdict
+	decided          decision
+	lost             bool       // see RecoverInput.Lost
 	later            []*lineage // the authorities after it
 	all              []*lineage
 	streams          []record.OriginStream // with a frame of any kind in a journal or copy
@@ -455,6 +462,9 @@ func (r *Recovered) addAuthority(in RecoverInput, c *lineage, next record.Normal
 	if err := c.covered(in); err != nil {
 		return err
 	}
+	if err := c.checkLost(in); err != nil {
+		return err
+	}
 	if err := c.shorter(in); err != nil {
 		return err
 	}
@@ -489,6 +499,7 @@ func (r *Recovered) pass(c *lineage) {
 	r.predecessors = append(r.predecessors, c.hash)
 	r.highest = append(r.highest, record.AuthoritySerial{Authority: c.hash, Serial: c.highest()})
 	r.alive = append(r.alive, c.traces())
+	r.last = c.decided
 }
 
 func (c *lineage) cover(ref record.NormalRef) {
@@ -497,15 +508,15 @@ func (c *lineage) cover(ref record.NormalRef) {
 	}
 }
 
-// succeeds checks that b may follow a: the same closure, a later installation
+// succeeds checks that b may follow a: the same closure, no older installation
 // and a new epoch on every member, so that no stream position or slot of a can
-// come back in b. The sequencer may stay the same launch (a new partner).
+// come back in b. A takeover changes no membership, so it keeps the registry revision. The sequencer may stay the same launch (a new partner).
 func succeeds(a, b record.NormalAuthority) error {
 	valid := a.Cluster == b.Cluster && a.Registry == b.Registry && a.Closure == b.Closure && len(a.Volumes) == len(b.Volumes)
 	if !valid {
 		return fmt.Errorf("%w: the authorities are not of one closure", ErrContradiction)
 	}
-	valid = a.RegistryRevision < b.RegistryRevision && a.ManifestVersion <= b.ManifestVersion
+	valid = a.RegistryRevision <= b.RegistryRevision && a.ManifestVersion <= b.ManifestVersion
 	for i := range a.Volumes {
 		valid = valid && a.Volumes[i].Volume == b.Volumes[i].Volume && a.Volumes[i].Epoch < b.Volumes[i].Epoch
 	}
@@ -557,6 +568,7 @@ func (c *lineage) choose(evidence RecoverInput, baseline record.Hash, without *r
 		return err
 	}
 	closeOrigins(&in, last, gone)
+	c.withoutA(&in)
 	for stream, ref := range c.through {
 		in.Sources = append(in.Sources, record.SourceCoverage{Stream: stream, Holder: ref.Creator, Through: ref.Sequence, Last: ref})
 	}
@@ -564,11 +576,14 @@ func (c *lineage) choose(evidence RecoverInput, baseline record.Hash, without *r
 	if err := blocked(d.Blocks, d.Quarantined()); err != nil {
 		return err
 	}
+	all := slices.Clone(d.Cut)
 	d.Cut = slices.DeleteFunc(d.Cut, func(s selection.Slot) bool { return s.Basis == selection.BasisClosedAbsence })
 	t := selection.SelectTransactions(selection.TxnInput{Base: c.base(), Cut: d.Cut, Phases: phases})
 	if err := blocked(t.Blocks, t.Quarantined()); err != nil {
 		return err
 	}
+	in.Authority = c.hash
+	c.decided = decision{in, all}
 	c.cut, c.verdicts = d.Cut, t.Transactions
 	return nil
 }

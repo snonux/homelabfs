@@ -63,6 +63,7 @@ func taken(t *testing.T, n uint64) origintxn.Takeover {
 		e.Authority = first
 		x.Equivalents = append(x.Equivalents, e)
 	}
+	x.Lost = []record.Hash{first}
 	return x
 }
 
@@ -140,6 +141,7 @@ func TestTakeoversOfOneLine(t *testing.T) {
 	}
 	for name, x := range map[string]origintxn.Takeover{
 		"other evidence of one that is kept": edit(3, func(x *origintxn.Takeover) { x.Gone = x.Gone[1:] }),
+		"the disk of A that is not lost":     edit(3, func(x *origintxn.Takeover) { x.Lost = nil }),
 		"a list that lacks an authority":     edit(5, func(x *origintxn.Takeover) { x.Predecessors = slices.Delete(x.Predecessors, 2, 3) }),
 		"a list that lacks the last one":     edit(5, func(x *origintxn.Takeover) { x.Predecessors = x.Predecessors[:3] }),
 		"another authority in the list":      edit(5, func(x *origintxn.Takeover) { x.Predecessors[1] = sibling(2) }),
@@ -165,6 +167,7 @@ func TestTakeoversOfOneLine(t *testing.T) {
 		"neither":                           edit(3, func(x *origintxn.Takeover) { x.Baseline = record.Hash{} }),
 		"a disk of the successor":           edit(3, func(x *origintxn.Takeover) { x.Witnesses[1].Authority = hashOf(t, x.Successor) }),
 		"a copy of the successor's journal": edit(3, func(x *origintxn.Takeover) { x.Equivalents[0].Authority = hashOf(t, x.Successor) }),
+		"a lost disk of the successor":      edit(3, func(x *origintxn.Takeover) { x.Lost[0] = hashOf(t, x.Successor) }),
 		"a frame that is none":              edit(3, func(x *origintxn.Takeover) { x.Journals[0].Frames = [][]byte{{1}} }),
 	} {
 		if err := s.Keep(t.Context(), x); !errors.Is(err, origintxn.ErrContradiction) {

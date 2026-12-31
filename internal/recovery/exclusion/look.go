@@ -37,19 +37,21 @@ func (e *Excluder) Look(ctx context.Context, a record.NormalAuthority, pair [2]r
 	return closable(guests)
 }
 
-// closable: how a launch ended before the one that a guest is in now, only a stop says that the broker recorded. C3 orders none of
-// it: not where the pair lives, and of a guest with two open launches no stop proves both (alone). A proof in the log of an attempt
-// came behind D2, and from there on the caller takes no notice of this. What only the broker has is not seen.
+// closable: how a launch ended before the one that a guest is in now, only the broker can say, by a stop that it recorded or by the start of the
+// guest behind it, if the launch guard recorded both in one boot of the host. C3 orders no stop for it: not where the pair lives, and of a guest
+// with two open launches no stop proves both (alone). What only the broker has is not seen here, also if a join record names the later launch: that
+// says nothing of the guard, the boot or an incident. So a person has to say it (Command.StopsRecorded). A proof in the log of an attempt
+// came behind D2, and from there on the caller takes no notice of this.
 func closable(guests []guest) error {
 	open := map[record.UUID]codec.Target{} // the one launch of each guest that a stop can still close
 	for _, g := range guests {
 		why := takeover.NoRecordedStop + g.node().String()
 		if !g.mayStop {
-			return takeover.WaitFor(why, fmt.Errorf("exclusion: launch %v of node %v ran in launch %v of its guest, which is over, and nobody here knows of a recorded stop of that: nothing else proves its end",
+			return takeover.WaitFor(why, fmt.Errorf("exclusion: launch %v of node %v ran in launch %v of its guest, which is over, and nobody here knows whether the broker can prove that, by a recorded stop or a later start",
 				g.daemons[0].Incarnation, g.node(), g.Launch.Launch))
 		}
 		if o, ok := open[g.VM]; ok {
-			return takeover.WaitFor(why, fmt.Errorf("exclusion: the guest of node %v was started again, and nobody here knows of a recorded stop of its launch %v or %v: no stop proves both",
+			return takeover.WaitFor(why, fmt.Errorf("exclusion: the guest of node %v was started again, and nobody here knows whether the broker can prove the end of its launch %v or %v, by a recorded stop or a later start: no stop proves both",
 				g.node(), o.Launch.Launch, g.Launch.Launch))
 		}
 		open[g.VM] = g.Target

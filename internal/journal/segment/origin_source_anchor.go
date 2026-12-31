@@ -496,10 +496,27 @@ func (s *OriginSource) readFrame(ctx context.Context, n uint64) ([]byte, error) 
 	if err != nil {
 		return nil, err
 	}
-	if r.Stream != s.stream || r.Sequence != n {
-		return nil, fmt.Errorf("origin source identity: %w", ErrCorrupt)
+	return data, s.isFrame(r, n)
+}
+
+// readNamed is readFrame for a caller that wants the name of the frame too, or what it says.
+func (s *OriginSource) readNamed(ctx context.Context, n uint64) ([]byte, record.NamedFrame, error) {
+	data, err := s.readFile(ctx, originName(n), 200, record.MaxFrame)
+	if err != nil {
+		return nil, record.NamedFrame{}, err
 	}
-	return data, nil
+	f, err := record.DecodeNamed(data)
+	if err != nil {
+		return nil, record.NamedFrame{}, err
+	}
+	return data, f, s.isFrame(f.NormalRecord, n)
+}
+
+func (s *OriginSource) isFrame(r record.NormalRecord, n uint64) error {
+	if r.Stream != s.stream || r.Sequence != n {
+		return fmt.Errorf("origin source identity: %w", ErrCorrupt)
+	}
+	return nil
 }
 
 // Anchors returns the verified anchors in index order; the last is

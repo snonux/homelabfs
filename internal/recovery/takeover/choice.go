@@ -251,19 +251,10 @@ func (a *Attempt) recoveryAt(ctx context.Context, what uint8, at record.Launch) 
 // Choice is one of the three asks at one node: ReportSelect, or ReportRecover or ReportView with what both agreed on.
 // Whatever else than that the node says is an end by its name.
 func (c Courier) Choice(ctx context.Context, what uint8, at record.Launch, q record.ReportChoice) (says record.ReportChosen, err error) {
-	if q.Look, err = c.NewID(); err != nil {
-		return says, err
-	}
-	raw, err := record.EncodeReportChoice(q)
+	c = c.waitsAs("choice:", at)
+	left, err := c.question(ctx, what, at, func(look record.UUID) ([]byte, error) { q.Look = look; return record.EncodeReportChoice(q) })
 	if err != nil {
-		return says, err
-	}
-	left, err := c.push(ctx, at, record.ReportAsk{What: what}, raw)
-	if err = asks(at.Node, at, err); WaitReason(err) != "" && WaitReason(err) != noAnswerOf+at.Node.String() {
-		return says, &passing{"choice:" + at.Node.String(), err}
-	}
-	if err != nil {
-		return says, err
+		return says, c.names(err)
 	}
 	invalid := func(why error) error { return person("choice-invalid:"+at.Node.String(), why) }
 	if says, err = record.DecodeReportChosen(left); err != nil {

@@ -52,20 +52,25 @@ func (h standing) Look(_ context.Context, t codec.EnrolledTarget, _ time.Time) (
 // overAt asks a broker of boot n whether launch l is over, and lets the node check the answer.
 func (w *world) overAt(n byte, l codec.NodeLaunch, runs bool) (codec.RecordedStop, error) {
 	w.t.Helper()
+	views := []record.UUID{uid(0x75)}
+	return w.over(boot(n), standing{w: w, runs: runs}, looked{launch: l, views: views}, codec.StopQuestion{Target: codec.Target{VM: uid(0x10), Launch: l}, Views: views, HostBoot: true})
+}
+
+// over asks a broker in boot k, whose host and inventory these are.
+func (w *world) over(k fencebroker.Kernel, host standing, inventory looked, q codec.StopQuestion) (codec.RecordedStop, error) {
+	w.t.Helper()
 	s, err := filestore.OpenCopiedUnprivileged(w.store, w.copy)
 	if err != nil {
 		w.t.Fatal(err)
 	}
 	defer func() { must(w.t, s.Close()) }()
-	views := []record.UUID{uid(0x75)}
-	k := boot(n)
-	b, err := fencebroker.New(fencebroker.Config{Profile: fencebroker.ProfileNative, Store: s, Executor: standing{w: w, runs: runs}, Collateral: looked{launch: l, views: views},
+	b, err := fencebroker.New(fencebroker.Config{Profile: fencebroker.ProfileNative, Store: s, Executor: host, Collateral: inventory,
 		Authorizer: brokerHost{}, Clock: &brokerClock{now: time.Unix(1_800_000_000, 0)}, Key: brokerKey, HostBoot: k.Boot, Boot: uid(0x83), Plans: []fencebroker.Plan{plan},
 		Kernel: func() (fencebroker.Kernel, error) { return k, nil }})
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	q := codec.StopQuestion{Run: plan.Run, Attempt: uid(1), Promise: hashOf(2), Nonce: hashOf(3), Target: codec.Target{VM: uid(0x10), Launch: l}, Views: views, HostBoot: true}
+	q.Run, q.Attempt, q.Promise, q.Nonce = plan.Run, uid(1), hashOf(2), hashOf(3)
 	answer, err := b.RecordedStop(w.t.Context(), q)
 	if err != nil {
 		return codec.RecordedStop{}, err

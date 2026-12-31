@@ -8,6 +8,8 @@ package participant
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync/atomic"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
@@ -43,7 +45,8 @@ type Reporter func(ctx context.Context, q ReportRequest) record.ReportPart
 func (s *Sessions) Reports(r Reporter) { s.reports = r }
 
 // Report answers q by work, for this launch, self. It returns within the time of one ask. If work takes longer it goes on
-// by itself, keeps its place, and the answer is BUSY: a repeat is then answered from what it left.
+// by itself, keeps its place, and the answer is BUSY: a repeat is then answered from what it left. What it left if it failed is kept here,
+// for the next ask alone.
 func (d *Door) Report(ctx context.Context, self record.Launch, q ReportRequest, work Reporter) record.ReportPart {
 	out, _ := d.reported(ctx, self, q, work)
 	return out
@@ -88,6 +91,9 @@ func stepOf(q record.ReportAsk) uint16 {
 }
 
 func (d *Door) report(ctx context.Context, q ReportRequest, work Reporter) (record.ReportPart, error) {
+	if d.life.over.Err() != nil {
+		return record.ReportPart{}, fmt.Errorf("%w: %w", ErrBusy, errEnds)
+	}
 	if err := d.askers.right(ctx, q.From, q.Ask.Attempt); err != nil {
 		return record.ReportPart{}, err
 	}
@@ -104,20 +110,24 @@ func (d *Door) report(ctx context.Context, q ReportRequest, work Reporter) (reco
 		err  error
 	}
 	came := make(chan result, 1)
+	var settled atomic.Bool // whoever sets it says whether the asker still hears of a failure
 	go func() {
-		part, err := d.works(k, q, work)
+		part, err := d.works(k, q, work, &settled)
 		noted(err)
 		ended() // before anybody hears of it
 		came <- result{part, err}
 	}()
 	got, ok := await(ctx, d.last(), came)
-	if !ok {
+	if !ok && settled.CompareAndSwap(false, true) {
 		return record.ReportPart{}, errOver
+	}
+	if !ok { // it failed just now, and only its last words are missing
+		got = <-came
 	}
 	return got.part, got.err
 }
 
-func (d *Door) works(k transition.Key, q ReportRequest, work Reporter) (record.ReportPart, error) {
+func (d *Door) works(k transition.Key, q ReportRequest, work Reporter, settled *atomic.Bool) (record.ReportPart, error) {
 	if err := d.emergency(); err != nil {
 		return record.ReportPart{}, err
 	}
@@ -126,12 +136,21 @@ func (d *Door) works(k transition.Key, q ReportRequest, work Reporter) (record.R
 		return record.ReportPart{}, err
 	}
 	defer leave()
-	part := work(d.life.over, q)
-	return part, d.emergency()
+	part, failed := d.failedBefore(q)
+	if !failed {
+		part = work(d.life.over, q)
+	}
+	if err := d.emergency(); err != nil {
+		return part, err
+	}
+	if fails := part.State != record.ReportTold && part.State != record.ReportMore; fails && !settled.CompareAndSwap(false, true) {
+		d.keepsFailure(q, part)
+	}
+	return part, nil
 }
 
-// reportRefusal is what the asker is told of an ask that nobody worked on. One whose right is not shown is told nothing
-// of this node, and the controller hears of a wait.
+// reportRefusal is what the asker is told of an ask that nobody worked on, or whose work goes on. One whose right is not shown is told
+// nothing of this node but that it cannot read the right yet, and the controller hears of a wait.
 func reportRefusal(err error) record.ReportPart {
 	noRight := new(noRightError)
 	switch {
@@ -140,7 +159,22 @@ func reportRefusal(err error) record.ReportPart {
 	case errors.Is(err, ErrEmergency):
 		return record.ReportPart{State: record.ReportNotSaid, Detail: "an emergency is on at this node, or it cannot say whether"}
 	}
-	return record.ReportPart{State: record.ReportBusy}
+	return record.ReportPart{State: record.ReportBusy, Detail: busyWith(err)}
+}
+
+// busyWith is short, as the controller puts the node before it and shows 128 bytes in all.
+func busyWith(err error) string {
+	switch {
+	case errors.Is(err, errEnds):
+		return "its daemon ends"
+	case errors.Is(err, errOver):
+		return "it works on this ask, and is not done"
+	case errors.Is(err, ErrInstalling):
+		return "it installs an authority"
+	case errors.Is(err, ErrNotYet):
+		return "it cannot read yet from etcd whose the attempt is"
+	}
+	return "it works on another ask or step"
 }
 
 // report answers an ask of kind 54. Without a reporter this node has no reports, and says so to nobody but by that.

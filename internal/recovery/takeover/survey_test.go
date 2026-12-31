@@ -12,6 +12,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -426,6 +427,33 @@ func TestTheSurveyHasToBeAskedFor(t *testing.T) {
 	}
 }
 
+// A node reads all of a long journal before it answers, and that can take minutes. The status then names the node and
+// what it does, once and not at every ask, and the attempt goes on when the node answers.
+func TestTheStatusNamesANodeThatIsBusy(t *testing.T) {
+	d := surveyed3(t)
+	var told []Stand
+	s, err := d.open(t.Context(), launch(nodeB, lifeB), newDisk(t, 1, vfs.Lose, vfs.Lose), newDisk(t, 2, vfs.Lose, vfs.Lose), func(s Stand) { told = append(told, s) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy := 20
+	d.after = func(q ReportCall, part *record.ReportPart) error {
+		if q.Ask.What == record.ReportHolds && q.Ask.To.Node == id(nodeC) && busy > 0 {
+			busy--
+			*part = record.ReportPart{Ask: q.Ask.Ask, By: part.By, State: record.ReportBusy}
+		}
+		return nil
+	}
+	a := s.start(d.command())
+	if got := s.run(a); got != atI4 {
+		t.Fatal(got, a.detail)
+	}
+	waits := slices.DeleteFunc(told, func(s Stand) bool { return s.Hold != transition.Waiting || s.Step != "S2" })
+	if len(waits) != 1 || waits[0].Reason != "report:"+id(lifeC).String() || !strings.Contains(waits[0].Detail, id(nodeC).String()+" is at work") {
+		t.Fatalf("the status said %+v", waits)
+	}
+}
+
 // Nothing stands for the report of A until somebody proves it: the attempt waits by the name of that launch, and goes
 // on with the same reports.
 func TestS4WaitsForTheReportOfA(t *testing.T) {
@@ -462,14 +490,14 @@ func TestS4WithoutTheSequencer(t *testing.T) {
 	for _, noRAM := range []bool{false, true} {
 		d := surveyed3(t)
 		d.papers[id(nodeB)].noRAM = noRAM
-		d.close.Survey.Equivalents = WithoutSequencer(false)
+		d.close.Survey.Equivalents = WithoutSequencer(false, nil)
 		s := d.atC()
 		a := s.start(d.command())
 		if noRAM {
 			if got := s.waits(a); got != "WAITING(own-writes:"+launch(nodeA, lifeA).Incarnation.String()+")" {
 				t.Fatal(got)
 			}
-			d.close.Survey.Equivalents = WithoutSequencer(true) // B lives and knows better
+			d.close.Survey.Equivalents = WithoutSequencer(true, nil) // B lives and knows better
 			if got := s.stops(a); got != "QUARANTINED(own-writes:"+launch(nodeA, lifeA).Incarnation.String()+")" {
 				t.Fatal(got)
 			}
@@ -481,7 +509,7 @@ func TestS4WithoutTheSequencer(t *testing.T) {
 		d.gaveUp(a, selection.OwnUnaccepted)
 	}
 	s := Survey{Authority: record.NormalAuthority{Sequencer: launch(nodeA, lifeA)}, Missing: []record.Launch{launch(nodeC, lifeC)}}
-	if proven, err := WithoutSequencer(true)(t.Context(), s); !errors.Is(err, survey.ErrNotProven) || WaitReason(err) != "" || proven != nil {
+	if proven, err := WithoutSequencer(true, nil)(t.Context(), s); !errors.Is(err, survey.ErrNotProven) || WaitReason(err) != "" || proven != nil {
 		t.Fatalf("C is missing: %v, %v", proven, err)
 	}
 }
@@ -578,7 +606,7 @@ func (s *seat) stops(a *Attempt) string {
 	ctx, leave := context.WithCancel(s.w.t.Context())
 	defer leave()
 	s.clock.onWait = func(int) {
-		if a.told != "" {
+		if a.told != "" && a.detail != "" { // without a detail a node is busy, and the step still asks it
 			s.clock.stuck = true
 			leave()
 		}

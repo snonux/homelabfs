@@ -14,6 +14,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/replication/authz"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"golang.org/x/sys/unix"
@@ -261,6 +262,11 @@ func (r *Replication) installChanging(ctx context.Context, authority record.Norm
 	}
 	var look runLook
 	runs := r.roles != nil && r.roles.cfg.runs != nil
+	if r.roles != nil {
+		if err := nextview.CheckRuns(authority, runs); err != nil {
+			return 0, err
+		}
+	}
 	if runs {
 		if look, err = r.beginRuns(ctx, authority, hash); err != nil {
 			return 0, err

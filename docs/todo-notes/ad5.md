@@ -142,14 +142,13 @@ T11 and T12 are built, reviewed ([T11](../reviews/REVIEW-ad5-t11.md), [T12](../r
 
 Before anybody uses it on a volume that is needed:
 
-- T10: findings 3 and 6, and K3 ([dates](../spec/Takeover/11-broker-process.md#c3-at-the-node)). A guest that ended before the broker saw it, or a daemon that was started again in its guest, holds every later takeover.
+- T10: finding 6. A daemon that was started again in its guest needs a stop of that guest, or it holds every later takeover. So does a guest that ended by itself, only until it is started again (finding 3, half cured 2026-12-31).
 - If B or C told a controller of a new launch of A before its own promise, and is started again before that launch's join record came, attempts wait with `discovery`.
 - B and C need the whole history of the volume in their journals, and hold it in memory: more than about 256 MiB of writes under one authority gets no takeover. The plan says so.
 - No node serves clients from a checkpoint that it fetched (PR 88, `replicaView`: it only reads, and its keys exclude `all_origin_takeover`). With `all_origin_nfs_lab_restart` B has none of C's journal, so there is no takeover on such a volume until B gets a copy.
 - A node with transactions is refused, and one with a mount that has no [key for it](../design/Lab-mount.md#over-a-takeover).
 - Below the write floor the first write of the successor gets no slot, and reads stay `UNAVAILABLE`.
 - Only the lab mount asks for the answers of before (`earlierAnswer`). A client of another path with an open call from before gets `EIO`.
-- `takeover-plan` does not show `CANNOT_SERVE`; `takeover-start` does.
 - `ReadGuest` looks at who may write the file, not at who owns it.
 - Nothing raises a policy in etcd; one cluster ID takes one authority file.
 - Nothing clears `replica-lost-v3` or an end that was set aside, and nothing makes room in a full answer store.
@@ -173,14 +172,14 @@ Before anybody uses it on a volume that is needed:
 
 Open of T15:
 
-- Finding 14, before a real use: a seal at the end of a copy proves the next frame too and is not asked. It needs a disk that lost what it had synced.
 - Finding 16, before two builds run together: an older C beside a newer B closes and then waits for the new build.
-- One third of the tests of `normalnode` was once killed for lack of memory (9 GB) beside two others. The same binary with the same tests stayed below 3 GB when run again: cause not found.
 - Finding 12, before transactions over a takeover: `cutEndMark` and `atOrigin` of the transaction recovery can wait for good on a disk that a takeover accepted.
 - A cut frame directly behind a trimmed one waits for good. No real power loss of a disk was tried.
 - An A that never comes back closes the volume of a successor for good once B or C is lost, for its copies (RC16). The end of B or C between I4 and the first write of the successor did so too; cured 2026-12-30 ([before the commit](../spec/Takeover/21-a-node-that-comes-back.md#before-the-commit)): the next takeover needs A's node, as each one of a successor.
-- `TestANodeWithANewDiskTakesAStart/a_new_disk` was red once under load (`keepstore: lock takeovers: the directory is locked by another user`) and green alone six times: cause not known; it belongs to the transactions. A's disk is not asked in a cold start (finding 6).
+- A's disk is not asked in a cold start (finding 6).
 - Host boot: a record that no start followed (finding 5) goes with the slice that hands over the launch. `--cold` is refused while a node has an older build (finding 3).
-- `takeover-plan` does not show the lines `CANNOT_SERVE` and `CANNOT_FENCE`.
 
 Next: T16.
+- **2026-12-31** Row R03 of 205, in VMs: `S2` never ended when B was started again with a long journal, as each ask began a new look. Cured, and the row passed: all 282 confirmed records there, 52 min on emulated VMs.
+- **2026-12-31** Of the open points: a later start of a guest by the launch guard proves the end of the launch before ([text](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md#a-later-start-of-the-guest)), upgrade the broker before the nodes; `C3` asks for the recorded stop also behind a refusal (K3). The plan shows `CANNOT_SERVE` and names `CANNOT_FENCE` as not known; a node without room on its disk is refused before anything stops (`NO_ROOM_FOR_SUCCESSOR`). A seal at the end of a copy is asked for the next frame (finding 14).
+- **2026-12-31** Then: work of a node that is longer than a try of the controller ends, and says what it is ([report](../reviews/REVIEW-ad5-long-look.md)). An ask from `S5` on takes a third of the time. The first look counts what each node lacks: a small volume needs 145 MiB free. An older broker is asked in the older form. `hfs-fence broker-show` says when `--stops-recorded` is true. Open: `I4` asks four things in one try and begins anew if a session breaks; `M3` and `M4` make the view again; the room of the fence directory is not asked.

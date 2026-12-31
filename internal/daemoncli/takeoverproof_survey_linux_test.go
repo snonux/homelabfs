@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/resolved"
@@ -159,6 +161,9 @@ func (x *surveying) same(nodes ...int) (out survey.Both) {
 	var first [][]record.NormalRef
 	for i, m := range nodes {
 		both, err := x.p.serves[m].node.SurveyedPair(x.t.Context(), x.me, x.promise, x.agreed)
+		for until := time.Now().Add(proofPatience); errors.Is(err, normalnode.ErrDoorBusy) && time.Now().Before(until); time.Sleep(20 * time.Millisecond) {
+			both, err = x.p.serves[m].node.SurveyedPair(x.t.Context(), x.me, x.promise, x.agreed)
+		}
 		if err != nil {
 			x.t.Fatalf("daemon %d: %v", m, err)
 		}
