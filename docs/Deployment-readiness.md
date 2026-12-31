@@ -25,7 +25,8 @@ reviewed fills and the hard rules of [AGENTS.md](../AGENTS.md) stay.
 
 ## Before use on the real machines
 
-Three things that only Paul can do on his hosts (collected 2026-12-30). Each is due only before the use that
+Three things that only Paul can do on his hosts, or an agent to whom he has named the host (collected 2026-12-30).
+The steps, one by one, with checks and ways back: [Runbooks for the tests on real hosts](lab/Runbooks.md). Each is due only before the use that
 it names; until then nothing waits for it. The linked texts decide, and this list approves nothing:
 the [scope](#scope-and-completion) stays disposable volumes, and f3 stays closed while it carries `r2`.
 
@@ -40,8 +41,10 @@ the [scope](#scope-and-completion) stays disposable volumes, and f3 stays closed
 Without them replication can leave **in clear** when WireGuard is down or a route is wrong, and
 nobody notices. HomelabFS neither sets nor checks them. [Why, and what was seen](lab/Security-suite.md#what-the-hosts-have-to-do).
 
+**By [runbook 05](lab/Runbooks/05-mesh.md),** which loads the rules with a way back that comes by itself. In short:
+
 1. Add these to `/etc/pf.conf`, before any `pass quick`. `TUNNEL4` and `TUNNEL6` are the networks of the
-   real mesh, `wg0` its interface; without IPv6 in the tunnel leave the last two out:
+   real mesh, `wg0` its interface; without IPv6 in the tunnel leave the `inet6` lines out:
 
    ```
    set skip on lo0
@@ -49,7 +52,14 @@ nobody notices. HomelabFS neither sets nor checks them. [Why, and what was seen]
    block drop quick on ! wg0 inet  from any to TUNNEL4
    block drop quick on ! wg0 inet6 from TUNNEL6 to any
    block drop quick on ! wg0 inet6 from any to TUNNEL6
+   pass quick on wg0 inet  from TUNNEL4 to TUNNEL4 keep state (if-bound)
+   pass quick on wg0 inet6 from TUNNEL6 to TUNNEL6 keep state (if-bound)
    ```
+
+   **The `pass` lines are needed where the host's other rules keep state**, as f3's do: without them an open
+   connection goes on by any card, whatever the `block` lines say ([seen in a VM](lab/Runbooks/05-mesh.md#what-was-tried-in-a-vm) on 2026-12-31).
+   They allow everything between tunnel addresses on `wg0`. On a host with narrower rules for `wg0` leave them
+   out, and write `(if-bound)` behind `keep state` in those rules.
 
 2. Look first whether anything on the host uses these addresses by another interface on purpose, such as a
    bridge to a VM: the rules would cut it. Test with `pfctl -nf /etc/pf.conf`, and load it only with a way
@@ -60,19 +70,20 @@ nobody notices. HomelabFS neither sets nor checks them. [Why, and what was seen]
    [second line](Security.md#the-interface-of-the-replication) behind the filter, and
    `all_origin_security_log` to `true`.
 
-The rules passed on three VMs with the suite's own addresses, not on the real mesh. Do not take `wg0` down on
+The `block` lines passed on three VMs with the suite's own addresses, all lines together on one VM, none on the real mesh. Do not take `wg0` down on
 a production host to try them: use `tools/cloud/security-suite.sh` for that.
 
 ### 2. Before Kubernetes: the CSI cases in the lab
 
-All 17 cases [passed in four emulated VMs](lab/results/20261229-csi-vms/about.txt). What those cannot show
+All 19 cases passed in four emulated VMs ([17](lab/results/20261229-csi-vms/about.txt), [2](lab/results/20261229-csi-probe/about.txt)). What those cannot show
 is in [the plan](design/Canary-plan/10-csi-cases.md#what-the-vms-cannot-show): real times, bhyve, a bridge for each guest.
 
 1. Name two hosts and give each one **isolated** k3s worker VM: a new cluster, never `r0` to `r2`.
-2. Follow [the lab step](design/Canary-plan/10-csi-cases.md#the-lab-step-for-paul): its three preconditions, then
-   its seven steps. It includes the filter rules inside the workers, which are others than those above.
+2. Follow [runbook 03](lab/Runbooks/03-csi.md): its preconditions, then its steps, with every command. It includes the filter rules inside the workers, which are others than those above.
 
 ### 3. Before the automatic restart: K4 and K5
+
+Every command is in [runbook 04, part B](lab/Runbooks/04-one-server.md#b-8m5-k4-k5-and-k2-for-nfs_restart_after_kill).
 
 [`nfs_restart_after_kill`](spec/CSI-supervisor.md#one-restart-after-a-kill) stays off until both hold, and until the kill test K2 has
 some runs with the build that gets the key (not Paul's part, `8m5` in [TODO](../TODO.md)). Then it may be set for that host.

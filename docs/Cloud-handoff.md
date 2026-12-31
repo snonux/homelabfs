@@ -109,7 +109,8 @@ tools/cloud/vm.sh ssh n0 'zpool list'
 Not reachable from the cloud, and production runs there: hosts f0 to f3 (FreeBSD,
 bhyve) and the Rocky VMs. Tasks marked **lab** in `TODO.md` need it for their
 last step. Do everything before that step in VMs, say in the result that it was
-VMs, and leave the lab step open with exact instructions for Paul. The canary's
+VMs, and leave the lab step open. It runs later, outside of the cloud, by the
+[runbooks](lab/Runbooks.md) (Paul, 2026-12-31): keep yours exact when you change what it runs. The canary's
 24-hour run comes at the very end, when all code is complete, and only Paul
 starts it.
 

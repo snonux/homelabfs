@@ -12,8 +12,9 @@
   can run side by side.
 - Each task has its whole history in `docs/todo-notes/ID.md`. Read the newest
   notes there before you start it; `docs/todo-notes/9d5.md` is long, begin at its end.
-- **lab** marks tasks whose last step only Paul's hosts can do. Everything before it
-  is done in VMs ([Start here](docs/Cloud-handoff.md)). What he has to do before real use is
+- **lab** marks tasks whose last step only real hosts can do. Everything before it
+  is done in VMs ([Start here](docs/Cloud-handoff.md)). The last step is done later, outside of the
+  cloud (Paul, 2026-12-31), by [the runbooks](docs/lab/Runbooks.md): order, commands, and what blocks each run today. What he has to do before real use is
   collected in [Deployment readiness](docs/Deployment-readiness.md#before-use-on-the-real-machines).
 - Change a task's state and next step here, in the commit that changes them. Add
   longer notes at the end of its notes file. A finished task moves to Done.
@@ -47,7 +48,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 | Question | Default until then |
 |---|---|
-| How does lab work on f3 go on, now that it carries production? | No lab work. VMs instead. |
+| Which hosts are for the tests on real hosts, and when? (That they run later, outside of the cloud, is decided: Paul, 2026-12-31.) | No lab work here, VMs only. The [runbooks](docs/lab/Runbooks.md) are ready. |
 | `qc5`: is a limit of 128 VM restarts for each volume acceptable? Suggested: yes for test volumes. | The flag stays off. |
 | `cl5`: does he accept the six named losses of the repair tool? | Disposable data only. |
 
@@ -75,7 +76,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 - State: Built and reviewed, off by default: with `all_origin_takeover_fence_dir` and `all_origin_takeover_guest_launch` one `takeover-start` at C, and an approval for each stop, goes from a dead A to B and C serving the successor (T3 to T13, T18, T19). Shown with three real daemons, a real etcd and the broker's state machine over a host that only pretends to run guests. Without the two keys it stays `TAKEOVER_NOT_BUILT`.
 - Also: A comes back and keeps copies, and a second takeover follows (T14, 2026-12-30). A takeover, the return of A and a second takeover ran to their ends in three FreeBSD VMs with a real broker (`tools/cloud/takeover.sh`). A mounted volume goes on over a takeover with `all_origin_nfs_lab_takeover` (off by default; also with a Linux client in VMs).
 - Also: a cold start (T15, 2026-12-30): after a power cut of all three nodes, or of the whole host, one `takeover-start --cold` at C brings the volume back with every confirmed write; both ran in three FreeBSD VMs. A write that was cut in the middle does not stop it, nor does the end of a node just as the new authority begins (`I4` to the first write; C cut there in VMs, 2026-12-31).
-- Next: T16. [What is open before a real use](docs/todo-notes/ad5.md#open-on-2026-12-30). Fail closed without proof of a fence.
+- Next: T16, by [runbook 06](docs/lab/Runbooks/06-takeover.md), which names what is missing for it. [What is open before a real use](docs/todo-notes/ad5.md#open-on-2026-12-30). Fail closed without proof of a fence.
 
 ### r15: Transactions, permissions, locks and handles in the file service
 
@@ -112,7 +113,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/205.md) · needs `9d5`, `ad5`, `hb5`
 
 - State: Driver and judge done ([run sheet](docs/lab/Native-suite.md)); its 8 parts held on three FreeBSD VMs. With writing clients, a takeover and a resync, seventeen rows have tests that run in VMs (`tools/cloud/rows.sh`): all of R, F and D04 and D05 but F01's own (`tools/cloud/takeover.sh`), each within the limits that the run sheet names.
-- Next: Of F05 a fourth node is left (`nr3`). The last step is the lab, once Paul decides how lab work goes on.
+- Next: Of F05 a fourth node is left (`nr3`). The last step is the lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md). Before it, `repl_done` in `tools/lab/nfs7-window.sh` needs a reviewed change or f2's zrepl job a target, else no driver passes `facts`.
 
 ## 2. One server: features that are built and wait for their last proof
 
@@ -121,7 +122,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/7m5.md)
 
 - State: Pair run r4 passed and is reviewed; the clock check of the judge and the warnings are merged. The power cuts on ZFS (D2 of `6m5`) passed in VMs on 2026-12-29.
-- Next: E6 on the real host (f3: time on its disk, on a pool that others use, under a snapshot job). Small, later: bind the admin socket before a start makes its workspace, so that a full `control_dir` cannot stop the removal half way. A change of start or removal makes r4 void. A mount test failed once on a busy lock (`gl5_review_2_test.go:118`); if it returns, capture who holds the lock.
+- Next: E6 on a real host (time on its disk, on a pool that others use, under a snapshot job), by [runbook 04, A](docs/lab/Runbooks/04-one-server.md). Small, later: bind the admin socket before a start makes its workspace, so that a full `control_dir` cannot stop the removal half way. A change of start or removal makes r4 void. A mount test failed once on a busy lock (`gl5_review_2_test.go:118`); if it returns, capture who holds the lock.
 
 ### 8m5: Before `nfs_restart_after_kill` may be set
 
@@ -130,14 +131,14 @@ None of them blocks M1. Do not wait for an answer; take the default.
 - State: The "File exists" fault after a kill is fixed on `main`. [Kill test K2 passed](docs/lab/results/20261229-restart-pair-k2/README.md) on emulated VMs: 257 kills, 20 and more inside each kind of call.
 - K3 is measured too: [a start with the longest history](docs/spec/Durability/06-old-workspaces.md#how-long-a-start-takes) takes 6 to 16 s on Linux, of the 120 s.
 - K1 passed in VMs with k3s: [a pod with a liveness probe](docs/lab/results/20261229-csi-probe/about.txt) through a short and a long gap.
-- Next: K5, the real host, with its own `start_ms`, and there `kernel.hung_task_panic` of the real node (K4), and some K2 runs with the build that gets the key.
+- Next, by [runbook 04, B](docs/lab/Runbooks/04-one-server.md): K5, the real host, with its own `start_ms`, and there `kernel.hung_task_panic` of the real node (K4), and some K2 runs with the build that gets the key.
 
 ### rc5: Trim: give back the space of the journal
 
 **lab** · [notes](docs/todo-notes/rc5.md)
 
 - State: Conditions 1 and 2 of five are met, and D3 of `6m5` (cuts in the first starts with trim) in a VM on 2026-12-27; the key stays off.
-- Next: Nothing left in the cloud. On f3: read the twelve kept logs of run r6, check disk and flush; last a canary with trim.
+- Next: Nothing left in the cloud but the twelve cuts again for the build that gets the key. On f3, by [runbook 04, C](docs/lab/Runbooks/04-one-server.md): read the twelve kept logs of run r6, check disk and flush; last a canary with trim.
 
 ### cl5: Repair tool `journal-repair-tail`
 
@@ -171,8 +172,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/ya5.md)
 
-- State: Plan written, all 17 cases passed in four VMs with k3s ([results](docs/lab/results/20261229-csi-vms/about.txt)).
-- Next: The lab step, for Paul: two isolated worker VMs ([what it needs](docs/design/Canary-plan/10-csi-cases.md#the-lab-step-for-paul)).
+- State: Plan written, all 19 cases passed in four VMs with k3s ([17](docs/lab/results/20261229-csi-vms/about.txt), [2](docs/lab/results/20261229-csi-probe/about.txt)). Those runs do not show SELinux (G7).
+- Next: The lab step, by [runbook 03](docs/lab/Runbooks/03-csi.md): two hosts and two isolated worker VMs.
 
 ## 3. Later phases, each waits for the core
 
@@ -209,7 +210,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/o15.md)
 
 - State: Built 2026-12-29, off by default: `all_origin_security_log` ([events](docs/Security.md#security-events-em22)), `all_origin_admin_recovery_dir` with `homelabfs recovery` ([entrance](docs/Security.md#the-recovery-administrators-entrance)), and the [security suite](docs/lab/Security-suite.md) on three VMs with a real WireGuard mesh.
-- Next: The real mesh of f3s, with its filter rules: a lab step, once Paul has decided how lab work goes on.
+- Next: The real mesh of f3s, with its filter rules, by [runbook 05](docs/lab/Runbooks/05-mesh.md). **Found 2026-12-31:** on a host whose rules keep state the `block` rules alone stop nothing; the runbook has the lines that do. The security suite has no part for it yet.
 
 ### pr3: Harden replication and admin access, SEC01 to SEC10
 
@@ -304,7 +305,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/zk5.md)
 
 - State: All code done; the one-hour rehearsal passed on an older commit.
-- Next: At the very end, when all code is complete: final commit, full suite, one-hour rehearsal again. Only Paul starts the 24 hours.
+- Next: At the very end, when all code is complete: final commit, full suite, one-hour rehearsal again ([the order](docs/lab/Runbooks/04-one-server.md#e-zk5-the-order-of-the-24-hour-canary)). Only Paul starts the 24 hours.
 
 ### pv3: Later canary with fencing, power, restore and takeover
 

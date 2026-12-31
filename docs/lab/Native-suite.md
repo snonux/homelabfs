@@ -8,9 +8,9 @@
 > clients that write while a node, its links or etcd fail).
 
 Status, 2026-12-31: window 1 is built and rehearsed with real daemons, on one Linux
-machine and on three FreeBSD VMs (section 6). Since then sixteen rows have tests with writing
+machine and on three FreeBSD VMs (section 6). Since then seventeen rows have tests with writing
 clients, on three FreeBSD VMs only ([section 8](#8-rows-in-vms)). **Nothing has run on the lab**, and f3
-carries production, so no window opens there until Paul decides how lab work goes on.
+carries production, so no window opens there until Paul decides how lab work goes on. For whoever runs it on the lab then: [runbook 02](Runbooks/02-three-nodes.md).
 
 ## 1. The answer first
 
@@ -22,8 +22,8 @@ carries production, so no window opens there until Paul decides how lab work goe
 - **The rows in VMs** ([section 8](#8-rows-in-vms)) have clients that write while the fault happens, with the keys for takeover, catch-up
   and the lab's NFS mount, which are all off by default. A client calls the daemon there or writes through NFS; nothing is a production workload.
 
-What no test here has yet: a new partner or a fourth node beside a living owner (the rest of
-R03 and F05).
+What no test here has yet: a fourth node beside a living owner (the rest of F05). A new partner
+beside one has a test since 2026-12-31 (`NewPartner`, section 8).
 
 In window 1 the streams need frames. `seed` writes synthetic ones as an earlier journal while the
 daemon is stopped, as the loopback tests do. They are valid frames, **not client
@@ -144,7 +144,8 @@ go build -o /tmp/nb/ ./cmd/hfs-native ./cmd/homelabfs
 cd tools/lab && HFS_NATIVE_HOLD=45 HFS_NATIVE_SOON=90 unshare -Urn python3 -B native_suite_fakes.py /tmp/nb
 ```
 
-**The lab, once Paul allows a window.** Each step is a dry run without `--apply` and names its last line:
+**The lab, once Paul allows a window.** [Runbook 02](Runbooks/02-three-nodes.md#stage-2-window-1-on-the-lab) has what comes
+before, the builds, each answer and the way back. Today `facts` and `finish` cannot pass: they want zrepl's job to f2 done, and f2 is out. Each step is a dry run without `--apply` and names its last line:
 
 ```sh
 N=tools/lab/native-suite-window.sh; R=native-suite-YYYYMMDD-r1
