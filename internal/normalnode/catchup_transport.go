@@ -59,6 +59,8 @@ type catchUpTransport struct {
 	report  func(op string, peer record.UUID, err error)
 	table   *progressTable
 	kept    keptProgress                   // copy_fill.go
+	own     *ownJournals                   // own_frames.go; nil: nothing is told before a DURABLE
+	told    map[record.UUID]*told          // by node; mu guards the map
 	pushed  map[record.UUID]*pushedSession // of push's goroutine
 	// out has the latest connection opened here, by peer node, and dials the turn to open one
 	// (bulk_dial.go). mu guards both.
@@ -93,7 +95,7 @@ type catchUpTransport struct {
 // only after this service opened a bulk connection there (takes).
 func newCatchUpTransport(carrier *SessionCarrier, dialer BulkDialer, ingest ingestFunc, report func(string, record.UUID, error)) *catchUpTransport {
 	t := &catchUpTransport{carrier: carrier, dialer: dialer, ingest: ingest, report: report, table: newProgressTable(), staging: make(chan struct{}, 1),
-		pushed: map[record.UUID]*pushedSession{}, last: map[record.UUID]record.OriginStream{}, served: map[record.UUID]*bulkReader{}, takes: map[record.UUID]record.Launch{}, out: map[record.UUID]*bulkPeer{}, dials: map[record.UUID]chan struct{}{}}
+		told: map[record.UUID]*told{}, pushed: map[record.UUID]*pushedSession{}, last: map[record.UUID]record.OriginStream{}, served: map[record.UUID]*bulkReader{}, takes: map[record.UUID]record.Launch{}, out: map[record.UUID]*bulkPeer{}, dials: map[record.UUID]chan struct{}{}}
 	t.ctx, t.cancel = context.WithCancel(context.Background())
 	take := takeProgress(func(from record.Launch, session record.UUID, frame []byte) error {
 		err := t.table.take(from, session, frame)
@@ -214,6 +216,7 @@ func (t *catchUpTransport) serve(conn *transport.Conn) {
 	}
 	go func() {
 		defer t.reads.Done()
+		t.reads.Go(func() { t.showsItTakes(record.Launch{Node: from, Incarnation: conn.Info().Incarnation}) })
 		err := t.read(r, from)
 		_ = conn.Close()
 		t.mu.Lock()
@@ -388,6 +391,15 @@ func (t *catchUpTransport) pushOne(ctx context.Context, l carrierLink, s *pushed
 	ctx, cancel := context.WithTimeout(ctx, pushTimeout)
 	defer cancel()
 	node, frames := l.launch.Node, 0
+	d := t.toldTo(node)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err := t.sendOwn(ctx, l, d); err != nil {
+		return err
+	}
+	for stream, sequence := range d.latest {
+		s.sent[stream] = max(s.sent[stream], sequence)
+	}
 	// send sends c if the peer does not have it on this session.
 	send := func(c receiver.Checkpoint) (bool, error) {
 		if s.sent[c.Stream] >= c.Ref.Sequence && !t.ask(node, c.Stream) {
@@ -397,6 +409,8 @@ func (t *catchUpTransport) pushOne(ctx context.Context, l carrierLink, s *pushed
 			return false, err
 		}
 		s.sent[c.Stream] = c.Ref.Sequence
+		d.writes(c.Ref.Stream)
+		d.upTo = max(d.upTo, c.Ref.Sequence)
 		frames++
 		return true, nil
 	}

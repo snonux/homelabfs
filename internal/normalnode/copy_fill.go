@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/replication/delivery"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
@@ -125,6 +127,8 @@ type copyFiller struct {
 	connected func(record.Launch) bool         // there is a session with this launch
 	through   func(record.OriginStream) uint64 // the end of the own copy
 	ingest    func(ctx context.Context, generation uint64, frame []byte) (receiver.Reply, error)
+	begins    func(node record.UUID) (record.NormalRef, bool) // the first frame of its journal, by its manifest
+	limits    segment.OriginLimits                            // of the journals here
 }
 
 // filler is that of a running node, or nil without a catch-up.
@@ -133,7 +137,8 @@ func (n *Node) filler() *copyFiller {
 	if c == nil {
 		return nil
 	}
-	return &copyFiller{kept: &c.transport.kept, through: c.copyThrough, ingest: c.ingestOwn, connected: c.transport.connected}
+	return &copyFiller{kept: &c.transport.kept, through: c.copyThrough, ingest: c.ingestOwn, connected: c.transport.connected,
+		begins: n.carrier.begins, limits: c.journals.limits}
 }
 
 func (t *catchUpTransport) connected(l record.Launch) bool {
@@ -150,10 +155,16 @@ func (c *CatchUp) handOver() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), handOverLimit)
 	defer cancel()
+	// Only what is there now. The other nodes may write on, and A writes a frame for each of
+	// their writes until its sessions end, so what comes later has no end.
+	last := r.own.Next() - 1
+	owed := func(o delivery.Obligation) bool {
+		return c.transport.connected(o.Replica) && (o.Stream != r.own.Stream() || o.From <= last)
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		for r.delivery.owes(ctx, c.transport.connected) {
+		for r.delivery.owes(ctx, owed) {
 			select {
 			case <-ctx.Done():
 			case <-time.After(handOverPoll):
@@ -243,13 +254,16 @@ func (f *copyFiller) missing(cl *closure, s record.SourceCoverage, from uint64) 
 		if ref.Stream != s.Stream || ref.Sequence <= from || ref.Sequence > s.Through {
 			return nil
 		}
-		if old, twice := found[ref.Sequence]; ref.Creator != s.Holder || twice && old.ref != ref {
+		if ref.Creator != s.Holder {
+			return fmt.Errorf("frame %d of node %s in A's memory is of another launch, only a takeover helps", ref.Sequence, s.Stream.Origin)
+		}
+		if old, twice := found[ref.Sequence]; twice && old.ref != ref {
 			return fmt.Errorf("two different frames %d of node %s are in A's memory", ref.Sequence, s.Stream.Origin)
 		}
 		found[ref.Sequence] = held{ref, raw}
 		return nil
 	}
-	err := f.kept.each(s.Stream, add)
+	err := errors.Join(f.kept.each(s.Stream, add), f.opening(s, add))
 	for _, ref := range cl.frames.Refs() {
 		if raw, ok := cl.frames.Frame(ref); ok {
 			err = errors.Join(err, add(ref, raw))
@@ -277,16 +291,85 @@ func (f *copyFiller) missing(cl *closure, s record.SourceCoverage, from uint64) 
 	return out, nil
 }
 
+// opening adds the first frame of s if the origin named an opening as that, with its hash. It
+// comes from nowhere else but a delivery. Everybody builds the same one (receiver.OpeningOf);
+// with other limits than here its hash differs, and it is not taken.
+func (f *copyFiller) opening(s record.SourceCoverage, add func(record.NormalRef, []byte) error) error {
+	if f.begins == nil {
+		return nil
+	}
+	want, ok := f.begins(s.Stream.Origin)
+	if !ok || want.Stream != s.Stream || want.Creator != s.Holder {
+		return nil
+	}
+	raw, err := record.EncodeNormal(receiver.OpeningOf(s.Stream, s.Holder, f.limits))
+	if err != nil {
+		return err
+	}
+	if ref, err := record.NormalReference(raw); err != nil || ref != want {
+		return err
+	}
+	return add(want, raw)
+}
+
+// awaitNew has every admitted node's journal in a copy before the inventory lists the copies:
+// a node that stopped before its first delivery has none, and without it there is no checkpoint. It counts what the node
+// called durable, and the first frame that its manifest named.
+func (e *checkpointEvidence) awaitNew(ctx context.Context, cl *closure) error {
+	if e.p.filler == nil {
+		return nil
+	}
+	f := e.p.filler()
+	if f == nil {
+		return nil
+	}
+	var covered []record.SourceCoverage
+	if err := cl.serial.Sequence(ctx, func(context.Context) error {
+		covered = cl.machine.Coverage()
+		return nil
+	}); err != nil {
+		return err
+	}
+	covered = append(covered, f.named(e.a, covered)...)
+	return e.await(ctx, cl, func() (out []record.SourceCoverage) {
+		for _, s := range covered {
+			if s.Stream.Origin != e.a.Sequencer.Node && f.through(s.Stream) == 0 {
+				out = append(out, s)
+			}
+		}
+		return out
+	})
+}
+
+// named are the journals under a of which nothing is in covered, and whose node named a first frame.
+func (f *copyFiller) named(a record.NormalAuthority, covered []record.SourceCoverage) (out []record.SourceCoverage) {
+	if f.begins == nil {
+		return nil
+	}
+	for _, node := range a.Admitted {
+		ref, ok := f.begins(node)
+		if !ok || ref.Stream != originStream(a, node, ref.Stream.Journal) || slices.ContainsFunc(covered, func(s record.SourceCoverage) bool { return s.Stream == ref.Stream }) {
+			continue
+		}
+		out = append(out, record.SourceCoverage{Stream: ref.Stream, Holder: ref.Creator, Through: ref.Sequence, Last: ref})
+	}
+	return out
+}
+
 // awaitCopies waits until A's disk holds what the cut rests on: a checkpoint of what only A's
 // memory holds would name frames that A cannot show after a restart. Usually the next delivery
 // brings them. A copy whose origin has no session any more, or that stands still, is filled
 // from A's memory. After copyWait the capture is given up.
 func (e *checkpointEvidence) awaitCopies(ctx context.Context, cl *closure, covered []record.SourceCoverage) error {
+	return e.await(ctx, cl, func() []record.SourceCoverage { return e.behind(covered) })
+}
+
+func (e *checkpointEvidence) await(ctx context.Context, cl *closure, behindNow func() []record.SourceCoverage) error {
 	end := time.Now().Add(e.p.copyWait)
 	still := map[record.OriginStream]standing{}
 	var last error
 	for {
-		behind := e.behind(covered)
+		behind := behindNow()
 		if len(behind) == 0 {
 			return nil
 		}
