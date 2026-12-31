@@ -33,11 +33,14 @@ Status: 2026-12-31. Built, off by default, behind the keys of [part 17](17-the-k
      Then it holds the ends against *all that this disk says* (`survey.JournalsFit`), as a report reads it: its copies, what its own frames name, a set of kind 34 that was cut off half way, a record of before, and the beginnings of frames in its copies, also those that an open set aside.
      If something here says that `A` had more, the file is of a disk that was set back. Of a file that does not fit nothing is kept, and the log and the next try say why.
    - *Another file in its place* is taken at once, also behind one that was good: the right one can still come. One that has less than the record says is refused.
+     *Never under an attempt that can be done already:* `S5` and all behind it stand on the copies as they were. So nothing of a longer file is kept once this launch made its report, or once this node has the recovery of the attempt that has its promise (`M4`; `chose`, `mayTake`).
+     A person starts another attempt in its place first, and then the daemon of `B` again.
    - Until it is through, a long file can take minutes, and this node makes no report and opens no session. It has no role then.
    - Only a launch of `B`'s node behind the named one takes it. One that lives has its memory. A disk that lost frames once takes nothing.
    - *Room:* with what the file brings the work on this disk has to stay below the limit of a report, else nothing is taken: no later report could be made either.
    - *A cut:* each frame is synced, and the record comes last. The next launch goes on, and what is there already is held against the file (`TestACutWhileBTakesTheJournals`).
-   - A launch that made its report already writes no more work. It has to be started again before it can say so.
+   - A launch that made its report already writes no more work, so it takes no file. It has to be started again.
+   - A file that was written within the last two seconds waits, as somebody can still be copying it.
 
 7. **The plan** names the command as long as a takeover would wait for it (`TRANSACTION`, part 16, item 7), at `B` and in the plan of `C`. Behind the record it counts the copies as they are then, and the record only if they end exactly where it says: a launch that was cut off as it took a longer file has to take it again.
    A node of a build that does not know the record is refused (`OLDER_BUILD`), before anything is closed.
@@ -47,7 +50,7 @@ Status: 2026-12-31. Built, off by default, behind the keys of [part 17](17-the-k
    - *A person has to carry the file.* A running daemon of `A`'s node sends the journals of its earlier launches anyway once it is up. That `B` hears by a message that this was all would spare the file. Not built.
    - *A stands down for it:* only a stopped daemon gives its journals.
    - Only the beginning of a frame of `A` in a copy at `C` can show that `A`'s disk was set back by exactly that frame. `B` looks for it in its own copies, and nobody at `C`.
-   - Whole frames at `C` that a set back disk of `A` lacks are found behind `S5`, so with the volume closed. The right file helps then too: `B` takes it when it is started again, and another attempt goes on.
+   - Whole frames at `C` that a set back disk of `A` lacks are found behind `S5`, so with the volume closed. The right file helps then too, as such an attempt chose nothing: `B` takes it when it is started again, and another attempt goes on (`TestReview8bTheRightFileAndAnotherAttempt`).
 
-9. **Shown by** `TestThePairBeginsWithTheJournalsOfA` (the power of all three goes at any sync of `A`, and what was not synced is lost, kept or torn: each answered write and transaction is there), `TestADiskOfAThatWasSetBack`, `TestTheRightFileComesSecond`, `TestWhatIsNoFileOfTheJournals`, `review_8a_*_test.go` (also behind trims, and beside a part of a set),
+9. **Shown by** `TestThePairBeginsWithTheJournalsOfA` (the power of all three goes at any sync of `A`, and what was not synced is lost, kept or torn: each answered write and transaction is there), `TestADiskOfAThatWasSetBack`, `TestTheRightFileComesSecond`, `TestWhatIsNoFileOfTheJournals`, `TestTheRightFileBehindAnAttemptThatWasGivenUp`, `review_8a_*_test.go` and `review_8b_*_test.go` (also behind trims, and beside a part of a set),
    and with three real daemons and etcd (`daemoncli/takeoverjournals_linux_test.go`): a power cut of all three; a restart of `B` alone, before a takeover and within one; and the same behind a takeover, where the first node is the `B` of before.

@@ -106,6 +106,7 @@ type planDisk struct {
 	began         bool               // the authorities before this one had one, as far as this node has what this one began with
 	transaction   string             // the first frame of one, or empty
 	keptWhole     bool               // B's journal has the end of what it kept in memory (record.PartnerKept)
+	chose         []record.UUID      // see frameFacts
 	said          []record.NormalRef // where A's journals end, if B's journal says that the copies have all of them (record.SequencerJournals)
 	runs          planRuns
 	dependencies  []transition.Dependency

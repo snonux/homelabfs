@@ -339,3 +339,39 @@ func TestTheRightFileComesSecond(t *testing.T) {
 		t.Fatalf("%v, %+v", err, b.Basis)
 	}
 }
+
+// The right file comes behind the choice of an attempt that went by an older one. As long as that attempt has the promise of B it may be
+// done, so nothing changes. Behind another promise B takes the file, and the next attempt has every answered write.
+func TestTheRightFileBehindAnAttemptThatWasGivenUp(t *testing.T) {
+	m, old, right, _, frames, last := twoFiles8b(t, 14040)
+	if err := m.takes8b(old); err != nil {
+		t.Fatal(err)
+	}
+	m.promise.Exclusions = []record.NormalRef{refOf7c(t, frames[selectionsIn(t, frames[:last])[0]])}
+	x := m.asks7c()
+	if err := errors.Join(x.toS5(), x.toM4()); err != nil {
+		t.Fatal(err)
+	}
+	m.next8b(roleB, 233)
+	takes := func(promised record.UUID) error {
+		r := m.reportOf(roleB)
+		r.copies, r.promise, r.promised = r.openCopies, record.TransitionPromise{PredecessorAuthority: m.promise.PredecessorAuthority}, promised
+		return r.takeJournals(t.Context(), m.promise.PredecessorAuthority, right)
+	}
+	before := m.looksAt(roleB, m.old)
+	if err := takes(m.promise.Transition); err == nil || !strings.Contains(err.Error(), m.promise.Transition.String()) {
+		t.Fatalf("under the attempt: %v", err)
+	}
+	if after := m.looksAt(roleB, m.old); after.work != before.work {
+		t.Fatalf("%d bytes of work, and %d before", after.work, before.work)
+	}
+	m.promise.Transition, m.promise.Epoch, m.promise.Term = id(202), m.promise.Epoch+1, m.promise.Term+1
+	if err := takes(m.promise.Transition); err != nil {
+		t.Fatal(err)
+	}
+	x = m.asks7c()
+	if err := errors.Join(x.toS5(), x.toM4()); err != nil {
+		t.Fatal(err)
+	}
+	m.judge8b(x)
+}

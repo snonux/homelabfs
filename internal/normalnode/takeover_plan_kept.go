@@ -82,6 +82,7 @@ type frameFacts struct {
 	slotAt         uint64             // the last frame that names a slot of it; 0 for none
 	transaction    uint64             // the last frame of one
 	keptWhole      bool               // see planDisk
+	chose          []record.UUID      // the attempts of which this node has the recovery, so that a successor can rest on what it read
 	said           []record.NormalRef // of record.SequencerJournals, the ends that go furthest
 	acted          uint64             // the last frame that serving a client needs, or that this does not know (idleKind)
 	dependencies   []factDependency
@@ -114,6 +115,7 @@ func (f *frameFacts) then(older frameFacts) {
 	if survey.EndsCover(older.said, f.said) {
 		f.said = older.said
 	}
+	f.chose = append(f.chose, older.chose...)
 	if f.slotAt == 0 {
 		f.slotAt = older.slotAt
 	}
@@ -384,6 +386,10 @@ func (d *planDisk) factsOf(s *planStream, raw []byte, n record.NamedFrame, hash 
 		f.launches = []record.UUID{ref.Creator.Incarnation}
 	}
 	switch p := n.Payload.(type) {
+	case record.NormalRecovery:
+		if ref.Stream.Origin == d.self {
+			f.chose = []record.UUID{n.Operation}
+		}
 	case record.PartnerKept:
 		f.keptWhole = p.Closes() && p.Authority == hash
 	case record.SequencerJournals:
@@ -438,6 +444,7 @@ func (d *planDisk) gather() {
 		s := &d.streams[i]
 		d.slot, d.selected, d.work = max(d.slot, s.facts.slot), max(d.selected, s.facts.selected), d.work+int64(s.work) //nolint:gosec // bytes of one disk
 		d.keptWhole = d.keptWhole || s.facts.keptWhole
+		d.chose = append(d.chose, s.facts.chose...)
 		if survey.EndsCover(s.facts.said, d.said) {
 			d.said = s.facts.said
 		}

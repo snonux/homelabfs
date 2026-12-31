@@ -12,6 +12,7 @@ package normalnode
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -29,6 +30,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
 )
 
@@ -38,6 +40,7 @@ const (
 	sequencerMagic     = "HOMELABFS-SEQUENCER-JOURNALS/1\n"
 	// maxSequencerFile is above all that a report has room for, and a person sees the size.
 	maxSequencerFile = 1 << 30
+	sequencerSettles = 2 * time.Second
 )
 
 var (
@@ -289,6 +292,9 @@ func (n *Node) TakeSequencerJournals(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	is := fileState{st.Size(), st.ModTime()}
+	if age := time.Since(is.modified); age >= 0 && age < sequencerSettles && t.ofLostFile != is {
+		return false, nil // somebody may be writing it
+	}
 	if t.ofLostFile != is { // another one than the last try had
 		t.ofLost, t.ofLostFile = lateRuns{}, is
 	}
@@ -320,6 +326,13 @@ func (n *Node) takeJournals(ctx context.Context, a record.NormalAuthority, hash 
 	r := &nodeReport{authority: a, promise: record.TransitionPromise{PredecessorAuthority: hash}, self: n.repl.local, current: c.roles.Journal, journals: c.journals,
 		seals: reportSeals{root: n.takeover.root}, settings: settingsOf(c.roles), roles: n.repl.roles, now: time.Now, remembers: &n.takeover.reports,
 		look: func(ctx context.Context) planDisk { return n.planDisk(ctx, a, hash) }}
+	f, err := n.promises.Floor(promise.Lineage{Cluster: a.Cluster, Generation: a.RecoveryGeneration, Volume: a.Volumes[0].Volume})
+	if err != nil {
+		return err
+	}
+	if f.Promise != nil && f.Promise.PredecessorAuthority == hash {
+		r.promised = f.Promise.Transition
+	}
 	r.takesCopiesOf(c)
 	return r.takeJournals(ctx, hash, file)
 }
@@ -349,6 +362,9 @@ func (r *nodeReport) takeJournals(ctx context.Context, hash record.Hash, file st
 	defer func() { _ = f.Close() }()
 	ends, work, err := r.checkJournals(ctx, f, st.Size, hash, d)
 	if err != nil {
+		if errors.Is(err, ErrReportDisk) {
+			return err // the file is not to blame
+		}
 		return fmt.Errorf("%w: %s: %w", ErrSequencerFile, file, err)
 	}
 	if _, most := d.limits(); d.work+work > most {
@@ -364,14 +380,33 @@ func (r *nodeReport) takeJournals(ctx context.Context, hash record.Hash, file st
 	if err := survey.JournalsFit(r.authority, ends, disk.disk); err != nil {
 		return fmt.Errorf("%w: %s: %w", ErrSequencerFile, file, err)
 	}
-	if err := r.bringJournals(ctx, f, hash, d); err != nil {
-		return err
+	news := !slices.Equal(ends, d.said)
+	if news { // before a copy gets a frame, as S5 and all behind it stand on these copies
+		if err := r.mayTake(ctx, d); err != nil {
+			return err
+		}
 	}
-	if slices.Equal(ends, d.said) {
-		return nil
+	if err := r.bringJournals(ctx, f, hash, d); err != nil || !news {
+		return err
 	}
 	return r.sayJournals(ctx, record.SequencerJournals{Authority: hash, Ends: ends})
 }
+
+// mayTake refuses what would change the disk under an attempt that goes by it: this launch made its report, or this node wrote the recovery
+// of the attempt that has its promise, so that etcd can have the successor already. An attempt that another one replaced has none.
+func (r *nodeReport) mayTake(ctx context.Context, d planDisk) error {
+	switch ended, err := r.journals.workEnded(ctx, r.own()); {
+	case err != nil:
+		return err
+	case ended:
+		return errOwnReport
+	case len(d.chose) > 0 && (!r.promised.Valid() || slices.Contains(d.chose, r.promised)):
+		return fmt.Errorf("normalnode: takeover %s goes by what this node had before this file came, and may be done already. If it is not, start another one in its place, and start the daemon of this node again", cmp.Or(r.promised, d.chose[0]))
+	}
+	return nil
+}
+
+var errOwnReport = fmt.Errorf("normalnode: this daemon made its report for a takeover already, so it takes no journals of the lost node any more. Start it again: %w", segment.ErrWorkEnded)
 
 // checkJournals reads all of it, and gives the ends and the work of the frames that the copies here lack.
 func (r *nodeReport) checkJournals(ctx context.Context, f io.Reader, size int64, hash record.Hash, d planDisk) (ends []record.NormalRef, work int64, err error) {
@@ -409,7 +444,7 @@ func (r *nodeReport) checkJournals(ctx context.Context, f io.Reader, size int64,
 	}
 	began, err := r.began(ctx, d.streams)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, fmt.Errorf("%w: %w", ErrReportDisk, err)
 	}
 	for _, b := range began { // it was sent, so it was on that disk; what the whole frames say comes with the rest of this disk
 		if slices.ContainsFunc(j.ends, func(e record.NormalRef) bool { return e.Stream == b.Stream && e.Sequence < b.Sequence }) {
@@ -422,7 +457,9 @@ func (r *nodeReport) checkJournals(ctx context.Context, f io.Reader, size int64,
 // hasJournals is whether the copies have what this node said of the journals of the sequencer, and nothing behind that.
 func (d *planDisk) hasJournals() bool {
 	return len(d.said) > 0 && !slices.ContainsFunc(d.said, func(e record.NormalRef) bool {
-		return !slices.ContainsFunc(d.streams, func(s planStream) bool { return s.stream == e.Stream && s.end == e.Sequence })
+		return !slices.ContainsFunc(d.streams, func(s planStream) bool {
+			return s.stream == e.Stream && (s.end == e.Sequence || errors.Is(s.err, errPlanTime))
+		})
 	})
 }
 
@@ -460,8 +497,8 @@ func (r *nodeReport) sayJournals(ctx context.Context, p record.SequencerJournals
 		if err == nil {
 			_, err = j.Append(context.WithoutCancel(ctx), raw)
 		}
-		if err != nil {
-			err = fmt.Errorf("normalnode: this node has all journals of the lost one and cannot say so. If it made its report for a takeover already, start its daemon again: %w", err)
+		if errors.Is(err, segment.ErrWorkEnded) {
+			return errOwnReport
 		}
 		return err
 	})

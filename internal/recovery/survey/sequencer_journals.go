@@ -125,6 +125,11 @@ func JournalsFit(a record.NormalAuthority, ends []record.NormalRef, d Disk) erro
 		return err
 	}
 	d.Lifetimes = []record.Launch{d.Reporter}
+	wrote := func(l record.Launch) {
+		if !slices.Contains(d.Lifetimes, l) {
+			d.Lifetimes = append(d.Lifetimes, l)
+		}
+	}
 	for _, j := range d.Journals {
 		if j.Stream.Origin != d.Reporter.Node {
 			continue
@@ -134,9 +139,10 @@ func JournalsFit(a record.NormalAuthority, ends []record.NormalRef, d Disk) erro
 			if err != nil {
 				return err
 			}
-			if !slices.Contains(d.Lifetimes, ref.Creator) {
-				d.Lifetimes = append(d.Lifetimes, ref.Creator)
-			}
+			wrote(ref.Creator)
+		}
+		for _, l := range j.Left { // a launch can have written its report alone
+			wrote(l.Ref.Creator)
 		}
 	}
 	s, err := sealerOf(a, record.TransitionPromise{PredecessorAuthority: hash}, d)

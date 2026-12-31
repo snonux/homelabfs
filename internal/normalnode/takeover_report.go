@@ -44,6 +44,7 @@ type SealedReport struct {
 type nodeReport struct {
 	authority record.NormalAuthority
 	promise   record.TransitionPromise
+	promised  record.UUID // the attempt that this node promised itself to, only for takeJournals, which is part of none
 	self      record.Launch
 	asker     record.Launch   // the controller that this answers
 	current   record.UUID     // the journal of this launch
