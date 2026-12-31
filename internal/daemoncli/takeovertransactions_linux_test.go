@@ -162,7 +162,7 @@ func TestALosesItsNodeInTransactions(t *testing.T) {
 	}
 }
 
-// The lost node comes back with what takeover-base wrote, and follows. All nodes agree on starts again, so the volume takes more changes
+// Behind a takeover the volume takes more changes than a view holds while the lost node is away. That node comes back with what takeover-base wrote, and follows. All nodes agree on starts again, so the volume takes more changes
 // than a view holds. Then B's node, which was the sequencer, is lost, and a command at the node that came back ends the second takeover.
 func TestASecondTakeoverWithTransactions(t *testing.T) {
 	l := newTxnLab(t)
@@ -174,12 +174,14 @@ func TestASecondTakeoverWithTransactions(t *testing.T) {
 	x.at = 1
 	x.register()
 	l.repeats(1, "moved", "once", first)
+	name := l.changes("once", 100)
+	x.shows(2, name, "99")
 	for _, name := range copied {
 		l.brings(name)
 	}
 	p.startsOnCopy(0)
 	p.await("A under the successor", func() bool { return l.follows(second) })
-	name := l.changes("once", 100)
+	name = l.changes(name, 100)
 	x.shows(2, name, "99")
 
 	for _, m := range []int{1, 2} {

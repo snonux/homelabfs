@@ -28,6 +28,7 @@ type startsWorld struct {
 	stores    [roles]*keepstore.Starts
 	svc       [roles]*CatchUp
 	uncarried func(from, to int) bool // if set, such frames wait
+	awake     []int                   // whom until steps, nil for all
 	edit      func(role int, c *startsConfig)
 	options   func(role int, o *CatchUpOptions) // if set, changes what serve starts
 
@@ -189,6 +190,9 @@ func (w *startsWorld) stop() {
 func (w *startsWorld) until(what string, done func() bool, of ...int) {
 	w.t.Helper()
 	if len(of) == 0 {
+		of = w.awake
+	}
+	if len(of) == 0 {
 		of = []int{roleA, roleB, roleC}
 	}
 	// The work on a start runs beside these steps. On a machine with too few free processors the steps would take all its time
@@ -313,21 +317,30 @@ func (w *startsWorld) quiet() {
 // A node that does not answer holds A at one start, and is reported. It goes on once the node is there again, also
 // if the first words of each kind are lost.
 func TestANodeThatDoesNotAnswerHoldsAAtOneStart(t *testing.T) {
+	for role, name := range map[int]string{roleB: "B", roleC: "C"} {
+		t.Run(name, func(t *testing.T) { testANodeThatDoesNotAnswer(t, role) })
+	}
+}
+
+func testANodeThatDoesNotAnswer(t *testing.T, silent int) {
 	w := newStartsWorld(t, 682, func(int, *startsConfig) {})
 	w.serve()
 	w.write("five", "own")
 	w.rounds()
-	w.until("start of A", func() bool { _, ok := w.stores[roleA].Last(); return ok }, roleA, roleB)
+	others := []int{roleA, roleB + roleC - silent}
+	w.until("start of A", func() bool { _, ok := w.stores[roleA].Last(); return ok }, others...)
 	one, _ := w.stores[roleA].Last()
 	w.write("four", "last")
 	w.until("word of who is missing", func() bool {
-		return w.reported(roleA, w.nodes[roleC].launch.Node.String(), "WAITING(start)")
-	}, roleA, roleB)
-	if last, _ := w.stores[roleA].Last(); last.Digest != one.Digest {
-		t.Fatalf("A went on from slot %d to %d without C", one.Serial, last.Serial)
+		return w.reported(roleA, w.nodes[silent].launch.Node.String(), "WAITING(start)")
+	}, others...)
+	if silent == roleC { // B keeps them too, which is all that A's memory needs
+		w.until("next start of A", func() bool { last, _ := w.stores[roleA].Last(); return last.Serial > one.Serial }, others...)
+	} else if last, _ := w.stores[roleA].Last(); last.Digest != one.Digest {
+		t.Fatalf("A went on from slot %d to %d without B", one.Serial, last.Serial)
 	}
 	if at, ok := w.stores[roleA].Agreed(); ok {
-		t.Fatalf("all agree on %+v without C", at)
+		t.Fatalf("all agree on %+v without node %d", at, silent)
 	}
 	var mu sync.Mutex
 	lost := map[string]int{}
@@ -370,8 +383,10 @@ func TestAnotherDigestEndsTheStartsOfAnAuthority(t *testing.T) {
 		s := w.svc[roleA].starts.Load()
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		word, ok = s.answers[c]
-		return word, ok
+		if v := s.voices[c]; v != nil && v.said != nil {
+			return *v.said, true
+		}
+		return word, false
 	}
 	w.until("question of A", func() bool { return w.svc[roleC].starts.Load().peek() != nil }, roleA)
 	w.svc[roleC].heardStart(w.nodes[roleA].launch.Node, hash, record.OrderStart{Serial: one.Serial, Digest: record.Hash{1}})
@@ -385,7 +400,8 @@ func TestAnotherDigestEndsTheStartsOfAnAuthority(t *testing.T) {
 
 	s := w.svc[roleA].starts.Load()
 	s.mu.Lock()
-	s.answers[c] = record.Hash{1}
+	s.voices[c].said = &record.Hash{1}
+	s.voices[c].at, s.voices[c].noted = 0, record.Hash{}
 	s.mu.Unlock()
 	w.svc[roleA].heardStart(c, hash, record.OrderStartProven{Serial: one.Serial, Digest: one.Digest}) // too late
 	w.write("four", "last")

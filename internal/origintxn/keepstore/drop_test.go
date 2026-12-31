@@ -121,6 +121,7 @@ func TestAPowerCutInARemovalOfStarts(t *testing.T) {
 				s := openStarts(t, f, StartLimits{})
 				keepAll(t, s, all[:4]...)
 				agree(t, s, all[0])
+				agree(t, s, all[1])
 				agree(t, s, all[2])
 				dropOld(t, s) // the second removal goes over the note of the first
 				keepAll(t, s, all[4])

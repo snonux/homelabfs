@@ -118,6 +118,29 @@ func (s *Starts) Kept(digest record.Hash) (KeptStart, bool, error) {
 	return s.kept[i].named(), true, nil
 }
 
+// KeptIn are the starts inside authority that are kept, agreed or not, oldest first. A store that cannot be used is no empty one here.
+func (s *Starts) KeptIn(authority record.Hash) ([]KeptStart, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return nil, s.err
+	}
+	var out []KeptStart
+	for _, k := range s.kept {
+		if k.line[len(k.line)-1] == authority {
+			out = append(out, k.named())
+		}
+	}
+	return out, nil
+}
+
+// HalfFull is whether the store has half of the starts or bytes that it takes, or cannot be used.
+func (s *Starts) HalfFull() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.err != nil || len(s.names) >= s.limits.Records/2 || s.bytes >= s.limits.Bytes/2
+}
+
 func (s *Starts) at(digest record.Hash) int {
 	return slices.IndexFunc(s.kept, func(k keptStart) bool { return k.digest == digest })
 }

@@ -83,7 +83,11 @@ func (x *startedMix) starts(known [2]int, turn func(name string)) {
 		}
 	}
 	if at := x.agreed[0]; at.Serial > 0 { // as B does behind its note
-		if mine, err := x.nodes[roleB].r.partnerForget(ptHash(x.t, x.authority), at.Serial); !mine || err != nil {
+		kept, ok, err := x.s.p[roleB].starts.Kept(at.Digest)
+		if err != nil || !ok {
+			x.t.Fatal(ok, err)
+		}
+		if mine, err := x.nodes[roleB].r.partnerForget(ptHash(x.t, x.authority), kept); !mine || err != nil {
 			x.t.Fatal(mine, err)
 		}
 	}

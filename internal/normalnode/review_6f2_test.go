@@ -16,6 +16,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
 	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/transport"
 )
@@ -220,34 +221,27 @@ func TestReview6f2BSealedBetweenItsNoteAndTheForgetting(t *testing.T) {
 			w.writes(1)
 			first := w.agreed(0)
 			w.until("B's note", func() bool { at, _ := w.stores[roleB].Agreed(); return at.Serial >= first.Serial })
-			w.move(0)
-			w.writes(1)
-			w.until("a start that B keeps", func() bool {
-				at, _ := w.stores[roleB].Last()
-				if at.Serial > first.Serial {
-					w.net.lose.set(func(f transport.Frame) bool { // B hears of no start any more
-						c, err := record.DecodeControl(f.Body)
-						if f.Destination != b || f.Kind != transport.NormalControl || err != nil {
-							return false
-						}
-						_, order := c.Payload.(record.OrderStart)
-						return order
-					})
+			w.net.lose.set(func(f transport.Frame) bool { // B hears of no start any more
+				c, err := record.DecodeControl(f.Body)
+				if f.Destination != b || f.Kind != transport.NormalControl || err != nil {
+					return false
 				}
-				agreed, _ := w.stores[roleA].Agreed()
-				return at.Serial > first.Serial && agreed.Digest == at.Digest
+				_, order := c.Payload.(record.OrderStart)
+				return order
 			})
-			at, _ := w.stores[roleA].Agreed()
-			if known, _ := w.stores[roleB].Agreed(); known.Serial >= at.Serial {
-				t.Skip("B knew already")
-			}
+			w.move(0)
+			w.more()
+			known, _ := w.stores[roleB].Last()
+			w.until("a start that B lacks", func() bool {
+				at, _ := w.stores[roleA].Last()
+				return at.Serial > max(first.Serial, known.Serial)
+			})
+			at, _ := w.stores[roleA].Last()
 			w.tries(0, "nothing", "at all")
-			if err := w.stores[roleB].Agree(t.Context(), at.Digest); err != nil {
-				t.Fatal(err)
-			}
+			w.keepsAlone(roleB, at)
 			_, before, _, _ := w.phases()
 			if forgets {
-				if below, err := w.svc[roleB].forgetBelow(hash); below != at.Serial || err != nil {
+				if below, err := w.svc[roleB].forgetBelow(hash, at.Digest); below != at.Serial || err != nil {
 					t.Fatal(below, err)
 				}
 			}
@@ -259,7 +253,7 @@ func TestReview6f2BSealedBetweenItsNoteAndTheForgetting(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if below, err := w.svc[roleB].forgetBelow(hash); below != 0 || !errors.Is(err, errSealed) {
+			if below, err := w.svc[roleB].forgetBelow(hash, at.Digest); below != 0 || !errors.Is(err, errSealed) {
 				t.Fatalf("a sealed B forgets below %d: %v", below, err)
 			}
 			if again, err := w.nodes[roleB].r.roles.partners.Seal(hash); err != nil || len(again) != len(whole) {
@@ -270,6 +264,31 @@ func TestReview6f2BSealedBetweenItsNoteAndTheForgetting(t *testing.T) {
 			w.checks(false)
 		})
 	}
+}
+
+// keepsAlone lets node m prove the start at and every one before it, and keep them, as proveStart does before B forgets.
+func (w *mix6f2) keepsAlone(m int, at keepstore.KeptStart) {
+	w.t.Helper()
+	all, err := w.stores[roleA].KeptIn(at.Authority)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	svc := w.svc[m]
+	w.until("the frames of the start", func() bool {
+		for _, k := range all {
+			if _, has := w.stores[m].Digest(k.Authority, k.Serial); has || k.Serial > at.Serial {
+				continue
+			}
+			p, err := svc.startProver(w.t.Context(), svc.current(), w.authority)
+			if err != nil {
+				w.t.Fatal(err)
+			}
+			if _, err := p.prove(w.t.Context(), w.authority, madeStart{Authority: k.Authority, Serial: k.Serial, Digest: k.Digest, Base: k.Predecessor}); err != nil {
+				return false
+			}
+		}
+		return true
+	})
 }
 
 // asked6f2 is what the client of a session asked for last, and the answer.

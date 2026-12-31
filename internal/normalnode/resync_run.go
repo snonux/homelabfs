@@ -83,7 +83,7 @@ func (r *catchUpRound) stopRuns() {
 	}
 	runs := []*resyncRun{r.resync}
 	if r.starts != nil {
-		runs = append(runs, r.starts.run)
+		runs = append(runs, r.starts.run, r.starts.asks)
 	}
 	for _, run := range runs {
 		if run != nil {

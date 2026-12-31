@@ -135,23 +135,18 @@ func (s *files) drop(ctx context.Context, n int) error {
 	return nil
 }
 
-// DropOld removes the starts that nobody asks for any more: those before the one that the last agreed start was proven
-// from. Each node noted that one as agreed before it said that it has the last one. So no recovery and no node of a
-// later authority begins below it. The last agreed start and the one before it stay, and all behind them.
+// DropOld removes the starts that nobody asks for any more: those before the last but one that was noted as agreed.
+// A notes a start only once each node said that it noted the one that A noted before. So no recovery and no node of a
+// later authority begins below that one. The two stay, and all behind the first of them. With one note nothing goes.
 func (s *Starts) DropOld(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.err != nil {
 		return s.err
 	}
-	if s.last < 0 {
-		return nil
-	}
-	from := s.last
-	if p := s.kept[s.last].predecessor; p != nil {
-		if from = s.at(*p); from < 0 {
-			from = 0 // it went already, or it never came here
-		}
+	from := 0
+	if n := len(s.noted); n > 1 {
+		from = s.at(s.noted[n-2])
 	}
 	s.agreed.mu.Lock()
 	defer s.agreed.mu.Unlock()
@@ -164,6 +159,7 @@ func (s *Starts) DropOld(ctx context.Context) error {
 		notes++
 	}
 	if err := s.agreed.drop(ctx, notes); err != nil {
+		s.err = err // its notes are uncertain, so all of it is
 		return err
 	}
 	s.noted = slices.Clone(s.noted[notes:])

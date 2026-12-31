@@ -1,0 +1,201 @@
+package normalnode
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
+	"git.buetow.org/homelabfs/internal/transport"
+)
+
+// C is away while A and B go on (docs/spec/Transactions/18-one-node-away.md).
+
+// leaves takes C off the network: nobody hears it, no frame comes or goes, and it takes no step.
+func (w *cutWorld) leaves() {
+	w.t.Helper()
+	c := w.nodes[roleC].launch.Node
+	w.net.lose.set(func(f transport.Frame) bool { return f.Source == c || f.Destination == c })
+	w.uncarried = func(from, to int) bool { return from == roleC || to == roleC }
+	w.awake = []int{roleA, roleB}
+}
+
+// returns brings the same launch of C back, over new sessions.
+func (w *cutWorld) returns() {
+	w.t.Helper()
+	w.net.lose.set(func(transport.Frame) bool { return false })
+	w.uncarried, w.awake = nil, nil
+	for _, other := range []int{roleA, roleB} {
+		id := w.net.b.sessions[[2]int{other, roleC}]
+		w.nodes[other].r.CloseSession(id)
+		w.nodes[roleC].r.CloseSession(id)
+		w.net.settle()
+		w.net.open(other, roleC)
+	}
+	w.net.settle()
+}
+
+// withoutC is a write of A's own, one of B, and in each fifth round a transaction, all with answers.
+func (w *mix6f1) withoutC(rounds int) {
+	w.t.Helper()
+	for n := range rounds {
+		w.writes2(fmt.Sprint(len(w.log), " ", n))
+		w.roomy()
+		if n%5 == 0 {
+			w.move(0)
+		}
+	}
+	w.well(fmt.Sprint("without C ", rounds))
+}
+
+func (w *mix6f1) writes2(name string) {
+	w.t.Helper()
+	if s := w.asks("own " + name).status(); !effect(s) {
+		w.t.Fatalf("A's write behind %v: %+v", w.log, s)
+	}
+	if s, ok := w.toldAt(roleB, w.asksOf(roleB, "of B "+name)); !ok {
+		w.t.Fatalf("B's write behind %v: %+v", w.log, s)
+	}
+}
+
+// trims lets the nodes trim as far as they may.
+func (w *mix6f1) trims(nodes ...int) {
+	w.t.Helper()
+	w.rounds2(nodes...)
+	for _, m := range nodes {
+		if err := w.trim(m); err != nil && !errors.Is(err, errTrimNoStart) {
+			w.t.Fatal(m, err)
+		}
+	}
+}
+
+func (w *mix6f1) rounds2(nodes ...int) {
+	w.until("round", func() bool {
+		return !slices.ContainsFunc(nodes, func(m int) bool { return w.svc[m].current() == nil })
+	})
+}
+
+// A's view has room for ten changes, and A and B make sixty while C is away. Nothing leaves a disk that a
+// recovery needs, which begins at the last start that C has too: it gives the history of the full replay, also without A's disk. If C comes
+// back it makes every start that it missed, all agree on the last one, and it writes again.
+func TestTwoNodesGoOnWhileTheThirdIsAway(t *testing.T) {
+	for _, back := range []bool{false, true} {
+		t.Run(fmt.Sprint("back ", back), func(t *testing.T) {
+			w := newForgetWorld(t, 7900, 2<<20)
+			w.nodes[roleB].r.roles.partners.of(review6bHash(t, w.authority)).receipts.limit = 12
+			w.writes(4)
+			w.open()
+			w.agreed(0)
+			w.leaves()
+			w.withoutC(1)
+			before, _ := w.stores[roleA].Agreed()
+			w.withoutC(30)
+			w.trims(roleA, roleB)
+			var agreed, last [roles]keepstore.KeptStart
+			for m, s := range w.stores {
+				agreed[m], _ = s.Agreed()
+				last[m], _ = s.Last()
+			}
+			if agreed[roleA].Digest != before.Digest || agreed[roleB].Serial > before.Serial || last[roleC].Serial > before.Serial {
+				t.Fatalf("without C all agree on slot %d, and that was %d: %+v", agreed[roleA].Serial, before.Serial, agreed)
+			}
+			a, b, receipts, _ := w.phases()
+			if last[roleA].Serial < before.Serial+50 || receipts > 12 || b > 40 || a > 60 {
+				t.Fatalf("the last start is at slot %d, and all agree on %d; %d receipts and %d slots at B, %d at A", last[roleA].Serial, before.Serial, receipts, b, a)
+			}
+			if back {
+				w.returns()
+				w.until("start of all", func() bool {
+					at, _ := w.stores[roleA].Agreed()
+					return at.Serial >= last[roleA].Serial
+				})
+				w.writes(6)
+				gone, tries := uint64(0), 0
+				for ; gone < 100 && tries < 20; tries++ {
+					w.trims(roleA, roleB, roleC)
+					w.step2(20)
+					gone = w.gone(roleA)[roleA]
+				}
+				if gone < 100 {
+					t.Fatalf("A trimmed up to frame %d", gone)
+				}
+				t.Logf("frame %d after %d tries", gone, tries)
+			}
+			w.stop2()
+			w.cut(false)
+			(&mix6f2{mix6f1: w}).checks(false)
+		})
+	}
+}
+
+// The bound of what A's journal may have behind the last start that all have. At it A's view gets no room any more, and says so. C ends it.
+func TestAStopsWhenANodeIsAwayForLong(t *testing.T) {
+	w := newForgetWorld(t, 7910, 0)
+	w.writes(4)
+	w.open()
+	w.agreed(0)
+	starts := w.nodes[roleA].r.roles.cfg.runs.starts
+	r := w.svc[roleA].current()
+	starts.ahead = pinnedBytes(r.own.OriginSource, 1) + 64<<10
+	w.leaves()
+	full := func() bool { return w.reported(roleA, "WAITING(start)", "not every node has the starts") }
+	n := 0
+	w.until("word that C is away for too long", func() bool {
+		if n++; !full() && n%3 == 0 {
+			w.asks(fmt.Sprint("filling ", n))
+		}
+		return full()
+	})
+	hash := review6bHash(t, w.authority)
+	if w.nodes[roleA].r.roomBelowStarts(hash) {
+		t.Error("A expects room")
+	}
+	last, _ := w.stores[roleA].Last()
+	for n := range 12 {
+		w.asks(fmt.Sprint("behind ", n))
+		w.step2(5)
+	}
+	if s := w.asks("too much").status(); s.Denied == nil {
+		t.Fatalf("a write into a full view: %+v", s)
+	}
+	if now, _ := w.stores[roleA].Last(); now.Digest != last.Digest {
+		t.Fatalf("a start at slot %d behind the bound", now.Serial)
+	}
+	w.returns()
+	w.roomy()
+	w.writes(3)
+	w.agreed(last.Serial)
+	w.stop2()
+	w.cut(false)
+	(&mix6f2{mix6f1: w}).checks(false)
+}
+
+// A node says that it noted the agreed start before A notes the next one. So of any two nodes' last ones the
+// earlier is still kept by both.
+func TestAStartIsAgreedOnceAllNotedTheOneBefore(t *testing.T) {
+	b, c := record.UUID{2}, record.UUID{3}
+	a := record.NormalAuthority{Sequencer: record.Launch{Node: record.UUID{1}}, OwnerPartner: record.Launch{Node: b}, Admitted: []record.UUID{{1}, b, c}}
+	hash := record.Hash{9}
+	k := func(n byte) keepstore.KeptStart {
+		return keepstore.KeptStart{Authority: hash, Serial: uint64(n), Digest: record.Hash{n}}
+	}
+	x := startState{kept: []keepstore.KeptStart{k(1), k(2), k(3), k(4)}, agreed: k(1)}
+	for name, c := range map[string]struct {
+		b, c      voice
+		pair, all uint64
+	}{
+		"nobody said a word":        {pair: 1},
+		"C is behind":               {b: voice{at: 4, noted: record.Hash{1}}, c: voice{at: 1, noted: record.Hash{1}}, pair: 4},
+		"C is less behind":          {b: voice{at: 4, noted: record.Hash{1}}, c: voice{at: 3, noted: record.Hash{1}}, pair: 4, all: 3},
+		"B has not noted the first": {b: voice{at: 4}, c: voice{at: 3, noted: record.Hash{1}}, pair: 4},
+		"C has not noted the first": {b: voice{at: 4, noted: record.Hash{1}}, c: voice{at: 4}, pair: 4},
+		"B is behind":               {b: voice{at: 2, noted: record.Hash{1}}, c: voice{at: 4, noted: record.Hash{1}}, pair: 2, all: 2},
+	} {
+		s := &startRound{hash: hash, partner: b, voices: map[record.UUID]*voice{b: &c.b, {3}: &c.c}}
+		if pair, all := s.pair(a, x); pair.Serial != c.pair || all.Serial != c.all {
+			t.Errorf("%s: %d and %d, want %d and %d", name, pair.Serial, all.Serial, c.pair, c.all)
+		}
+	}
+}
