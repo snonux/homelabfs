@@ -14,11 +14,14 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/transport"
 )
 
 const (
@@ -55,11 +58,17 @@ func TestTakeoverVMDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dir := os.Getenv(vmClient)
+	if dir != "" {
+		delivery := &vmDelivery{dir: dir}
+		opts.bulk = delivery.dial
+		go delivery.ends(ctx)
+	}
 	serve, err := startReplicationServe(ctx, c, slog.New(slog.NewJSONHandler(os.Stderr, nil)), opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dir := os.Getenv(vmClient); dir != "" {
+	if dir != "" {
 		x := &vmLoad{serve: serve, dir: dir, name: filepath.Base(dir)}
 		go x.writes(ctx)
 		go x.answers(ctx)
@@ -68,6 +77,46 @@ func TestTakeoverVMDaemon(t *testing.T) {
 	if err := serve.run(ctx); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// vmDelivery ends the delivery of this node's frames to both others once the file "no-delivery" is in dir. The sessions stay, so the clients
+// here write on. Until then it changes nothing: a dial waits for no other one.
+type vmDelivery struct {
+	dir  string
+	mu   sync.Mutex
+	off  bool
+	open []*transport.Conn
+}
+
+func (d *vmDelivery) dial(ctx context.Context, peer fsapi.UUID, dial normalnode.BulkDialer) (*transport.Conn, error) {
+	conn, err := dial(ctx, peer)
+	if err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.off {
+		return nil, errors.Join(errors.New("no delivery in this test"), conn.Close())
+	}
+	d.open = append(d.open, conn)
+	return conn, nil
+}
+
+func (d *vmDelivery) ends(ctx context.Context) {
+	for ; ; vmBreath(ctx) {
+		if _, err := os.Stat(d.dir + "/no-delivery"); err == nil {
+			break
+		} else if ctx.Err() != nil {
+			return
+		}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.off = true
+	for _, conn := range d.open {
+		_ = conn.Close() // it may be closed already
+	}
+	fmt.Println("delivers nothing", filepath.Base(d.dir))
 }
 
 // vmLoad is a client. It says each write before it sends it (sent) and once it is confirmed (done), in lines of its own on the
