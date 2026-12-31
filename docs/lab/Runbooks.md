@@ -29,8 +29,9 @@ They are written from the code, the scripts and the runs in VMs. **None of them 
 | 8 | A takeover | `ad5`, T16 | [06](Runbooks/06-takeover.md) | - | Blocked, above all by a host with two storage devices and a network to an etcd outside of it; [the whole list](Runbooks/06-takeover.md#state-blocked) |
 | 9 | Windows 2 and 3 of `205`, and the lab steps of `m15`, `n15`, `cb5`, `br3`, `jr3`, `aw3`, `u15`, `sr3` | the same | [02, stage 3](Runbooks/02-three-nodes.md#stage-3-what-has-no-lab-driver): what is missing for each | - | No driver for the lab; some tasks are not started |
 | 10 | Take a set, keep it apart, get the files back without the hosts | `nv3` | [07](Runbooks/07-backup-and-restore.md) | by hand | Blocked: needs three nodes on real hosts (run 7) and a store apart from them |
-| 11 | The first canary, 24 hours | `zk5`, `qc5` | [04, D and E](Runbooks/04-one-server.md), then [Canary-run](Canary-run.md) | driver | At the very end, on the final commit. Only Paul starts the 24 hours |
-| 12 | The later canary | `pv3` | none yet | - | Needs `ov3`, `sr3` and `zk5` first |
+| 11 | Power the three nodes off and on again in order | `mv3` | [08](Runbooks/08-power-off-and-on.md) | `hfs-lab` | Blocked as run 8, which has to pass first |
+| 12 | The first canary, 24 hours | `zk5`, `qc5` | [04, D and E](Runbooks/04-one-server.md), then [Canary-run](Canary-run.md) | driver | At the very end, on the final commit. Only Paul starts the 24 hours |
+| 13 | The later canary | `pv3` | none yet | - | Needs `ov3`, `sr3` and `zk5` first |
 
 1 and 2 need nobody's word and nothing of the lab. **Do them first**: they are the first runs in real time, and what they find costs no host.
 3 to 6 do not depend on each other. 6 is needed before Kubernetes, 5 before the first replication between hosts.
@@ -56,5 +57,6 @@ They are written from the code, the scripts and the runs in VMs. **None of them 
 | [05-mesh.md](Runbooks/05-mesh.md) | The filter rules, with a way back that comes by itself |
 | [06-takeover.md](Runbooks/06-takeover.md) | What a takeover on the lab needs, its order, the rows |
 | [07-backup-and-restore.md](Runbooks/07-backup-and-restore.md) | A snapshot set with its recovery bundle, and the restore on a machine that knows nothing of the volume |
+| [08-power-off-and-on.md](Runbooks/08-power-off-and-on.md) | The whole cluster off and on again in order, by `hfs-lab` |
 
 A run changes this page too: its line in the table, in the same pull request as its evidence.

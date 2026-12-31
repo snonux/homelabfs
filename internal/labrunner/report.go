@@ -43,7 +43,7 @@ type junitFailure struct {
 
 // WriteReport writes both machine formats, including explicit incomplete cases.
 func WriteReport(dir string, r Report) error {
-	if err := replaceJSON(filepath.Join(dir, "report.json"), r); err != nil {
+	if err := ReplaceJSON(filepath.Join(dir, "report.json"), r); err != nil {
 		return err
 	}
 	suite := junitSuite{Name: r.RunID, Tests: len(r.Results)}

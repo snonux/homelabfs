@@ -93,7 +93,7 @@ func bootstrapEtcdOnController(ctx context.Context, req EtcdStepRequest, directo
 		return enrollment, err
 	}
 	enrollment.Configured = true
-	return enrollment, replaceJSON(etcdControllerRoot(req.Plan)+"/controller-enrollment.json", enrollment)
+	return enrollment, ReplaceJSON(etcdControllerRoot(req.Plan)+"/controller-enrollment.json", enrollment)
 }
 
 func bootstrapPrivateEtcd(ctx context.Context, p Plan, directory string) error {

@@ -29,7 +29,8 @@ Read-level observation authorized like `status` and not audited as a control.
 It takes no control fields; the reply carries `replication_lag` with
 `enabled`, `passes` (finished passes, cut ones included), `cut_passes` and
 `last_pass_cut` (passes cut by the pass deadline; when the last one was cut,
-the entries are from an earlier pass), `converged`, `stopped` (only when the
+the entries are from an earlier pass), `earlier_unknown` (why a journal of an
+earlier launch cannot be read, so the entries may lack it), `converged`, `stopped` (only when the
 loop stopped; a stopped loop is never converged), `disconnected` (replica
 node IDs whose session failed or could not be opened in the last uncut
 pass, and in `replication-serve` those never met since its start; not converged then, nor before a pass has looked at each replica's current launch), `throttled`, `released` and one entry per

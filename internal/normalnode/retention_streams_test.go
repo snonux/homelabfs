@@ -579,11 +579,17 @@ func TestTrimRefusals(t *testing.T) {
 	if got := adminRefusals(t, svc); len(got) != 1 || !strings.Contains(got[0], errUnknownJournal.Error()) {
 		t.Fatalf("the admin's refusals: %q", got)
 	}
+	if lag, err := svc.AdminReplicationLag(ctx); err != nil || !strings.Contains(lag.EarlierUnknown, errUnknownJournal.Error()) {
+		t.Fatalf("the status does not say so: %+v, %v", lag, err)
+	}
 	o := svc.RetentionObservation()
 	if len(o) != 1 || !errors.Is(o[0].Err, errUnknownJournal) || w.leases.Load() != 0 {
 		t.Fatalf("an unknown earlier journal: %+v, %d leases", o, w.leases.Load())
 	}
 	round.unknown = nil
+	if lag, err := svc.AdminReplicationLag(ctx); err != nil || lag.EarlierUnknown != "" {
+		t.Fatalf("every earlier journal is known: %+v, %v", lag, err)
+	}
 	round.trims.generation++
 	if p := w.pass(w.earlier); !errors.Is(p.err, errRetentionReinstalled) {
 		t.Fatalf("a pass of another install: %+v", p)
