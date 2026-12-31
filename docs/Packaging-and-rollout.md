@@ -67,8 +67,11 @@ release a guest.
 A host shutdown stops it in the same way and waits for it, so set
 [both limits](spec/CSI-supervisor.md#the-service-files) on every host that starts it.
 
-Test the service with `python3 -B deploy/freebsd/test_package.py`
-and `shellcheck deploy/freebsd/homelabfs`. The unit tests substitute rc.subr and
+A second service, [`homelabfs_launch`](../deploy/freebsd/homelabfs_launch), is for the guests of a
+[fence host](spec/Takeover/11-broker-process.md#how-a-guest-learns-its-launch): it writes which launch of the guest this is. It is off (`homelabfs_launch_enable=NO`) and starts nothing.
+
+Test the services with `python3 -B deploy/freebsd/test_package.py`
+and `shellcheck deploy/freebsd/homelabfs deploy/freebsd/homelabfs_launch`. The unit tests substitute rc.subr and
 the helpers. Guest publication remains unvalidated.
 
 ### Upgrade and removal

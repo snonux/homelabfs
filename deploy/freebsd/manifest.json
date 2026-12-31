@@ -19,6 +19,7 @@
   "files": {
     "/usr/local/bin/homelabfs": {"uname":"root", "gname":"wheel", "perm":"0555"},
     "/usr/local/etc/rc.d/homelabfs": {"uname":"root", "gname":"wheel", "perm":"0555"},
+    "/usr/local/etc/rc.d/homelabfs_launch": {"uname":"root", "gname":"wheel", "perm":"0555"},
     "/usr/local/libexec/homelabfs_supervise": {"uname":"root", "gname":"wheel", "perm":"0555"},
     "/usr/local/share/doc/homelabfs/LICENSE": {"uname":"root", "gname":"wheel", "perm":"0444"},
     "/usr/local/share/doc/homelabfs/NOTICES": {"uname":"root", "gname":"wheel", "perm":"0444"},

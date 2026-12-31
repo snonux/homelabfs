@@ -1,6 +1,7 @@
 package launchguard
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fencebroker"
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/fencebroker/filestore"
+	"git.buetow.org/homelabfs/internal/fencebroker/handin"
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
@@ -180,6 +182,31 @@ func TestBeforeTheStart(t *testing.T) {
 	}
 	w.wantLocks(false, "after both")
 	w.wantPermit("hfs-test0", false, "after both")
+}
+
+// What bhyve reads at the start names the very launch that was recorded, of the VM and the node of the allowlist.
+func TestThePermitTellsTheGuestItsLaunch(t *testing.T) {
+	for _, id := range []Identity{{}, identity(1)} {
+		w := newWorld(t)
+		var permit []byte
+		w.host.onStart = func() {
+			var err error
+			permit, err = os.ReadFile(w.guard().permitPath("hfs-test1"))
+			must(t, err)
+		}
+		s, err := w.launch("hfs-test1", id)
+		must(t, err)
+		records, err := filestore.ReadUnprivileged(w.store, w.copy)
+		must(t, err)
+		target, err := enrolled(records, "hfs-test1")
+		must(t, err)
+		if s.Launch.Node != target.Node || id != (Identity{}) && id != (Identity{s.Launch.Incarnation, s.Launch.Launch}) {
+			t.Errorf("started %+v for %+v", s, id)
+		}
+		if want := handin.Bhyve(codec.Target{VM: target.VM, Launch: s.Launch}); !bytes.Equal(permit, want) {
+			t.Errorf("the permit says %q, want %q", permit, want)
+		}
+	}
 }
 
 // A helper call that ends in time only delays the launch; one that does not

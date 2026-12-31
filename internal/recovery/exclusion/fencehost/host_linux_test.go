@@ -2,6 +2,7 @@ package fencehost
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -21,6 +22,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fencebroker"
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/fencebroker/filestore"
+	"git.buetow.org/homelabfs/internal/fencebroker/handin"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion"
 )
@@ -458,7 +460,8 @@ func TestStartOfAnotherLaunchIsNotTaken(t *testing.T) {
 	}
 }
 
-// TestRealVM is the same with a FreeBSD VM of tools/cloud/vm.sh, which must be off: HFS_FENCE_VM names it. About 4 minutes without KVM.
+// TestRealVM is the same with a FreeBSD VM of tools/cloud/vm.sh, which must be off: HFS_FENCE_VM names it. About 5 minutes without KVM.
+// The guest that was fenced learns its next launch by itself, at its boot.
 func TestRealVM(t *testing.T) {
 	name := os.Getenv("HFS_FENCE_VM")
 	if name == "" {
@@ -483,21 +486,60 @@ func TestRealVM(t *testing.T) {
 	if err := errors.Join(r.Enrol(id(8), member), r.Plan(id(20), id(21), record.Hash{0x99})); err != nil {
 		t.Fatal(err)
 	}
+	on := func(stdin []byte, script string) string {
+		t.Helper()
+		c := exec.CommandContext(t.Context(), h.cfg.Script, "ssh", name, script) //nolint:gosec // the VM of who runs the test
+		c.Stdin = bytes.NewReader(stdin)
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", script, err, out)
+		}
+		return string(out)
+	}
+	installsLaunchService(t, on)
+	// This first launch began before anybody knew the node. So the guest does not know it, and the service says so.
+	t.Log(on(nil, "! service homelabfs_launch start 2>&1 && ! ls /var/db/homelabfs-guest/launch 2>&1"))
 	for _, end := range []string{"button", "cut"} {
 		if end == "cut" {
 			r.start(0)
 		}
 		g := r.target(0)
-		said, err := exec.CommandContext(t.Context(), h.cfg.Script, "ssh", name, "kenv smbios.system.serial; kenv smbios.system.uuid").CombinedOutput() //nolint:gosec // the VM of who runs the test
-		if err != nil || !strings.HasPrefix(string(said), r.guests[0].serial()+"\n") {
-			t.Fatalf("the guest knows its launch as %q: %v", said, err)
-		}
-		t.Logf("the guest says %q", said)
 		if end == "cut" {
+			want, err := exclusion.EncodeGuest(g)
+			if said := on(nil, "cat /var/db/homelabfs-guest/launch"); err != nil || said != string(want) {
+				t.Errorf("the guest knows its launch as %q, want %q: %v", said, want, err)
+			}
 			r.kill(0)
 		}
 		begun := time.Now()
 		p := r.proven(r.request(g, true))
 		t.Logf("%s: proven after %v: %+v", end, time.Since(begun), p.Body.Observation)
+	}
+}
+
+// installsLaunchService puts the command and its rc service where the package has them, and turns the service on. FreeBSD's bhyve is there too, so it
+// says what it makes of the file that the launch guard writes.
+func installsLaunchService(t *testing.T, on func([]byte, string) string) {
+	t.Helper()
+	program := filepath.Join(t.TempDir(), "homelabfs")
+	c := exec.CommandContext(t.Context(), "go", "build", "-o", program, "git.buetow.org/homelabfs/cmd/homelabfs") //nolint:gosec // a folder of this test
+	c.Env = append(os.Environ(), "GOOS=freebsd", "GOARCH=amd64", "CGO_ENABLED=0")
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for name, local := range map[string]string{"bin/homelabfs": program, "etc/rc.d/homelabfs_launch": "../../../../deploy/freebsd/homelabfs_launch"} {
+		raw, err := os.ReadFile(local) //nolint:gosec // of this repository
+		if err != nil {
+			t.Fatal(err)
+		}
+		on(raw, "mkdir -p /usr/local/bin /usr/local/etc/rc.d && cat >/usr/local/"+name+".new && chmod 555 /usr/local/"+name+".new && mv /usr/local/"+name+".new /usr/local/"+name)
+	}
+	on(nil, "sysrc homelabfs_launch_enable=YES")
+	is := codec.Target{VM: id(31), Launch: codec.NodeLaunch{Node: id(32), Incarnation: id(33), Launch: id(34)}}
+	said := on(handin.Bhyve(is), "cat >/tmp/permit && { bhyve -k /tmp/permit -o config.dump=1 -m 64M nobody; true; }")
+	for line := range strings.Lines(string(handin.Bhyve(is))) {
+		if !strings.Contains(said, line) {
+			t.Errorf("bhyve reads %q, without %q", said, line)
+		}
 	}
 }

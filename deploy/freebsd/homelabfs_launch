@@ -1,0 +1,37 @@
+#!/bin/sh
+# rc.subr reads rcvar and the *_cmd variables.
+# shellcheck disable=SC2034
+#
+# PROVIDE: homelabfs_launch
+# REQUIRE: FILESYSTEMS
+# BEFORE: homelabfs
+#
+# At each boot of a guest: write which launch of which guest this is, for all_origin_takeover_guest_launch.
+# The launch guard of the host put it into the firmware of this machine. It permits nothing.
+# See docs/spec/Takeover/11-broker-process.md, "How a guest learns its launch".
+
+# shellcheck disable=SC1091
+. /etc/rc.subr
+
+name=homelabfs_launch
+rcvar=homelabfs_launch_enable
+load_rc_config "$name"
+: "${homelabfs_launch_enable:=NO}"
+: "${homelabfs_launch_out:=/var/db/homelabfs-guest/launch}"
+
+start_cmd=homelabfs_launch_start
+stop_cmd=:
+
+homelabfs_launch_start()
+{
+    dir=${homelabfs_launch_out%/*}
+    # In memory, so that no boot finds the file of an earlier one. The command refuses any other place.
+    mkdir -p "$dir" || return 1
+    /sbin/mount -p -t tmpfs | awk -v d="$dir" '$2 == d { f = 1 } END { exit !f }' ||
+        /sbin/mount -t tmpfs -o mode=755,size=1m tmpfs "$dir" || return 1
+    /usr/local/bin/homelabfs guest-launch --out "$homelabfs_launch_out" && return 0
+    warn "This guest does not know its launch. A daemon with all_origin_takeover_guest_launch will not start."
+    return 1
+}
+
+run_rc_command "$1"

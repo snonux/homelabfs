@@ -193,7 +193,7 @@ step_install() {
 	offer one
 	yes "pkg install from a repository" "pkg install -y $NAME && pkg check -s $NAME"
 	yes "every file has the manifest's owner and mode" \
-		"cd /usr/local && [ \"\$(stat -f '%Su:%Sg %Lp' bin/homelabfs etc/rc.d/homelabfs libexec/homelabfs_supervise | sort -u)\" = 'root:wheel 555' ] &&
+		"cd /usr/local && [ \"\$(stat -f '%Su:%Sg %Lp' bin/homelabfs etc/rc.d/homelabfs etc/rc.d/homelabfs_launch libexec/homelabfs_supervise | sort -u)\" = 'root:wheel 555' ] &&
 		[ \"\$(stat -f '%Su:%Sg %Lp' share/doc/homelabfs/* | sort -u)\" = 'root:wheel 444' ]"
 	yes "nothing runs after the installation" "$NOTHING"
 	yes "the disabled service does not start" "service homelabfs start; $NOTHING"
@@ -305,7 +305,7 @@ step_power_cut() {
 step_remove() {
 	yes "pkg delete does not stop what runs" "pkg delete -y $NAME && $RUNS && $LISTENS"
 	yes "nothing of the package is left, all of the site is" \
-		"! ls -d /usr/local/bin/homelabfs /usr/local/etc/rc.d/homelabfs /usr/local/libexec/homelabfs_supervise /usr/local/share/doc/homelabfs 2>/dev/null &&
+		"! ls -d /usr/local/bin/homelabfs /usr/local/etc/rc.d/homelabfs /usr/local/etc/rc.d/homelabfs_launch /usr/local/libexec/homelabfs_supervise /usr/local/share/doc/homelabfs 2>/dev/null &&
 		[ -x /usr/local/libexec/homelabfs-boot-check ] && [ -d $LAB/volume ]"
 	yes "the same version comes back while it runs" "pkg install -y $NAME && service homelabfs status"
 	yes "and stops it" "service homelabfs stop && $NOTHING"

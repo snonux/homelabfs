@@ -1,9 +1,9 @@
 # Ownership, fencing and takeover, part 11: the broker process
 
 > **What:** part 11 of [Ownership, fencing and takeover](../Takeover.md), moved on 2026-12-24 from
-> [Takeover in the real daemon](../../design/Takeover-in-the-daemon.md): the process that runs the fence broker, as it was decided, its first two commands, `broker-run` and `grant` as built (`mb5` step 8);
+> [Takeover in the real daemon](../../design/Takeover-in-the-daemon.md): the process that runs the fence broker, as it was decided, its first two commands, `broker-run` and `grant` as built (`mb5` step 8), and how a guest learns its launch;
 > what a node does with the broker's answers (`C3`, task `ad5` T10), which a daemon asks only with [two keys](19-the-successor.md#the-keys-of-a-whole-takeover); and the join records and floors that the nodes keep for it (T12).
-> **When:** before building, reviewing or running any of them. **Sections:** The broker process, before it is built; `broker-run`, as built; `grant`, as built; Who writes the inventory; C3 at the node; The join record at the nodes. This summary is not normative; the text below decides.
+> **When:** before building, reviewing or running any of them. **Sections:** The broker process, before it is built; `broker-run`, as built; `grant`, as built; How a guest learns its launch; Who writes the inventory; C3 at the node; The join record at the nodes. This summary is not normative; the text below decides.
 
 ## The broker process, before it is built
 
@@ -103,7 +103,7 @@ way to the guests of the test. *Decided under the owner's delegation, the safest
 **The enrolment** is that of `preflight`, of this boot of the guest that is to be stopped, and it must make the very allowlist of the store. After each start of a guest it has to be made again; without that the stop is refused.
 
 **Not in it:** the flag for a store whose clock was ahead; more than one inventory, so an exit of an earlier run is finished with the files of that run first; form 2 of a request.
-**Still to build before a real host:** what gives each guest its launch at boot; and [points 3 and 6](#c3-at-the-node).
+**Still to build before a real host:** [points 3 and 6](#c3-at-the-node).
 
 **How the asks travel.** As root on the host, before each run, with `FENCE` of the controller's node; the approval is not among them:
 
@@ -131,7 +131,7 @@ old owner comes back by it. *Decided under the owner's delegation, the safest de
 3. **One file is for one grant,** and one grant for one launch, whose identities the command draws. The same file again, as after a kill, shows the launch that was granted, until that one was started; from then on it is refused as used. The guard takes that one launch [again in the same boot of the host](../Fence-store.md#limits), also without this command. A second approval is refused while a grant stands that was not started.
    An approval of before a later start names an old launch, and is refused.
    **Keep the file:** the audit has only its SHA-256 and no name.
-4. **It starts nothing.** It prints the line of `hfs-fence launch` for exactly that launch, and the [launch file](#the-join-record-at-the-nodes) that the guest needs before its daemon starts.
+4. **It starts nothing.** It prints the line of `hfs-fence launch` for exactly that launch, which also [tells the guest](#how-a-guest-learns-its-launch), and for a guest without that service the [launch file](#the-join-record-at-the-nodes) itself.
 5. **The end of the launch that was stopped last has to be proven.** If it is not, because its stop ended `UNKNOWN`, the way is another stop request, by a takeover. `"without_proof":true` gives that proof up, by the name in the file ([`GiveUpProof`](../Fence-store.md#looks-and-ends)). It is refused if the proof
    is there, and wanted also if somebody gave it up before. The look names each launch that was stopped without a proof. A takeover that still needs the proof then waits until the guard has started the guest in the new launch, as [that start is a proof too](04-rc14-rc15-rc04-accept-loss.md#a-later-start-of-the-guest).
 6. **It refuses while an operation of any guest is open** (`broker-run` or `broker-end` first), for a clock that is not synchronized or behind the records, and for records of this guest that contradict each other. The broker in it can stop nothing and ask nothing.
@@ -140,6 +140,26 @@ old owner comes back by it. *Decided under the owner's delegation, the safest de
 8. **A kill between the store and its copy** is an incident until [a person finishes that write](../../lab/Fence-store.md#incident). Then the same approval grants another launch; the one before never was allowed.
 
 **What it cannot see:** whether the name is that of a person; and a guest that ended by itself and was never fenced needs no grant at all.
+
+## How a guest learns its launch
+
+Built 2026-12-31 (mb5), `internal/fencebroker/handin`. The [launch file](#the-join-record-at-the-nodes) of a guest is made at each of its boots, by nobody's hand. Off by default twice: the [launch guard](../Fence-store.md#launch-guard) is off, and so is the service in the guest.
+*Decided under the owner's delegation, the safest default each time; the owner may override.*
+
+1. **The host.** The [permit file](../Fence-store.md#closing-the-open-paths) that `hfs-fence launch` makes for one start, and that bhyve reads as a configuration file, has two lines: `system.serial_number=INCARNATION.LAUNCH` and `system.sku=VM.NODE`, each UUID as 32 hex digits.
+   bhyve puts both into the firmware tables (SMBIOS) of the machine that it makes.
+2. **The guest.** The rc service `homelabfs_launch` of the [package](../../Packaging-and-rollout.md#boot-order-and-refusal) (`homelabfs_launch_enable=NO`) runs `homelabfs guest-launch --out FILE` before `homelabfs`, as root: it reads the tables and writes the file, by default `/var/db/homelabfs-guest/launch`, in a tmpfs that it mounts there.
+   The directory has to be root's, writable by nobody else, and in memory.
+3. **If the tables name no launch, there is no file,** and an old one is removed. That is so after a start by hand, also with an empty permit, after one with the guard off, and with half a text or two different ones. A daemon with the key `all_origin_takeover_guest_launch` does not start then.
+4. **It permits nothing.** Whether a guest may start is decided before the permit is written, by the records alone, and a fenced guest gets none without its [grant](#grant-as-built). The text comes with the machine and is on no disk, so a clone, a snapshot or a restored disk of a guest does not carry the launch of another start.
+   So this is stricter than the file by hand: that one could be of another start.
+5. **What it changes:** if a guard is killed and its permit stays, a start by hand with it is a second run of the *same* launch, and now that guest knows its launch too. Before, its daemon would not have started. No proof is given meanwhile: `arm`, `stop` and `observe` refuse beside a permit, and the next guard removes it first.
+   It is the case of [one grant that starts its launch again](../Fence-store.md#limits).
+
+**Not in it:** a guest that boots by UEFI (its tables lie elsewhere: no file), and one that is not FreeBSD. The daemon of a guest that comes back [is still started by a person](21-a-node-that-comes-back.md#the-return).
+
+Shown: FreeBSD 15.1's bhyve reads the two lines (`config.dump`); in a VM under QEMU, with the same tables, the service writes the file at the boot behind a grant, and at a start that names no node it writes none; the guests of the takeover tests read theirs by the command.
+**Not shown:** a guest of bhyve. That its tables lie where the command looks is from the sources of releng/15.1. The [runbook](../../lab/Runbooks/06-takeover.md) looks at it before anything else depends on it.
 
 ## Who writes the inventory
 
@@ -199,7 +219,7 @@ T10 of `ad5`, built 2026-12-30, off without [two keys](19-the-successor.md#the-k
 
 Shown, with the broker's state machine and signatures over a host that only pretends to run guests: a living A, the next attempt, `UNKNOWN`, lost, late and doubled replies, each wrong field and key, stores that were put back, and a write that fails or a power cut at each write from the question to the records of the closes. **Not shown:** a real broker process or guest.
 
-**Open before a daemon can use it.** The host's side of the [keys](19-the-successor.md#the-keys-of-a-whole-takeover): the way of the guest's launch into the guest, and what serves the questions; the barrier close of a view at a node that lives, which `C3` does not do: such a view waits.
+**Open before a daemon can use it.** The host's side of the [keys](19-the-successor.md#the-keys-of-a-whole-takeover): what serves the questions; the barrier close of a view at a node that lives, which `C3` does not do: such a view waits.
 
 **Open after [the review of T10](../../reviews/REVIEW-ad5-t10.md),** by its numbers. 1, 4, 5, 7, 8 and 9 are cured, and `K1` to `K5` of [the review of the cures](../../reviews/REVIEW-ad5-t10.md#the-cures).
 
@@ -235,7 +255,7 @@ It is the record that [part 8](08-rc01-close-and-notes.md#t2-launch-join) asks f
    - **A launch of A with a session and no record** is not told to a controller by a node that is closed to it, as every attempt would wait for that record for good. One that a node told of before its promise is let in later, for the same reason. What it told is in memory only: if that very node is started again before the record came, the attempts wait with `discovery`, and nothing here ends that.
    - **Where B is replaced and A stays,** the lost node is B, and the same holds for its launches, behind the promise of A and of C ([part 23](23-a-new-partner.md#who-joins-behind-c1)).
    - Under the successor the launch joins like any other: that has another hash.
-7. **The launch of the guest** is a file of strict JSON, `{"version":1,"vm":UUID,"node":UUID,"incarnation":UUID,"launch":UUID}`, at most 1 KiB, writable by nobody but its owner, and for this node. The host writes it at each start of the guest, for that start. The node cannot see whether it did, so its path must never be on a disk that stays with the guest.
+7. **The launch of the guest** is a file of strict JSON, `{"version":1,"vm":UUID,"node":UUID,"incarnation":UUID,"launch":UUID}`, at most 1 KiB, writable by nobody but its owner, and for this node. It is [made at each start of the guest](#how-a-guest-learns-its-launch), for that start. The daemon cannot see whether it was, so its path must never be on a disk that stays with the guest.
 8. **`Config.Runs`** are the records of the own node and of the other one of the pair. One that cannot be read is an error. The lost node is not asked.
 9. **`Config.Creators`** are the launches in the headers of all frames of the authority here. It goes on where the looks for a plan and `D1` stopped, so it reads each frame once in an hour. Frames that a release took are not seen: this is the second look, and the records are the first.
 10. **`Config.Floors`** are the own floors, and those of the other node by messages, with the same errors. What comes counts only by the signature of the broker, and can only raise a floor.
@@ -252,4 +272,4 @@ They need no attempt and pass by the door of the steps: a node joins before anyb
 
 **What it cannot do.** A launch that had rights before the option was set has no record and holds its authority: the option may only be set on a cluster that is formed with it. A daemon that was started again in its guest leaves the record of the launch before, which nothing closes but a stop of that guest (finding 3). If the control root of B or C is lost, so are the records that only it had of A; `C3` then waits if A, or a creator of a frame, has none, and does not see any other one. 1,024 launches under one authority fit, and no record is ever removed.
 
-Shown, with three nodes over TCP in one process: no install before one other node has the record, whichever that is; a peer that is away, older, without the option, with another allowlist or with a differing record; a restart; both nodes of the pair with A gone; a launch of A behind the promises; the floors and their first word; a power cut and a failed write at each operation on the disk. A whole takeover with these records in three daemons: [part 19](19-the-successor.md#the-keys-of-a-whole-takeover). **Not shown:** a guest, a host that writes the file.
+Shown, with three nodes over TCP in one process: no install before one other node has the record, whichever that is; a peer that is away, older, without the option, with another allowlist or with a differing record; a restart; both nodes of the pair with A gone; a launch of A behind the promises; the floors and their first word; a power cut and a failed write at each operation on the disk. A whole takeover with these records in three daemons: [part 19](19-the-successor.md#the-keys-of-a-whole-takeover). **Not shown:** a guest of a real host.

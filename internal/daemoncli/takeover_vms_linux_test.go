@@ -184,35 +184,33 @@ func (x *takeoverVMs) launches(m int, client bool) {
 
 func (x *takeoverVMs) fence() string { return x.dir + "/fence" }
 
-// handsIn gives node m what its host knows: the allowlist, and at each boot which launch of which guest it is. The latter comes with the machine
-// (kenv) and stands in a memory file system, so nothing of it outlives a boot.
+// handsIn gives node m what its host knows: the allowlist, and which launch of which guest it is. A person writes that for this first launch, as
+// the host started it before it knew which node lives there: on a real host too, the enrolment needs a guest that runs.
 func (x *takeoverVMs) handsIn(m int) {
 	x.t.Helper()
 	x.on(m, nil, "mkdir -m 700 "+x.fence()+" "+x.dir+"/guest")
 	x.put(m, "fence/allowlist", bytes.NewReader(x.fences.Allowlist()))
-	x.saysLaunch(m)
-}
-
-func (x *takeoverVMs) saysLaunch(m int) {
-	x.t.Helper()
 	x.on(m, nil, "mount -t tmpfs tmpfs "+x.dir+"/guest")
-	is := strings.Fields(string(x.on(m, nil, "kenv smbios.system.uuid; kenv smbios.system.serial")))
-	if len(is) != 2 {
-		x.t.Errorf("%s does not know its launch: %q", x.names[m], is)
-		return
-	}
-	target := codec.Target{Launch: codec.NodeLaunch{Node: nodeOf(x.t, x.configs[m])}}
-	incarnation, launch, _ := strings.Cut(is[1], ".")
-	_, err1 := hex.Decode(target.VM[:], []byte(strings.ReplaceAll(is[0], "-", "")))
-	_, err2 := hex.Decode(target.Launch.Incarnation[:], []byte(incarnation))
-	_, err3 := hex.Decode(target.Launch.Launch[:], []byte(launch))
-	raw, err4 := exclusion.EncodeGuest(target)
-	started, err5 := x.fences.Target(x.names[m])
-	if err := errors.Join(err1, err2, err3, err4, err5); err != nil || started != target {
-		x.t.Errorf("%s says that it is %+v, and the host started %+v: %v", x.names[m], target, started, err)
+	target, err := x.fences.Target(x.names[m])
+	raw, err2 := exclusion.EncodeGuest(target)
+	if err = errors.Join(err, err2); err != nil {
+		x.t.Error(err)
 		return
 	}
 	x.put(m, "guest/launch", bytes.NewReader(raw))
+}
+
+// saysLaunch has VM m, which was started again, read its launch from its firmware, as the rc service homelabfs_launch does at each boot.
+func (x *takeoverVMs) saysLaunch(m int) {
+	x.t.Helper()
+	x.on(m, nil, "mount -t tmpfs -o mode=755 tmpfs "+x.dir+"/guest")
+	x.homelabfs(m, "guest-launch --out "+x.dir+"/guest/launch")
+	started, err := x.fences.Target(x.names[m])
+	want, err2 := exclusion.EncodeGuest(started)
+	if is := x.on(m, nil, "cat "+x.dir+"/guest/launch"); errors.Join(err, err2) != nil || !bytes.Equal(is, want) {
+		x.t.Errorf("%s says that it is %q, and the host started %q: %v", x.names[m], is, want, errors.Join(err, err2))
+		return
+	}
 	if x.stated {
 		x.states(m)
 	}

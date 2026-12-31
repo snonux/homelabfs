@@ -14,10 +14,9 @@ Every row below has passed or is covered in VMs (`tools/cloud/takeover.sh`, `too
 | Missing | Why it is needed | What removes it |
 |---|---|---|
 | **A host with two storage devices** | The broker keeps its store and a copy on two pools. f3 has one device and gets no second one (Paul, 2026-12-25). A second pool on a partition or in a file does [not count](../Fence-store.md#f3-has-one-device), and `da0` of f3, the stick with keys, is never one | Paul names another host |
-| **What gives each guest its launch file at each boot** | The daemon says in it which launch of its guest it runs in, and a stop names that launch. In the VMs the test does it. By hand it is possible for a trial: `hfs-fence launch` prints both identities, and `hfs-fence grant` the whole file | A further slice of `mb5`. **Not built** |
 | **A network from the guests to an etcd outside of their host** | An etcd on the host whose guest is stopped is no witness. The lab's switch `hfslab` has no uplink and no NAT, and the guests have no default route | A reviewed change of the lab's network. No route or NAT by hand for a run |
 
-The commands that run the broker and let a stopped guest start again are built since 2026-12-31: [`broker-run`](../../spec/Takeover/11-broker-process.md#broker-run-as-built) and [`grant`](../../spec/Takeover/11-broker-process.md#grant-as-built), tried in VMs only. A person carries `ask/` and `answer/`, [as it says there](../../spec/Takeover/11-broker-process.md#broker-run-as-built).
+The commands that run the broker and let a stopped guest start again, and what [gives each guest its launch file at each boot](../../spec/Takeover/11-broker-process.md#how-a-guest-learns-its-launch), are built since 2026-12-31: [`broker-run`](../../spec/Takeover/11-broker-process.md#broker-run-as-built) and [`grant`](../../spec/Takeover/11-broker-process.md#grant-as-built), tried in VMs only. A person carries `ask/` and `answer/`, [as it says there](../../spec/Takeover/11-broker-process.md#broker-run-as-built).
 And [two points](../../spec/Takeover/11-broker-process.md#c3-at-the-node) of the review of the broker's side that are due "before a real use": 3 and 6.
 
 **So an agent that comes here first checks this table.** If one line still holds, do section 1, write down which line, and stop.
@@ -38,7 +37,9 @@ Each line is a sheet of its own with a second reader. Do not begin one before th
 4. **The guests**: 2 GiB of memory each, a pool each with 145 MiB free or more at B and C behind everything that they hold; that is for a small volume, and [up to 401 MiB](../../spec/Takeover/21-a-node-that-comes-back.md#the-free-space) at the limits. All three clocks right.
 5. **What the host hands into each guest**, before the first start of its daemon, for the daemon's user alone (0700, files 0600):
    - `FENCE/allowlist`, the exact bytes of the broker's allowlist. `FENCE` lies outside of `control_dir`. The daemon makes `ask`, `answer` and `approval` itself.
-   - the launch file, in a memory file system, new at every boot of the guest.
+   - the launch file comes by itself: `sysrc homelabfs_launch_enable=YES` in each guest, `all_origin_takeover_guest_launch` is `/var/db/homelabfs-guest/launch`, and the guest is started by `hfs-fence launch`, never otherwise.
+     **Nobody has seen this on a real bhyve yet. So look first, in each guest behind its first start by the guard:** `service homelabfs_launch onestart`, then `cat /var/db/homelabfs-guest/launch`. It must have the `launch` and `incarnation` that `hfs-fence launch` printed.
+     *The host handed in no launch*: stop here, start no daemon, and note what it says and the output of `kenv | grep smbios`. Do not write the file by hand for a run that is to count.
 6. **The configuration, the same keys on all three, from the first start on.** They cannot be added later:
 
    ```
@@ -93,7 +94,7 @@ A question to the broker needs an approval too; then `stop` is false, and it sto
 1. `hfs-fence grant -store DIR -copy DIR` shows what A's guest needs. *Nothing proves that launch … has ended*: stop here. That takeover did not end as it should; do not write `"without_proof":true` for a run that is to count.
 2. A person looks that A's guest is `Stopped` in `vm list` and no process names it, puts the printed approval into a new file for root alone, with a name in `"by"`, in a folder without a guest's name in its path.
 3. `hfs-fence grant -store DIR -copy DIR -approval FILE -apply`. It must say that the guest *may start as launch …*. Keep what it prints **and the file**: the audit has only its SHA-256. After a kill or an error give it again with the same file. Never give a grant ahead, for a stop that is still to come.
-4. The daemon in the guest must not start by itself (`homelabfs_enable=NO`; see to it before the guest is ever stopped), as the launch file can only go into a guest that runs. Type the printed line of `hfs-fence launch` in a root shell. Then put the printed launch file into the guest, at the path of `all_origin_takeover_guest_launch` in the memory file system, for the daemon's user alone (0600).
+4. The daemon in the guest must not start by itself (`homelabfs_enable=NO`; see to it before the guest is ever stopped), as step 5 comes first. Type the printed line of `hfs-fence launch` in a root shell. In the guest `/var/db/homelabfs-guest/launch` must then have the launch that the grant printed. If it is not there, `service homelabfs_launch onestart` says why; start no daemon without it.
 5. `takeover-base` at C, copy its two files beside the authority file of A, take `--ordered-formation-dir` out of the daemon's start, and only then start A's daemon: [the return](../../spec/Takeover/21-a-node-that-comes-back.md#the-return). Then steps 10 and 11 of section 2 for this guest.
 
 An attempt that shall not go on: `takeover-end`, and the next `takeover-start` names it with `--supersede`.
