@@ -613,7 +613,7 @@ func (l *diskLook) walk(ctx context.Context) error {
 		for _, e := range entries {
 			name := path.Join(dir, e.Name)
 			switch {
-			case scan.foreign(name):
+			case scan.foreign(name), name == birthTree && e.Info.Mode.IsDir():
 			case e.Info.Mode.IsDir() && l.passes(name, hashes):
 			case e.Info.Mode.IsDir():
 				if err := directory(name); err != nil {

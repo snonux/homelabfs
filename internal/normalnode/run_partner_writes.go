@@ -12,7 +12,7 @@ import (
 
 // This file is B's ordinary memory role for A's own writes over the carrier (r15 slice
 // 4d-4g, part 1; docs/spec/Transactions/08-one-order-own-writes.md). Only RoleConfig.runs
-// reaches it. A's end, which would make such a write, is part 2: no daemon has it.
+// reaches it. A's end is part 2.
 
 // ownWaiting bounds what B keeps of A's frames that wait: a choice or a result for its
 // DURABLE, a certificate for its result, and a DURABLE that overtook its frame. A well A

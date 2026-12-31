@@ -89,4 +89,4 @@ Status: 2026-12-31. Design; the steps in item 9 say what is built. No daemon run
    | 7d, second half | the plan (item 7), and no refusal of every authority with transactions any more | 2026-12-31 (`takeover_plan_runs.go`) |
    | 7e | the base for the third node, by the command that is there | 2026-12-31 (`successor_runs_base.go`) |
 
-10. **Not here:** the key that lets a daemon run transactions. It also needs a capacity policy in a daemon, so that B's pin can end (part 9), and the resync on request beside transactions.
+10. **Not here:** the key that lets a daemon run transactions ([part 17](17-the-key.md)). It excludes `all_origin_takeover` until three real daemons were seen to take over with it.

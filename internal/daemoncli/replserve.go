@@ -348,7 +348,7 @@ func (s *replicationServe) prepareReplication(ctx context.Context, c Config) (bo
 		clientRoles(s.roles, s.registry.Cluster())
 		s.roles.ExactRequests = c.AllOriginSnapshotCheckpoints // with clients it is always so
 	}
-	if err == nil && c.AllOriginRetirement {
+	if err == nil && (c.AllOriginRetirement || c.AllOriginTransactions) {
 		err = retirementRoles(s.roles)
 		s.roles.NamelessEnd, s.roles.Resync = c.AllOriginNamelessEnd, c.AllOriginReplicaResync
 	}
