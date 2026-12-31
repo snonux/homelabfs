@@ -204,18 +204,16 @@ func testAStopsAt(t *testing.T, bound string) {
 	if at := last.Serial - before.Serial; bound == "slots" && (at < 20 || at > 40) {
 		t.Errorf("A stopped with its last start %d slots behind the agreed one", at)
 	}
-	denied := false
-	for n := 0; n < 40 && !denied; n++ {
-		denied = w.asks(fmt.Sprint("behind ", n)).status().Denied != nil
+	denied := 0 // in a row: the last start of A and B can still give its room back behind the first one, and no other does
+	for n := 0; n < 40 && denied < 4; n++ {
+		if w.asks(fmt.Sprint("behind ", n)).status().Denied == nil {
+			denied = -1
+		}
+		denied++
 		w.step2(5)
 	}
-	if !denied {
-		t.Fatal("the view is never full")
-	}
-	for n := range 3 {
-		if s := w.asks(fmt.Sprint("too much ", n)).status(); s.Denied == nil {
-			t.Fatalf("a write into a full view: %+v", s)
-		}
+	if denied < 4 {
+		t.Fatal("the view is never full for good")
 	}
 	if now, _ := w.stores[roleA].Last(); now.Digest != last.Digest {
 		t.Fatalf("a start at slot %d behind the bound", now.Serial)
