@@ -68,7 +68,7 @@ From `I4` on the volume has only the successor. If a node of the pair ends befor
 
 - **At `I3` each node of the pair writes, in this order:** the authority, the join record of its launch under it, [the base](#the-base), and the first frame of its journal in the new epoch (`OriginOpen`), each synced. Only then it answers. An `I3` that only looks, and so `I4`, wants to find all of them (`no-successor`).
 - **None of it is a right.** etcd does not name the authority yet, the node answers as the stopped one that it is, and the epoch was reserved for this attempt alone. If the attempt ends before `I4`, nobody reads them again. They stay, one authority and one base for each such attempt, up to the 16 files; nothing deletes them (*open*).
-- **Without room at `I3`** nothing is committed, but the volume is closed since `C1`, and it waits until a person makes room. The first look counts the files only, and asks for no free space (*open*).
+- **Without room at `I3`** nothing is committed, but the volume is closed since `C1`, and it waits until a person makes room. So [the look before the command, `D1` and `D5`](#the-free-space) ask for the room first.
 - **A build that does not prepare** is refused before anything is stopped (`OLDER_BUILD`, `AsksLast`).
 - **So no rule is weaker for a lost journal.** A node of the pair whose own journal has no frame under the successor is refused as before (without any journal `ErrNoOwnJournal`, else by the plan). A journal without a whole frame is of a launch that ended, or had no room, before its first one: it is passed over beside one that has a frame. *Instead of:* a proof that no launch ever joined, which is a proof that something is absent.
 - **A copy of the other node's journal may lack** at a node of the pair, as no session opened. It is no doubt if the launch that the authority names for this node has a frame here, and the node's own journals are there from frame 1 and have only frames that no write needs: `OriginOpen`, `NormalFrontier`, recovery (`passesAbsent`). *Why:* a node that was told of a write, or told a client of one, has a frame of it in its own journal, before it says so. A copy that is there and damaged is a doubt as ever.
@@ -76,6 +76,26 @@ From `I4` on the volume has only the successor. If a node of the pair ends befor
 - **A's node is needed, as for each takeover of a successor.** It was away in the usual case. So bring it back first with `takeover-base` ([above](#the-return)), then give the command about the new authority, with `--cold` if nobody serves. The command says so before it begins.
 
 **Shown by** `TestAColdStartBehindTheCommit` (`I4`, `I5`, `V1`; both down, or C alone), `TestOneEndsAroundTheFirstWrite` (B's node or C's, at once and 30 ms later), `TestTwoColdStartsBehindACommit`, `TestReviewT15DownBehindEachStep`; the parts: `TestAMissingCopyAtANodeThatNeverServed`, `TestIdleKinds`, `TestTheFirstFrameUnderASuccessor`. **Not shown:** a real broker or guest, and a disk without room.
+
+#### The free space
+
+From `C1` to `V1` each node of the pair writes to two directories. **Before `C1`** each look at a node, and its plan, asks both file systems what is free (`takeover_space.go`; `Bavail`, so a ZFS quota counts), and holds that against an upper bound. Too little is `NO_ROOM_FOR_SUCCESSOR`, with how much is there and how much is wanted:
+
+| Counted | Where |
+| --- | --- |
+| 8 MiB for all that is small or has a limit: promise, answers, recovery, manifest, authority, join records, first frame | in both |
+| the next base: twice the bytes that the view of the volume may have, the base of the present authority, and 1 KiB for each slot that this node knows | in both, as the two can share one pool |
+| the own report twice, as the seal and as frames, by the numbers of [part 13](13-building-the-messages.md#what-a-report-takes); 21 MiB for that of the other node; what the [write floor](../Checkpoints-W3-daemon-wiring.md#the-write-floor) keeps from copies | control directory |
+| 32 MiB of frames that still come, from the old authority or with `S2`; 8 MiB at a node that a step stopped, so that `D5` does not refuse what was written since `D1` | control directory |
+
+So a small volume wants some 65 MiB in the control directory and some 10 MiB beside the authority file. *Decided, the safest default each time:*
+
+- **At `D5` it ends the attempt,** as every refusal there. Both nodes are stopped by then, but no promise is given. A person makes room and gives the command again.
+- **Behind a promise that closed the authority nothing is asked any more.** To end the attempt then would open nothing. A write that fails is tried again or named, as before.
+- **A file system that says no size** (`ENOSYS`, `EOPNOTSUPP`, or zero blocks) is no block, or no takeover would ever begin there. The plan has `FREE_SPACE` in `not_known`. Every other error is `WAITING(discovery)`, which can pass. A call that does not return is `DISK_HANGS`.
+- **Not certain:** the bound does not know how much more the other node has. If this node lacks more than 32 MiB of frames, `S2` can still find the disk full. Nor does it keep others from filling the disk behind the look. The journals count as a part of the control directory: a file system of their own below it is not asked.
+
+**Shown by** `TestAPlanWantsRoomForWhatATakeoverWrites`, `TestAFullDiskIsABlockUntilC1`, `TestAnUnknownRoomIsSaid`, `TestTheRoomOfADiskThatHangs`, `TestABaseFitsItsRoom`, with a file system that a test speaks for.
 
 ### The cold start of a successor
 

@@ -152,3 +152,13 @@ func TestTheEndOfAnAttemptTakesItsAsksAway(t *testing.T) {
 		}
 	}
 }
+
+// The plan says CANNOT_SERVE only where takeover-start would ask for it: behind the keys of a whole takeover.
+func TestThePlanKnowsTheKeysOfAWholeTakeover(t *testing.T) {
+	if o := planOptionsOf(Config{AllOriginTakeover: true}); o.Whole {
+		t.Errorf("without the keys: %+v", o)
+	}
+	if o := planOptionsOf(Config{AllOriginTakeover: true, AllOriginTakeoverFenceDir: "/a", AllOriginTakeoverGuestLaunch: "/b"}); !o.Whole {
+		t.Errorf("with the keys: %+v", o)
+	}
+}
