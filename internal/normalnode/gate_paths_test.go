@@ -283,6 +283,8 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"client_release.go closure.releaseSyncs: recipient.ReleaseBarrier",
 			"client_replies.go remoteReads.Serve: carrier.Control",
 			"client_retire.go checkpointer.giveUp: recipient.Holding",
+			"copy_fill.go copyFiller.missing: recipient.Barrier", // memory only; what it fills is A's own copy, as a delivery does
+			"copy_fill.go copyFiller.missing: recipient.HeldBarriers",
 			"closure.go closure.release: c.machine",
 			"closure.go closure.release: c.serial",
 			"closure.go closure.release: machine.Spent",
