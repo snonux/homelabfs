@@ -127,7 +127,9 @@ func (p *checkpointer) besideClients(ctx context.Context) error {
 	}
 	newest, _ := p.unproven()
 	p.kept = nil
-	before := p.observed().ProvenCut
+	p.mu.Lock()
+	before := p.obs.ProvenCut
+	p.mu.Unlock()
 	err := p.beside(ctx)
 	if p.kept != nil || err != nil {
 		p.provedOnly(before)

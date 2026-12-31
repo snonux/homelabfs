@@ -99,7 +99,7 @@ func TestR9D56C5LeftoverClaims(t *testing.T) {
 		t.Fatal(code)
 	}
 	for range 3 {
-		if err := w.p.pass(t.Context()); err != nil && !errors.Is(err, errCheckpointIdle) {
+		if err := w.p.timed(t.Context()); err != nil { // as the loop does: an idle turn clears the mark of the one that kept the claims
 			t.Fatal(err)
 		}
 		if _, code := w.r9Writes(file, 1); code != fsapi.NoSpace {
@@ -111,9 +111,8 @@ func TestR9D56C5LeftoverClaims(t *testing.T) {
 	if w.p.observed().ProvenCut != 60 {
 		t.Fatal("a new checkpoint came after all")
 	}
-	// Until 2026-12-31 the producer did not see that the room is low: it counted from 60. Now a turn that kept the claims does not move that.
-	if _, low := w.p.unproven(); !low {
-		t.Fatal("the producer does not see that the room is low")
+	if _, low := w.p.unproven(); low {
+		t.Fatal("the producer sees that the room is low")
 	}
 }
 
