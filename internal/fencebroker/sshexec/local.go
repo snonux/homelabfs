@@ -31,8 +31,8 @@ const (
 // are those of the SSH path. The caller must be root, and this host's own public
 // key must be the enrolled one. That finds a mix-up of hosts, not an attacker: ssh
 // makes the host prove that it has the private key, while here a copy of the public
-// file or of the whole disk passes. The helper still compares the boot. No
-// command uses it yet.
+// file or of the whole disk passes. The helper still compares the boot. Only
+// "hfs-fence broker-run" uses it.
 //
 // The caller's own command line must not name a guest either: the helper would
 // count it, and no exit could be proven.

@@ -453,7 +453,7 @@ later of the operation's start and the start of the broker process** (decided 20
 reboot of f3 does not lose the proof. This only keeps the guest blocked for longer: no stop is sent after an
 exit, and everything without a recorded exit keeps the bound from the stored start. Each new start of the
 broker gives a refused exit another 120 s. A clock that went back ends it all the same, and a broker
-start that is later than now does not count. The broker process (mb5 step 8, not built) may start only
+start that is later than now does not count. The [broker process](Takeover/11-broker-process.md) may start only
 when the clock is set, and should wait for the inventory and the Authorizer to be readable. It must
 call `EndExpired` at its start and then at least every 10 s. Neither
 `CheckLaunch` nor `hfs-fence launch` does it: they only read. Two cases stay open, and every launch

@@ -6,7 +6,7 @@
 // The host helper hfs-fence-host.sh runs on f3 behind an SSH forced command
 // and knows four verbs for hfs-test0, hfs-test1 and hfs-test2 only. Client
 // speaks its protocol over pinned SSH, or on f3 itself without ssh (NewLocal,
-// for the broker process; no command uses it yet). Preflight reads the exact
+// for "hfs-fence broker-run"). Preflight reads the exact
 // identities and builds an Enrolment, or refuses. Executor implements
 // fencebroker.Executor over one Enrolment. Exercise drives one bounded stop
 // for the isolated lab exercise and never yields a fence proof.
