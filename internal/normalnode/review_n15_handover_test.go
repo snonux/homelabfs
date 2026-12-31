@@ -289,10 +289,7 @@ func TestN15MountEveryChangeOverTheEnd(t *testing.T) {
 				}
 				a1, k1 := n15Next(w.clientWorld, view)
 				n15V1(w.clientWorld, a1, k1)
-				if x.attr || lost {
-					// told with a closed gate only if it needs no attributes
-				}
-				if x.attr && !lost {
+				if x.attr && !lost { // what needs no attributes is told with a closed gate
 					w.waits("the gate of the successor is closed", out)
 				}
 				g.Open(k1.hash)
