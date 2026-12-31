@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/recovery/resolved"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
 	"git.buetow.org/homelabfs/internal/storage"
@@ -227,6 +228,11 @@ func TestWhatEndsAChoiceWithTransactions(t *testing.T) {
 	}
 	_, err := here.evidenceFor(t.Context(), x.atS5[0], x.q.Successor)
 	wants2("an authority of which this node has nothing", err, "no-base")
+	here.roles.cfg.runs.takeovers = brokenTakeovers{}
+	if _, err := here.evidenceFor(t.Context(), x.atS5[0], x.q.Successor); err == nil || here.endOf(here.endOfRuns(t.Context(), err)) != nil {
+		t.Errorf("a store that cannot be read is an end: %v", err)
+	}
+	here.roles.cfg.runs.takeovers = nil
 	here.authority = old
 
 	atB, err := x.makes(0)
@@ -289,4 +295,10 @@ func TestAChoiceBehindATakeoverWithTransactions(t *testing.T) {
 		e.Successor = m.authority
 		m.before = &e
 	}
+}
+
+type brokenTakeovers struct{ takeovers }
+
+func (brokenTakeovers) Load(context.Context, record.Hash) (origintxn.Takeover, bool, error) {
+	return origintxn.Takeover{}, false, errors.New("the disk is away")
 }

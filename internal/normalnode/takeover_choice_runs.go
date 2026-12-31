@@ -25,12 +25,16 @@ import (
 // of takeovers because an attempt can end without a successor, and that store takes only authorities of one line.
 const evidenceSuffix = ".evidence"
 
-// maxEvidence bounds that file: the journals of both nodes, which three reports have to have room for, and what the authority before had.
-const maxEvidence = 4 * maxSealed
+// maxEvidence bounds that file: the frames of this survey, and what the authority before began from. A node has all of it in memory. The
+// plan has to count it before anything is closed (r15 slice 7d).
+const maxEvidence = record.MaxReportWork
 
 var errOtherEvidence = errors.New("normalnode: the evidence of this attempt on this disk is not the one that both nodes agreed on")
 
-// ownRuns is whether the authority says that its nodes run transactions, and nil if this node does not.
+// errStoreUnread is no end: the disk can come back.
+var errStoreUnread = errors.New("normalnode: what the authority began from cannot be read here")
+
+// withRuns is whether the authority says that its nodes run transactions. A node with the other setting ends the attempt.
 func (r *nodeReport) withRuns() (bool, error) {
 	on, _ := r.authority.Runs()
 	have := r.roles != nil && r.roles.cfg.runs != nil
@@ -109,7 +113,7 @@ func (r *nodeReport) evidenceFor(ctx context.Context, b bothDisks, next record.N
 	before, ok, err := kept.Load(ctx, hash)
 	switch {
 	case err != nil:
-		return none, err
+		return none, fmt.Errorf("%w: %w", errStoreUnread, err)
 	case !ok:
 		return none, endsHere("no-base", fmt.Errorf("this node has nothing of what authority %x began from", hash[:6]))
 	}
@@ -119,7 +123,7 @@ func (r *nodeReport) evidenceFor(ctx context.Context, b bothDisks, next record.N
 // endOfRuns is err as an end of the attempt, where no repeat over the same survey gives anything else.
 func (r *nodeReport) endOfRuns(ctx context.Context, err error) error {
 	switch {
-	case ctx.Err() != nil || errors.As(err, new(*choiceEnd)):
+	case ctx.Err() != nil || errors.As(err, new(*choiceEnd)) || errors.Is(err, errStoreUnread):
 		return err
 	case errors.Is(err, errNoKept) || errors.Is(err, origintxn.ErrOwnUndecided):
 		return choiceEnds("own-writes", err)
