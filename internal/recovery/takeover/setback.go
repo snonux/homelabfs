@@ -11,7 +11,8 @@ import (
 )
 
 const needsOwnDisk = "a person: keep every disk that this node ran on, and remove nothing there. A takeover would stop with the volume closed: a write that a client was told of can be missing on this disk, " +
-	"and behind a start on an older disk the one that the node had last lacks that start. As long as nothing is stopped, the other nodes go on without it"
+	"and behind a start on an older disk the one that the node had last lacks that start. As long as nothing is stopped, the other nodes go on without it. " +
+	"Stop this node and fill its disk by disk-fill (docs/design/Fill-an-older-disk.md), then give takeover-start again. A disk of the sequencer or its partner cannot be filled"
 
 // setBack refuses a node of which others know more than its own disk has: a frame of a journal of its own, a write that A certified, or a
 // start. A node writes each of them to its disk before another one hears of it, so what counts is the order of the looks: that at the other

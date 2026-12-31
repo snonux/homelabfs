@@ -1,0 +1,488 @@
+package diskfill
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/fencebroker/codec"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/recovery/transition"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// The fill with real daemons is in internal/daemoncli (diskfill_linux_test.go). Here is what needs damage and stops, on small disks.
+
+var errStop = errors.New("the test ends it here")
+
+func id(n byte) record.UUID { return record.UUID{n, 6: 0x40, 8: 0x80, 15: n} }
+
+const nodeA, nodeB, nodeC = 11, 12, 13
+
+// world has the disks of A, B and C, and an older one of C, which is the disk that is filled.
+type world struct {
+	t         *testing.T
+	authority record.NormalAuthority
+	hash      record.Hash
+	dirs      map[string]string // a, b, c and older
+	limits    segment.OriginLimits
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	w := &world{t: t, dirs: map[string]string{}, limits: segment.OriginLimits{Instance: segment.Limits{Segments: 3, Bytes: 1 << 20}}}
+	three := []record.UUID{id(nodeA), id(nodeB), id(nodeC)}
+	w.authority = record.NormalAuthority{Cluster: id(1), Registry: id(2), RegistryRevision: 1, RecoveryGeneration: id(3), Closure: id(4), ManifestVersion: 1, ManifestSHA256: record.Hash{1},
+		Admitted: three, Volumes: []record.NormalVolume{{Volume: id(5), Generation: id(3), Configuration: id(6), Epoch: 7, Replicas: three}},
+		Sequencer: record.Launch{Node: id(nodeA), Incarnation: id(21)}, OwnerPartner: record.Launch{Node: id(nodeB), Incarnation: id(22)}, FenceLineage: []record.Hash{{1}}}
+	w.hash = w.must(record.NormalAuthorityHash(w.authority)).(record.Hash)
+	for name, node := range map[string]byte{"a": nodeA, "b": nodeB, "c": nodeC, "older": nodeC} {
+		w.disk(name, node, w.authority)
+	}
+	return w
+}
+
+func (w *world) must(v any, err error) any {
+	w.t.Helper()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return v
+}
+
+func (w *world) ok(err ...error) {
+	w.t.Helper()
+	w.must(nil, errors.Join(err...))
+}
+
+func (w *world) disk(name string, node byte, a record.NormalAuthority) {
+	w.t.Helper()
+	dir := filepath.Join(w.t.TempDir(), "control")
+	w.dirs[name] = dir
+	w.ok(os.MkdirAll(filepath.Join(dir, journalName, "birth-v1"), 0o700), os.WriteFile(filepath.Join(dir, "node.json"), []byte(`{"format_version":1,"node_id":"`+id(node).String()+`"}`), 0o600),
+		normalnode.InstallAuthorityFile(filepath.Join(dir, "authority"), a))
+	w.launch(name, node, node+10)
+}
+
+// launch records a start.
+func (w *world) launch(name string, node, launch byte) {
+	w.t.Helper()
+	file, raw, err := cluster.LaunchFile(cluster.Identity{Cluster: id(1), Node: id(node), Incarnation: id(launch)})
+	w.ok(err)
+	w.put(name, file, raw)
+}
+
+func (w *world) put(name, file string, raw []byte) {
+	w.t.Helper()
+	at := filepath.Join(w.dirs[name], file)
+	w.ok(os.MkdirAll(filepath.Dir(at), 0o700), os.WriteFile(at, raw, 0o600))
+}
+
+func stream(origin byte) record.OriginStream {
+	return record.OriginStream{Cluster: id(1), Volume: id(5), Generation: id(3), Configuration: id(6), Epoch: 7, Origin: id(origin), Journal: id(origin + 20)}
+}
+
+func (w *world) encode(s record.OriginStream, launch byte, n uint64, payload any) []byte {
+	w.t.Helper()
+	return w.must(record.EncodeNormal(record.NormalRecord{Stream: s, Sequence: n, Operation: id(90), Creator: record.Launch{Node: s.Origin, Incarnation: id(launch)}, Payload: payload})).([]byte)
+}
+
+// frame is frame n of a journal that says nothing.
+func (w *world) frame(s record.OriginStream, launch byte, n uint64) []byte {
+	if n == 1 {
+		return w.encode(s, launch, 1, record.OriginOpen{Segment: id(70), MaximumBytes: 1024})
+	}
+	if n == 7 && s.Origin == id(nodeC) { // the one that A certifies
+		return w.encode(s, launch, n, record.OriginChoice{Grant: w.grant(), Slot: w.slot(), Choice: 1, Prepared: w.kind(record.NormalAcceptanceKind), Fragment: []record.NormalRef{*w.kind(record.NormalFragmentKind)}})
+	}
+	return w.encode(s, launch, n, record.OriginSeal{Segment: id(70), First: n - 1, Last: n - 1, Bytes: 1, SHA256: record.Hash{1}})
+}
+
+func (w *world) slot() record.OrderedSlot {
+	return record.OrderedSlot{Authority: w.hash, Sequencer: w.authority.Sequencer, Serial: 1}
+}
+
+// kind is a reference that a record of this kind may have. The fill does not follow it.
+func (w *world) kind(kind uint16) *record.NormalRef {
+	r := &record.NormalRef{Stream: stream(nodeC), Sequence: 6, Creator: record.Launch{Node: id(nodeC), Incarnation: id(23)}, Kind: kind, SHA256: record.Hash{1}}
+	if kind == record.NormalAcceptanceKind {
+		r.Stream, r.Creator = stream(nodeA), w.authority.Sequencer
+	}
+	return r
+}
+
+func (w *world) grant() record.NormalRef {
+	return record.NormalRef{Stream: stream(nodeA), Sequence: 2, Creator: w.authority.Sequencer, Kind: record.NormalGrantKind, SHA256: record.Hash{1}}
+}
+
+// has puts these frames at the end of the journal, or of the copy, that a disk has of s.
+func (w *world) has(name string, s record.OriginStream, frames ...[]byte) {
+	w.t.Helper()
+	b, err := vfs.NewOS(w.t.Context(), filepath.Join(w.dirs[name], journalName))
+	w.ok(err)
+	defer func() { w.ok(b.Close()) }()
+	var to *segment.OriginSource
+	if own := map[string]byte{"a": nodeA, "b": nodeB}[name]; s.Origin == id(own) || own == 0 && s.Origin == id(nodeC) {
+		w.ok(makeDirectory(w.t.Context(), b, segment.OriginDirectory(s)))
+		to, err = segment.OpenRollingOriginSource(w.t.Context(), b, s, w.limits)
+	} else {
+		to, err = receiver.OpenCopyToFill(w.t.Context(), b, s, w.limits)
+	}
+	w.ok(err)
+	for _, f := range frames {
+		_, err := to.Append(w.t.Context(), f)
+		w.ok(err)
+	}
+}
+
+func (w *world) frames(s record.OriginStream, from, to uint64) (out [][]byte) {
+	for n := from; n <= to; n++ {
+		out = append(out, w.frame(s, map[record.UUID]byte{id(nodeA): 21, id(nodeB): 22, id(nodeC): 23}[s.Origin], n))
+	}
+	return out
+}
+
+func (w *world) ref(raw []byte) record.NormalRef {
+	return w.must(record.NormalReference(raw)).(record.NormalRef)
+}
+
+// certifies is a certificate of A that chose that frame.
+func (w *world) certifies(n uint64, choice record.NormalRef) []byte {
+	return w.encode(stream(nodeA), 21, n, record.SlotSelection{Grant: w.grant(), Slot: w.slot(), Outcome: 1, Choice: choice, Acceptance: *w.kind(record.NormalAcceptanceKind), Volumes: []record.UUID{id(5)}})
+}
+
+// usual: C wrote 8 frames, of which the older disk has 2. A certified the last one that it has, 7, and has 5 frames itself, B has 4.
+func (w *world) usual() {
+	c := w.frames(stream(nodeC), 1, 8)
+	w.has("c", stream(nodeC), c...)
+	w.has("a", stream(nodeC), c[:7]...)
+	w.has("b", stream(nodeC), c[:5]...)
+	w.has("older", stream(nodeC), c[:2]...)
+	a := append(w.frames(stream(nodeA), 1, 4), w.certifies(5, w.ref(c[6])))
+	w.has("a", stream(nodeA), a...)
+	w.has("b", stream(nodeA), a[:4]...)
+	w.has("older", stream(nodeA), a[:1]...)
+	b := w.frames(stream(nodeB), 1, 4)
+	w.has("b", stream(nodeB), b...)
+	w.has("a", stream(nodeB), b[:3]...)
+}
+
+func (w *world) input(own ...string) Input {
+	in := Input{Control: w.dirs["older"], Authority: filepath.Join(w.dirs["older"], "authority"), Node: id(nodeC), Cluster: id(1), A: w.dirs["a"], B: w.dirs["b"], Limits: w.limits}
+	for _, name := range own {
+		in.Own = append(in.Own, w.dirs[name])
+	}
+	return in
+}
+
+// fill does what the command does with --confirm.
+func (w *world) fill(in Input, step func(string) error) (p Plan, err error) {
+	h, err := Hold(w.t.Context(), in)
+	if err != nil {
+		return p, err
+	}
+	defer func() { w.ok(h.Close()) }()
+	if step != nil {
+		h.step = step
+	}
+	if p, err = h.Plan(w.t.Context()); err != nil {
+		return p, err
+	}
+	return p, h.Run(w.t.Context(), p)
+}
+
+// files are the bytes of every file of a disk but the marks of a fill.
+func (w *world) files(name string) map[string]string {
+	w.t.Helper()
+	out := map[string]string{}
+	w.ok(filepath.WalkDir(w.dirs[name], func(at string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || strings.HasPrefix(d.Name(), "disk-fill") {
+			return err
+		}
+		raw, err := os.ReadFile(at)
+		out[strings.TrimPrefix(at, w.dirs[name]+"/")] = string(raw)
+		return err
+	}))
+	return out
+}
+
+// whole wants the older disk to have what the others have, byte for byte and with its seals, and nothing of before to be changed.
+func (w *world) whole(before map[string]string, ends map[byte]uint64) {
+	w.t.Helper()
+	now := w.files("older")
+	for name, raw := range before {
+		if now[name] != raw {
+			w.t.Errorf("%s changed", name)
+		}
+	}
+	b, err := vfs.NewOS(w.t.Context(), filepath.Join(w.dirs["older"], journalName))
+	w.ok(err)
+	defer func() { w.ok(b.Close()) }()
+	for origin, end := range ends {
+		look := receiver.LookAtCopy
+		if origin == nodeC {
+			look = segment.LookAtOriginSource
+		}
+		src, cut, err := look(w.t.Context(), b, stream(origin), w.limits)
+		if err != nil || cut != nil || src.Next() != end+1 {
+			w.t.Fatalf("journal of node %d: %v, %v, want %d frames", origin, err, cut, end)
+		}
+	}
+	if err := cluster.CheckNotShut(w.dirs["older"]); err != nil {
+		w.t.Error(err)
+	}
+}
+
+func TestAStopBehindEachWriteGoesOn(t *testing.T) {
+	seen := map[string]bool{}
+	for stop := 0; ; stop++ {
+		w := newWorld(t)
+		w.usual()
+		w.launch("c", nodeC, 24)
+		w.join("a", nodeC, 23, 1)
+		before, n := w.files("older"), 0
+		_, err := w.fill(w.input("c"), func(what string) error {
+			if n++; n > stop {
+				return fmt.Errorf("%s: %w", what, errStop)
+			}
+			seen[what] = true
+			return nil
+		})
+		if err == nil {
+			if stop < 15 {
+				t.Fatalf("only %d writes", stop)
+			}
+			break
+		}
+		if !errors.Is(err, errStop) {
+			t.Fatal(err)
+		}
+		if err := cluster.CheckNotShut(w.dirs["older"]); !errors.Is(err, cluster.ErrFilling) {
+			t.Fatalf("a daemon would start behind stop %d: %v", stop, err)
+		}
+		if p, err := w.fill(w.input("c"), nil); err != nil || !p.Begun {
+			t.Fatalf("again behind stop %d: %+v, %v", stop, p, err)
+		}
+		w.whole(before, map[byte]uint64{nodeA: 5, nodeB: 4, nodeC: 8})
+		if p, err := w.fill(w.input("c"), nil); err != nil || !p.Empty() {
+			t.Fatalf("a third time: %+v, %v", p, err)
+		}
+	}
+	for _, what := range []string{"begun", "launch", "join", "frame", "done"} {
+		if !seen[what] {
+			t.Errorf("no stop behind %q", what)
+		}
+	}
+}
+
+// join puts a join record of C's launch on a disk.
+func (w *world) join(name string, node, launch, guest byte) {
+	w.t.Helper()
+	b, err := vfs.NewOS(w.t.Context(), w.dirs[name])
+	w.ok(err)
+	s, err := participant.OpenJoinStore(w.t.Context(), b, id(1))
+	w.ok(err)
+	w.ok(s.Keep(w.t.Context(), participant.Join{Authority: w.hash, Daemon: record.Launch{Node: id(node), Incarnation: id(launch)}, Generation: id(60),
+		Guest: codec.Target{VM: id(61), Launch: codec.NodeLaunch{Node: id(node), Incarnation: id(62), Launch: id(guest)}}}, nil), s.Close(), b.Close())
+}
+
+// answered puts the answer of a node to a takeover against authority on a disk.
+func (w *world) answered(name string, node byte, authority record.Hash) {
+	w.t.Helper()
+	a := participant.Answer{Cluster: id(1), Key: transition.Key{Attempt: id(50), Code: participant.StepPreserve, Instance: id(node)}, Launch: record.Launch{Node: id(node), Incarnation: id(node + 10)},
+		Request: record.Hash{1}, Results: []participant.Result{{Predecessor: authority, Outcome: participant.Done, RAM: participant.RAMEmpty}}}
+	raw, err := participant.EncodeAnswer(a)
+	w.ok(err)
+	w.put(name, participant.Directory+"/"+id(1).String()+"/"+id(50).String()+"/s004.hfsntpa", raw)
+}
+
+// A was in the takeover that made this authority, and C was not. That is no reason.
+func TestAnEarlierTakeoverIsNoReason(t *testing.T) {
+	w := newWorld(t)
+	w.usual()
+	w.answered("a", nodeA, record.Hash{7})
+	if _, err := w.fill(w.input(), nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Without the last disk the frames come from A, and frame 8, which nobody was told of, is gone.
+func TestTheFillFromTheOthersAlone(t *testing.T) {
+	w := newWorld(t)
+	w.usual()
+	before := w.files("older")
+	p, err := w.fill(w.input(), nil)
+	if err != nil || len(p.Journals) != 3 || p.Bytes == 0 {
+		t.Fatalf("%+v, %v", p, err)
+	}
+	w.whole(before, map[byte]uint64{nodeA: 5, nodeB: 4, nodeC: 7})
+}
+
+// A journal of more frames than one instance takes is sealed where a daemon seals it.
+func TestALongJournal(t *testing.T) {
+	w := newWorld(t)
+	w.limits = segment.OriginLimits{}
+	c, a := w.frames(stream(nodeC), 1, 4100), w.frames(stream(nodeA), 1, 4200)
+	w.has("a", stream(nodeC), c...)
+	w.has("a", stream(nodeA), a...)
+	w.has("b", stream(nodeB), w.frames(stream(nodeB), 1, 1)...)
+	w.has("older", stream(nodeC), c[:4090]...)
+	w.has("older", stream(nodeA), a[:4096]...)
+	before := w.files("older")
+	if _, err := w.fill(w.input(), nil); err != nil {
+		t.Fatal(err)
+	}
+	w.whole(before, map[byte]uint64{nodeA: 4200, nodeB: 1, nodeC: 4100})
+	mine, theirs := w.files("older"), w.files("a")
+	for name, raw := range theirs {
+		if as := strings.Replace(name, "origin-v3", "replica-v3", 1); strings.Contains(name, id(nodeA+20).String()) && mine[as] != raw {
+			t.Errorf("%s differs", as)
+		}
+	}
+}
+
+// A picture of a disk that writes can end in half a frame. The whole one takes its place; another one does not.
+func TestAHalfFrame(t *testing.T) {
+	dir := journalName + "/" + segment.OriginDirectory(stream(nodeC))
+	for name, c := range map[string]struct {
+		file string
+		cut  func(w *world) []byte
+		want string // nothing: it is filled
+	}{
+		"a half frame":          {segment.FrameName(3), func(w *world) []byte { f := w.frame(stream(nodeC), 23, 3); return f[:len(f)/2] }, ""},
+		"an empty one":          {segment.FrameName(3), func(*world) []byte { return nil }, ""},
+		"half of another frame": {segment.FrameName(3), func(w *world) []byte { f := w.frame(stream(nodeC), 24, 3); return f[:len(f)-9] }, "is another one than the half one"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.usual()
+			before := w.files("older")
+			w.put("older", dir+"/"+c.file, c.cut(w))
+			p, err := w.fill(w.input(), nil)
+			if c.want != "" {
+				if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), c.want) {
+					t.Fatalf("%+v, %v", p, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.whole(before, map[byte]uint64{nodeA: 5, nodeB: 4, nodeC: 7})
+		})
+	}
+}
+
+func TestWhatIsNotFilled(t *testing.T) {
+	own := func(w *world) Input { return w.input("c") }
+	lastOf := func(s record.OriginStream, n uint64) string {
+		return segment.OriginDirectory(s) + "/" + segment.FrameName(n)
+	}
+	remove := func(w *world, name, file string) { w.ok(os.Remove(filepath.Join(w.dirs[name], journalName, file))) }
+	for name, c := range map[string]struct {
+		edit func(w *world)
+		in   func(w *world) Input
+		want string
+		is   error
+	}{
+		"another authority at A": {func(w *world) {
+			a := w.authority
+			a.ManifestVersion = 2
+			w.disk("a", nodeA, a)
+		}, nil, "has another authority", nil},
+		"the disks of A and B the wrong way round": {nil, func(w *world) Input { in := w.input(); in.A, in.B = in.B, in.A; return in }, "identity mismatch", nil},
+		"the disk itself as --own":                 {nil, func(w *world) Input { return w.input("older") }, "", nil},
+		"an empty picture": {func(w *world) {
+			w.ok(os.RemoveAll(filepath.Join(w.dirs["a"], journalName)), os.Mkdir(filepath.Join(w.dirs["a"], journalName), 0o700))
+		}, nil, "is empty", nil},
+		"the certified frame is nowhere": {func(w *world) {
+			remove(w, "a", strings.Replace(lastOf(stream(nodeC), 7), "origin-v3", "replica-v3", 1))
+		}, nil, "frame 7 of journal", ErrMissing},
+		"another frame than the certified one": {func(w *world) { w.has("a", stream(nodeA), w.certifies(6, w.ref(w.frame(stream(nodeC), 24, 7)))) }, nil, "is not the one that was certified", nil},
+		"C confirmed what nobody has": {func(w *world) {
+			f := w.ref(w.frame(stream(nodeB), 22, 5))
+			c := record.Launch{Node: id(nodeC), Incarnation: id(23)}
+			w.has("c", stream(nodeC), w.encode(stream(nodeC), 23, 9, record.NormalFrontier{Stream: f.Stream, Received: 5, Durable: 5, Sources: []record.SourceCoverage{{Stream: f.Stream, Holder: c, Through: 5, Last: f}}}))
+		}, own, "frame 5 of journal", ErrMissing},
+		"two histories":             {func(w *world) { w.has("older", stream(nodeC), w.frame(stream(nodeC), 24, 3)) }, nil, "is another one than on", nil},
+		"a hole at A":               {func(w *world) { remove(w, "a", lastOf(stream(nodeA), 2)) }, nil, "the disk of A", nil},
+		"the trace of a loss at B":  {func(w *world) { w.put("b", journalName+"/"+receiver.LostRoot+"/x", nil) }, nil, "trace of a loss", nil},
+		"an end that was set aside": {func(w *world) { w.put("older", journalName+"/"+segment.TornEvidenceDirectory(stream(nodeC))+"/x", nil) }, nil, "was set aside", nil},
+		"half a frame that nobody has whole": {func(w *world) {
+			f := w.frame(stream(nodeC), 23, 9)
+			w.has("older", stream(nodeC), w.frames(stream(nodeC), 3, 8)...)
+			w.put("older", journalName+"/"+lastOf(stream(nodeC), 9), f[:40])
+		}, nil, "ends in half a frame", nil},
+		"a takeover that this disk does not know": {func(w *world) {
+			w.answered("b", nodeB, w.hash)
+		}, nil, "knows a takeover " + id(50).String(), nil},
+		"a promise on the other disk of C": {func(w *world) { w.put("c", promise.Directory+"/x/p1", []byte("x")) }, own, "fill that one", nil},
+		"a start that the chain lacks": {func(w *world) {
+			w.launch("c", nodeC, 24)
+			w.put("older", "launch-order-v1/00000001-"+id(23).String(), []byte("x"))
+		}, own, "as a chain", nil},
+		"two join records of one launch":     {func(w *world) { w.join("a", nodeC, 23, 1); w.join("b", nodeC, 23, 2) }, nil, "another join record", nil},
+		"an own disk whose fill did not end": {func(w *world) { w.put("c", cluster.FillBegunName, nil) }, own, "did not end", nil},
+		"the disk of B": {nil, func(w *world) Input {
+			in := w.input()
+			in.Node, in.Control, in.Authority = id(nodeB), w.dirs["b"], filepath.Join(w.dirs["b"], "authority")
+			return in
+		}, "this node is A or B", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.usual()
+			if c.edit != nil {
+				c.edit(w)
+			}
+			in := w.input()
+			if c.in != nil {
+				in = c.in(w)
+			}
+			before := w.files("older")
+			p, err := w.fill(in, nil)
+			if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), c.want) || c.is != nil && !errors.Is(err, c.is) {
+				t.Fatalf("%+v, %v", p, err)
+			}
+			now := w.files("older")
+			for name := range now {
+				if _, ok := before[name]; !ok {
+					t.Errorf("%s was written", name)
+				}
+			}
+			if err := cluster.CheckNotShut(w.dirs["older"]); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// A start of C with a grant and without a journal wrote on a disk that nobody has given.
+func TestALaunchWithoutAJournal(t *testing.T) {
+	w := newWorld(t)
+	w.usual()
+	w.join("a", nodeC, 24, 1)
+	h, err := Hold(t.Context(), w.input())
+	w.ok(err)
+	defer func() { w.ok(h.Close()) }()
+	p, err := h.Plan(t.Context())
+	if err != nil || !slices.Equal(p.Silent, []record.UUID{id(24)}) || !slices.Equal(p.Launches, p.Silent) || len(p.Joins) != 1 {
+		t.Fatalf("%+v, %v", p, err)
+	}
+	granted := &walk{h: h, wrote: map[record.UUID]bool{id(23): true}, grants: map[record.UUID]record.NormalRef{id(24): w.ref(w.frame(stream(nodeA), 21, 3))}}
+	if err := h.launches(context.Background(), granted, &Plan{}); !errors.Is(err, ErrMissing) {
+		t.Fatal(err)
+	}
+}

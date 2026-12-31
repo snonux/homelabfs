@@ -29,6 +29,7 @@ func olderLab(t *testing.T) (c *coldLab, l *snapshotLab, older string) {
 	besideTheBarrier(t)
 	c = newColdLab(t)
 	l = c.sets()
+	l.want["of1"], l.want["of2"] = true, true // of the lab itself
 	l.makes(4, 1, 2)
 	set := l.s.set(0xb1)
 	l.s.hold(set.id, l.s.auth)
@@ -71,14 +72,14 @@ func (l *snapshotLab) refusedFor(c *coldLab, want ...string) {
 func TestATakeoverRefusesADiskThatWasSetBack(t *testing.T) {
 	c, l, older := olderLab(t)
 	last := l.configs[2].ControlDir
-	l.configs[2].ControlDir = older
+	l.isOn(older)
 	c.rises(2, 42)
 	l.refusedFor(c, takeover.BlockSetBack, "ends there at frame", "nothing was written")
 	mistaken := launchOf(l.serves[2]).Incarnation.String()
 	l.makes(2, 1)
 
 	c.goesDown(2)
-	l.configs[2].ControlDir = last
+	l.isOn(last)
 	c.rises(2, 43)
 	l.refusedFor(c, takeover.BlockSetBack, "knows its launch "+mistaken)
 	l.makes(2, 1)

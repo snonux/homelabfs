@@ -198,7 +198,7 @@ before `C1` and at `D5` what the two nodes say, and refuses by `NEEDS_OPERATOR(d
 - **a start of its own** that the other node knows by a join record, an answer or a session. That is a node with the right disk back in its place, which ran on the older one meanwhile: at `S4` nobody could report for that launch.
 
 *No false refusal of a node that writes:* it has each of them on its disk before another node hears of it, and its look comes behind that of the other node; the node with the controller, which looks first, looks once more if it seems to
-have less. *Not found:* what only the lost disk had, or A too. **Until a way back is built** (`cb5`, next) neither disk gets through a takeover. The other two nodes go on, as nothing was stopped. Keep both disks.
+have less. *Not found:* what only the lost disk had, or A too. The other two nodes go on, as nothing was stopped. **The way back** is the offline command [`disk-fill`](../../design/Fill-an-older-disk.md) at the node that is neither A nor B; keep every disk.
 Shown by `TestATakeoverRefusesADiskThatWasSetBack` with real daemons, and `TestADiskThatWasSetBack`, `TestAFrameBetweenTheTwoLooks`.
 
 **Open** ([review](../../reviews/REVIEW-ad5-t3.md), its numbers):
