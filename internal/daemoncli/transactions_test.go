@@ -151,7 +151,7 @@ func (s *txnCluster) asks(number uint64, from, to string) fsapi.TransactionOutco
 	q := s.request(number, from, to)
 	for end := time.Now().Add(max(s.limit, 20*time.Second)); ; time.Sleep(20 * time.Millisecond) {
 		out := waitFor(s, s.service().Execute(q))
-		if again := !out.Claimed && out.Code == fsapi.AuthorityUnavailable; !again || time.Now().After(end) {
+		if again := !out.Claimed && (out.Code == fsapi.AuthorityUnavailable || proofRace && out.Code == fsapi.ResourceLimit); !again || time.Now().After(end) {
 			return out
 		}
 	}

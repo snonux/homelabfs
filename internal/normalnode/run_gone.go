@@ -9,7 +9,6 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
-	"git.buetow.org/homelabfs/internal/replication/receiver"
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
@@ -132,12 +131,8 @@ func (c *CatchUp) passOn(ctx context.Context, r *catchUpRound, b record.Launch, 
 
 // lastOwed is the last frame from first to last that is not a receiver checkpoint, or 0: no copy confirms those that end a stream.
 func lastOwed(ctx context.Context, src *segment.OriginSource, first, last uint64) (owed uint64, err error) {
-	_, err = src.EachBackIn(ctx, first, last, func(data []byte, ref record.NormalRef) (bool, error) {
-		f, err := record.DecodeNormal(data)
-		if err != nil {
-			return false, err
-		}
-		if _, err := receiver.ValidateCheckpoint(f); err == nil {
+	_, err = src.EachBackIn(ctx, first, last, func(_ []byte, ref record.NormalRef) (bool, error) {
+		if ref.Kind == record.NormalFrontierKind { // as the receiver and the Sender ask
 			return true, nil
 		}
 		owed = ref.Sequence
