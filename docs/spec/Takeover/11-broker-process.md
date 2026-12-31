@@ -129,7 +129,7 @@ old owner comes back by it. *Decided under the owner's delegation, the safest de
    It is root's and writable by nobody else, as are the directories above it. **`over` is the newest launch of the guest, and the person says with it that it does not run any more.** The command asks the host too, by the helper's `inspect`, and refuses unless the guest is `Stopped`,
    with no process that names it and no context in the kernel. *Why:* a grant for a guest that runs would take the proof of its next stop away, the recorded stop too, until the guest has started in the granted launch.
 3. **One file is for one grant,** and one grant for one launch, whose identities the command draws. The same file again, as after a kill, shows the launch that was granted, until that one was started; from then on it is refused as used. The guard takes that one launch [again in the same boot of the host](../Fence-store.md#limits), also without this command. A second approval is refused while a grant stands that was not started.
-   An approval of before a later start or a later stop names an old launch, and is refused.
+   An approval of before a later start names an old launch, and is refused.
    **Keep the file:** the audit has only its SHA-256 and no name.
 4. **It starts nothing.** It prints the line of `hfs-fence launch` for exactly that launch, and the [launch file](#the-join-record-at-the-nodes) that the guest needs before its daemon starts.
 5. **The end of the launch that was stopped last has to be proven.** If it is not, because its stop ended `UNKNOWN`, the way is another stop request, by a takeover. `"without_proof":true` gives that proof up, by the name in the file ([`GiveUpProof`](../Fence-store.md#looks-and-ends)). It is refused if the proof
