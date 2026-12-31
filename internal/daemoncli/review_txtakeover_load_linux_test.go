@@ -129,6 +129,10 @@ func TestReviewTxLoad(t *testing.T) {
 			l.approves(want, attempt)
 			l.takenOver(attempt)
 			x.register()
+			l.p.await("the end of what the authority before decided", func() bool { // until then A refuses each read
+				_, err := x.call(2, clientRoot, fsapi.Command{Operation: fsapi.Lookup, Unreferenced: true, Parent: x.root(2), Name: "of1"})
+				return err == nil
+			})
 			(&activated{surveying: &surveying{lead: &lead{controller: &controller{t: t, s: l.serveCluster}, p: l.p}}}).kept()
 			told := load.told
 			fresh := 0

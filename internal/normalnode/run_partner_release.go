@@ -8,6 +8,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
 	"git.buetow.org/homelabfs/internal/replication/memory"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
@@ -36,6 +37,15 @@ type receipts struct {
 	spans   map[record.NormalRef]slotSpan // by grant, for the pin of B's copy (run_partner_pin.go)
 	// gone is the last frame of each stream whose slot has no receipt any more (forget).
 	gone map[record.OriginStream]uint64
+	// onDisk is the last frame of each stream up to which B's roles hold nothing any more, by a start.
+	onDisk map[record.OriginStream]uint64
+}
+
+func (c *receipts) keepOnDisk(stream record.OriginStream, through uint64) {
+	if c.onDisk == nil {
+		c.onDisk = map[record.OriginStream]uint64{}
+	}
+	c.onDisk[stream] = max(c.onDisk[stream], through)
 }
 
 // slotSpan is where a released slot lies in A's stream: from its grant to its result.
@@ -221,10 +231,10 @@ func (p *KeptPartner) forget(right func() (func(), error), h memory.Retained, fr
 	return full, err
 }
 
-// partnerForget lets B's roles forget the slots before the one with serial below, where every node of
-// the authority keeps a start (docs/spec/Transactions/15-memory-below-a-start.md, item 6). mine is false
+// partnerForget lets B's roles forget the slots before the one of the start at, which A and B keep
+// (docs/spec/Transactions/15-memory-below-a-start.md, item 6). mine is false
 // on every node but B. The error is that of a B that a takeover stopped: it keeps all that it has.
-func (r *Replication) partnerForget(hash record.Hash, below uint64) (mine bool, err error) {
+func (r *Replication) partnerForget(hash record.Hash, at keepstore.KeptStart) (mine bool, err error) {
 	r.mu.Lock()
 	s := r.roles
 	mine = s != nil && s.cfg.runs != nil && r.hash == hash && r.authority != nil && r.local == r.authority.OwnerPartner
@@ -245,8 +255,11 @@ func (r *Replication) partnerForget(hash record.Hash, below uint64) (mine bool, 
 		if p.sealed {
 			return errSealed
 		}
-		p.Phases().Forget(below)
-		p.receipts.forget(below)
+		p.Phases().Forget(at.Serial)
+		p.receipts.forget(at.Serial)
+		for _, c := range at.Sources() { // the copies of them are the only ones here now
+			p.receipts.keepOnDisk(c.Stream, c.Through)
+		}
 		return nil
 	})
 }

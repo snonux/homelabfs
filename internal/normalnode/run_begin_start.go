@@ -26,6 +26,7 @@ var errNoStart = fmt.Errorf("WAITING(start): no store of starts that was handed 
 // keptStarts are the starts that one node keeps, as keepstore.Starts has them.
 type keptStarts interface {
 	Agreed() (keepstore.KeptStart, bool)
+	KeptIn(authority record.Hash) ([]keepstore.KeptStart, error)
 	LoadDigest(ctx context.Context, digest record.Hash) (*origintxn.Start, []storage.Snapshot, bool, error)
 }
 

@@ -188,8 +188,8 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"client_retire.go checkpointer.takeTurn: serial.Sequence",
 			"run_retire.go CatchUp.takeBelow: serial.Sequence",
 			"run_retire.go closure.forgetPhases: serial.Sequence",
-			"run_starts.go CatchUp.partnerLet: machine.PartnerForgot", // a count of bytes
-			"run_starts.go CatchUp.partnerLet: serial.Sequence",
+			"run_starts_voices.go CatchUp.partnerLet: machine.PartnerForgot", // a count of bytes
+			"run_starts_voices.go CatchUp.partnerLet: serial.Sequence",
 			"closure.go closure.readConfig: machine.Base",
 			"closure.go closure.readConfig: machine.Unfinished",
 			"closure.go closure.readConfig: serial.enter",

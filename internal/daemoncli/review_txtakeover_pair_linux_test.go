@@ -89,7 +89,7 @@ func TestReviewTxOnlyB(t *testing.T) {
 	}
 }
 
-// Behind a takeover the volume is written full. Then the lost node comes back: first set with retirement in place of transactions, then
+// Behind a takeover the volume takes far more changes than a view holds while the lost node is away. Then the lost node comes back: first set with retirement in place of transactions, then
 // with the key and the authority alone, then with the base. In the end the writing goes on.
 func TestReviewTxFull(t *testing.T) {
 	l := newTxnLab(t)
@@ -106,17 +106,14 @@ func TestReviewTxFull(t *testing.T) {
 		_, err := x.call(2, clientRoot, fsapi.Command{Operation: fsapi.Write, Object: file, Data: []byte(data)})
 		return err
 	}
-	last, taken := "0", 0
+	last := "0"
 	for n := range 200 {
-		if err := write("w" + itoa(n)); err != nil {
-			t.Logf("write %d: %v", n, err)
-			break
-		}
-		last, taken = "w"+itoa(n), n
+		p.await("write "+itoa(n)+" with a node away", func() bool { return write("w"+itoa(n)) == nil })
+		last = "w" + itoa(n)
 	}
-	t.Logf("%d changes with a node away", taken)
-	out := x.request(77, "once", "never")
-	t.Logf("a transaction now: %+v", waitFor(x, x.service().Execute(out)))
+	if out := x.asks(77, "once", "never"); out.State != fsapi.Committed {
+		t.Fatalf("a transaction with a node away: %+v", out)
+	}
 
 	l.set(0, func(c *Config) {
 		c.AllOriginTransactions, c.AllOriginCheckpoints, c.AllOriginRetirement = false, true, true
@@ -145,14 +142,14 @@ func TestReviewTxFull(t *testing.T) {
 		return err == nil
 	})
 	last = "again" + last[min(5, len(last)):]
-	x.shows(2, "once", last)
-	name := l.changes("once", 80)
+	x.shows(2, "never", last)
+	name := l.changes("never", 80)
 	x.shows(2, name, "79"+last[2:])
 	l.repeats(1, "moved", "once", first)
 }
 
 // The lost node comes back with the authority alone. FINDING (F3 of the review): no start is agreed until takeover-base came too, so the volume
-// takes no more changes than with that node away. Behind the base it goes on, up to a minute later.
+// took no more than 62 changes. Since the two others make starts alone it goes on (part 18), and behind the base all agree again.
 func TestReviewTxNoBase(t *testing.T) {
 	l := newTxnLab(t)
 	x, p := l.x, l.p
@@ -166,14 +163,16 @@ func TestReviewTxNoBase(t *testing.T) {
 	p.await("A under the successor", func() bool { return l.follows(second) })
 	file := x.must(2, fsapi.Command{Operation: fsapi.Lookup, Unreferenced: true, Parent: x.root(2), Name: name}).Attr.Object
 	n := 0
-	for began := time.Now(); n < 150 && time.Since(began) < 12*time.Second; {
+	for began := time.Now(); n < 150 && time.Since(began) < 40*time.Second; {
 		if _, err := x.call(2, clientRoot, fsapi.Command{Operation: fsapi.Write, Object: file, Data: []byte(itoa(n))}); err != nil {
 			time.Sleep(50 * time.Millisecond)
 			continue
 		}
 		n++
 	}
-	t.Logf("%d changes with A back without its base", n)
+	if n < 150 {
+		t.Errorf("%d changes with A back without its base", n)
+	}
 	l.brings(copied[1])
 	began := time.Now()
 	p.await("writes behind the base", func() bool {

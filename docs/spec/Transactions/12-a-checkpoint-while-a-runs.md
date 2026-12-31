@@ -439,16 +439,16 @@ The rest is a plan.
 15. **How the nodes agree on the starts** (6d). `normalnode/run_starts.go`, a part of the catch-up, whose
     copies it reads. Only `runsConfig.starts` turns it on, and no daemon sets that.
     - *Who proves.* Every admitted node. In a takeover both survivors recover, each from its own disk,
-      and compare (`ad5`), so each may lead one. An authority with a node that is away gets no
-      new start for that time.
+      and compare (`ad5`), so each may lead one. *Since 2026-12-31* A and B go on while another node is away, and that one proves later
+      what it missed ([part 18](18-one-node-away.md)); what follows here is as it stands since.
     - *One at a time.* A makes a start, keeps it, and asks every other node for it: `OrderStart`, control
       kind 58, with the slot, the digest, and the start that it was made from. The node proves it from
       its own disk and answers with its own digest: `OrderStartProven`, kind 59. If the digests
       are the same, that also says that the start is durable there. No answer comes if the node could not keep it.
       A asks again at each step until all have answered, so a lost message costs nothing.
-    - *Agreed* is a start of which every node of this authority said A's digest. A notes that durably, and makes the next
-      one only then, from that one. The question for the next names it, and so the others learn that
-      all keep it, and note it too. So a node may lag A by one agreed start.
+    - *Agreed* is a start of which every node of this authority said A's digest, once each also said that it noted the agreed one of before. A notes
+      that durably. The next question names it, and so the others learn that all keep it, and note it too. So a node may lag A by one agreed start.
+      A makes the next start as soon as B keeps the last one.
     - *Another digest* ends the starts of this authority. A reports it at each step, by the node's name.
       It takes no second word of that node for the start. A new round of the catch-up asks anew, with the
       same frames, so with the same answer.
@@ -472,14 +472,14 @@ The rest is a plan.
       answered. A node that could not make A's start tries again after a second, and then after twice the time
       each, up to a minute. All this work, the sending too, runs beside the steps of the catch-up and ends
       with its round. A hanging connection to one node holds the questions to the others until its send
-      times out.
+      times out. *Since part 18* A asks B apart from the others.
     - *What it does not do.* No recovery begins at one in a daemon. The evidence of a takeover (item 11) has no way to a third node yet: that
       node waits by name (`WAITING(takeover)`), and so does A. A takeover in a daemon refuses a node with
       `runs` altogether, so whoever builds that has to hand the evidence on.
 
     Checked over three nodes with a catch-up each: `TestTheNodesOfARunningAuthorityAgreeOnStarts` (a power
     cut, the next authority, and a recovery from the last start),
-    `TestANodeThatDoesNotAnswerHoldsAAtOneStart`, `TestAnotherDigestEndsTheStartsOfAnAuthority`,
+    `TestANodeThatDoesNotAnswer…`, `TestAnotherDigestEndsTheStartsOfAnAuthority`,
     `TestStartsOverABoundedPartOfTheStreams`. The notes by `TestAPowerCutLeavesTheNoteOfBeforeOrTheNewOne`
     and `TestADamagedNoteOrALostAgreedStartIsRefused`. Attacks: `TestReview6d2…`.
 
