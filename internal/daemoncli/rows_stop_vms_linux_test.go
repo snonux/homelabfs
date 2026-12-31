@@ -33,7 +33,7 @@ func TestLabRowPartnerStopsThreeVMs(t *testing.T) {
 		x.gone[1] = true
 		x.term(1)
 		t.Logf("B has ended in order. From the command on its clients got %d confirmations, and these calls were not confirmed: %v", x.confirmed(1)-was, x.rowsOpen(1))
-		x.goesOnFar()
+		x.goesOnFar(2)
 		x.holdsAll()
 		x.rowsShow(2, "bc")
 	})
@@ -73,7 +73,7 @@ func TestLabRowPartnerStopsThreeVMs(t *testing.T) {
 		x.host("cut", 1)
 		t.Logf("B has lost its power, a moment after the last write of its clients. A's disk lacked %d frames of its journal, as far as B knew", lacks.FramesBehind)
 		x.on(2, nil, "rm "+x.client(2)+"/hold "+x.client(2)+"/rows-hold")
-		x.goesOnFar()
+		x.goesOnFar(2)
 		// Only A itself can have written them.
 		if n := len(newIn(x.copies(1, 0), before)); n == 0 {
 			t.Error("A's disk still lacks the last frames of B")
@@ -85,8 +85,8 @@ func TestLabRowPartnerStopsThreeVMs(t *testing.T) {
 	})
 }
 
-// goesOnFar holds that the clients of C go on beyond the room of A's view, and that A's checkpoints do too.
-func (x *takeoverVMs) goesOnFar() {
+// goesOnFar holds that the clients of node at, B or C, go on beyond the room of A's view, and that A's checkpoints do too.
+func (x *takeoverVMs) goesOnFar(at int) {
 	x.t.Helper()
 	retired := func() (r admin.Retirement, err error) {
 		lag, err := x.lag(0)
@@ -102,22 +102,22 @@ func (x *takeoverVMs) goesOnFar() {
 	if err != nil {
 		x.t.Fatal(err)
 	}
-	from := x.confirmed(2)
+	from := x.confirmed(at)
 	most, since, began := from, time.Now(), time.Now()
 	for ; most < from+rowFar; time.Sleep(2 * time.Second) {
-		if n := x.confirmed(2); n > most {
+		if n := x.confirmed(at); n > most {
 			most, since = n, time.Now()
 		} else if time.Since(since) > rowStill {
 			r, err := retired()
-			x.t.Fatalf("the clients of C got %d confirmations after B was gone, and none for %v. The checkpoints of A: %+v, %v. A's log has a wait for a slot, which can be another case: %v",
-				most-from, rowStill, r, err, strings.Contains(x.logs[0].String(), "WAITING(slot-holder)"))
+			x.t.Fatalf("the clients of %s got %d confirmations after the other node was gone, and none for %v. The checkpoints of A: %+v, %v. A's log has a wait for a slot, which can be another case: %v",
+				x.names[at], most-from, rowStill, r, err, strings.Contains(x.logs[0].String(), "WAITING(slot-holder)"))
 		}
 	}
-	x.t.Logf("the clients of C got %d confirmations in %v after B was gone", most-from, time.Since(began).Round(time.Second))
+	x.t.Logf("the clients of %s got %d confirmations in %v after the other node was gone", x.names[at], most-from, time.Since(began).Round(time.Second))
 	x.until("a checkpoint of A that is fine", func() error {
 		r, err := retired()
 		if err == nil && (r.State != "OK" || r.LastPass != "" || r.Through <= first.Through) {
-			err = fmt.Errorf("%+v, as B was gone %+v", r, first)
+			err = fmt.Errorf("%+v, as the node was gone %+v", r, first)
 		}
 		return err
 	})

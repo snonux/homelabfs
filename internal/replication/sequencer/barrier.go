@@ -90,6 +90,9 @@ type barrier struct {
 // dispatched only when no slot is outstanding, so it orders after every
 // earlier grant of every origin.
 func (m *Machine) SubmitBarrier(r BarrierRequest) error {
+	if m.abandoned {
+		return ErrPoisoned // as in Submit
+	}
 	if _, ok := m.config.Network.(BarrierNetwork); !ok {
 		return reject(fsapi.Unsupported, "network carries no barriers")
 	}

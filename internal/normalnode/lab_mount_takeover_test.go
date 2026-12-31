@@ -129,6 +129,29 @@ func TestLabMountQuitEndsTheWait(t *testing.T) {
 	}
 }
 
+// A change was done, and the etcd gate ended before its caller was told. The mount waits for the next authority instead of an end with IO.
+func TestLabMountOverAGateThatEnds(t *testing.T) {
+	w := newTakeoverMount(t, 90340)
+	g := &EtcdGate{node: w.hosts[roleC], changed: make(chan struct{})}
+	w.nodes[roleC].r.etcdGate = g
+	hash := w.nodes[roleC].r.hashNow()
+	g.Open(hash)
+	w.closesAtRequest(g)
+	before := w.published()
+	out := w.begins(fsapi.Command{Operation: fsapi.Create, Parent: w.root, Name: "file", Mode: 0o644, Flags: fsapi.OpenFlags{Access: fsapi.ReadOnly, Create: true, Exclusive: true}})
+	w.until("the file to be published", func() bool { return w.published() == before+1 })
+	w.waits("the CREATE at the closed gate", out)
+	g.End(hash)
+	w.waits("the CREATE behind the end", out)
+	if n := w.clients[roleC].open.Load(); n != 1 || w.mount.Failed() {
+		t.Fatalf("%d changes in doubt, failed %v", n, w.mount.Failed())
+	}
+	w.mount.Quit()
+	if r := w.told("the CREATE", out); r.Code != fsapi.IO || w.clients[roleC].open.Load() != 0 {
+		t.Fatalf("%v, %d changes in doubt", r.Code, w.clients[roleC].open.Load())
+	}
+}
+
 // What the caller of a change in doubt is told behind a takeover.
 func TestToldByTheLostSequencer(t *testing.T) {
 	write := fsapi.Command{Operation: fsapi.Write, Data: []byte("bytes")}

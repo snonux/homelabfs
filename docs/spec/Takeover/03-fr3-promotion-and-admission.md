@@ -153,6 +153,8 @@ Further rules:
   outstanding grant is resolved before `INSTALLING` (see that row), and afterwards any frame or receipt it sends under the
   predecessor authority is refused by authority mismatch.
 
+**Built is another way** (2026-12-31, off by default): the steps of a takeover with A as the next sequencer, with a pause ([part 23](23-a-new-partner.md)). The profile below stays the plan for a later version.
+
 **Partner replacement profile.** Installing B' changes the authority's B
 binding, so it is a closure transition with the seven phases, specialized
 because A is continuous:

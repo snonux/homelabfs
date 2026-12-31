@@ -37,7 +37,7 @@ func (a *audited) outcomes() (out []string) {
 }
 
 func startRequest(c Config) TakeoverRequest {
-	return TakeoverRequest{Operation: OpTakeoverStart, ExpectedNode: c.NodeID, Volume: "v", LostNode: "n", Authority: "a", Supersede: []string{"x", "y"}, NodeGone: []string{"z"}, OnB: true, Cold: true}
+	return TakeoverRequest{Operation: OpTakeoverStart, ExpectedNode: c.NodeID, Volume: "v", LostNode: "n", Authority: "a", Supersede: []string{"x", "y"}, NodeGone: []string{"z"}, OnB: true, Cold: true, OwnerStays: true}
 }
 
 func command(t *testing.T, c Config, r TakeoverRequest) (TakeoverReply, error) {
@@ -90,7 +90,7 @@ func TestATakeoverCommandIsServed(t *testing.T) {
 		if !slices.Equal(a.outcomes(), []string{"requested", "applied"}) {
 			t.Fatal(a.outcomes())
 		}
-		if e := a.events[0]; e.Operation != OpTakeoverStart || !reflect.DeepEqual(e.Takeover, &TakeoverAudit{Volume: "v", LostNode: "n", Authority: "a", Supersede: []string{"x", "y"}, NodeGone: []string{"z"}, OnB: true, Cold: true}) {
+		if e := a.events[0]; e.Operation != OpTakeoverStart || !reflect.DeepEqual(e.Takeover, &TakeoverAudit{Volume: "v", LostNode: "n", Authority: "a", Supersede: []string{"x", "y"}, NodeGone: []string{"z"}, OnB: true, Cold: true, OwnerStays: true}) {
 			t.Fatalf("%+v", e)
 		}
 		if _, err := command(t, c, TakeoverRequest{Operation: OpTakeoverEnd, ExpectedNode: c.NodeID, Volume: "v", Attempt: "i"}); err != nil || got.Attempt != "i" {

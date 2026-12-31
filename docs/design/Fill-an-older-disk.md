@@ -134,5 +134,5 @@ Each with nothing written:
 ## Open
 
 - Transactions: `disk-fill` does not know what their frames name.
-- A new or filled disk for the partner. The first step could be a partner whose missing starts are all on its own other disks.
+- A new or filled disk for the partner. *Not tried:* `takeover-start --owner-stays` at A ([part 23](../spec/Takeover/23-a-new-partner.md)) makes C the partner, and then the old one is the third node, which this command can fill. The first step could be a partner whose missing starts are all on its own other disks.
 - C's daemon could ask A and B itself. That is the online way, some 3,000 lines (`hb5`).

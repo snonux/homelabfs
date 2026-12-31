@@ -465,10 +465,23 @@ func (s *retiredState) refusedCopies(rcv *receiver.Receiver, own record.UUID) []
 	return out
 }
 
+// startsOver forgets what the view of an authority gave up that a takeover replaced (checkpointer.startsOver).
+func (s *retiredState) startsOver() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.last, s.ends, s.read, s.damage = 0, nil, time.Time{}, nil
+}
+
 func (s *retiredState) stop() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.stopped = true
+}
+
+func (s *retiredState) hasStopped() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stopped
 }
 
 func (s *retiredState) refused(err error) {

@@ -16,6 +16,7 @@ const (
 	FrontierManifest                    // an already complete durable closure manifest
 	FrontierSurvey                      // a complete sealed survey of every used sequencer/partner ledger
 	FrontierLostSequencer               // the disk of every admitted node but the sequencer's, which is lost (Input.Lost)
+	FrontierLostPartner                 // the report of the sequencer that lives, and the disk of every admitted node but the owner partner's, which is lost (Input.LostPartner)
 )
 
 // Frontier is the verified last issued serial of the closure.
@@ -189,6 +190,8 @@ type Input struct {
 	Disks    []Disk
 	// Lost is set with FrontierLostSequencer only.
 	Lost *LostSequencer
+	// LostPartner is the node of the owner partner, set with FrontierLostPartner only.
+	LostPartner *record.UUID
 }
 
 // Outcome is a slot's selected outcome.

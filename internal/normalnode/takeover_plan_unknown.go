@@ -19,6 +19,7 @@ const (
 	UnknownTransactionsOfA = "TRANSACTIONS_ONLY_A_KNOWS"
 	UnknownDiskOfA         = "DISK_OF_A"
 	UnknownLifeOfA         = "WHETHER_A_RUNS"
+	UnknownLifeOfB         = "WHETHER_B_RUNS"
 	UnknownBroker          = "BROKER"
 	UnknownOther           = "OTHER_NODE"
 	UnknownPartner         = "WHETHER_THE_OTHER_NODE_RUNS"
@@ -33,12 +34,18 @@ const (
 func (f planFacts) notKnown() []admin.PlanLine {
 	l := planLines{}
 	const later = "nothing can be done now; the takeover finds it when the volume is closed already, and then waits for good"
-	l.add(UnknownSlotsOfA, later, "slots that only A's disk has: slots.at_least is what this node knows, never the number of all")
-	l.add(UnknownTransactionsOfA, later, "a transaction that only A's journal has")
-	l.add(UnknownDiskOfA, "look at the disk of A; without its report a takeover waits as WAITING(report:A), for good", "whether A's disk is there and can be read")
-	l.add(UnknownLifeOfA, "see to A by its host; only a proof of its stop counts", "%s", f.lifeOfA())
+	lost := "A"
+	if f.ownerStays() {
+		lost = "B"
+		l.add(UnknownLifeOfB, "see to B by its host; only a proof of its stop counts", "%s", f.lifeOf(lost))
+	} else {
+		l.add(UnknownSlotsOfA, later, "slots that only A's disk has: slots.at_least is what this node knows, never the number of all")
+		l.add(UnknownTransactionsOfA, later, "a transaction that only A's journal has")
+		l.add(UnknownDiskOfA, "look at the disk of A; without its report a takeover waits as WAITING(report:A), for good", "whether A's disk is there and can be read")
+		l.add(UnknownLifeOfA, "see to A by its host; only a proof of its stop counts", "%s", f.lifeOf(lost))
+	}
 	l.add(UnknownBroker, "see to the broker by its host: a takeover asks it only once both nodes are stopped. takeover-start looks at the join records and the floors before it stops anything, and refuses by CANNOT_FENCE",
-		"the fence broker, the guard of A's guest, and whether a proof would verify: a plan asks no broker. Nor does it know whether each guest can be fenced (CANNOT_FENCE): the records of the other nodes say that too, as of a guest that was started again while nobody recorded the stop before")
+		"the fence broker, the guard of %s's guest, and whether a proof would verify: a plan asks no broker. Nor does it know whether each guest can be fenced (CANNOT_FENCE): the records of the other nodes say that too, as of a guest that was started again while nobody recorded the stop before", lost)
 	l.add(UnknownOther, "make the plan at that node too, and compare authority, keys and slots", "what the other node that lives has: its keys (all_origin_retirement and all_origin_nameless_end too; without all_origin_etcd_gate at both nodes takeover-start is refused, NO_ETCD_GATE), its stopped steps, its journals")
 	l.add(UnknownFrontEnds, "look at every node", "whether another node serves a FUSE or NFS front end or holds a snapshot of the volume")
 	rights := "takeover-start asks etcd for them first"
@@ -70,11 +77,14 @@ func (f planFacts) notKnown() []admin.PlanLine {
 	return l
 }
 
-func (f planFacts) lifeOfA() string {
-	if l, ok := f.peers[f.authority.Sequencer.Node]; f.known && ok {
-		return fmt.Sprintf("A's node has a session with this one now, as launch %s, so it seems to live. A takeover stops it", l.Incarnation)
+// lifeOf is about the lost node, by the letter of its role.
+func (f planFacts) lifeOf(role string) string {
+	if f.known {
+		if l, ok := f.peers[f.lost()]; ok {
+			return fmt.Sprintf("%s's node has a session with this one now, as launch %s, so it seems to live. A takeover stops it", role, l.Incarnation)
+		}
 	}
-	return "whether A still runs: that it has no session with this node proves nothing"
+	return "whether " + role + " still runs: that it has no session with this node proves nothing"
 }
 
 // discovery is the input of D1 from this node's disk.

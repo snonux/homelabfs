@@ -43,6 +43,9 @@ const (
 	TriggerPartner Trigger = 2
 	// TriggerCold starts from a cold all-node start without a continuous A.
 	TriggerCold Trigger = 3
+	// TriggerReplace starts from a lost owner partner beside a sequencer that lives and stays (transition.TriggerReplace). A build from
+	// before it cannot read an attempt that has it.
+	TriggerReplace Trigger = 7
 )
 
 // Launch names one daemon incarnation on one node.
@@ -307,11 +310,13 @@ func (c *Client) Reserve(ctx context.Context, req ReserveRequest) (AttemptRecord
 	return AttemptRecord{Attempt: attempt, Revision: revision}, nil
 }
 
+func (t Trigger) valid() bool { return t >= TriggerSequencer && t <= TriggerReplace }
+
 func (req ReserveRequest) validate() error {
 	if len(req.Members) > MaxClosureMembers {
 		return ErrClosureTooLarge
 	}
-	if req.Trigger < TriggerSequencer || req.Trigger > TriggerAdmit {
+	if !req.Trigger.valid() || req.Trigger == TriggerRollback {
 		return fmt.Errorf("invalid closure trigger")
 	}
 	if !req.Attempt.Valid() || !req.Controller.Node.Valid() || !req.Controller.Incarnation.Valid() || req.PolicyRevision <= 0 {
@@ -558,7 +563,7 @@ func (c *Client) activateTxn(s Snapshot, record AttemptRecord, req ActivateReque
 }
 
 func (a Attempt) validate() error {
-	if a.Format != 1 || !a.Attempt.Valid() || !a.Controller.Node.Valid() || !a.Controller.Incarnation.Valid() || a.Trigger < TriggerSequencer || a.Trigger > TriggerRollback || a.PolicyRevision <= 0 {
+	if a.Format != 1 || !a.Attempt.Valid() || !a.Controller.Node.Valid() || !a.Controller.Incarnation.Valid() || !a.Trigger.valid() || a.PolicyRevision <= 0 {
 		return fmt.Errorf("invalid closure attempt header")
 	}
 	if err := validVolumes(a.Members); err != nil {

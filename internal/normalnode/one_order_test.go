@@ -28,7 +28,7 @@ func TestNoSecondMachineUnderASpentAuthority(t *testing.T) {
 		t.Fatalf("spent: %v", a.roles.spent)
 	}
 	a.roles.mu.Lock()
-	a.roles.gone = false
+	a.roles.gone = nil
 	a.roles.mu.Unlock()
 	for range 2 {
 		if err := a.Install(w.authority); err == nil || !strings.Contains(err.Error(), errSpent.Error()) {

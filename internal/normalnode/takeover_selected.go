@@ -17,7 +17,7 @@ import (
 )
 
 // TakeoverSelected gives the selection certificate of the highest slot of volume that is in a durable, verified copy of a journal
-// of the sequencer at this node, and false if there is none. Under a successor without a slot, whose base this node has, it is the first
+// of the sequencer at this node, or in the journal itself if this node is the sequencer (selectedHere), and false if there is none. Under a successor without a slot, whose base this node has, it is the first
 // frame of an own journal instead (openedUnder).
 func (n *Node) TakeoverSelected(ctx context.Context, a record.NormalAuthority, volume record.UUID) (ref record.NormalRef, ok bool, err error) {
 	c := n.catchUp.Load()
@@ -27,14 +27,14 @@ func (n *Node) TakeoverSelected(ctx context.Context, a record.NormalAuthority, v
 	if len(a.Volumes) != 1 || a.Volumes[0].Volume != volume {
 		return ref, false, fmt.Errorf("normalnode: volume %s is not the one of the authority", volume)
 	}
-	if a.Sequencer.Node == c.self.Node {
-		return ref, false, errors.New("normalnode: this node is the sequencer, so it has no copy of its own journal")
-	}
 	defer func() {
 		if err == nil && !ok && n.beganWith(a) {
 			ref, ok, err = c.openedUnder(ctx, a)
 		}
 	}()
+	if a.Sequencer.Node == c.self.Node {
+		return n.selectedHere(ctx, a)
+	}
 	before, still := c.still()
 	if !still {
 		return c.selectedInRound(ctx, a)
@@ -137,8 +137,13 @@ func (c *CatchUp) selectedUnopened(ctx context.Context, a record.NormalAuthority
 	return lastSelected(ctx, copies)
 }
 
-// lastSelected reads each copy from its end to the first certificate: a journal has its slots in their order.
 func lastSelected(ctx context.Context, copies []*segment.OriginSource) (best record.NormalRef, ok bool, err error) {
+	best, _, ok, err = lastSelection(ctx, copies)
+	return best, ok, err
+}
+
+// lastSelection reads each copy from its end to the first certificate: a journal has its slots in their order. choice is what it selected.
+func lastSelection(ctx context.Context, copies []*segment.OriginSource) (best, choice record.NormalRef, ok bool, err error) {
 	var serial uint64
 	for _, src := range slices.DeleteFunc(copies, func(s *segment.OriginSource) bool { return s == nil }) {
 		_, err := src.EachBack(ctx, func(raw []byte, ref record.NormalRef) (more bool, err error) {
@@ -154,13 +159,16 @@ func lastSelected(ctx context.Context, copies []*segment.OriginSource) (best rec
 				return false, errors.Join(err, fmt.Errorf("normalnode: certificate %s names no slot", ref.Stream.Journal))
 			}
 			if !ok || slot.Serial > serial {
-				best, serial, ok = ref, slot.Serial, true
+				best, serial, ok, choice = ref, slot.Serial, true, record.NormalRef{}
+				if s, is := f.Payload.(record.SlotSelection); is {
+					choice = s.Choice
+				}
 			}
 			return false, nil
 		})
 		if err != nil {
-			return record.NormalRef{}, false, err
+			return record.NormalRef{}, record.NormalRef{}, false, err
 		}
 	}
-	return best, ok, nil
+	return best, choice, ok, nil
 }

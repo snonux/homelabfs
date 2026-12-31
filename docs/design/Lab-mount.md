@@ -252,6 +252,9 @@ and excludes `all_origin_nfs_lab_restart` and `all_origin_nfs_lab_large`.
 - **Who knows the outcome.** On a new session with the same A, A says it. Behind a takeover the view that
   the successor inherited has the answer of each operation of the lost A. One that has none there was never done and
   never will be, so the client is told to ask again, and the new request does it once.
+- **A change that A did, and C could not answer** as its etcd gate had closed, is such a call in doubt too (2026-12-31; before, it ended the mount). If the successor
+  does not have it, its client gets `NFS3ERR_IO`: it was done, and must not be done again.
+- **If B is the lost node** and [A stays](../spec/Takeover/23-a-new-partner.md), the mount at C goes on in the same way.
 - **A sync is asked for again inside the daemon.** The front end calls it behind a change within one NFS
   call. A client that asked again would send the change a second time.
 - **What still ends the mount at C:** a change or a sync that failed on C's own disk (an error, or for a sync no room), and that C leads itself.

@@ -185,6 +185,10 @@ func (x *takeoverVMs) rests(m int) {
 			sent = n
 			return fmt.Errorf("%d calls, open %v", n, open)
 		}
+		// The second client says that it rests. Between two calls at a steady pace it looks as if it did.
+		if last := lastOf(r.nameSent); last > 0 && !strings.Contains(x.earlier[m]+x.logs[m].String(), "rests "+x.letter(m)+" "+itoa(last)+"\n") {
+			return fmt.Errorf("the second client is at %d", last)
+		}
 		return nil
 	})
 }

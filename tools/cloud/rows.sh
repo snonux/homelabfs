@@ -8,7 +8,9 @@
 #   OldOwnerReturns                                    70 minutes, with two takeovers
 #   PartnerStops                                       12 minutes, two volumes one after the other
 #   PartnerRestarts                                    34 minutes, with a whole takeover
+#   NewPartner                                         46 minutes, with two whole takeovers
 #   AllRestart TakeoverRace                            30 and 13 minutes, with a whole takeover each
+#   ThreeVolumes                                       62 minutes, with a whole takeover; 3 GB of memory for each VM
 # As for takeover.sh the VMs must be off before and are off afterwards; what is missing is made. etcd
 # runs on this machine. Each test leaves its folder /hfsdata0/m1-TIME on every VM.
 #
@@ -18,7 +20,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 readonly VM=tools/cloud/vm.sh
 export MEM=${MEM:-2048} TB=${TB:-256}
-readonly ALL="EtcdAndLinks LostHistory PartnerDies SlowReplica ResyncInterrupted LaggingSuccessor PausedOwner OldOwnerReturns PartnerStops PartnerRestarts AllRestart TakeoverRace"
+readonly ALL="EtcdAndLinks LostHistory PartnerDies SlowReplica ResyncInterrupted LaggingSuccessor PausedOwner OldOwnerReturns PartnerStops PartnerRestarts NewPartner AllRestart TakeoverRace ThreeVolumes"
 [ $# -gt 0 ] || read -ra all <<<"$ALL"
 [ $# -gt 0 ] || set -- "${all[@]}"
 [ -z "$(printf '%s\n' "$@" | sort | uniq -d)" ] || { echo "a name is there twice"; exit 2; }

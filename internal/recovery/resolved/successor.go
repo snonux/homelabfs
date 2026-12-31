@@ -13,7 +13,7 @@ import (
 var ErrSuccessor = errors.New("resolved: not the successor of this attempt")
 
 // Successor is the authority behind old (I1): everything of old, but with the epoch of the promise p, the configuration that was
-// reserved with it, the two nodes that reported, and the fences by which A is over. The setting and the manifest version stay. Whoever
+// reserved with it, the two nodes that reported, and the fences by which the lost one is over: that is A, or B if A stays in its launch. The setting and the manifest version stay. Whoever
 // installs it builds it by this too, as the recovery on both disks names it.
 func Successor(old record.NormalAuthority, p record.TransitionPromise, configuration record.UUID, pair [2]record.Launch, fences []record.Hash) (none record.NormalAuthority, err error) {
 	hash, err := record.NormalAuthorityHash(old)
@@ -26,8 +26,12 @@ func Successor(old record.NormalAuthority, p record.TransitionPromise, configura
 		return none, fmt.Errorf("%w: the promise is not about the authority before it", ErrSuccessor)
 	case configuration == record.UUID{} || configuration == old.Volumes[0].Configuration:
 		return none, fmt.Errorf("%w: no configuration of its own", ErrSuccessor)
+	case pair[0] == old.Sequencer:
+		if pair[1].Node == old.OwnerPartner.Node || pair[1].Node == old.Sequencer.Node {
+			return none, fmt.Errorf("%w: a sequencer that stays needs another partner", ErrSuccessor)
+		}
 	case pair[0].Node != old.OwnerPartner.Node || pair[1].Node == old.Sequencer.Node:
-		return none, fmt.Errorf("%w: the old partner has to be the next sequencer, and the old sequencer has no part", ErrSuccessor)
+		return none, fmt.Errorf("%w: the next sequencer has to be the old partner, and then the old sequencer has no part, or the launch of the old sequencer itself", ErrSuccessor)
 	}
 	next := old
 	next.RegistryRevision, next.Sequencer, next.OwnerPartner = p.RegistryRevision, pair[0], pair[1]
@@ -37,7 +41,7 @@ func Successor(old record.NormalAuthority, p record.TransitionPromise, configura
 	slices.SortFunc(next.FenceLineage, func(x, y record.Hash) int { return bytes.Compare(x[:], y[:]) })
 	next.FenceLineage = slices.Compact(next.FenceLineage)
 	if len(next.FenceLineage) <= len(old.FenceLineage) {
-		return none, fmt.Errorf("%w: nothing new shows that the old sequencer is over", ErrSuccessor)
+		return none, fmt.Errorf("%w: nothing new shows that the lost node is over", ErrSuccessor)
 	}
 	raw, err := record.EncodeNormalAuthority(next)
 	if err != nil {

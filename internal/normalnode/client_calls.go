@@ -115,6 +115,7 @@ func (c *Client) sendOnce(call clientCall, seen *namedObjects, id record.Request
 		c.replies.take(request.Operation, wait)
 		return failed(err)
 	}
+	call.doubt.sends(request.Operation, object, hash, o)
 	var expired bool
 	if _, err = o.Submit(sending(ctx), request); err == nil {
 		expired = c.waitForMutation(ctx, o, request.Operation)
@@ -125,7 +126,7 @@ func (c *Client) sendOnce(call clientCall, seen *namedObjects, id record.Request
 		c.stopAdmission()
 	}
 	if result.Code == fsapi.IO {
-		c.doubts(call, request.Operation, object, hash, o)
+		c.doubts(call, false)
 	}
 	return result
 }
