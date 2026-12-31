@@ -13,14 +13,14 @@ Shown with three real daemons, a real etcd and a model of ZFS in one process, an
 The set is `RELEASED` and `CAPTURED`, by [the hold tool](05-hold-tool.md). The daemons may serve or be down.
 
 1. Once, on the host that keeps the sets: `homelabfs snapshot key --out SIGNER`. It prints `signer`, the public key. Write that down apart from the sets:
-   whoever checks a set has to have it from elsewhere. `SIGNER` belongs to the operator and to no node.
+   whoever checks a set has to have it from elsewhere. `SIGNER` belongs to the operator and to no node, and leaves this host again behind `seal` and [`bundle`](07-recovery-bundle.md#keep-a-set).
 2. On every host, as the user of the daemon there:
    `homelabfs snapshot pack --config FILE --set UUID --allowlist FILE --entries DIR --out PACKS`, with the `--out` of the hold tool as `DIR`. On A or on B also `--papers`.
    `PACKS` is a private directory (0700) on no dataset of the set. For each dataset it gets an archive and a slip, and with `--papers` one file more: the allowlist, the
    records of the set, the authority that made it, and an export of etcd.
 3. Carry all of it into one directory on the host that keeps the set.
 4. There: `homelabfs snapshot seal --set UUID --packs PACKS --key SIGNER --destination NAME --out SET`. `SET` is a new directory; `NAME` is what the inventory calls the place.
-   Then the volume can [go back to it](../../design/Rollback-in-the-daemon.md#the-commands-in-order).
+   Then the volume can [go back to it](../../design/Rollback-in-the-daemon.md#the-commands-in-order). What else to keep for the loss of all hosts: [the recovery bundle](07-recovery-bundle.md).
 
 **The archives have the files of the volume in clear,** also where the dataset is encrypted. Keep them, `SET` and `SIGNER` private, and remove `PACKS` when `SET` is there.
 The holds of ZFS stay until the operator lifts them.
@@ -55,5 +55,5 @@ not written over: remove them first. `seal` leaves `SET.part` behind when it ref
 - A set of one volume, without transactions, as [the rollback](../../design/Rollback-in-the-daemon.md#what-is-refused) has it.
 - **Room.** The archives are as large as the files, without the compression of ZFS, and `seal` needs that once more. `pack` does not look at what is free: put `PACKS` on another pool than the daemon's, or it can fill that. Sparse files come back full.
 - `components.json` has the GUIDs of the storage entries, as nothing was received by ZFS. That check of the rollback says nothing here.
-- It does not send `backup-release`: the pins of the set stay until [a REPLACE](02-restore-plan-and-barrier.md#backup-ownership-and-release-record-kind-26), which has no client yet.
+- It does not send `backup-release`: the pins of the set stay until [a DISCARD](07-recovery-bundle.md#let-the-daemon-forget-a-set).
 - A set that was received by `zfs receive` is not laid out by it.

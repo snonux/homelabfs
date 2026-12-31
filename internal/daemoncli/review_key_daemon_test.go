@@ -203,6 +203,7 @@ func TestReviewKeyCAwayAndBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	want, no, taken, name, moved := []byte{}, 0, 0, "moves", 0
+	last := time.Now()
 	write := func(n int) error {
 		_, err := s.call(1, clientRoot, fsapi.Command{Operation: fsapi.Write, Object: file, Data: body(n)})
 		return err
@@ -222,12 +223,17 @@ func TestReviewKeyCAwayAndBack(t *testing.T) {
 		}
 		switch err := write(n); {
 		case err == nil:
-			want, taken = body(n), taken+1
+			want, taken, last = body(n), taken+1, time.Now()
 		case errors.Is(err, fsapi.NoSpace):
 			t.Logf("change %d: %v", n, err)
 			no++
 		case errors.Is(err, fsapi.Unavailable): // until A and B have the next start
+			if time.Since(last) > s.limit {
+				s.tells()
+				t.Fatalf("change %d is refused for %v: %v", n, s.limit, err)
+			}
 			time.Sleep(10 * time.Millisecond)
+			n-- // with the race detector the starts take so long that the tries would run out
 		case inDoubt(err):
 			n-- // the same write once more
 		default:

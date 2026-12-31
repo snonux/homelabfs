@@ -8,7 +8,8 @@ package normalnode
 // So there is one here too: a fetch uses the Sender's, and the Sender takes over one
 // that a fetch opened, which goes on. To the Sender that is a new connection:
 //
-//   - No frame went over it before, since only the Sender delivers. The Sender starts
+//   - No frame of its streams went over it before: only the Sender delivers those, and A passes on
+//     only what another node made (run_gone.go). The Sender starts
 //     behind the last checkpoint, and the reader there has seen no stream yet, so a first
 //     frame that leaves a gap does not end it.
 //   - What the reader there noted of full copies ended with the connection before. The

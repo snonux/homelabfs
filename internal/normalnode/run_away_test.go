@@ -350,7 +350,8 @@ func TestTheWordOfANoteNeedsNoLaterStart(t *testing.T) {
 }
 
 // C is cut off right behind the answer to a write of its own, before the others have its last frames. A start needs them, so A and B agree on
-// none behind that slot, and A says so by name: it takes what its view has room for, and no more until C is back. Nothing is lost. (Part 18, item 8.)
+// none behind that slot, and A says so by name: it takes what its view has room for, and no more until C is back. Nothing is lost. In a daemon A passes
+// C's frames on, so that it does not come to this (run_gone.go; part 18, item 8). Nobody does that here.
 func TestANodeThatLeavesWithinItsWrite(t *testing.T) {
 	w := newForgetWorld(t, 7920, 0)
 	w.writes(4)

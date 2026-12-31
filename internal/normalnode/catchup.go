@@ -143,11 +143,12 @@ type catchUpRound struct {
 	// returning: node A told a returning node its floor, and the return is not complete.
 	returning func() bool
 	delivery  *asyncDelivery
-	trims     *retentionGC    // nil without a lease holder, or when refused
-	refused   error           // why this round has no trims
-	replicas  []record.Launch // as delivery has them
-	resync    *resyncRun      // the latest one, or nil (resync_run.go)
-	starts    *startRound     // run_starts.go
+	trims     *retentionGC                     // nil without a lease holder, or when refused
+	refused   error                            // why this round has no trims
+	replicas  []record.Launch                  // as delivery has them
+	resync    *resyncRun                       // the latest one, or nil (resync_run.go)
+	starts    *startRound                      // run_starts.go
+	passed    map[record.OriginStream]*passedOn // run_gone.go
 	// stays are own journals of an earlier authority with records that nobody else has (retention_ended.go).
 	stays map[record.OriginStream]bool
 	// ended: all others of those are gone. No new ones come while this round lasts.
@@ -217,6 +218,7 @@ func newCatchUp(repl *Replication, carrier *SessionCarrier, o CatchUpOptions) (*
 	}
 	c := &CatchUp{o: o, late: clientPassLimit, self: repl.local, repl: repl, roles: repl.roles.cfg, journals: journals, done: make(chan struct{}), trims: map[record.OriginStream]*RetentionObservation{}, releases: map[record.OriginStream]releaseState{}}
 	c.transport = newCatchUpTransport(carrier, o.Dial, c.ingest, o.Report)
+	c.transport.passes = c.passes
 	c.transport.catchUp, c.transport.own = c, &journals.frames
 	tell := tellOwn(c.transport.tellBefore)
 	carrier.tells.Store(&tell)
@@ -355,6 +357,7 @@ func (c *CatchUp) step(ctx context.Context) {
 		return
 	}
 	c.fillGone(ctx, a, generation)
+	c.passGone(ctx, r, a)
 	c.transport.kept.drop(r.volume.Epoch, func(s record.OriginStream) uint64 { return r.receiver.Status(s).Through })
 	c.journals.frames.drop(r.own.Stream(), c.transport.confirmed(r.replicas, r.own.Stream()))
 	err := r.flush(ctx)
