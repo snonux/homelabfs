@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 	"git.buetow.org/homelabfs/internal/transport"
@@ -192,5 +193,63 @@ func (l stuckLink) Send(ctx context.Context, _ transport.Class, _ []byte) error 
 		return ctx.Err()
 	case <-l.ended:
 		return net.ErrClosed
+	}
+}
+
+// B loses its session at message k of a Sync or of a write, comes back, writes on, and stops before the next delivery. Which gaps can
+// A not fill?
+func TestReviewStop2FindingALostSyncLeavesAGap(t *testing.T) {
+	for _, sync := range []bool{true, false} {
+		for k := int64(1); k <= 16; k++ {
+			t.Run(fmt.Sprintf("sync=%v at %d", sync, k), func(t *testing.T) {
+				t.Parallel()
+				c := newClientWorldWith(t, 9300+uint64(k), ClientOptions{Barriers: true, HolderWait: time.Hour, Retirement: true})
+				copies := copiesFor(c)
+				c.writes(roleB, "own")
+				c.writes(roleC, "foreign")
+				c.net.settle()
+				copies.feedAll()
+				first := c.sessionOf(roleB)
+				at := c.lost(first, k)
+				var q *fsapi.Request
+				if sync {
+					q = reviewRootSync(c, roleB)
+				} else {
+					q, _ = c.create(roleB, "in doubt")
+				}
+				select {
+				case <-at:
+				case <-time.After(time.Second):
+					t.Skip("no such message")
+				}
+				c.away(roleB, first)
+				c.net.settle()
+				c.net.lose.set(nil)
+				c.net.open(roleA, roleB)
+				c.code(q)
+				c.until("A holds nothing", c.quiescent)
+				c.writes(roleB, "own again")
+				c.net.settle()
+
+				cl := c.closureOfA()
+				stream := originStream(c.authority, c.nodes[roleB].launch.Node, c.nodes[roleB].r.roles.cfg.Journal)
+				f := &copyFiller{kept: &keptProgress{}, connected: func(record.Launch) bool { return false },
+					through: func(s record.OriginStream) uint64 { return copies.rcv.Status(s).Through },
+					ingest: func(ctx context.Context, _ uint64, frame []byte) (receiver.Reply, error) {
+						return copies.rcv.Ingest(ctx, c.nodes[roleA].launch.Node, frame)
+					}}
+				for _, s := range cl.machine.Coverage() {
+					if s.Stream != stream {
+						continue
+					}
+					before := f.through(stream)
+					if err := f.fill(t.Context(), cl, generationOf(c), s, time.Now().Add(time.Minute)); err != nil {
+						t.Errorf("the copy has %d of %d: %v", before, s.Through, err)
+					}
+					return
+				}
+				t.Fatal("nothing covered")
+			})
+		}
 	}
 }
