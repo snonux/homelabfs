@@ -264,6 +264,45 @@ func (c *closure) stepOwn(ctx context.Context, a record.MemoryAcceptance, accept
 	return err
 }
 
+// endsOwn gives A's own origin, on its new session, the answers of its writes that A published. The way of a write of another node, the
+// result once more and B's receipt for it, is not sure here: once all nodes agreed on a start above the slot, A forgot the frames before that
+// result and B its receipt (part 15 of the transactions), and PUBLISHED can be lost before that with a session. What A answers from it keeps
+// for the life of this launch. An origin that is stopped takes nothing, as in Resume.
+func (r *Replication) endsOwn(ctx context.Context, session fsapi.UUID, o *origin.Origin) error {
+	header, err := r.ownHeader()
+	if err != nil || header.Session != session {
+		return nil // not A with runs, or not the session of its origin with B: an answer that comes too late must not end that of another node
+	}
+	cl, err := r.roles.closureFor(header.Authority)
+	if err != nil {
+		return nil
+	}
+	for _, result := range o.Unanswered() {
+		a, err := cl.published.resultAt(result)
+		if err != nil {
+			return err
+		}
+		if a == nil {
+			continue // the slot is open, and B's receipt ends it (stepOwn)
+		}
+		accepted, err := a.acceptance()
+		if err != nil {
+			return err
+		}
+		err = o.HandleAcceptance(ctx, accepted)
+		if err == nil {
+			err = o.HandlePublished(ctx, record.NormalControl{Header: header, Payload: a.published(cl.published.generations())})
+		}
+		if err != nil {
+			if o.Blocked() != nil {
+				return nil
+			}
+			return err
+		}
+	}
+	return nil
+}
+
 // keepOwn retains the origin's own frames of one slot as evidence, and returns the one that
 // target names, or nil if it is not among them.
 func (c *closure) keepOwn(own [][]byte, target record.NormalRef) (found []byte, err error) {
