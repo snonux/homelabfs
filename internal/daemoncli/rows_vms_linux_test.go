@@ -92,7 +92,7 @@ func (x *takeoverVMs) quiet(why string, nodes ...int) {
 		if n := x.confirmed(m) - before[m]; n != 0 {
 			x.t.Errorf("%s: the clients of %s got %d confirmations", why, x.names[m], n)
 		}
-		if is := x.alive(m); is.said < asked[m].said+3 || is.begun == asked[m].begun && is.begun == is.ended {
+		if is := x.alive(m); is.said < asked[m].said+3 || is.begun == asked[m].begun && is.ended == asked[m].ended && is.begun == is.ended { // one that was open and got its error meanwhile was asked too
 			x.t.Errorf("%s: the client of %s asks for nothing: %+v, before %+v", why, x.names[m], is, asked[m])
 		} else {
 			x.t.Logf("%s: %s confirmed nothing for %v. Its client began %d calls meanwhile, and %d are open", why, x.names[m], rowQuiet, is.begun-asked[m].begun, is.begun-is.ended)

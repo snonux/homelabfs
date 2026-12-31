@@ -31,6 +31,7 @@ const usage = `usage:
   hfs-fence store-check -store DIR -copy DIR
   hfs-fence broker-show -store DIR -copy DIR
   hfs-fence broker-end -store DIR -copy DIR -plans FILE -apply
+  hfs-fence inventory -run UUID -allowlist FILE -cluster FILE -statement FILE [-statement FILE]... -out FILE
   hfs-fence launch -store DIR -copy DIR -name NAME [-launch UUID -incarnation UUID]`
 
 var runPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
@@ -74,6 +75,8 @@ func (c cli) run(ctx context.Context, args []string) error {
 		return c.brokerEnd(ctx, args[1:])
 	case "exercise":
 		return c.exercise(ctx, args[1:])
+	case "inventory":
+		return c.inventory(args[1:])
 	case "launch":
 		return c.launchGuest(ctx, args[1:])
 	}

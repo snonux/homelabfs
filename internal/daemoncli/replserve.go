@@ -122,6 +122,7 @@ var serveViewLimits = logicalview.Limits{MaxSnapshotBytes: 64 << 10, MaxClaimByt
 type replicationServe struct {
 	node     *normalnode.Node
 	registry *cluster.Registry
+	cluster  *cluster.Once // the file behind registry
 	port     uint16
 	journal  *vfs.OS
 	// controlDir is set once the journal root is open: a clean stop notes the journals' ends there.
@@ -278,7 +279,8 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 		return nil, err
 	}
 	s := newReplicationServe(c, log, opts)
-	loader := cluster.JSONFile{Path: c.AllOriginCluster}
+	loader := &cluster.Once{File: cluster.JSONFile{Path: c.AllOriginCluster}}
+	s.cluster = loader
 	local, err := s.localAddress(ctx, loader, c.NodeID)
 	if p, ok := s.network.(*transport.Pinned); ok && err == nil {
 		err = p.Ready(local.Addr()) // before this start leaves anything

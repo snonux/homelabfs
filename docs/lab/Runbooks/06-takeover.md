@@ -1,7 +1,7 @@
 # Runbook 06: a takeover on the lab (T16)
 
 > **What:** the last step of `ad5` (T16): the guest of A dies or is cut off on a real host, a person approves, and B and C go on; the rows F01, F02, F04, R01 and R09 of the [test matrix](../../Integration-tests.md).
-> **When:** not yet: four things are missing. What to do today is section 1; the rest is the frame for the sheet that has to be written then; for an agent that has only this repository.
+> **When:** not yet: three things are missing. What to do today is section 1; the rest is the frame for the sheet that has to be written then; for an agent that has only this repository.
 > **Sections:** State: blocked; 1, what can be done today; 2, the order from nothing to a first takeover; 3, one takeover; 4, the rows; Limits and stop rules; The way back; Evidence and report.
 > This summary is not normative; the text below decides, and for the protocol the [specs](../../spec/Takeover/19-the-successor.md) decide.
 
@@ -14,8 +14,7 @@ Every row below has passed or is covered in VMs (`tools/cloud/takeover.sh`, `too
 | Missing | Why it is needed | What removes it |
 |---|---|---|
 | **A host with two storage devices** | The broker keeps its store and a copy on two pools. f3 has one device and gets no second one (Paul, 2026-12-25). A second pool on a partition or in a file does [not count](../Fence-store.md#f3-has-one-device), and `da0` of f3, the stick with keys, is never one | Paul names another host |
-| **The command that runs the broker** (`broker-run`, with the check of a person's approval) | It answers the files in `ask/`. `hfs-fence` has only `helper-sha256`, `preflight`, `exercise`, `store-check`, `broker-show`, `broker-end` and `launch` | Slices 6 to 9 of `mb5`. **Not built** |
-| **The command that writes the broker's inventory** | The broker refuses a stop if it does not know what the guest carries | In work since 2026-12-31. Look at `hfs-fence` without arguments and at the end of the [notes of mb5](../../todo-notes/mb5.md) |
+| **The command that runs the broker** (`broker-run`, with the check of a person's approval) | It answers the files in `ask/`. `hfs-fence` has only `helper-sha256`, `preflight`, `exercise`, `store-check`, `broker-show`, `broker-end`, `inventory` and `launch` | Slices 6 to 9 of `mb5`. **Not built** |
 | **A network from the guests to an etcd outside of their host** | An etcd on the host whose guest is stopped is no witness. The lab's switch `hfslab` has no uplink and no NAT, and the guests have no default route | A reviewed change of the lab's network. No route or NAT by hand for a run |
 
 Also not built, and part of the same work: what carries `ask/` to the host and `answer/` back, and what gives each guest its launch file at each boot. In the VMs the test does both.
@@ -59,6 +58,8 @@ Each line is a sheet of its own with a second reader. Do not begin one before th
 8. **`takeover-floors --config FILE --volume UUID --new-guests`, once on each node, while all three run.** Forgotten, no takeover is possible, and with A lost it is too late.
    `--new-guests` only for a new cluster: it is a person's word that no broker ever stopped these guests.
 9. **`takeover-plan` on B and on C**, exit code 0 and no block. Give it with the three names: `--volume`, `--lost-node` (A's node), `--authority` (they stand under `found` if you leave them out). Under `not_known` is what it cannot see; it is never to be taken for fine.
+10. **The inventory, while all runs:** `homelabfs fence-statement` in each guest, the statements to the host at once, and there `hfs-fence inventory`, first as a trial and later with the run of the plan:
+   [the steps](../../spec/Takeover/11-broker-process.md#who-writes-the-inventory). Again for each guest that started again, and behind each change of a configuration. Without it the broker stops nothing, and with A lost it is too late.
 
 ## 3. One takeover
 

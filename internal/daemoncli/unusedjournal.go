@@ -97,7 +97,7 @@ func openServedJournal(ctx context.Context, dir string) (*os.File, *vfs.OS, erro
 	}
 	lock, err := lockJournalDir(dir, unix.LOCK_SH)
 	if err != nil {
-		return nil, nil, fmt.Errorf("a start with trim may be running on this node: %w", err)
+		return nil, nil, fmt.Errorf("a start with trim, or homelabfs fence-statement, may be running on this node: start again: %w", err)
 	}
 	journal, err := openJournalRoot(ctx, dir)
 	return lock, journal, err

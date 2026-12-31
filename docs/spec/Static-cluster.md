@@ -365,7 +365,7 @@ node as its A, and a takeover of one leaves the others alone.
 - **Memory.** A daemon with the keys for the takeover fence limits itself to 5/8 of the system's memory. With several, give each a `GOMEMLIMIT`.
 - **The broker's own [inventory](Fence-store.md#collateral-inventory)** names each volume of a guest in `all_origin_volumes`, and refuses a stop while
   the guests differ in that. So configure a new volume at all three nodes before a takeover can be needed. All daemons of a guest load the same
-  cluster file, byte for byte. Still open: the command that writes that document; it should compare the volumes with those in etcd.
+  cluster file, byte for byte. [Two commands](Takeover/11-broker-process.md#who-writes-the-inventory) write that document, and compare the volumes with those in etcd: give `fence-statement` the configuration of every volume.
 
 *Decided 2026-12-31 under the owner's delegation; the owner may override:* one daemon stays with one volume, and a policy is not raised.
 Tried in VMs, also with clients at full speed, by the row `ThreeVolumes` ([run sheet](../lab/Native-suite.md#8-rows-in-vms)).

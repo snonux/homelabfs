@@ -93,6 +93,8 @@ Only what this node has on its disk or in its RAM is shown. A controller whose o
 
 **Load:** nothing while no attempt is shown. Else, every ten seconds, one read for each reservation of each attempt shown, and one for an attempt that was not read yet; its record never changes.
 
+`takeover.loaded` says what this process works with: the SHA-256 of the static cluster file as it loaded it, and the launch of the guest as it read it, both at its start. [`fence-statement`](11-broker-process.md#who-writes-the-inventory) compares them with the files.
+
 `takeover.restart` has [`WAITING(restart)`](14-the-rights-of-a-serving-node.md#the-transaction-service) of a stopped A with a transaction in its view, also when its service had failed before the stop (C60). Transactions are switched on by tests only.
 
 ## A stopped node that serves

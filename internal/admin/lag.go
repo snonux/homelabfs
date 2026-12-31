@@ -158,6 +158,18 @@ type Takeover struct {
 	Restart         string            `json:"restart,omitempty"`
 	// Controller is there with the keys of a controller: what this node itself does as one.
 	Controller *TakeoverController `json:"controller,omitempty"`
+	// Loaded is what this launch read at its start and holds on to, whatever stands in the files by now.
+	Loaded *TakeoverLoaded `json:"loaded,omitempty"`
+}
+
+// TakeoverLoaded is the volume of this daemon, the SHA-256 of the static cluster file, and the launch of the guest if the daemon has the keys of a fence. The
+// command fence-statement asks for it.
+type TakeoverLoaded struct {
+	Volume           string `json:"volume_id"`
+	ClusterSHA256    string `json:"cluster_sha256"`
+	VM               string `json:"vm,omitempty"`
+	GuestIncarnation string `json:"guest_incarnation,omitempty"`
+	GuestLaunch      string `json:"guest_launch,omitempty"`
 }
 
 // TakeoverController is the controller of this node and the last attempt over its volume that began here
