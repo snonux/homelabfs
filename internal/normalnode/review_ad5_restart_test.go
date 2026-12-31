@@ -43,8 +43,8 @@ type neverDrained struct{}
 
 func (neverDrained) Close() error { return errors.New("not drained") }
 
-// A daemon whose end was not certain keeps the lifetime lock, but not those of the stores. Behind a replaced node.json the next one starts,
-// and calls it over. This is the known gap of finding R4: turn it round once the directory itself is locked.
+// A daemon whose end was not certain keeps the lifetime lock, but not those of the stores. The lock is on the directory too, so behind a
+// replaced node.json no next one starts that would call it over (finding R4).
 func TestReviewRestartAReplacedIdentityBesideAnUncertainEnd(t *testing.T) {
 	w := newFenceWorld(t)
 	w.start(4)
@@ -61,16 +61,10 @@ func TestReviewRestartAReplacedIdentityBesideAnUncertainEnd(t *testing.T) {
 		t.Fatal("the lock did not hold")
 	}
 	w.replaceIdentity(2)
-	n, err := Start(t.Context(), w.host(2).cfg)
-	if err != nil {
-		t.Skip("closed since:", err)
+	if n, err := Start(t.Context(), w.host(2).cfg); err == nil {
+		_ = n.Close()
+		t.Fatal("a launch that was never seen to drain could be called over")
 	}
-	defer func() { _ = n.Close() }()
-	got, err := n.takeover.fence.endedHere(t.Context(), w.hosts[2].hash())
-	if err != nil || len(got) != 1 || got[0].Daemon.Incarnation != first.Identity().Incarnation {
-		t.Fatal(got, err)
-	}
-	t.Log("known gap: a launch that was never seen to drain is called over")
 }
 
 // A control root that was made anew for the node, in the same guest: its daemon says nothing of a launch on the root before, although the

@@ -138,16 +138,16 @@ Nodes go down behind a takeover, and start again. B's node was the sequencer the
 - its join record names **the very guest launch** in which the living one runs. Of another guest launch it says nothing: that is for the broker;
 - its start is in the history of this control root (`cluster.Launches`), as is that of the living one.
 
-`C3` takes that word only for a launch that the join records of all nodes have in the same guest, without a view, and never for the sequencer. What is not said stays as it was: `CANNOT_FENCE` before `D2`, `WAITING(new-command:<node>)` behind it. A node that does not answer is `WAITING(discovery)`.
+`C3` takes that word only for a launch that a join record at a node of the pair has in the same guest, without a view, and never for the sequencer. What is not said stays as it was: `CANNOT_FENCE` before `D2`, `WAITING(new-command:<node>)` behind it. A node that does not answer is `WAITING(discovery)`.
 
 **Why it is true,** by [the four facts](01-recovery-unit-and-restart.md#positive-exclusion-excluding):
 
-1. *Lifetime lock.* The living launch holds the lock of the control root, and it got it only once no process had it: the one before exited, or closed behind a drain that was certain. If the drain was not, `Node.Close` keeps the lock as long as the process lives.
+1. *Lifetime lock.* The living launch holds the lock of the control root (on `node.json` and on the directory, so another `node.json` there frees nothing), and it got it only once no process had it: the one before exited, or closed behind a drain that was certain. If the drain was not, `Node.Close` keeps the lock as long as the process lives.
 2. *Local cache domains.* None: a node with a FUSE front end refuses the keys of the fence.
 3. *Other clients.* The domain is the [NFS front end in the daemon](../../NFS-guest-path.md#cache-domain-rule), and it ended with the process. What a client has in its page cache is outside of the guarantee, here as behind a stop of the guest.
 4. *Revocation at the sequencer.* The authority that the old launch had its rights from is closed by the same attempt: `C1` and `C2` stop both nodes of the pair, and `C3` proves the end of the third. Nobody is left that could take a message of it.
 
-**What is closed by it:** the rights `OriginChoice` and `PartnerMemory` of the launch before, by the answer to `C2` of the launch of the pair on the same node. The promise in it binds the node, and that launch has no process any more. The log of the closes has it as every other close, and a later look takes it from there. **Never the gate of a sequencer:** what it granted and nobody confirmed was in its memory only. So a restarted A still needs its stop.
+**What is closed by it:** the rights `OriginChoice` and `PartnerMemory` of the launch before, by the answer to `C2` of the launch of the pair on the same node. The promise in it binds the node, and that launch has no process any more. The log of the closes has it as `COOPERATIVE`, though the launch of the pair said it and not the one that is over; the domain names which one that was. A later look takes it from there. **Never the gate of a sequencer:** what it granted and nobody confirmed was in its memory only. So a restarted A still needs its stop.
 
 **It rests on** one thing that nothing here can check: nobody copies a control root inside a guest and runs a second daemon over the copy, with the same identity, while the first one lives. Two daemons of one node are forbidden anyway ([Static cluster](../Static-cluster.md#exclusive-durable-local-lifetime)).
 
@@ -163,13 +163,13 @@ Nodes go down behind a takeover, and start again. B's node was the sequencer the
 
 **A floor is lost and one other node is gone.** `takeover-floors` wants both other nodes. If the disk of one of them is gone for good, a person says so: `takeover-floors … --node-gone NODE`. Then the floor of the third node is enough. If that one has none either, `--new-guests` has to stand there too. The command is refused if the node that is called gone answers, is this one, or is none of the authority. The audit log has the name. *What it costs:* no proof. A launch that was stopped never comes back, so what a lower floor lets in is still true. It costs the notice that the broker's store was put back to an earlier state, if only the lost node knew the later one.
 
-**A new key or a new allowlist is a new store of the broker.** Every floor and every proof is bound to both, so no authority is carried over it: the launches that it names are unknown to the new store. The order, with the volume out of use from step 2 on:
+**A new key or a new allowlist is a new store of the broker.** Every floor and every proof is bound to both, so no authority is carried over it: the launches that it names are unknown to the new store. The order, with the volume out of use from step 1 on:
 
-1. No takeover is open, and `broker-run` says *nothing is open*. Take a [snapshot set](../Backup-policy.md) and check it.
+1. **Stop every client and unmount.** What is written behind the set of this step is lost. No takeover is open, and `broker-run` says *nothing is open*. Then take a [snapshot set](../Backup-policy.md) and check it.
 2. End the three daemons in order, then shut the three guests down. See on the host that none runs.
-3. Make [the new key, store, copy and allowlist](../../lab/Fence-store.md#install-once) in new folders. Keep the old ones: they are records. The old store is never opened again with the guard.
-4. Start each guest by the launch guard of the new store, and hand in the new allowlist and launch file.
-5. [Roll the volume back](../../design/Rollback-in-the-daemon.md#the-commands-in-order) to the set, into new control directories, with the new allowlist in the configuration. That needs no broker, and makes a new authority with new launches.
+3. Make [the new key, store, copy and allowlist](../../lab/Fence-store.md#install-once) in new folders. Keep the old ones: they are records. The old store is never opened again with the guard. The guests may stay the same ones, unlike [behind a damaged store](../../lab/Fence-store.md#incident): each was seen to be down, the key is another, and no launch of before has a right in what follows.
+4. Start each guest by the launch guard of the new store, and hand in the new allowlist and launch file. **Start no daemon on an old control directory.**
+5. [Roll the volume back](../../design/Rollback-in-the-daemon.md#the-commands-in-order) to the set, into new control directories, with the new allowlist in the configuration. That needs no broker, and makes a new authority with new launches. `slots_lost_at_most` in the plan has to be 0, or what the check of the set explains; else stop, and look which client still wrote.
 6. `takeover-floors --new-guests` at each node while all three run, then `takeover-plan` at B and C, and a new inventory and enrolment.
 
 For a volume that is only a test, make a new volume in place of 1 and 5. **Not shown:** this order as a whole. Its parts are, each by its own tests.

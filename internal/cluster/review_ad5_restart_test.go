@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// The lock of a control root is on the file node.json, not on the directory. nodeError tells an operator to restore that file from a snapshot.
-// Beside a daemon that hangs, a second start then gets "the" lock, so the lock alone does not say that the one before is over.
+// nodeError tells an operator to restore node.json from a snapshot. Beside a daemon that hangs, the lock on the new file is free, but that on the
+// directory is not: the lock alone says that the one before is over, for a start and for each offline command.
 // (docs/reviews/REVIEW-ad5-restart.md)
 func TestReviewRestartALockOnAReplacedIdentity(t *testing.T) {
 	dir, clusterID, nodeID := newControl(t), testID(1), testID(2)
@@ -31,10 +31,26 @@ func TestReviewRestartALockOnAReplacedIdentity(t *testing.T) {
 	if err := os.Rename(name+".new", name); err != nil {
 		t.Fatal(err)
 	}
+	if second, err := Start(t.Context(), dir, clusterID, nodeID); err == nil {
+		_ = second.Close()
+		t.Error("a second lifetime beside the first one, on one control root")
+	}
+	if held, err := HoldNode(dir, nodeID); err == nil {
+		_ = held.Close()
+		t.Error("an offline command beside a daemon")
+	}
+	if held, err := HoldStopped(dir, nodeID); err == nil {
+		_ = held.Close()
+		t.Error("a rollback beside a daemon")
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
 	second, err := Start(t.Context(), dir, clusterID, nodeID)
 	if err != nil {
-		t.Skip("closed since:", err)
+		t.Fatal("behind the end of the first one: ", err)
 	}
-	defer func() { _ = second.Close() }()
-	t.Log("known gap: a second lifetime beside the first one, on one control root")
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
 }

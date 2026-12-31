@@ -122,7 +122,8 @@ mode-0700 control root and the existing mode-0600 `node.json` produced by
 same clean absolute/no-symlink/administrative-exclusivity restrictions above.
 
 `Start` validates the exact node manifest and holds a nonblocking exclusive
-`flock` on that manifest's open descriptor. Different volumes do not permit two
+`flock` on that manifest's open descriptor and, since 2026-12-31, on the control directory, so that a restored
+manifest frees nothing. Different volumes do not permit two
 normal daemon lifetimes for the same control directory. The lock is local to
 that directory/inode on the host; it cannot fence a remote host, a cloned control
 directory or an old owner. Administrative replacement/copy/rollback of identity

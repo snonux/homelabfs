@@ -43,6 +43,11 @@ No code draws anything from it: outside of the codec and `ended.go` nobody reads
 **R6.** The check of `store-check` compares names. Two paths to one disk (`da0`, `da4` without gmultipath), two volumes of one RAID card, two namespaces of one NVMe device and a LUN that the host exports from its own first
 pool pass it: `TestReviewRestartKnownGapTwoNamesOfOneDevice`. Fence-store.md says "`store-check` enforces it". *Cure:* name these four there and in the lab sheet, where the operator names the device anyway; or compare the ident of `diskinfo -s`.
 
+## Cured (author, 2026-12-31)
+
+- **R1**: that part is out of the test, and `TestReviewRestartOfTheNextPairBehindATakeover` has it. **R2**: clients stop before the set; the order says why the same guests will do, and that no daemon starts on an old directory; the lab sheet points to it.
+- **R3**: all four texts. **R4**: the lock is on the directory too, for a start, `HoldNode` and `HoldStopped`; both tests were turned round. **R5**: part 21 and the comment at `Cooperative` say whose word it is; no method of its own, as no code reads it. **R6**: named in both texts.
+
 ## What was attacked
 
 **Can a launch that acts be called over?**

@@ -267,7 +267,7 @@ There are two ways to know, without its directory, that a launch is over. The pl
 
 **1. A takeover has ended it.** A node lost its disk and came back behind a takeover, and journals and authorities still name its old launch. The plan takes it as over if and only if every place that names it is an
 authority that ended before the active one. Its proof in the loss plan is the hash of the active authority, which etcd names. *Why:* a takeover commits only when each launch that joined
-the predecessor is closed, C's as well: `C4` counts them from the join records, the creators and the attempts, and `C2` or an attestation closes each. A cold start wants a recorded stop for each.
+the predecessor is closed, C's as well: `C4` counts them from the join records, the creators and the attempts, and `C2` or an attestation closes each. A cold start wants a proof of the end of each.
 And every commit and every read goes through the one sequencer launch, which is always among them. So a launch of C that nobody counted can do nothing either: the authority under which it could is over. A rollback that ended an authority counts the same way.
 
 - Refused is one that the **active** authority names, or that joined it: take the volume over first. So is one in a stored successor that never served, in a journal of an unknown authority, and in an earlier rollback that was not committed. A committed one counts as its authority: over once a takeover ended it.

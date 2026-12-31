@@ -27,8 +27,8 @@ import (
 )
 
 // The base comes behind the authority, and A takes it without a new start. Its daemon is started once more in the same guest, and B is lost.
-// The command is refused before anybody stops, as no broker can stop that guest while A is in it. So the broker stops it, and it starts again.
-// The operator has to say that the broker recorded that.
+// There the command would be taken (TestReviewRestartOfTheNextPairBehindATakeover). But the broker stops the guest, and it starts again: of two
+// launches in the guest before nobody in the new one says that they are over, so the operator has to say that the broker recorded that stop.
 // As the second takeover then waits for a person, the guest of A starts once more: that attempt is over, and the next one ends.
 func TestTheNodeThatCameBackStartsAgain(t *testing.T) {
 	l := newWholeLab(t)
@@ -57,13 +57,6 @@ func TestTheNodeThatCameBackStartsAgain(t *testing.T) {
 	l.mu.Unlock()
 	l.stopOne(1)
 	var r admin.TakeoverReply
-	p.await("the refusal", func() bool {
-		r, _, _ = l.give(0, "takeover-start", named...)
-		return len(r.Refused) == 1 && r.Refused[0].Name == takeover.BlockCannotFence
-	})
-	if r.Attempt != "" || l.controller(0) != nil && l.controller(0).Reserved {
-		t.Fatalf("%+v", r)
-	}
 	begins := func(args ...string) {
 		t.Helper()
 		p.await("a command that is taken", func() bool { // behind a start A knows its journals only a moment later

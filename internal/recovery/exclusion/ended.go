@@ -24,7 +24,7 @@ func (e *Excluder) Ended(ctx context.Context, a record.NormalAuthority, pair [2]
 }
 
 // ended are the launches in the very guests in which the pair lives that the nodes of the pair call over, and that the join records know in that
-// guest. A node is asked only if there is one. The sequencer is never among them, as no node of the pair was one: what it granted its followers
+// guest. A node is asked only if there is one. The sequencer is never among them: what it granted its followers
 // is for a stop.
 func (e *Excluder) ended(ctx context.Context, a record.NormalAuthority, runs []Run, pair [2]record.Launch) (out []record.Launch, _ error) {
 	if e.cfg.Ended == nil {

@@ -114,7 +114,7 @@ only tests can open a store without a copy.
 
 - **The rule of the second pool stays as it is and is not loosened.** Two datasets, two partitions or a file of the same pool are no second place: one rewind or loss of the pool takes store and copy together, and
   that is [not noticed](#external-tombstone-copy). **`store-check` enforces it** since 2026-12-31: it compares the disks under both pools,
-  and refuses one that it cannot tell (a file, a label). `Open` refuses only the same file system, so run `store-check` before each first use.
+  and refuses one that it cannot tell (a file, a label). It sees names only: two paths to one disk, two volumes of one RAID card, two namespaces of one NVMe device, or a LUN of the host's own first pool pass, and a person has to look for those. `Open` refuses only the same file system, so run `store-check` before each first use.
 - **So the store is not installed, the launch guard is not switched on, and there is no proof of the fence at f3.** `launch_guard` stays `off`, `GUARD` stays `none`, and `sshexec.New` refuses. `mb5-5c-on` stays unmerged.
 
 | Part | Without a second device |

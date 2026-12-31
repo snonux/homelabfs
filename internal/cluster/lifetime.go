@@ -34,7 +34,7 @@ type Lifetime struct {
 	ordered     []Identity // every ordered launch, ending in identity
 	replicaDir  string     // only StartReplicaOnly
 	replicaBoot fsapi.UUID
-	lock        *os.File
+	lock        *nodeLock
 }
 
 type nodeManifest struct {
@@ -81,10 +81,9 @@ func StartChecked(ctx context.Context, controlDir string, cluster, node fsapi.UU
 	if err := errors.Join(checkControl(controlDir), CheckNotShut(controlDir)); err != nil {
 		return nil, err
 	}
-	nodePath := filepath.Join(controlDir, "node.json")
-	lock, err := openPrivate(nodePath)
+	lock, err := lockNode(controlDir)
 	if err != nil {
-		return nil, nodeError(nodePath, err)
+		return nil, err
 	}
 	l := &Lifetime{lock: lock}
 	defer func() {
@@ -92,10 +91,7 @@ func StartChecked(ctx context.Context, controlDir string, cluster, node fsapi.UU
 			retErr = errors.Join(retErr, l.Close())
 		}
 	}()
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return nil, fmt.Errorf("exclusive node lifecycle: %w", err)
-	}
-	if err := checkLocked(lock, controlDir, node); err != nil {
+	if err := checkLocked(lock.File, controlDir, node); err != nil {
 		return nil, err
 	}
 	if check != nil {
@@ -113,20 +109,16 @@ func HoldNode(controlDir string, node fsapi.UUID) (_ io.Closer, retErr error) {
 	if err := errors.Join(checkControl(controlDir), CheckNotShut(controlDir)); err != nil {
 		return nil, err
 	}
-	nodePath := filepath.Join(controlDir, "node.json")
-	lock, err := openPrivate(nodePath)
+	lock, err := lockNode(controlDir)
 	if err != nil {
-		return nil, nodeError(nodePath, err)
+		return nil, err
 	}
 	defer func() {
 		if retErr != nil {
 			retErr = errors.Join(retErr, lock.Close())
 		}
 	}()
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return nil, fmt.Errorf("exclusive node lifecycle: a daemon of this node runs, or another command: %w", err)
-	}
-	if err := checkLocked(lock, controlDir, node); err != nil {
+	if err := checkLocked(lock.File, controlDir, node); err != nil {
 		return nil, err
 	}
 	return lock, nil
