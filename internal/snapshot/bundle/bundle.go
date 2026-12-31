@@ -116,7 +116,8 @@ type Input struct {
 	Now    time.Time
 }
 
-// Make copies the files into a new directory, signs the list and checks all of it as Check does. Until then the directory has another name.
+// Make copies the files into a new directory, signs the list and checks all of it as Check does. Until then the directory has another name. It gives the
+// SHA-256 of SHA256SUMS, which has that of the manifest and of each file: whoever knows it needs no program of ours to trust the files.
 func Make(ctx context.Context, in Input) (Manifest, string, error) {
 	var none Manifest
 	if len(in.Key) != ed25519.PrivateKeySize {
@@ -227,7 +228,7 @@ func (m Manifest) complete() error {
 	return nil
 }
 
-// lay writes everything into the new directory dir, and fills in the hashes. It gives the digest of the manifest.
+// lay writes everything into the new directory dir, and fills in the hashes. It gives the digest of the sums.
 func (m *Manifest) lay(ctx context.Context, dir string, from map[string]string, key ed25519.PrivateKey) (string, error) {
 	made := []string{dir, filepath.Join(dir, filesDir)}
 	for _, f := range m.Files {
@@ -270,7 +271,7 @@ func (m *Manifest) lay(ctx context.Context, dir string, from map[string]string, 
 			return "", err
 		}
 	}
-	return digest, nil
+	return hexSum(m.sums(digest)), nil
 }
 
 // signed is what the key signs: with the name of the format, so that no signature of a set is one of a bundle.
@@ -286,7 +287,7 @@ func (m Manifest) sums(manifest string) []byte {
 }
 
 // Check reads the whole bundle: signed by signer, each file as the manifest has it, nothing more and nothing less, no key in it, and for each set the
-// configuration of each of its nodes. It gives the digest of the manifest.
+// configuration of each of its nodes. It gives the SHA-256 of SHA256SUMS, as Make does.
 func Check(ctx context.Context, dir string, signer ed25519.PublicKey) (Manifest, string, error) {
 	m, digest, err := check(ctx, dir, signer)
 	if err != nil {
@@ -295,13 +296,17 @@ func Check(ctx context.Context, dir string, signer ed25519.PublicKey) (Manifest,
 	return m, digest, nil
 }
 
-func check(ctx context.Context, dir string, signer ed25519.PublicKey) (m Manifest, digest string, _ error) {
+func check(ctx context.Context, dir string, signer ed25519.PublicKey) (m Manifest, _ string, _ error) {
+	dir, err := filepath.EvalSymlinks(dir) // a walk does not go behind a link
+	if err != nil {
+		return m, "", err
+	}
 	raw, err := readFile(filepath.Join(dir, ManifestName), maxPaper)
 	if err != nil {
 		return m, "", err
 	}
 	d := sha256.Sum256(raw)
-	digest = hex.EncodeToString(d[:])
+	digest := hex.EncodeToString(d[:])
 	if err := verify(filepath.Join(dir, SealName), d, signer); err != nil { // before anything of it counts
 		return m, "", err
 	}
@@ -329,7 +334,12 @@ func check(ctx context.Context, dir string, signer ed25519.PublicKey) (m Manifes
 			return m, "", fmt.Errorf("%w: %s has %d bytes of SHA-256 %s, and the manifest says %d of %s", fsapi.Stale, f.at(), n, sum, f.Length, f.SHA256)
 		}
 	}
-	return m, digest, m.configured(dir)
+	return m, hexSum(m.sums(digest)), m.configured(dir)
+}
+
+func hexSum(b []byte) string {
+	d := sha256.Sum256(b)
+	return hex.EncodeToString(d[:])
 }
 
 func verify(name string, d [32]byte, signer ed25519.PublicKey) error {

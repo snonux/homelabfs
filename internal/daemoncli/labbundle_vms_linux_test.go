@@ -44,8 +44,10 @@ type seen struct {
 	Same     string `json:"same"` // the first name of the same file, by the order of names, if it has another one
 }
 
-// vmTree makes what the plain files of the other tests do not have, and vmWitness writes down all of a mount.
+// vmTree makes what the plain files of the other tests do not have, in the 64 KiB of such a volume, and vmWitness writes down all of a mount.
+// FreeBSD cannot have the link vmFar: its text is longer than a path there.
 const (
+	vmFar  = "tree/far"
 	vmTree = `import os, sys
 os.chdir(sys.argv[1])
 os.umask(0)
@@ -58,14 +60,15 @@ def write(name, data, mode, uid, gid):
     os.chown(name, uid, gid)
     os.chmod(name, mode)
 write("tree/tool", b"#!/bin/sh\n", 0o4755, 0, 0)
-write("tree/deep/random", bytes((i * i * 7 + i // 251) % 256 for i in range(30000)), 0o640, 1234, 5678)
-write("tree/deep/er/holes", b"\0" * 9000 + b"end", 0o600, 65534, 65534)
+write("tree/deep/random", bytes((i * i * 7 + i // 251) % 256 for i in range(17000)), 0o640, 1234, 5678)
+write("tree/deep/er/holes", b"\0" * 3000 + b"end", 0o600, 65534, 65534)
 write("tree/empty", b"", 0, 1234, 0)
 write("tree/two words\nand lines", b"name", 0o644, 0, 0)
 write("tree/\u00fcml\u00e4ut", b"utf-8", 0o644, 0, 0)
 os.link("tree/deep/random", "tree/again")
 os.symlink("../../etc/passwd", "tree/away")
 os.symlink("deep", "tree/dir link")
+os.symlink("far/" * 500, "tree/far")
 os.lchown("tree/dir link", 77, 88)
 os.chown("tree/deep/er", 1234, 5678)
 os.chmod("tree/deep/er", 0o1770)
@@ -103,7 +106,7 @@ type vmRestore struct {
 	*vmRollback
 	spare  string
 	oracle []byte
-	digest string // of the bundle
+	digest string // of SHA256SUMS in the bundle
 	at     string // the folder on the spare machine
 }
 
@@ -208,7 +211,7 @@ func (v *vmRestore) bundles() {
 		without = append(without, role+"=not-needed-in-this-test")
 	}
 	says := v.says(0, "snapshot bundle --set-dir "+v.op+"/set --key "+v.op+"/signer --out "+v.op+"/bundle "+strings.Join(append(each("--file", files), each("--without", without)...), " "))
-	v.digest = says["bundle_sha256"].(string)
+	v.digest = says["sums_sha256"].(string)
 	t.Logf("the bundle: %v", says)
 }
 
@@ -233,22 +236,30 @@ func (v *vmRestore) restores(shelf []byte) {
 	}
 	v.at = "/root/restore-" + strconv.FormatInt(began.Unix(), 10)
 	v.on4(bytes.NewReader(shelf), "set -e; pkg delete -fy homelabfs-lab >/dev/null 2>&1 || true; ! which homelabfs; mkdir -m 700 "+v.at+"; tar -C "+v.at+" -xpf -")
-	v.on4(nil, "set -e; cd "+v.at+"/bundle; [ $(sha256 -q manifest.json) = "+v.digest+" ]; sha256sum -c SHA256SUMS >/dev/null; pkg add files/package/homelabfs-lab-0.0.1.pkg >/dev/null; which homelabfs")
+	checks := " && [ $(sha256 -q SHA256SUMS) = " + v.digest + " ] && sha256sum -c SHA256SUMS >/dev/null"
+	v.on4(nil, "set -e; cp -R "+v.at+"/bundle "+v.at+"/forged; cd "+v.at+"/forged; echo x >>files/package/homelabfs-lab-0.0.1.pkg; if true"+checks+"; then exit 7; fi; "+
+		"sed -i '' \"s/^[0-9a-f]*  files.package/$(sha256 -q files/package/homelabfs-lab-0.0.1.pkg)  files\\/package/\" SHA256SUMS; sha256sum -c SHA256SUMS >/dev/null; if true"+checks+"; then exit 8; fi")
+	v.on4(nil, "cd "+v.at+"/bundle"+checks+" && pkg add files/package/homelabfs-lab-0.0.1.pkg >/dev/null && which homelabfs")
 	t.Logf("checked: %s", v.on4(nil, "homelabfs snapshot bundle-check --bundle "+v.at+"/bundle --signer "+v.signer+" --set-dir "+v.at+"/set"))
-	t.Logf("restored: %s", v.on4(nil, "homelabfs snapshot files --owners --set-dir "+v.at+"/set --signer "+v.signer+" --out "+v.at+"/out"))
+	said := v.on4(nil, "homelabfs snapshot files --owners --set-dir "+v.at+"/set --signer "+v.signer+" --out "+v.at+"/out 2>&1 && exit 9; exit 0")
+	t.Logf("restored: %s", said)
+	if !strings.Contains(string(said), "but 1 names could not be made") {
+		t.Error("nobody is told of the link that FreeBSD cannot have")
+	}
 	t.Logf("%v after the first look at the new machine", time.Since(began).Round(time.Second))
 
 	want := map[string]seen{}
 	if err := json.Unmarshal(v.oracle, &want); err != nil {
 		t.Fatal(err)
 	}
-	if len(want) != 18 { // the root, 6 files of the writers and 11 of vmTree
+	if len(want) != 20 { // the root, 6 files of the writers and 13 of vmTree
 		t.Errorf("the client saw %d names", len(want))
 	}
 	v.compare("the listing", want, v.listed(v.on4(nil, "cat "+v.at+"/out/"+keptListing)))
 	top := want["."]
 	top.Mode = 0o700 // it stays closed to others
 	want["."] = top
+	delete(want, vmFar)
 	v.compare("the directory", want, v.unpacked(v.on4(nil, "tar -C "+v.at+"/out/"+keptFiles+" --format pax -cf - .")))
 }
 

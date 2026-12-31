@@ -19,7 +19,7 @@ Run both first on a machine with KVM, as in [runbook 02, stage 1](02-three-nodes
 
 ## What it shows
 
-That a person with two short texts (the signer and the digest of the bundle) and two directories gets every file back, by programs of the bundle alone. It does **not** show how old a set may
+That a person with two short texts (`signer` and `sums_sha256`) and two directories gets every file back, by programs of the bundle alone. It does **not** show how old a set may
 be, that sets are made on time (nothing makes them by itself), or a set of several volumes or with transactions: neither can be packed.
 
 ## What you need
@@ -31,6 +31,7 @@ be, that sets are made on time (nothing makes them by itself), or a set of sever
 - The authority's hash: `authority_hash`, as `authority-install`, `authority-first` or, behind a rollback, `rollback-run` printed it last; behind a takeover, that of the successor. A wrong one is refused as `authority-changed`, and nothing happens.
 - Room: twice the size of the files where `seal` runs, not on the pool of a daemon; once on the store.
 - The package from `deploy/freebsd/build.py`, built from the commit of the daemons that run: `sha256` of its `/usr/local/bin/homelabfs` equals that of the running file.
+- Private directories: every `--out` is a new absolute path in a directory of mode 0700 that belongs to who calls. `/root` of FreeBSD may be open to its group, so make one.
 - A machine for B: FreeBSD 15, amd64, that never was a host of the volume and has no route to one.
 
 ## Stop rules for these runs
@@ -42,7 +43,7 @@ Beside those of part 1:
 - Send no `REPLACE`: it frees nothing and nothing undoes it ([why](../../spec/Backup-policy/07-recovery-bundle.md#let-the-daemon-forget-a-set)).
 - Send the `DISCARD` only after `bundle-check --set-dir` passed **on the store**, not on the host.
 - `zfs release` and `zfs destroy` only for snapshots with the name `hfs_canary_K_S` of this run, typed out, never `-r`, and only after part B passed.
-- If a barrier does not end, do not restart the daemon: `homelabfs snapshot release --abort` on A, and see that clients write again.
+- If a barrier does not end, do not restart the daemon: `homelabfs snapshot release --config FILE --set SETID --abort` on A, and see that clients write again.
 
 ## A. Take and keep a set
 
@@ -54,7 +55,7 @@ Beside those of part 1:
 5. **Pack and seal:** the [four steps](../../spec/Backup-policy/06-pack-and-seal.md#use). `seal` runs best on the store. Remove `PACKS` afterwards.
 6. **The bundle:** [keep a set](../../spec/Backup-policy/07-recovery-bundle.md#keep-a-set), steps 1 to 3. `runbook` is that page and this one, `oracle` the list of step 1. Give a true reason for each `--without`; "not needed" is none on a real host.
 7. **To the store,** and there `bundle-check` with `--set-dir`. Only now there is a backup.
-8. **Let the daemon forget it:** [two steps](../../spec/Backup-policy/07-recovery-bundle.md#let-the-daemon-forget-a-set). `snapshot status` then says `"pinned": false`. Clients must not notice.
+8. **Let the daemon forget it:** [three steps](../../spec/Backup-policy/07-recovery-bundle.md#let-the-daemon-forget-a-set). `snapshot status` then says `"pinned": false`. Clients must not notice.
 
 ## B. The restore without the hosts
 
@@ -62,8 +63,8 @@ For a real answer, somebody does it who did not do A, with the two texts and the
 
 1. Take the set and the bundle from the store to the machine. The daemons may run: what matters is that the machine cannot reach them. If the run allows it, stop them.
 2. The [five steps](../../spec/Backup-policy/07-recovery-bundle.md#all-hosts-are-lost), as root with `--owners`. Take the time from the first step to the last.
-3. Compare `OUT/files` with the oracle by tools of the system (`find`, `stat`, `sha256`), not by `files.jsonl` alone. Every name is there, and none more. The mode of the top directory differs: it is 0700.
-4. One wrong try each: another signer, and a copy of the bundle with one byte changed. Both must be refused.
+3. Compare `OUT/files` with the oracle by tools of the system (`find`, `stat`, `sha256`), not by `files.jsonl` alone. Every name is there, and none more. The mode of the top directory differs: it is 0700. If the command said that names differ, look at each `differs` in `files.jsonl`.
+4. One wrong try each: another signer, and a copy of the bundle whose package has one byte more. The first is refused by `bundle-check`, the second already by step 2 of that list.
 
 ## C. Back to the set
 
@@ -73,7 +74,7 @@ Only if a run wants the volume itself back: the [commands of the rollback](../..
 
 | Sign | What to do |
 |---|---|
-| The barrier ends `ABORTED` or `INCOMPLETE` | Clients write on. Copy `snapshot status`; free the set by `release-request --mode DISCARD --outcome INCOMPLETE`; the snapshots stay held until you release them. Then again with a new `SETID` |
+| The barrier ends `ABORTED` or `INCOMPLETE` | Clients write on. Copy `snapshot status`. Only if it says `"pinned": true`, free the set by `release-request --mode DISCARD --outcome INCOMPLETE`, else that is refused as `not-pinned`; the snapshots stay held until you release them. Then again with a new `SETID` |
 | A new barrier is refused as over the limit | Two sets are pinned. Step 8 for one that is kept |
 | `pack` or `seal` refuses | [Again after a failure](../../spec/Backup-policy/06-pack-and-seal.md#again-after-a-failure). The held snapshots are still there |
 | `bundle-check` or `files` refuses on the store | That copy is no backup. Fetch it again from the host, if the holds are still there. Do not send the `DISCARD` |

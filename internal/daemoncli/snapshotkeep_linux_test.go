@@ -125,10 +125,46 @@ func (k *keeping) bundled() {
 	made := k.says(append(args, "--file", "config="+k.copied(2))...)
 	check := []string{"snapshot", "bundle-check", "--bundle", out, "--signer"}
 	says := k.says(append(check, k.signerHex, "--set-dir", k.set)...)
-	if says["bundle_sha256"] != made["bundle_sha256"] || len(says["sets_read"].([]any)) != 1 || says["files"] != 7.0 {
+	if says["sums_sha256"] != made["sums_sha256"] || len(says["sets_read"].([]any)) != 1 || says["files"] != 7.0 {
 		k.t.Errorf("%v, made as %v", says, made)
 	}
 	k.refuses("another signer", k.ranErr(append(check, strings.Repeat("0", 64))...), "not signed by this key")
+	k.refuses("files into it", k.ranErr("snapshot", "files", "--set-dir", k.set, "--signer", k.signerHex, "--out", out+"/files/out"), "which has a seal")
+	k.damaged(func() error { return k.ranErr(append(check, k.signerHex, "--set-dir", k.set)...) })
+}
+
+// damaged changes in turn a byte of a file of each component, also of those that no restore reads, and takes one away. The check has to see all of it.
+func (k *keeping) damaged(check func() error) {
+	k.t.Helper()
+	seen := map[string]bool{}
+	err := filepath.WalkDir(k.set, func(p string, d fs.DirEntry, err error) error {
+		of := filepath.Dir(p)
+		if err != nil || !d.Type().IsRegular() || seen[of] {
+			return err
+		}
+		if st, err := d.Info(); err != nil || st.Size() == 0 {
+			return err
+		}
+		seen[of] = true
+		k.changed(p, func(b []byte) []byte { b[len(b)/2] ^= 1; return b }, func() {
+			if check() == nil {
+				k.t.Errorf("a changed byte in %s passes", strings.TrimPrefix(p, k.set))
+			}
+		})
+		if err := os.Rename(p, k.shelf+"/away"); err != nil {
+			return err
+		}
+		if check() == nil {
+			k.t.Errorf("without %s it passes", strings.TrimPrefix(p, k.set))
+		}
+		return os.Rename(k.shelf+"/away", p)
+	})
+	if err != nil || len(seen) < 8 {
+		k.t.Errorf("%d directories damaged: %v", len(seen), err)
+	}
+	if err := check(); err != nil {
+		k.t.Errorf("the whole set: %v", err)
+	}
 }
 
 // copied is the configuration of host m under a name of its own.

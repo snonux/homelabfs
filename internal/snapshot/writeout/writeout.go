@@ -13,11 +13,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -41,6 +44,10 @@ type Line struct {
 	SameAsBytes []byte `json:"same_as_bytes,omitempty"`
 	Target      string `json:"target,omitempty"` // of a symlink
 	TargetBytes []byte `json:"target_bytes,omitempty"`
+
+	Differs        string `json:"differs,omitempty"`    // why the directory cannot have this name, link or owner as the volume has it
+	WrittenAs      string `json:"written_as,omitempty"` // where it is instead, also for what is below a directory that got another name
+	WrittenAsBytes []byte `json:"written_as_bytes,omitempty"`
 }
 
 // Summary says what was written.
@@ -52,6 +59,7 @@ type Summary struct {
 	Bytes       int64 `json:"bytes"`
 	Unnamed     int   `json:"open_without_a_name"` // files that somebody had open and removed. They are left out
 	Owners      bool  `json:"owners_set"`          // without them everything belongs to the caller, and no special bit is set
+	Differs     int   `json:"differs"`             // names that the directory cannot have as the volume has them (Line.Differs)
 }
 
 type writer struct {
@@ -61,14 +69,20 @@ type writer struct {
 	objects  map[fsapi.ObjectID]storage.Object
 	children map[fsapi.ObjectID][]storage.Entry
 	data     map[fsapi.ObjectID][]byte
-	at       map[fsapi.ObjectID]string // the first path of what was reached
+	at       map[fsapi.ObjectID]string // the path in the directory of what was reached first
+	named    map[fsapi.ObjectID]string // and its path in the volume
 	ends     []string                  // directories, each before what is in it
 	lines    bytes.Buffer
 	sum      Summary
+	other    int // how many other names were tried
 }
 
 // Write makes dir, which must not be there, and writes the files of s below it. It gives a line of JSON for each name, in the order of a walk by name.
 // What it wrote it reads back. With owners it sets the owners and the special bits too, which needs root.
+//
+// A volume can have what the file system of dir refuses: a link to a text of 4,096 bytes, two names that are one there. This may be the only way back to
+// the files, so none of that ends it. What cannot have its name gets another one beside it, what cannot be a link is only in the listing, and
+// Summary.Differs counts them.
 func Write(ctx context.Context, s storage.Snapshot, dir string, owners bool) (listing []byte, _ Summary, retErr error) {
 	w, err := index(ctx, s, owners)
 	if err != nil {
@@ -81,11 +95,11 @@ func Write(ctx context.Context, s storage.Snapshot, dir string, owners bool) (li
 		return nil, Summary{}, err
 	}
 	defer func() { retErr = errors.Join(retErr, w.root.Close()) }()
-	if err := w.directory(".", w.objects[s.Image.Root]); err != nil {
+	if err := w.directory(".", ".", w.objects[s.Image.Root], ""); err != nil {
 		return nil, Summary{}, err
 	}
 	for id, o := range w.objects {
-		if _, ok := w.at[id]; ok {
+		if _, ok := w.named[id]; ok {
 			continue
 		}
 		if o.Attr.Nlink != 0 {
@@ -102,7 +116,7 @@ func Write(ctx context.Context, s storage.Snapshot, dir string, owners bool) (li
 }
 
 func index(ctx context.Context, s storage.Snapshot, owners bool) (*writer, error) {
-	w := &writer{ctx: ctx, owners: owners, objects: map[fsapi.ObjectID]storage.Object{}, children: map[fsapi.ObjectID][]storage.Entry{}, data: map[fsapi.ObjectID][]byte{}, at: map[fsapi.ObjectID]string{}}
+	w := &writer{ctx: ctx, owners: owners, objects: map[fsapi.ObjectID]storage.Object{}, children: map[fsapi.ObjectID][]storage.Entry{}, data: map[fsapi.ObjectID][]byte{}, at: map[fsapi.ObjectID]string{}, named: map[fsapi.ObjectID]string{}}
 	w.sum.Owners = owners
 	if len(s.Data) != len(s.Image.Payloads) {
 		return nil, fmt.Errorf("%w: %d contents for %d files", fsapi.Invalid, len(s.Data), len(s.Image.Payloads))
@@ -117,6 +131,11 @@ func index(ctx context.Context, s storage.Snapshot, owners bool) (*writer, error
 	}
 	for _, all := range w.children {
 		slices.SortFunc(all, func(a, b storage.Entry) int { return cmp.Compare(a.Name, b.Name) })
+		for i := range all[1:] {
+			if all[i].Name == all[i+1].Name {
+				return nil, fmt.Errorf("%w: %q is twice in one directory", fsapi.Stale, all[i].Name)
+			}
+		}
 	}
 	for i, p := range s.Image.Payloads {
 		if int64(len(s.Data[i])) != p.Size || storage.PayloadDigest(s.Data[i]) != p.SHA256 {
@@ -130,15 +149,15 @@ func index(ctx context.Context, s storage.Snapshot, owners bool) (*writer, error
 	return w, nil
 }
 
-// directory writes what o has below the directory name, which is there.
-func (w *writer) directory(name string, o storage.Object) error {
-	if at, ok := w.at[o.Attr.Object]; ok {
-		return fmt.Errorf("%w: %q and %q are one directory", fsapi.Stale, at, name)
+// directory writes what o has below the directory at, which is there. The volume calls it name.
+func (w *writer) directory(at, name string, o storage.Object, differs string) error {
+	if first, ok := w.named[o.Attr.Object]; ok {
+		return fmt.Errorf("%w: %q and %q are one directory", fsapi.Stale, first, name)
 	}
-	w.at[o.Attr.Object] = name
-	w.ends = append(w.ends, name)
+	w.at[o.Attr.Object], w.named[o.Attr.Object] = at, name
+	w.ends = append(w.ends, at)
 	w.sum.Directories++
-	if err := w.line(name, o, nil); err != nil {
+	if err := w.line(at, name, o, differs, nil); err != nil {
 		return err
 	}
 	for _, e := range w.children[o.Attr.Object] {
@@ -152,44 +171,99 @@ func (w *writer) directory(name string, o storage.Object) error {
 		if !ok {
 			return fmt.Errorf("%w: %q names an object of elsewhere", fsapi.Stale, path.Join(name, e.Name))
 		}
-		if err := w.entry(path.Join(name, e.Name), child); err != nil {
+		if err := w.entry(at, path.Join(name, e.Name), e.Name, child); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (w *writer) entry(name string, o storage.Object) error {
+// refusals are what a file system says to a name or a link that it cannot have. Exist is one of them: every name is new here, so there it is the same
+// as another one.
+var refusals = []error{syscall.ENAMETOOLONG, syscall.EINVAL, syscall.EILSEQ, syscall.EMLINK, syscall.EOPNOTSUPP, syscall.EPERM, fs.ErrExist}
+
+func refused(err error) bool {
+	return slices.ContainsFunc(refusals, func(is error) bool { return errors.Is(err, is) })
+}
+
+// makes calls create for the name in the directory in, or for another name there if that one is refused. It gives the path, and why it is another one.
+func (w *writer) makes(in, name string, create func(at string) error) (at, differs string, err error) {
+	at = path.Join(in, name)
+	if err = create(at); err == nil || !refused(err) {
+		return at, "", err
+	}
+	first := err
+	for range maxOther {
+		w.other++
+		at = path.Join(in, fmt.Sprintf("hfs-other-name-%d", w.other))
+		if err = create(at); !errors.Is(err, fs.ErrExist) {
+			break
+		}
+	}
+	return at, first.Error(), err
+}
+
+const maxOther = 1000 // names in a directory that look like ours, one after the other
+
+func (w *writer) entry(in, name, last string, o storage.Object) error {
+	id := o.Attr.Object
 	switch o.Attr.Kind {
 	case fsapi.Directory:
-		if err := w.root.Mkdir(name, 0o700); err != nil {
+		at, differs, err := w.makes(in, last, func(at string) error { return w.root.Mkdir(at, 0o700) })
+		if err != nil {
 			return err
 		}
-		return w.directory(name, o)
+		return w.directory(at, name, o, differs)
 	case fsapi.Symlink, fsapi.Regular:
 	default:
 		return fmt.Errorf("%w: %q is of kind %d", fsapi.Unsupported, name, o.Attr.Kind)
 	}
-	if first, ok := w.at[o.Attr.Object]; ok {
+	if first, ok := w.named[id]; ok {
 		w.sum.Links++
-		return errors.Join(w.root.Link(first, name), w.line(name, o, func(l *Line) { l.SameAs, l.SameAsBytes = text(first) }))
+		at, differs := "", "the file that it is one with could not be made"
+		if w.at[id] != "" {
+			var err error
+			if at, differs, err = w.makes(in, last, func(at string) error { return w.root.Link(w.at[id], at) }); err != nil {
+				if !refused(err) {
+					return err
+				}
+				at = ""
+			}
+		}
+		return w.line(at, name, o, differs, func(l *Line) { l.SameAs, l.SameAsBytes = text(first) })
 	}
-	w.at[o.Attr.Object] = name
+	w.named[id] = name
 	if o.Attr.Kind == fsapi.Symlink {
 		w.sum.Symlinks++
-		return errors.Join(w.root.Symlink(string(o.Text), name), w.line(name, o, func(l *Line) { l.Target, l.TargetBytes = text(string(o.Text)) }))
+		at, differs, err := w.makes(in, last, func(at string) error { return w.root.Symlink(string(o.Text), at) })
+		if err != nil {
+			if !refused(err) {
+				return err
+			}
+			at = "" // it is the text that is refused, and the listing has it
+		}
+		w.at[id] = at
+		return w.line(at, name, o, differs, func(l *Line) { l.Target, l.TargetBytes = text(string(o.Text)) })
 	}
-	data, ok := w.data[o.Attr.Object]
+	data, ok := w.data[id]
 	if !ok || int64(len(data)) != o.Attr.Size {
 		return fmt.Errorf("%w: %q has %d bytes, and there are %d", fsapi.Stale, name, o.Attr.Size, len(data))
 	}
 	w.sum.Files++
 	w.sum.Bytes += o.Attr.Size
-	return errors.Join(w.file(name, data), w.line(name, o, func(l *Line) { l.SHA256 = hexSum(data) }))
+	at, differs, err := w.makes(in, last, func(at string) error { return w.file(at, os.O_CREATE|os.O_EXCL, nil) })
+	if err == nil {
+		err = w.file(at, 0, data)
+	}
+	if err != nil {
+		return err
+	}
+	w.at[id] = at
+	return w.line(at, name, o, differs, func(l *Line) { l.SHA256 = hexSum(data) })
 }
 
-func (w *writer) file(name string, data []byte) error {
-	f, err := w.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+func (w *writer) file(name string, flags int, data []byte) error {
+	f, err := w.root.OpenFile(name, os.O_WRONLY|flags, 0o600)
 	if err != nil {
 		return err
 	}
@@ -197,11 +271,21 @@ func (w *writer) file(name string, data []byte) error {
 	return errors.Join(err, f.Close())
 }
 
-func (w *writer) line(name string, o storage.Object, more func(*Line)) error {
+// line writes down name, which is at in the directory, or nowhere if at is empty.
+func (w *writer) line(at, name string, o storage.Object, differs string, more func(*Line)) error {
 	a := o.Attr
 	l := Line{Kind: map[fsapi.Kind]string{fsapi.Regular: "file", fsapi.Directory: "directory", fsapi.Symlink: "symlink"}[a.Kind], Mode: fmt.Sprintf("%04o", a.Mode), UID: a.UID, GID: a.GID,
 		Modified: modified(a).Format(time.RFC3339Nano), Size: a.Size}
 	l.Path, l.PathBytes = text(name)
+	if l.Differs = differs; w.owners && (a.UID == nobody || a.GID == nobody) {
+		l.Differs = strings.TrimPrefix(differs+"; no file can belong to that number, so its owner and special bits are not set", "; ")
+	}
+	if l.Differs != "" {
+		w.sum.Differs++
+	}
+	if at != name {
+		l.WrittenAs, l.WrittenAsBytes = text(at)
+	}
 	if more != nil {
 		more(&l)
 	}
@@ -209,6 +293,9 @@ func (w *writer) line(name string, o storage.Object, more func(*Line)) error {
 	w.lines.Write(append(raw, '\n'))
 	return err
 }
+
+// nobody is no number of a user or a group: chown takes it for "leave it as it is", which here is root.
+const nobody = math.MaxUint32
 
 func text(s string) (string, []byte) {
 	if utf8.ValidString(s) {
@@ -252,7 +339,7 @@ func (w *writer) finish() error {
 				return err
 			}
 		case fsapi.Symlink:
-			if w.owners {
+			if w.owners && name != "" && a.UID != nobody && a.GID != nobody {
 				if err := w.root.Lchown(name, int(a.UID), int(a.GID)); err != nil {
 					return err
 				}
@@ -278,7 +365,7 @@ func (w *writer) dress(name string, a fsapi.Attr) error {
 		return err
 	}
 	mode := os.FileMode(a.Mode & 0o777)
-	if w.owners {
+	if w.owners && a.UID != nobody && a.GID != nobody {
 		err = f.Chown(int(a.UID), int(a.GID)) // first, as it clears special bits
 		for bit, is := range map[uint16]os.FileMode{0o4000: os.ModeSetuid, 0o2000: os.ModeSetgid, 0o1000: os.ModeSticky} {
 			if a.Mode&bit != 0 {

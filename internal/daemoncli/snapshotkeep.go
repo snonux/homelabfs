@@ -32,14 +32,26 @@ import (
 // directory, "snapshot bundle" and "bundle-check" keep what is needed beside it, and "snapshot release-request" writes the request that lets the
 // daemon forget it. None of them asks a daemon or etcd, or changes the set.
 
-// keptSet reads a set whole, as rollback-check --content does.
+// keptSet reads what a restore needs of a set, as rollback-check --content does: the volume comes back out of it.
 func keptSet(ctx context.Context, dir string, signer ed25519.PublicKey) (*nextview.View, rollback.Checked, error) {
 	limits := largeViewLimits // as rollback-check
 	limits.Ledger = ledgerLimit
 	return rollback.CheckSet(ctx, rollback.SetInput{Dir: dir, Signer: signer, Content: true, View: limits, Journals: segment.OriginLimits{}})
 }
 
-// apartFrom: a new name in the directory of a set or a bundle would spoil it.
+// wholeSet is keptSet for a copy that somebody relies on: nothing of it is damaged, also where no restore needs it.
+func wholeSet(ctx context.Context, dir string, signer ed25519.PublicKey) (*nextview.View, rollback.Checked, error) {
+	v, c, err := keptSet(ctx, dir, signer)
+	if err == nil {
+		err = rollback.KeptWhole(ctx, dir)
+	}
+	if err != nil {
+		return nil, rollback.Checked{}, err
+	}
+	return v, c, nil
+}
+
+// apartFrom: a new name in the directory of a set or a bundle would spoil it. dirs are those that the caller names; another one shows by its seal.
 func apartFrom(out string, dirs ...string) error {
 	parent, err := filepath.EvalSymlinks(filepath.Dir(out))
 	if err != nil {
@@ -54,7 +66,14 @@ func apartFrom(out string, dirs ...string) error {
 			return fmt.Errorf("%s would be a part of %s", out, dir)
 		}
 	}
-	return nil
+	for dir := parent; ; dir = filepath.Dir(dir) {
+		if _, err := os.Lstat(filepath.Join(dir, bundle.SealName)); err == nil {
+			return fmt.Errorf("%s would be a part of %s, which has a seal", out, dir)
+		}
+		if dir == filepath.Dir(dir) {
+			return nil
+		}
+	}
 }
 
 // The files of a directory of "snapshot files".
@@ -99,7 +118,13 @@ func runSnapshotFiles(ctx context.Context, args []string, output, stderr io.Writ
 	if err != nil {
 		return fmt.Errorf("snapshot files: %w", err)
 	}
-	return json.NewEncoder(output).Encode(about)
+	if err := json.NewEncoder(output).Encode(about); err != nil {
+		return err
+	}
+	if n := about.Wrote.Differs; n > 0 {
+		return fmt.Errorf("snapshot files: everything is in %s, but %d names could not be made as the volume has them: see \"differs\" in %s there", *out, n, keptListing)
+	}
+	return nil
 }
 
 func writeFiles(ctx context.Context, dir string, signer ed25519.PublicKey, owners bool, out string) (about aboutFiles, _ error) {
@@ -137,12 +162,15 @@ func writeFiles(ctx context.Context, dir string, signer ed25519.PublicKey, owner
 	for _, step := range []func() error{
 		func() error { return rollback.WriteNew(ctx, filepath.Join(part, keptListing), listing) },
 		func() error { return rollback.WriteNew(ctx, filepath.Join(part, keptAbout), append(raw, '\n')) },
+		func() error { return syncDirectory(part) },
 		func() error { return os.Rename(part, out) },
-		func() error { return syncDirectory(filepath.Dir(out)) },
 	} {
 		if err := step(); err != nil {
 			return failed(err)
 		}
+	}
+	if err := syncDirectory(filepath.Dir(out)); err != nil {
+		return about, fmt.Errorf("%w (%s is whole, but it is not known that a power cut leaves it there)", err, out)
 	}
 	return about, nil
 }
@@ -232,11 +260,11 @@ func bundleSays(m bundle.Manifest, digest, dir string, signer ed25519.PublicKey)
 	for _, f := range m.Files {
 		n += f.Length
 	}
-	return map[string]any{"bundle": dir, "bundle_sha256": digest, "signer": hex.EncodeToString(signer), "files": len(m.Files), "bytes": n, "absent": m.Absent, "sets": m.Sets, "made": m.Made, "tool": m.Tool}
+	return map[string]any{"bundle": dir, "sums_sha256": digest, "signer": hex.EncodeToString(signer), "files": len(m.Files), "bytes": n, "absent": m.Absent, "sets": m.Sets, "made": m.Made, "tool": m.Tool}
 }
 
 func setOfBundle(ctx context.Context, dir string, signer ed25519.PublicKey) (s bundle.Set, _ error) {
-	v, c, err := keptSet(ctx, dir, signer)
+	v, c, err := wholeSet(ctx, dir, signer)
 	if err != nil {
 		return s, err
 	}
@@ -379,7 +407,7 @@ func (a releaseArgs) copied(ctx context.Context) (string, error) {
 	if err := apartFrom(a.out, a.dir); err != nil {
 		return "", err
 	}
-	_, c, err := keptSet(ctx, a.dir, signer)
+	_, c, err := wholeSet(ctx, a.dir, signer)
 	if err != nil {
 		return "", err
 	}

@@ -177,3 +177,71 @@ func TestOwnersAreSetForRoot(t *testing.T) {
 		t.Errorf("the top is open to others: %v %v", st.Mode(), err)
 	}
 }
+
+// What the file system refuses ends nothing: the rest comes out, and the listing says what is another thing here.
+func TestARefusedNameEndsNothing(t *testing.T) {
+	long, far := strings.Repeat("n", 300), strings.Repeat("t", 4096)
+	v := newVolume()
+	v.object(2, fsapi.Regular, 0o4755, 2, "hello")
+	v.object(3, fsapi.Directory, 0o750, 2, "")
+	v.object(4, fsapi.Symlink, 0o777, 2, far)
+	v.object(5, fsapi.Regular, 0o644, 1, "below")
+	v.object(6, fsapi.Regular, 0o644, 1, "ours")
+	v.name(1, "a-link", 4)
+	v.name(1, "b-link", 4)
+	v.name(1, "hfs-other-name-2", 6)
+	v.name(1, long, 2)
+	v.name(1, long+"d", 3)
+	v.name(3, "in", 5)
+	v.name(3, "same", 2)
+	owners := os.Geteuid() == 0
+	v.Image.Objects[1].Attr.UID = 1<<32 - 1
+	dir := filepath.Join(t.TempDir(), "out")
+	listing, sum, err := Write(t.Context(), v.Snapshot, dir, owners)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Summary{Files: 3, Directories: 2, Symlinks: 1, Links: 2, Bytes: 14, Owners: owners, Differs: 4} // both links and both long names
+	if owners {
+		want.Differs++ // "same" has that owner too
+	}
+	if sum != want {
+		t.Errorf("%+v, not %+v", sum, want)
+	}
+	read := map[string]string{}
+	for s := bufio.NewScanner(bytes.NewReader(listing)); s.Scan(); {
+		var l Line
+		if err := json.Unmarshal(s.Bytes(), &l); err != nil {
+			t.Fatal(err)
+		}
+		at := l.WrittenAs
+		if at == "" {
+			at = l.Path
+		}
+		switch {
+		case l.Kind == "symlink":
+			if l.Differs == "" || l.WrittenAs != "" || l.SameAs == "" && l.Target != far {
+				t.Errorf("%+v", l)
+			}
+		case l.Kind == "file":
+			raw, err := os.ReadFile(filepath.Join(dir, at))
+			if err != nil {
+				t.Error(err)
+			}
+			read[l.Path] = string(raw)
+		}
+	}
+	for name, content := range map[string]string{"hfs-other-name-2": "ours", long: "hello", long + "d/in": "below", long + "d/same": "hello"} {
+		if read[name] != content {
+			t.Errorf("%.40q has %q", name, read[name])
+		}
+	}
+	if err := filepath.WalkDir(dir, func(name string, e fs.DirEntry, err error) error {
+		if st, serr := e.Info(); serr != nil || st.Mode()&fs.ModeSetuid != 0 {
+			t.Errorf("%s: %v %v", name, st.Mode(), serr)
+		}
+		return err
+	}); err != nil {
+		t.Error(err)
+	}
+}

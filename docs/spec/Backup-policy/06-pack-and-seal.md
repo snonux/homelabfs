@@ -13,7 +13,7 @@ Shown with three real daemons, a real etcd and a model of ZFS in one process, an
 The set is `RELEASED` and `CAPTURED`, by [the hold tool](05-hold-tool.md). The daemons may serve or be down.
 
 1. Once, on the host that keeps the sets: `homelabfs snapshot key --out SIGNER`. It prints `signer`, the public key. Write that down apart from the sets:
-   whoever checks a set has to have it from elsewhere. `SIGNER` belongs to the operator and to no node.
+   whoever checks a set has to have it from elsewhere. `SIGNER` belongs to the operator and to no node, and leaves this host again behind `seal` and [`bundle`](07-recovery-bundle.md#keep-a-set).
 2. On every host, as the user of the daemon there:
    `homelabfs snapshot pack --config FILE --set UUID --allowlist FILE --entries DIR --out PACKS`, with the `--out` of the hold tool as `DIR`. On A or on B also `--papers`.
    `PACKS` is a private directory (0700) on no dataset of the set. For each dataset it gets an archive and a slip, and with `--papers` one file more: the allowlist, the

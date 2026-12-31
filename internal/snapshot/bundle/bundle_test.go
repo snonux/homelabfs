@@ -70,7 +70,7 @@ func TestABundleIsWholeOrNone(t *testing.T) {
 		t.Fatalf("%+v %v %v", got, again, err)
 	}
 	sums, err := os.ReadFile(filepath.Join(m.in.Out, SumsName))
-	if err != nil || strings.Count(string(sums), "\n") != 9 || !strings.HasPrefix(string(sums), digest+"  manifest.json\n") {
+	if err != nil || strings.Count(string(sums), "\n") != 9 || !strings.Contains(string(sums), "  manifest.json\n") || hexSum(sums) != digest {
 		t.Fatalf("%s %v", sums, err)
 	}
 	if _, _, err := Make(t.Context(), m.in); !errors.Is(err, fs.ErrExist) {
@@ -210,5 +210,26 @@ func TestTheManifestHasOneForm(t *testing.T) {
 	}
 	if roles := slices.Sorted(maps.Keys(m.in.Files)); !slices.IsSorted(roles) || len(roles) != 5 {
 		t.Errorf("%v", roles)
+	}
+}
+
+// A name that leads to the bundle is as good as its own, and no better.
+func TestALinkToABundleHidesNothing(t *testing.T) {
+	m := newMaking(t)
+	if _, _, err := Make(t.Context(), m.in); err != nil {
+		t.Fatal(err)
+	}
+	link := m.in.Out + "-latest"
+	if err := os.Symlink(m.in.Out, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Check(t.Context(), link, m.public()); err != nil {
+		t.Error(err)
+	}
+	if err := os.WriteFile(filepath.Join(m.in.Out, "README"), []byte("run this first"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Check(t.Context(), link, m.public()); err == nil {
+		t.Error("a file that nobody signed passes behind a link")
 	}
 }
