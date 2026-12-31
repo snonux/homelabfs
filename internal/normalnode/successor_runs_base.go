@@ -76,6 +76,8 @@ func (n *Node) brought(ctx context.Context, hash record.Hash) (t origintxn.Takeo
 	switch err := keepstore.Take(ctx, f, hash, kept, starts); {
 	case errors.Is(err, keepstore.ErrHandover) || errors.Is(err, keepstore.ErrDiffer): // nothing of the file is kept
 		return t, false, fmt.Errorf("%w: %s: %w", ErrBaseFile, s.BasePath(hash), err)
+	case errors.Is(err, keepstore.ErrNotNext):
+		return t, false, fmt.Errorf("normalnode: the base %s has a start that does not go on from those here. Put the store of starts of this node aside while it is stopped, and keep it: %w", s.BasePath(hash), err)
 	case err != nil: // of the store: the file can be good, and another copy of it would not help
 		return t, false, fmt.Errorf("normalnode: take the base %s into the store of this node: %w", s.BasePath(hash), err)
 	}

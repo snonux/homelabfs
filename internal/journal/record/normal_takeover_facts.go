@@ -53,11 +53,15 @@ type TakeoverFacts struct {
 	Starts *FactsStarts `wire:"tail"`
 }
 
-// FactsStarts is what a controller needs to know whether both nodes have the start that a survey would begin at. A start is only in it if
-// all of its files were read and are sound.
+// FactsStarts is what a controller needs to know whether both nodes have the start that a survey would begin at.
 type FactsStarts struct {
-	Agreed *AgreedStart  // the last one of the authority of which it noted that all nodes agree, nil for none
-	Kept   []AgreedStart `wire:"max=4096"` // those of the authority from Agreed on, in the order of their slots
+	Agreed *AgreedStart // the last one of the authority of which it noted that all nodes agree, nil for none, also if it is not among Kept
+	// Kept are those of the authority from Agreed on at which it could begin, in the order of their slots: all of their files were read and
+	// are sound, and its journals have the frame at each of their cuts.
+	Kept []AgreedStart `wire:"max=4096"`
+	// NoBase says that what the authority began from names a start of one before, and the node does not have it whole. It is needed only as
+	// long as no node noted a start of this authority.
+	NoBase bool
 }
 
 func (s *FactsStarts) check() error {

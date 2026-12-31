@@ -26,6 +26,8 @@ func TestBothNodesHaveTheStartOfASurvey(t *testing.T) {
 	}
 	other := says(4, 4)
 	other.Agreed.Digest = record.Hash{99}
+	bare := says(0)
+	bare.NoBase = true
 	b, c := "node "+id(nodeB).String(), "node "+id(nodeC).String()
 	w := newWorld(t)
 	for name, x := range map[string]struct {
@@ -43,6 +45,9 @@ func TestBothNodesHaveTheStartOfASurvey(t *testing.T) {
 		"another one at that slot":   {says(4, 4), other, []string{"slot 4"}},
 		"one node says nothing":      {says(4, 4), nil, nil},
 		"and the other one says it":  {nil, says(4), nil},
+		"no base":                    {bare, says(0), []string{b}},
+		"no base, and none is asked": {bare, says(2, 2), []string{b}}, // for the later one
+		"its own one is not whole":   {says(2, 3), says(3, 3), nil},
 		"another digest is no start": {says(4, 4), &record.FactsStarts{Kept: []record.AgreedStart{{Serial: 4, Digest: record.Hash{99}}}}, []string{c}},
 	} {
 		w.nodes[id(nodeB)].facts.Starts, w.nodes[id(nodeC)].facts.Starts = x.here, x.there

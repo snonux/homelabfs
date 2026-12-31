@@ -499,7 +499,7 @@ func TestThePlanSaysWhichStartsAreWhole(t *testing.T) {
 	}
 	says(own)
 	for _, role := range []int{roleB, roleC} { // both plans know, as each has what the other one says
-		if l := x.lines7h(role); len(l) != 1 || l[0].Name != BlockTransaction || !strings.Contains(l[0].Reason, "node "+x.nodes[roleC].launch.Node.String()+" does not have the agreed start") {
+		if l := x.lines7h(role); len(l) != 1 || l[0].Name != BlockTransaction || !strings.Contains(l[0].Reason, "node "+x.nodes[roleC].launch.Node.String()+" cannot begin at the agreed start") {
 			t.Errorf("node %d: %+v", role, l)
 		}
 	}
@@ -516,18 +516,31 @@ func TestThePlanReadsTheStartOfTheEvidence(t *testing.T) {
 		role  int
 		named namedStart
 		want  string
-	}{{roleB, namedStart{hash, kept.Digest}, ""}, {roleB, namedStart{hash, record.Hash{7}}, "not at this node any more"}, {roleB, namedStart{record.Hash{1}, record.Hash{7}}, ""}, {roleB, namedStart{hash, record.Hash{}}, ""}, {roleC, namedStart{hash, record.Hash{7}}, ""}} {
+	}{{roleB, namedStart{hash, kept.Digest}, ""}, {roleB, namedStart{hash, record.Hash{7}}, "not in the store of starts"}, {roleB, namedStart{record.Hash{1}, record.Hash{7}}, ""}, {roleB, namedStart{hash, record.Hash{}}, ""}, {roleC, namedStart{hash, record.Hash{7}}, ""}} {
 		roles := x.nodes[c.role].r.roles
 		roles.evidence.Store(&c.named)
-		if err := x.looksAt(c.role, x.old).runs.err; (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
-			t.Errorf("node %d, start %x of %x: %v", c.role, c.named.start[:4], c.named.authority[:4], err)
+		runs := x.looksAt(c.role, x.old).runs
+		if why := runs.gaps[record.Hash{}]; runs.err != nil || runs.starts.NoBase != (c.want != "") || (why == nil) != (c.want == "") || why != nil && !strings.Contains(why.Error(), c.want) {
+			t.Errorf("node %d, start %x of %x: %v, %v", c.role, c.named.start[:4], c.named.authority[:4], why, runs.err)
 		}
 	}
 	roles := x.nodes[roleB].r.roles
 	roles.evidence.Store(&namedStart{hash, kept.Digest})
 	roles.cfg.runs.starts = nil
-	if err := x.looksAt(roleB, x.old).runs.err; err == nil || !strings.Contains(err.Error(), "keeps no starts") {
-		t.Errorf("without a store of starts: %v", err)
+	d := x.looksAt(roleB, x.old)
+	d.runs.lost = false
+	for _, c := range []struct { // without a word of the other node, with none of a start, and with one that this node lacks too
+		other *record.FactsStarts
+		err   error
+		want  string
+	}{{nil, nil, ""}, {nil, errors.New("away"), "the start that this authority began from (this node keeps no starts)"}, {&record.FactsStarts{}, nil, "the start that this authority began from (this node keeps no starts)"},
+		{&record.FactsStarts{Agreed: &record.AgreedStart{Serial: 9, Digest: record.Hash{9}}, Kept: []record.AgreedStart{{Serial: 9, Digest: record.Hash{9}}}}, nil, "the agreed start of slot 9"}} {
+		d.runs.other, d.otherErr = c.other, c.err
+		var l planLines
+		planFacts{self: x.nodes[roleB].launch, authority: x.old, hash: hash, runs: true, disk: d}.startBlocks(&l)
+		if len(l) != min(len(c.want), 1) || len(l) == 1 && !strings.Contains(l[0].Reason, c.want) {
+			t.Errorf("want %q: %+v", c.want, l)
+		}
 	}
 }
 
