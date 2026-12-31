@@ -150,6 +150,10 @@ type checkpointer struct {
 	attempt    checkpointAttempt
 	// owes: a snapshot set held the gate, or captured, since the last turn. The loop makes one up right behind the release.
 	owes atomic.Bool
+	// unretired: a set proved a checkpoint since the last good turn, and nothing left the view for it. before is the slot that was proven then
+	// (unproven). Both under mu.
+	unretired bool
+	before    uint64
 
 	// The authority lease guards these: every capture holds it.
 	wrote bool // the capture under way began to write (pass)
@@ -259,6 +263,9 @@ func (p *checkpointer) passed(err error, returns int) {
 	}
 	p.obs.Passes++
 	p.obs.Err = err
+	if err == nil && !p.owes.Load() {
+		p.unretired = false
+	}
 }
 
 // cameBack is the end of a node's return. What failed while the node was away, for want of

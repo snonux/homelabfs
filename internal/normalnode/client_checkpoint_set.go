@@ -26,6 +26,14 @@ func (p *checkpointer) setCapture(ctx context.Context, a record.NormalAuthority,
 		return out, p.contradiction
 	}
 	p.owes.Store(true)
+	p.mu.Lock()
+	before := p.obs.ProvenCut
+	p.mu.Unlock()
+	defer func() {
+		if err == nil {
+			p.captured(before)
+		}
+	}()
 	p.back = freshRead{}
 	p.decoded.Pass()
 	defer p.decoded.Hold(nil)
@@ -63,15 +71,18 @@ func (p *checkpointer) setCapture(ctx context.Context, a record.NormalAuthority,
 	if err != nil {
 		return barrier.Capture{}, err
 	}
-	p.diskWorks()
 	return out, nil
 }
 
-// diskWorks takes back the failure of an earlier pass: a view that gets full before the next one may wait for it.
-func (p *checkpointer) diskWorks() {
+// captured notes a set whose checkpoint is proven, where before was the slot proven until then. The set retired nothing, so the room of the
+// view still counts from before. And its disk works: a view that gets full before the next turn may wait for it, whatever failed earlier.
+func (p *checkpointer) captured(before uint64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.obs.Err = nil
+	if !p.unretired {
+		p.unretired, p.before = true, before
+	}
 }
 
 // currentAgain gives the barrier the current checkpoint, which has every slot already: no second one can name the same slots. It is read

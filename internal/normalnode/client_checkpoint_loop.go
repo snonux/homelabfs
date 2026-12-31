@@ -116,7 +116,11 @@ func (p *checkpointer) unproven() (serial uint64, low bool) {
 	k, _ := cl.published.Newest()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return k.Slot.Serial, k.Slot.Serial >= p.obs.ProvenCut+2*p.slots
+	proven := p.obs.ProvenCut
+	if p.unretired {
+		proven = p.before
+	}
+	return k.Slot.Serial, k.Slot.Serial >= proven+2*p.slots
 }
 
 // roomLow says once for each newest slot that the room is low.

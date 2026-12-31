@@ -64,8 +64,9 @@ func TestLabTakeoverSetThreeVMs(t *testing.T) {
 	x.holdsAll()
 
 	s.receive(set)
-	epoch := s.e.auth.Volumes[0].Epoch
-	set.streams = slices.DeleteFunc(s.streams(), func(o record.OriginStream) bool { return o.Epoch != epoch }) // of the nodes that the successor names
+	set.streams = slices.DeleteFunc(s.streams(), func(o record.OriginStream) bool { // those of the pair; A, which is back, only keeps copies
+		return o.Epoch != s.e.auth.Volumes[0].Epoch || o.Origin != s.e.auth.Sequencer.Node && o.Origin != s.e.auth.OwnerPartner.Node
+	})
 	if len(set.streams) != 2 {
 		t.Fatalf("the nodes keep the streams %v of their own", set.streams)
 	}
