@@ -1,6 +1,7 @@
 package daemoncli
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -34,12 +35,27 @@ func (s snapshotClients) fill(want map[string]bool, k uint64) {
 		root := s.c.root(m)
 		if n%4 == 0 {
 			name := fmt.Sprint("file ", len(want))
-			s.c.must(m, createCommand(root, name))
+			s.roomy(m, createCommand(root, name))
 			want[name] = true
 			continue
 		}
 		file := s.c.must(m, fsapi.Command{Operation: fsapi.Lookup, Parent: root, Name: "file 0", Unreferenced: true}).Attr.Object
-		s.c.must(m, fsapi.Command{Operation: fsapi.Write, Object: file, Data: []byte(fmt.Sprint("write ", n))})
+		s.roomy(m, fsapi.Command{Operation: fsapi.Write, Object: file, Data: []byte(fmt.Sprint("write ", n))})
+	}
+}
+
+// roomy makes a change, and tries again while it hears "later": a node that has just started, or a full view that waits for a checkpoint.
+// NO_SPACE is no such answer. The observation names its reason, as a disk that is too full for a checkpoint.
+func (s snapshotClients) roomy(m int, c fsapi.Command) {
+	s.t.Helper()
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		_, err := s.c.call(m, clientRoot, c)
+		if err == nil {
+			return
+		}
+		if !errors.Is(err, fsapi.Unavailable) || time.Now().After(end) {
+			s.t.Fatalf("daemon %d, operation %d: %v; %+v", m, c.Operation, err, s.observed())
+		}
 	}
 }
 

@@ -18,6 +18,7 @@ import (
 	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/testport"
 )
 
@@ -63,6 +64,20 @@ func (s snapshotClients) goesOn(x *labMounts, file []byte) {
 	}
 }
 
+// names takes the predecessor of the set's checkpoint from the received set below target.
+func (s *evidenceSet) names(target string, predecessor record.Hash) {
+	s.e.t.Helper()
+	store, err := closurestore.Open(s.e.t.Context(), openRoot(s.e.t, s.journalOfA(target)), s.auth.Cluster, s.auth.Closure)
+	if err != nil {
+		s.e.t.Fatal(err)
+	}
+	before, err := store.Checkpoint(s.e.t.Context(), predecessor)
+	if err = errors.Join(err, store.Close()); err != nil {
+		s.e.t.Fatal(err)
+	}
+	s.predecessor = &before.Manifest
+}
+
 // restoredNames restores the set and returns the names in its root directory.
 func (s *evidenceSet) restoredNames() map[string]bool {
 	t := s.e.t
@@ -73,15 +88,7 @@ func (s *evidenceSet) restoredNames() map[string]bool {
 		t.Fatal(readErr)
 	}
 	if m.Predecessor != nil {
-		store, openErr := closurestore.Open(t.Context(), openRoot(t, s.journalOfA(target)), s.auth.Cluster, s.auth.Closure)
-		if openErr != nil {
-			t.Fatal(openErr)
-		}
-		before, loadErr := store.Checkpoint(t.Context(), *m.Predecessor)
-		if loadErr = errors.Join(loadErr, store.Close()); loadErr != nil {
-			t.Fatal(loadErr)
-		}
-		s.predecessor = &before.Manifest
+		s.names(target, *m.Predecessor)
 		_, out, err = s.restored(s.e.leads)
 	}
 	if err != nil {

@@ -291,6 +291,13 @@ func TestAColdStartBehindOtherDamage(t *testing.T) {
 				t.Fatal(err)
 			}
 			l.rises(1, 41)
+			if labHolder != "" { // the snapshot book looks its records up in this journal, so the daemon does not even start
+				if err := l.staysDown(2, 42); !strings.Contains(err.Error(), "snapshot book") {
+					t.Fatal(err)
+				}
+				l.noneServes(1)
+				return
+			}
 			l.rises(2, 42)
 			for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
 				if r, _, err := l.give(2, "takeover-start", append(l.named(), "--cold")...); err == nil || !strings.Contains(fmt.Sprintf("%+v", r.Refused), "discovery") && time.Until(end) < time.Second {

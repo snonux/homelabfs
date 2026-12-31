@@ -313,12 +313,7 @@ func (x *takeoverVMs) plan(m int) (names []string, _ error) {
 func (x *takeoverVMs) holdsAll() {
 	x.t.Helper()
 	var names []string
-	last := map[string]int{}
-	for name := 'a'; name <= 'i'; name++ {
-		for _, n := range x.writesOf(int(name), "done") {
-			last[vmFile(string(name), n)] = n
-		}
-	}
+	last := x.last()
 	for name := range last {
 		names = append(names, name)
 	}
@@ -340,13 +335,28 @@ func (x *takeoverVMs) holdsAll() {
 		}
 	}
 	for _, name := range names {
-		good := func(n int) bool {
-			return n >= last[name] && vmFile(name[:1], n) == name && tree[name] == vmWrite(name[:1], n)
-		}
-		if !slices.ContainsFunc(x.writesOf(int(name[0]), "sent"), good) {
+		if !x.wrote(name, last[name], tree[name]) {
 			x.t.Errorf("%s: the last confirmed write is %d, and %q is there", name, last[name], tree[name])
 		}
 	}
+}
+
+// last is the last confirmed write of each file.
+func (x *takeoverVMs) last() map[string]int {
+	last := map[string]int{}
+	for name := 'a'; name <= 'i'; name++ {
+		for _, n := range x.writesOf(int(name), "done") {
+			last[vmFile(string(name), n)] = n
+		}
+	}
+	return last
+}
+
+// wrote reports whether text is a write to the file name that its client sent, from number from on.
+func (x *takeoverVMs) wrote(name string, from int, text string) bool {
+	return slices.ContainsFunc(x.writesOf(int(name[0]), "sent"), func(n int) bool {
+		return n >= from && vmFile(name[:1], n) == name && text == vmWrite(name[:1], n)
+	})
 }
 
 // Node A dies under clients of B and C, and C takes the volume over with B.

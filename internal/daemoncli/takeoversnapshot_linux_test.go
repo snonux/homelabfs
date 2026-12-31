@@ -2,6 +2,8 @@ package daemoncli
 
 import (
 	"fmt"
+	"log/slog"
+	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
@@ -229,4 +231,27 @@ func (l *snapshotLab) discards(id byte, outcome string) {
 	if out, err := l.s.snapshotCluster.release(l.s.leads, l.s.discard(uuidN(id), outcome)); err != nil || out.Status.Pinned {
 		l.t.Fatalf("%+v, %v", out, err)
 	}
+}
+
+func TestDamageBesideTheBarrier(t *testing.T) {
+	besideTheBarrier(t)
+	TestAColdStartBehindOtherDamage(t)
+}
+
+// staysDown is rises for a daemon that does not start, and why.
+func (l *coldLab) staysDown(m int, n byte) error {
+	l.t.Helper()
+	l.mu.Lock()
+	l.rig.Boot(l.node(m), n, true)
+	l.mu.Unlock()
+	l.boots(m, l.configs[m].AllOriginTakeoverGuestLaunch)
+	c, err := loadConfig(l.t.Context(), filepath.Join(filepath.Dir(l.configs[m].ControlDir), "config.json"))
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	serve, err := startReplicationServe(l.t.Context(), c, slog.New(slog.DiscardHandler), l.opts())
+	if err == nil {
+		l.t.Fatal("it started: ", serve.run(l.t.Context()))
+	}
+	return err
 }

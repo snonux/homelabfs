@@ -450,11 +450,12 @@ cb5, 2026-12-31, off by default. `all_origin_snapshot_holder` goes with `all_ori
 - **While the barrier holds the gate** the loop publishes, retires and heals nothing, so `CURRENT` stays the set's checkpoint. Such a turn does not count as a look for room: a view that got full waits for the first turn behind the release, and refuses nothing for good before it.
 - **Room.** A's stream keeps [room for a whole set](Checkpoints-W3-cleanup.md#room-for-a-snapshot-set), as with the gated producer. Every node has the same keys: rule 3 of [`EarlierDataChecked`](Normal-format/02-control-async-release-transition.md).
 - **A is lost while a set is open.** The next sequencer reads B's book, which is its own, ends the set as `ABORTED(restart)`, which the status calls `INCOMPLETE` ([how a set ends](Backup-policy/04-how-a-set-ends.md#how-a-set-ends)), and only then lets the clients in. This is so too if the new pair goes down before its first write and starts cold. A set that was complete before stays complete and pinned.
-- **A set behind a takeover** has the cuts of the nodes that are left. The stream of the lost node ends in the checkpoint before, so the hold tool must not require that node.
+- **A set behind a takeover** has the cuts of the two nodes that are left. It still needs the hold-acks of all three hosts, so none completes before the host of the lost node is back.
+- **A node whose own journal is damaged** by more than a cut end does not start with the barrier: the snapshot book looks its records up there. The log says so. Without the barrier it starts, and a cold start waits for a person.
 - **DECIDED:** at a takeover no step waits for a set or asks about one. The hold tool learns the end from the status at the next sequencer. The ZFS holds of such a set stay for the operator to release, as with every aborted one.
 - **Not with it:** C's restart (`all_origin_nfs_lab_restart`), the larger volume (`all_origin_nfs_lab_large`, not tried), `replica-inspect`, `replica-resync`, transitions.
 
-Tests: `TestSetCapture*` and `TestAFullViewWaitsBehindASet` in `normalnode`; `TestSnapshot*FromTheProducerBesideClients*`, `TestATakeoverEndsASetThatWasHeld`, `TestTheEndOfASetBeforeTheFirstWrite` and `TestSetsOverTwoTakeovers` in `daemoncli`, in process. `HFS_TAKEOVER_HOLDER=NAME` gives every node of the takeover tests a barrier.
+Tests: `TestSetCapture*` and `TestAFullViewWaitsBehindASet` in `normalnode`; `TestSnapshot*FromTheProducerBesideClients*`, `TestATakeoverEndsASetThatWasHeld`, `TestTheEndOfASetBeforeTheFirstWrite`, `TestSetsOverTwoTakeovers` and `TestDamageBesideTheBarrier` in `daemoncli`, in process. `HFS_TAKEOVER_HOLDER=NAME` gives every node of the takeover tests a barrier. With real ZFS and hold tools: `TestLabTakeoverSetThreeVMs`.
 
 ## Default path
 
