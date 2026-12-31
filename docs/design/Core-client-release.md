@@ -3,7 +3,7 @@
 > **What:** how A's memory role forgets finished slots, A's view then their claims and its frame store their frames (built, off by default), and how a copy whose last write was cut
 > off opens again (built, for every receiver), and what a node says about its copies (partly built); part of [Client I/O through the distributed core](Core-client-io.md).
 > **When:** before changing `internal/normalnode/client_release.go`, `replication/origin/forget.go`, `memory.Recipient.Release`, `receiver.Receiver.Holds`
-> `client_retire.go`, `copy_extent.go`, `receiver/lost.go` or `segment.OpenCutCopy`. **Sections:** when a slot may go and what it still answers (this part), After it: the view, The frames go, O's memory, A copy
+> `client_retire.go`, `copy_fill.go`, `copy_extent.go`, `receiver/lost.go` or `segment.OpenCutCopy`. **Sections:** when a slot may go and what it still answers (this part), After it: the view, The frames go, O's memory, A copy that stays behind, A copy
 > whose last frame was cut off, Before 6e (conditions 2 to 6 are built, 7 is for later), How a loss ends (way 1 is built). This summary is not normative; the text below decides.
 
 **What it is.** The key `all_origin_retirement` (needs `all_origin_checkpoints`) lets the memory
@@ -165,6 +165,24 @@ client path. With the key the heap of the origin grew by 59 KB over 16,000 opera
 
 **Tests.** `origin/forget_test.go`: `TestOriginForgetsReplied`, `TestOriginLateMessageAfterForget`, `TestOriginKeepsWhatIsInDoubt`,
 `TestOriginStillRefusesAfterForget`, `TestOriginMemoryIsFlat`. On the client path `client_forget_test.go`: a session lost at each message of a write.
+
+## A copy that stays behind
+
+A write is acknowledged from its origin's disk and A's memory; the next delivery, within about a second, brings the frames to A's disk. An origin that
+stops before it used to end all writes: no checkpoint over the gap, no claim given up, a full view after 63 slots, until a takeover.
+Now A fills its copy itself (`copy_fill.go`, under [D2](../spec/Replication-protocol/03-claims-recovery-async-obligations.md)):
+
+- **When.** A checkpoint pass finds the copy behind. Without a session with the origin it fills at once, else after 3 s without progress.
+- **From what.** The `FrameStore` (writes), the memory role (syncs) and the origin's own receiver checkpoints, which stand between the
+  writes. A gets those as PROGRESS, and keeps the ones that its copy lacks: at most 512, or 512 KiB, of a journal, and 8 journals.
+- **If one is missing** nothing is written, and `last_pass` names the frame and its node; only a takeover helps then. That can be a frame that A
+  refused, or a checkpoint from the first seconds of a session or from the moment between its write and its PROGRESS.
+- **Stopped in the middle**, the copy is a beginning of the journal, and the next pass goes on.
+
+A node that stops in order also sends its last frames and waits for the word of the copies, for at most 3 s (`handOver`). A crash does not need
+it. Not helped: a node that is killed with its own slot open ([holder](Core-client-io.md)).
+
+**Tests.** `copy_fill_test.go`; `TestWritesGoOnWithoutTheLastFramesOfB` with real daemons.
 
 ## A copy whose last frame was cut off
 

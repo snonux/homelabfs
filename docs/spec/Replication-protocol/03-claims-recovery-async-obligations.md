@@ -198,6 +198,17 @@ streams, receiver checkpoints and R(v); it is not a field of fsservice's
 obligations" duty ([Filesystem service](../Filesystem-service.md)) is met: no
 per-request hook is added and client completion never waits on delivery.
 
+**A may be its own forwarder** (since 2026-12-30). If its copy of s stays behind
+what s's creator has called durable (DURABLE), A may take the frames between from
+its RAM into that copy. The rule above holds: each of them is durable at its
+creator. All of these must hold: A has every frame of the gap, as exact bytes from
+the creator; the last one is the very frame that the creator named; and no place
+has two different frames. Else nothing is written. The frames then go through D5
+like any others, so a creator that comes back with other bytes gets a conflict.
+Checkpoints of the creator count as frames of the gap; A has their bytes from
+PROGRESS. How it is built:
+[A copy that stays behind](../../design/Core-client-release.md#a-copy-that-stays-behind).
+
 **D3. How a replica stores foreign streams (G-03).** Options: (a) in the
 replica's own `origin-v3/` tree; (b) in a separate copy tree with the same path
 suffix and the same per-frame rules; (c) apply-only, keeping no frames. (a)

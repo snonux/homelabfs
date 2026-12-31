@@ -244,7 +244,7 @@ func (f *copyFiller) missing(cl *closure, s record.SourceCoverage, from uint64) 
 			return nil
 		}
 		if old, twice := found[ref.Sequence]; ref.Creator != s.Holder || twice && old.ref != ref {
-			return fmt.Errorf("A has two different frames %d of node %s", ref.Sequence, s.Stream.Origin)
+			return fmt.Errorf("two different frames %d of node %s are in A's memory", ref.Sequence, s.Stream.Origin)
 		}
 		found[ref.Sequence] = held{ref, raw}
 		return nil
