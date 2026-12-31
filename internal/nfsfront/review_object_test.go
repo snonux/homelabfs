@@ -110,7 +110,7 @@ func TestReviewObjectAuthorityThroughReply(t *testing.T) {
 	o := newObjectRPC(t)
 	o.steps = []objectStep{objectCreateStep(), {cmd: fsapi.Command{Operation: fsapi.Sync, Object: testID(1), Durability: fsapi.DirectoryDurability}}}
 	msg := rpcCall(76, progNFS, versNFS, procCreate, createArgs(encodeHandle(testID(1)), "file"))
-	reply, epoch, held, _ := o.answer(nil, netip.Addr{}, msg)
+	reply, epoch, held, _ := o.answer(t.Context(), nil, netip.Addr{}, msg)
 	if !held {
 		t.Fatal("CREATE escaped authority")
 	}

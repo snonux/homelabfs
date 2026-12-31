@@ -12,7 +12,7 @@ import (
 func (a *Authorizer) AdmitLabFrontend() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.auth != nil || a.transactions || !a.barriers || len(a.sessions) != 0 {
+	if a.auth != nil || a.transactions && !a.order || !a.barriers || len(a.sessions) != 0 {
 		return fmt.Errorf("lab frontend requires barriers on a fresh authorizer")
 	}
 	a.frontend = true

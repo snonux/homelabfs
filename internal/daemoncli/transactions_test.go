@@ -338,7 +338,10 @@ func TestTheKeyOfTransactions(t *testing.T) {
 		"checkpoints":     func(c *Config) { c.AllOriginCheckpoints = true },
 		"retirement":      func(c *Config) { c.AllOriginCheckpoints, c.AllOriginRetirement = true, true },
 		"snapshots":       func(c *Config) { c.AllOriginSnapshotHolder, c.AllOriginSnapshotCheckpoints = testHolder, true },
-		"a mount":         func(c *Config) { c.AllOriginNFSLab, c.AllOriginNFSLabMount = true, true },
+		"an M1 export":    func(c *Config) { withLabNFS(c, "127.0.0.1:20490") },
+		"C's restart":     func(c *Config) { withLabMount(c, "127.0.0.1:20490"); c.AllOriginNFSLabRestart = true },
+		"a large volume":  func(c *Config) { withLabMount(c, "127.0.0.1:20490"); c.AllOriginNFSLabLarge = true },
+		"over a takeover": func(c *Config) { withLabMount(c, "127.0.0.1:20490"); c.AllOriginNFSLabTakeover = true },
 		"a transition":    func(c *Config) { c.AllOriginReadiness, c.AllOriginTransition = true, true },
 		"accepted loss":   func(c *Config) { c.AllOriginAcceptLoss = true },
 		"placement":       func(c *Config) { c.AllOriginPlacement = true },
@@ -358,4 +361,34 @@ func TestTheKeyOfTransactions(t *testing.T) {
 			t.Errorf("%s without the key: %v", name, err)
 		}
 	}
+	mount := good
+	withLabMount(&mount, "127.0.0.1:20490")
+	if err := checkW1Keys(mount, true); err != nil {
+		t.Fatal(err)
+	}
+	if r := serveReplication(mount, nil, nil); r.Transactions == nil || !r.Client.Barriers || !r.Client.LabMount || r.Client.Numbered || !r.Client.LabTakeover {
+		t.Fatalf("%+v", r.Client)
+	}
+}
+
+// A transaction on a volume where nobody writes does not wait for the next look at the clock, which comes twice in a second.
+func TestATransactionWaitsForNoTick(t *testing.T) {
+	s := newTxnCluster(t)
+	s.run(txnServeOptions())
+	s.register()
+	s.file(1, "a", "x")
+	name, late := "a", 0
+	for n := range 20 {
+		to, began := "n"+strconv.Itoa(n), time.Now()
+		if out := s.rename(name, to); out.State != fsapi.Committed {
+			t.Fatalf("%+v", out)
+		}
+		if name = to; time.Since(began) > 400*time.Millisecond {
+			late++
+		}
+	}
+	if late > 5 && !proofRace { // without the wake it is about half of them
+		t.Errorf("%d of 20 took as long as a tick", late)
+	}
+	s.stop()
 }

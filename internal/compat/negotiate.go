@@ -38,8 +38,8 @@ type Descriptor struct {
 // feature 1 (emergency-2); 2.1 has features 3 (adds normal3-composition,
 // Emergency-format D1). Normal3 has features 1 (records), 3 (records plus
 // tag 22 control, Normal-format "Transport and observation seams") 7 (its
-// transaction kinds too), 15 (those of the one order too), or 67 (the
-// base runtime plus M1 frontend forwarding).
+// transaction kinds too), 15 (those of the one order too), 67 (the
+// base runtime plus M1 frontend forwarding), or 79 (that and the one order).
 var supported = map[Descriptor]bool{
 	{FamilyLegacy, 1, 0, 0}:    true,
 	{FamilyEmergency, 2, 0, 1}: true,
@@ -49,6 +49,7 @@ var supported = map[Descriptor]bool{
 	{FamilyNormal, 3, 0, 7}:    true,
 	{FamilyNormal, 3, 0, 15}:   true,
 	{FamilyNormal, 3, 0, 67}:   true,
+	{FamilyNormal, 3, 0, 79}:   true,
 }
 
 // knownFeatures is the union of feature bits each family defines.

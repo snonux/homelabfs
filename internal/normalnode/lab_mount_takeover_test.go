@@ -1,6 +1,7 @@
 package normalnode
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -201,4 +202,61 @@ func TestLabTakeoverNeedsItsOptions(t *testing.T) {
 			t.Error(name)
 		}
 	}
+}
+
+// A passed a call on, and its session ended before the call began its change. A's client was told IO and may have written the file again, so the
+// change is never begun, also not in the second step of a CREATE. A read is, and so is a change of a client of C.
+func TestAPassedOnCallChangesNothingOnALaterSession(t *testing.T) {
+	w := newTakeoverMount(t, 90330)
+	f := w.file("file")
+	w.ok(fsapi.Command{Operation: fsapi.Write, Object: f, Data: []byte("later")})
+	does := func(ctx context.Context, q fsapi.Command) fsapi.Result {
+		q.Mount = w.root.Home
+		r := fsapi.NewRequest(fsapi.Cred{})
+		if err := w.mount.Dispatch(ctx, r, q); err != nil {
+			t.Fatal(err)
+		}
+		out, err := r.Completion().Wait(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	write := fsapi.Command{Operation: fsapi.Write, Object: f, Data: []byte("early")}
+	creates := fsapi.Command{Operation: fsapi.Create, Parent: w.root, Name: "file", Mode: 0o644, Flags: fsapi.OpenFlags{Access: fsapi.WriteOnly, Create: true, Truncate: true}}
+	w.mount.Serve(func(ctx context.Context, record []byte) []byte {
+		if string(record) == "live" {
+			if r := does(ctx, fsapi.Command{Operation: fsapi.Setattr, Object: f, Attributes: fsapi.Attributes{Mode: new(uint16(0o600))}}); r.Code != fsapi.OK {
+				t.Errorf("on its own session: %v", r.Code)
+			}
+			return record
+		}
+		for _, q := range []fsapi.Command{write, creates} {
+			if r := does(ctx, q); r.Code != fsapi.Unavailable {
+				t.Errorf("operation %d on a later session: %v", q.Operation, r.Code)
+			}
+		}
+		if r := does(ctx, fsapi.Command{Operation: fsapi.Read, Object: f, Size: 64}); string(r.Data) != "later" {
+			t.Errorf("READ: %v %q", r.Code, r.Data)
+		}
+		return record
+	})
+	c := w.clients[roleC]
+	a, _, err := c.repl.clientAuthority()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _, err := c.session(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.mount.answer(before.Session, []byte("live"))
+	c.repl.CloseSession(before.Session)
+	w.net.settle()
+	w.ac = w.net.open(roleA, roleC)
+	if now, _, err := c.session(a); err != nil || now.Session == before.Session {
+		t.Fatal("no later session", err)
+	}
+	w.mount.answer(before.Session, []byte("late"))
+	w.ok(write)
 }

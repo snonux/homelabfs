@@ -21,6 +21,8 @@ const (
 	// FrontendFeatures adds frontend forwarding to the base runtime, and an
 	// empty PING (keepalive.go), nothing else.
 	FrontendFeatures = 3 | 64
+	// OrderFrontendFeatures is that beside the transaction kinds and the one order.
+	OrderFrontendFeatures = 15 | 64
 
 	frontendGroups = 16
 	frontendWrite  = 16 << 10

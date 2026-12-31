@@ -178,7 +178,9 @@ func (a *Authorizer) AdmitOneOrder() {
 func (a *Authorizer) capabilityLocked() transport.NormalCapability {
 	if a.frontend {
 		c := runtimeCapability
-		c.Features = transport.FrontendFeatures
+		if c.Features = transport.FrontendFeatures; a.order {
+			c.Features = transport.OrderFrontendFeatures
+		}
 		return c
 	}
 	if a.order {
@@ -342,7 +344,7 @@ func memoryFor(in *installed, o record.Launch) record.Launch {
 }
 
 // Advertise returns the exact runtime HFSNCAP descriptor (features 3, or 7
-// or 15 for transactions, or 67 in the lab). Without installed authority nothing is
+// or 15 for transactions, or 67 in the lab, 79 with both). Without installed authority nothing is
 // offered.
 func (a *Authorizer) Advertise() ([]byte, error) {
 	a.mu.Lock()
@@ -407,7 +409,7 @@ func (a *Authorizer) negotiate(peer cluster.Identity, session fsapi.UUID, descri
 		return fmt.Errorf("no installed normal authority")
 	case peer.Cluster != a.auth.authority.Cluster || !session.Valid():
 		return fmt.Errorf("foreign cluster or invalid session")
-	case a.boundFrontend == l && !a.goesOn || a.frontend && a.transactions:
+	case a.boundFrontend == l && !a.goesOn || a.frontend && a.transactions && !a.order:
 		return fmt.Errorf("lab frontend has no replacement session or transaction mode")
 	case a.admitted(a.local) == 0 || l.Node == a.local.Node:
 		return fmt.Errorf("local launch not admitted by installed authority")

@@ -184,8 +184,13 @@ func TestReview9fAStartAboveEachNodesWrite(t *testing.T) {
 		next := cl.view.Selected().Slot
 		next.Serial++
 		w.known(4)
-		w.known(4)
-		for end := time.Now().Add(2 * time.Second); len(cl.framesBelow(next)) > 2 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		for range 3 { // a start that comes before A heard that all agree on the last one leaves the frames to the next
+			w.known(4)
+			for end := time.Now().Add(time.Second); len(cl.framesBelow(next)) > 2 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			}
+			if len(cl.framesBelow(next)) <= 2 {
+				break
+			}
 		}
 		for role, ask := range all {
 			for _, result := range ask.origin.Unanswered() {

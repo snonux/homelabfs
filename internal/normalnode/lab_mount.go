@@ -48,7 +48,7 @@ const maxMountHandles = 256
 type LabMount struct {
 	client *Client
 	header record.ControlHeader // A to C, fixed by bind
-	server atomic.Pointer[func([]byte) []byte]
+	server atomic.Pointer[func(ctx context.Context, record []byte) []byte]
 	quit   context.Context // Quit ends it
 	quits  context.CancelFunc
 
@@ -130,11 +130,18 @@ func (c *Client) LabMount(ctx context.Context) (*LabMount, error) {
 }
 
 // Serve gives the NFS server that answers what A passes on.
-func (m *LabMount) Serve(server func(record []byte) []byte) { m.server.Store(&server) }
+func (m *LabMount) Serve(server func(ctx context.Context, record []byte) []byte) {
+	m.server.Store(&server)
+}
 
-func (m *LabMount) answer(record []byte) []byte {
+// relayedOn is the key of the session on which A passed a call on, in the context of that call.
+type relayedOn struct{}
+
+// answer runs a call that A passed on, on that session. Once it has ended, A's client was told IO. It may have written the same
+// file again since, through another node, so the call begins no change any more (Client.sendOnce).
+func (m *LabMount) answer(session fsapi.UUID, record []byte) []byte {
 	if server := m.server.Load(); server != nil {
-		return (*server)(record)
+		return (*server)(context.WithValue(context.WithoutCancel(m.client.ctx), relayedOn{}, session), record)
 	}
 	return nil // not listening yet: A's client connects again
 }
@@ -348,8 +355,12 @@ const (
 // change runs one mutation. With retirement one that A refused for now is asked again for a
 // while: Unavailable says that it had no effect, and a refused request leaves nothing behind.
 func (m *LabMount) change(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fsapi.Result {
+	only, passed := ctx.Value(relayedOn{}).(fsapi.UUID)
 	for end := time.Now().Add(mountRoomWait); ; {
 		r := m.changeOnce(ctx, cred, q)
+		if passed && !m.client.repl.auth.Ready(only) {
+			return r // no other try can begin it
+		}
 		if r.Code != fsapi.Unavailable || !m.client.forgets || m.Failed() || !time.Now().Before(end) {
 			return r
 		}
@@ -434,7 +445,8 @@ func (m *LabMount) run(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fs
 // once is one command of the client path. An admitted one is never left.
 func (m *LabMount) once(ctx context.Context, cred fsapi.Cred, q fsapi.Command, d *doubt) fsapi.Result {
 	r := fsapi.NewRequest(cred)
-	if err := m.client.admit(ctx, r, q, clientJob{clientCall: clientCall{doubt: d}}); err != nil {
+	only, _ := ctx.Value(relayedOn{}).(fsapi.UUID)
+	if err := m.client.admit(ctx, r, q, clientJob{clientCall: clientCall{doubt: d, only: only}}); err != nil {
 		return failed(err)
 	}
 	out, err := r.Completion().Wait(context.WithoutCancel(ctx))
