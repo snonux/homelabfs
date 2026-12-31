@@ -111,8 +111,9 @@ func TestR9D56C5LeftoverClaims(t *testing.T) {
 	if w.p.observed().ProvenCut != 60 {
 		t.Fatal("a new checkpoint came after all")
 	}
-	if _, low := w.p.unproven(); low {
-		t.Fatal("the producer sees that the room is low")
+	// Until 2026-12-31 the producer did not see that the room is low: it counted from 60. Now a turn that kept the claims does not move that.
+	if _, low := w.p.unproven(); !low {
+		t.Fatal("the producer does not see that the room is low")
 	}
 }
 

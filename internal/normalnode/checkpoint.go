@@ -152,7 +152,7 @@ type checkpointer struct {
 	attempt    checkpointAttempt
 	// owes: a snapshot set held the gate, or captured, since the last turn. The loop makes one up right behind the release.
 	owes atomic.Bool
-	// unretired: a set proved a checkpoint, and no turn since then took its claims out of the view. before is the slot that was proven then
+	// unretired: a set, or a turn that kept the claims or failed, proved a checkpoint, and no turn since then took its claims out of the view. before is the slot that was proven then
 	// (unproven). Both under mu.
 	unretired bool
 	before    uint64

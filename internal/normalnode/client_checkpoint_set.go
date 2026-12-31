@@ -80,6 +80,21 @@ func (p *checkpointer) captured(before uint64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.obs.Err = nil
+	p.countFrom(before)
+}
+
+// provedOnly notes a turn that kept the claims or failed. If it proved a newer checkpoint than the one at before, the room still counts from
+// there, as behind a set.
+func (p *checkpointer) provedOnly(before uint64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.obs.ProvenCut > before {
+		p.countFrom(before)
+	}
+}
+
+// countFrom needs mu. An older mark stays: nothing left the view since then.
+func (p *checkpointer) countFrom(before uint64) {
 	if !p.unretired {
 		p.unretired, p.before = true, before
 	}
