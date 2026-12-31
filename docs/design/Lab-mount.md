@@ -264,14 +264,62 @@ and excludes `all_origin_nfs_lab_restart` and `all_origin_nfs_lab_large`.
 - **The log** at C says `there is no session with a leading node`, and later `this node has a leading node again, and serves`.
   `status` says `BLOCKED` in between. Nobody starts a takeover by itself: a person does.
 - **It waits without an end** if nobody does. A hard mount hangs so long; `umount -f`, or a stop of the daemon, ends that.
-- **A restart of B or C under the first authority:** the daemon does not start, as for every lab mount. A takeover needs both, so
-  none is possible after it.
-- **A restart of B or C under a successor:** the daemon starts, but another launch of a node serves nothing until the next takeover
-  (`ErrSuccessorLaunch`). So the export does not open, a hard mount there hangs, and the log says so.
+- **A daemon that stops while a node leads** gives the calls that run up to 2 s for their true answers.
+- **A node that starts again** starts, but the authority names its earlier launch (`ErrSuccessorLaunch`), or for C none. So it serves and
+  writes nothing until a takeover names the new one: [the next section](#nodes-that-start-again-before-the-takeover).
 
 Tests: `TestAMountGoesOnOverATakeover` (A falls silent in one direction while two clients at C and one at A write; each change is
 one that fails if it is done twice), `TestAMountOverASecondTakeover`, `TestLabMountOverALostSession` (the session is lost at each
 message of a CREATE), `TestToldByTheLostSequencer`. With a Linux client in VMs: `TestLabTakeoverMountThreeVMs`, passed 2026-12-30: the client waited 397 s for one round of file work over the takeover, and went on.
+
+### Nodes that start again before the takeover
+
+Since 2026-12-31 (`hb5`), with the same key. C alone, B alone or all three nodes reboot, a person gives `takeover-start`, and the
+volume and the export at C go on with every confirmed write. The mounts at C go on by themselves: the root and each file keep their
+handles. **Until then nothing is served there**: the new daemon runs, its export stays closed, and a hard mount
+hangs, without an end if the operator forgets the command. Its log says so at the start, and `status` says `BLOCKED` with the reason.
+
+**The operator:**
+
+1. Have the guest of each node that was down stopped with [a record of the broker](../spec/Fence-store.md#recorded-stop), and start it again under
+   its grant. After a power cut of the whole host [the boot of the host](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md#the-host-boot-route-as-built) is the proof.
+   If only a daemon ended, its guest has to be stopped and started all the same: beside a guest that lives on, the command is refused (`CANNOT_FENCE`).
+2. Start the daemons of B and C, without `--ordered-formation-dir`.
+3. At C give `takeover-start` with the lost node A and the authority, as for [any takeover](../spec/Takeover/19-the-successor.md): with
+   `--stops-recorded` if B runs on in its first launch, with `--cold` if B was started again. Write the approvals that the status asks for.
+4. C's log says `lab NFS export ready`. Then mount the clients of A at C.
+
+- **A that lives is stopped by the takeover**, with an approval. Its export ends before that, when C goes: every call there gets `NFS3ERR_IO`, and
+  once A is stopped a hard mount there hangs. `umount -f` it. What these clients were told is there at C.
+- **B alone started again:** B has no export, and the mount at C goes on under A. But the next takeover needs `--cold`.
+- **A second reboot before the takeover** changes nothing but the number of stops to record. One in the middle of an attempt needs a new
+  command with `--supersede`. One between the commit and the first write of the successor
+  [closes the volume for good](../spec/Takeover/21-a-node-that-comes-back.md#the-cold-start).
+- **A reboot of C behind the takeover:** the next pair is C's node and A's, so A has to be [back](../spec/Takeover/21-a-node-that-comes-back.md#the-return) first. C leads then, and clients mount at A.
+
+**A call that was under way when C stopped** was done once or never. What the client is told:
+
+| When C stopped | Then |
+| --- | --- |
+| In good order, while A led | The true answer; if it takes over 2 s, `NFS3ERR_IO`. The next call waits for the new daemon |
+| In good order, while no node led | `NFS3ERR_IO` for a change or sync that waited: nobody knew. The program has to look. A read, or a change that did not leave C, is asked again |
+| By a crash or a power cut, or the answer was lost | No answer. A hard mount sends the same call to the new daemon, which does not know what the old one did |
+
+**The last row is not cured.** The list of answered calls is in memory only, as in other NFS servers. What the repeated call gets if the first one was done:
+
+| Call | The client is told |
+| --- | --- |
+| WRITE, SETATTR without a guard, CREATE that takes an existing file | the same as before. But it takes back what another client changed there since |
+| MKDIR, SYMLINK, LINK, exclusive open (a guarded CREATE) | `EEXIST`, though it made the thing itself |
+| REMOVE, RMDIR, RENAME | `ENOENT`, though it did it itself. If another client made that name anew since, that one is removed or renamed |
+
+A program that must be sure looks after such an error. *A cure* would keep the number of the call and its answer with the change in the journal.
+
+**Still refused:** `all_origin_nfs_lab_restart`, `all_origin_nfs_lab_large` and `all_origin_replica_resync` beside this key.
+
+Tests: `TestAMountComesBackWithOnlyC` (one and two reboots), `TestAMountComesBackFromAColdStart`, `TestAMountComesBackWithAChangeInDoubt`, `TestAMountGoesOnBesideANewB`,
+`TestNoMountComesBackInALivingGuest`, `TestASecondLaunchThatPassesForTheFirst`, `TestARepeatedCallMeetsTheNextLaunch`: real daemons and a real etcd in one process,
+which stop in good order. A power cut under a Linux client: `TestLabTakeoverMountBackThreeVMs`, **not run yet**.
 
 ## What a node says of its export
 
@@ -358,7 +406,7 @@ Either guest may mount A, C or both. There is no third.
 | `df` | not supported |
 | CREATE | an exclusive one is not supported; Linux then uses a guarded one |
 | Times "now" (`touch`) | for the owner and root; others who may write: not supported |
-| Restart of a node | C, with its own key ([above](#node-c-comes-back)), or a node that comes back [behind a takeover](#over-a-takeover), as a keeper of copies; any other stays out, its data is on its disk, but not served |
+| Restart of a node | C, with its own key ([above](#node-c-comes-back)), or a node that comes back [behind a takeover](#over-a-takeover), as a keeper of copies, or B and C [before one](#nodes-that-start-again-before-the-takeover), to serve behind it; any other stays out, its data is on its disk, but not served |
 - **Snapshots.** With the [snapshot keys](../spec/Checkpoints-W3-producer.md#beside-clients) too, a change
   during a snapshot is told to come again and has no effect; the client waits until the
   release. Each change is held for up to 3 s first, and a read behind it on the same
