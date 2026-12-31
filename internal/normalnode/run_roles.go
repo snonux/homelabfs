@@ -1,6 +1,7 @@
 package normalnode
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -374,7 +375,7 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 			return err
 		}
 		gate.disk, r.gate = s.cfg.room, gate // the room that everything else that writes asks too
-		gate.c.CleanLimit, gate.c.Later = s.cfg.runs.cleanLimit, r.later
+		gate.c.CleanLimit, gate.c.Later, gate.c.PhaseBytes = s.cfg.runs.cleanLimit, r.later, cmp.Or(s.cfg.runs.phases, phaseMemory)
 		if r.order, err = memory.NewOneOrder(s.local, a, m.Baseline, machine.Last); err != nil {
 			return err
 		}

@@ -598,7 +598,8 @@ func TestWhoRunsTheService(t *testing.T) {
 			"serving_runs.go closureRuns.watchRights: service.Recheck",
 		},
 		"ends it, or tells": {
-			"run_retire.go CatchUp.takeBelow: service.Before", // reads its memory
+			"run_retire.go CatchUp.takeBelow: service.Before",    // reads its memory
+			"run_retire.go closure.forgetPhases: service.Forget", // its memory below an agreed start, under its own lock
 			"run_roles.go closureRuns.Frame: r.service",
 			"run_roles.go closureRuns.Frame: service.Frames",
 			"run_roles.go closureRuns.ResultAcceptance: r.service",
@@ -662,6 +663,11 @@ func TestWhoRunsTheService(t *testing.T) {
 			"run_partner_release.go KeptPartner.forget: p.Writes",
 			"run_partner_release.go KeptPartner.release: p.Writes",
 			"run_partner_release.go Replication.releaseOwn: partners.of",
+		},
+		"B's roles forget the slots below an agreed start, with PartnerMemory and B's lock, and not once sealed": {
+			"run_partner_release.go Replication.partnerForget: Phases().Forget",
+			"run_partner_release.go Replication.partnerForget: p.Phases",
+			"run_partner_release.go Replication.partnerForget: partners.of",
 		},
 		"B's pin of its copy of A's stream: it reads the receipts under B's lock and without B's right, for a stopped or sealed B must keep what it released; it only makes a trim keep more": {
 			"run_partner_pin.go Replication.partnerPinsWithin: partners.of",

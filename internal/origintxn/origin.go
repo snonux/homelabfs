@@ -19,6 +19,7 @@ type Origin struct {
 	replies map[record.RequestID]Reply
 	out     []Message
 	sealed  map[record.Hash]bool
+	below   map[record.Hash]uint64 // of an authority: the slots before it are forgotten (Forget)
 	// broken is the first error of an append: the journal may have a hole there, so
 	// nothing is written or sent any more.
 	broken error
@@ -42,7 +43,7 @@ type originSlot struct {
 
 // NewOrigin returns the origin of streams' launch over its journal.
 func NewOrigin(streams *Streams, log Log) *Origin {
-	return &Origin{streams: streams, log: log, own: map[record.UUID]bool{}, slots: map[record.NormalRef]*originSlot{}, early: map[record.NormalRef]decoded{}, replies: map[record.RequestID]Reply{}, sealed: map[record.Hash]bool{}}
+	return &Origin{streams: streams, log: log, own: map[record.UUID]bool{}, slots: map[record.NormalRef]*originSlot{}, early: map[record.NormalRef]decoded{}, replies: map[record.RequestID]Reply{}, sealed: map[record.Hash]bool{}, below: map[record.Hash]uint64{}}
 }
 
 // Own records that this origin submitted operation: only its own
@@ -55,7 +56,7 @@ func (o *Origin) Own(operation record.UUID) { o.own[operation] = true }
 // refuses the grants of the old one.
 func (o *Origin) Seal(authority record.Hash) { o.sealed[authority] = true }
 
-// Reply returns the last reply A sent this origin for a request.
+// Reply returns the last reply A sent this origin for a request, since the last Forget.
 func (o *Origin) Reply(id record.RequestID) (Reply, bool) {
 	r, ok := o.replies[id]
 	return r, ok
@@ -108,6 +109,9 @@ func (o *Origin) granted(msg Message) error {
 		return ErrSealed
 	}
 	s := o.slots[g.ref]
+	if s == nil && o.forgotten(g.header.Slot) {
+		return ErrUnknown
+	}
 	if s == nil {
 		s = &originSlot{grant: g}
 		o.slots[g.ref] = s
@@ -144,6 +148,9 @@ func (o *Origin) prepared(msg Message) error {
 		return fmt.Errorf("%w: prepared acceptance", ErrBinding)
 	}
 	s := o.slots[msg.Grant]
+	if s == nil && o.forgotten(a.Slot) {
+		return ErrUnknown
+	}
 	if s == nil {
 		o.early[msg.Grant] = d
 		return nil
