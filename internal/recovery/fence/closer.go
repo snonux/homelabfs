@@ -72,6 +72,7 @@ const (
 // (CLOSED and CONFLICT); Epoch and Term are the refusing floor (SUPERSEDED and
 // REFUSED(registry-revision)).
 // Frontier is the domain's issued frontier for CLOSED.
+// For a launch that is over, a later one of the same node gives it (Cooperative).
 type Reply struct {
 	Domain      Key
 	Answer      Answer

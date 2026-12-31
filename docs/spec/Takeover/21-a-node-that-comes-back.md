@@ -142,7 +142,7 @@ Nodes go down behind a takeover, and start again. B's node was the sequencer the
 
 **Why it is true,** by [the four facts](01-recovery-unit-and-restart.md#positive-exclusion-excluding):
 
-1. *Lifetime lock.* The living launch holds the lock of the control root (on `node.json` and on the directory, so another `node.json` there frees nothing), and it got it only once no process had it: the one before exited, or closed behind a drain that was certain. If the drain was not, `Node.Close` keeps the lock as long as the process lives.
+1. *Lifetime lock.* The living launch holds the lock of the control root (on `node.json` and on the directory, so another `node.json` there frees nothing, but beside a hanging daemon of a build before 2026-12-31, which has only the file), and it got it only once no process had it: the one before exited, or closed behind a drain that was certain. If the drain was not, `Node.Close` keeps the lock as long as the process lives.
 2. *Local cache domains.* None: a node with a FUSE front end refuses the keys of the fence.
 3. *Other clients.* The domain is the [NFS front end in the daemon](../../NFS-guest-path.md#cache-domain-rule), and it ended with the process. What a client has in its page cache is outside of the guarantee, here as behind a stop of the guest.
 4. *Revocation at the sequencer.* The authority that the old launch had its rights from is closed by the same attempt: `C1` and `C2` stop both nodes of the pair, and `C3` proves the end of the third. Nobody is left that could take a message of it.
