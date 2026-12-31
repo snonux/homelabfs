@@ -95,7 +95,7 @@ func TestReviewStop2TornHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	fmt.Println("launch", serve.node.Identity().Incarnation)
-	go victimClient(ctx, serve, func(int) bool { return present(filepath.Join(filepath.Dir(config), noWrite)) })
+	go victimClient(ctx, serve, restsAt(config))
 	if err := serve.run(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -122,9 +122,7 @@ func TestReviewStop2SessionsEndInTheGap(t *testing.T) {
 			time.Sleep(1500 * time.Millisecond)
 			t.Log("B's writes behind the last end:", len(b.said("done"))-before)
 			puts(noWrite)
-			for before := -1; before != len(b.said("done")); time.Sleep(400 * time.Millisecond) {
-				before = len(b.said("done"))
-			}
+			p.rests(b)
 			b.kill9(t, p.configs[1])
 			if wrote, last := p.lastPass(2); wrote < 150 {
 				t.Errorf("C wrote %d; A says %q", wrote, last)

@@ -49,10 +49,31 @@ func TestUndeliveredHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	fmt.Println("launch", serve.node.Identity().Incarnation)
-	go victimClient(ctx, serve, func(int) bool { return present(filepath.Join(filepath.Dir(config), noWrite)) })
+	go victimClient(ctx, serve, restsAt(config))
 	if err := serve.run(ctx); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// restsAt holds a victimClient once noWrite is there, and says so. It is asked between two writes, so none is open then.
+func restsAt(config string) func(int) bool {
+	told := false
+	return func(int) bool {
+		if !present(filepath.Join(filepath.Dir(config), noWrite)) {
+			return false
+		}
+		if !told {
+			fmt.Println("rests now")
+			told = true
+		}
+		return true
+	}
+}
+
+// rests waits for the word of restsAt. A pause without a write would not do: on a busy machine one write takes that long.
+func (p *proof) rests(v *victimProcess) {
+	p.t.Helper()
+	p.await("a client that rests", func() bool { return len(v.said("rests")) == 1 })
 }
 
 func undeliveredOptions() serveOptions {
@@ -81,9 +102,7 @@ func TestWritesGoOnWithoutTheLastFramesOfB(t *testing.T) {
 			time.Sleep(1500 * time.Millisecond) // B writes on, and its own receiver checkpoints between
 			if how == "killed" {
 				puts(noWrite)
-				for before := -1; before != len(b.said("done")); time.Sleep(300 * time.Millisecond) {
-					before = len(b.said("done"))
-				}
+				p.rests(b)
 			}
 			if how == "killed" {
 				b.kill9(t, p.configs[1])
