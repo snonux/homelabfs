@@ -43,6 +43,18 @@ before and after a clean B stop, first on Linux, then on three disposable VMs.
 
 ## Suite runs since the handoff
 
+**31 December, `858a9545d`** (after PR 107), with the race detector and the same settings as below: the 123 Go packages
+that the changes since `7c24ddaf1` touch or that depend on them, without `internal/normalnode` and
+`internal/daemoncli`: 6,928 of 6,999 tests passed, 70 were skipped, one is red. The mount tests: all green. The four
+modules of the lab tools' tests that the changes touch are green. No fault of the product was found.
+
+| Red | Cause | State |
+|---|---|---|
+| `internal/replication/origin` `TestWhoChoosesAndWhoTells` | the list of all places that learn what became of a write lacked the three of `lab_mount_takeover.go` (PR 97) | the places are right and on the list, PR 115 |
+
+One test of `internal/replication/sequencer` needs 66 minutes here with the race detector, beside others:
+`TestReview6bNextAnotherValueInAFrame`.
+
 **30 December, `7c24ddaf1`** (after PR 86), with the race detector and the same settings as below: the 111 Go packages
 that the changes since `c3bde9261` touch or that depend on them, without `internal/normalnode` and
 `internal/daemoncli` (those: above). 108 are green. The mount tests: all green. No fault of the product was found.

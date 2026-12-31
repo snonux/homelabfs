@@ -55,7 +55,6 @@ type planFacts struct {
 	held      *admin.NotInstalled
 	stopped   *admin.HeldAlso
 	barred    error
-	snapshots bool   // this node has the snapshot barrier's gate
 	noBase    bool   // the authority came of a takeover, and this node lacks what it began with
 	nameless  bool   // the key all_origin_nameless_end here
 	noServer  error  // why this launch can serve no successor; only with PlanOptions.Whole
@@ -110,7 +109,6 @@ func (n *Node) planNode(ask admin.TakeoverPlanRequest, o PlanOptions) planFacts 
 	if o.Whole {
 		f.noServer = n.cannotServe()
 	}
-	f.snapshots = n.repl.snapshot != nil
 	f.sessions, f.peers = n.repl.planSessions()
 	return f
 }

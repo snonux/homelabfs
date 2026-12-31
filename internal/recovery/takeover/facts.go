@@ -25,7 +25,6 @@ const (
 	BlockLostFrames   = "NEEDS_OPERATOR(replica-lost)"
 	BlockEndAside     = "NEEDS_OPERATOR(end-set-aside)"
 	BlockTransaction  = "TRANSACTION"
-	BlockSnapshots    = "SNAPSHOT_HOLDER"
 	BlockFrontEnd     = "MOUNTED_FRONT_END"
 	BlockSlots        = "TOO_MANY_SLOTS"
 	BlockReport       = "REPORT_TOO_LARGE"
@@ -46,7 +45,7 @@ const (
 // ofANode are the names that a node may give. A name that is not here can be of a later build, or be made
 // up: it blocks all the same, and is not shown as something that this build knows.
 var ofANode = map[string]bool{
-	BlockNotInstalled: true, BlockStopped: true, BlockLoss: true, BlockNoSlot: true, BlockNoFrame: true, BlockLostFrames: true, BlockEndAside: true, BlockTransaction: true, BlockSnapshots: true,
+	BlockNotInstalled: true, BlockStopped: true, BlockLoss: true, BlockNoSlot: true, BlockNoFrame: true, BlockLostFrames: true, BlockEndAside: true, BlockTransaction: true,
 	BlockFrontEnd: true, BlockSlots: true, BlockReport: true, BlockNamelessEnd: true, BlockRetirement: true, BlockEmergency: true, BlockEmergencyUnknown: true, BlockEmergencyChanged: true,
 	BlockDiskHangs: true, BlockDiscovery: true, BlockVolumes: true, BlockRoom: true, BlockNoBase: true,
 	BlockAnswerUnread: true, BlockKeptUnread: true, BlockCannotServe: true, BlockAnswers: true, BlockLaunches: true, BlockAttemptLog: true, BlockAskLog: true, BlockMore: true,

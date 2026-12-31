@@ -61,6 +61,16 @@ func (c quickly) WithTimeout(ctx context.Context, d time.Duration) (context.Cont
 
 var wholeBegan = time.Now()
 
+// labHolder gives every daemon of a wholeLab the snapshot barrier. With HFS_TAKEOVER_HOLDER each test of a takeover runs beside it.
+var labHolder = os.Getenv("HFS_TAKEOVER_HOLDER")
+
+func besideTheBarrier(t *testing.T) {
+	t.Helper()
+	holder, limits := labHolder, evidenceLimits
+	labHolder, evidenceLimits = testHolder, retentionServeOptions.journals
+	t.Cleanup(func() { labHolder, evidenceLimits = holder, limits })
+}
+
 func newWholeLab(t *testing.T) *wholeLab {
 	t.Helper()
 	l := newWholeLabWith(t, nil)
@@ -79,6 +89,7 @@ func newWholeLabWith(t *testing.T, set func(m int, c *Config), more ...func(*ser
 	l.rig.Volume = uuidN(7)
 	for m := range l.configs {
 		l.dirs[m] = l.fenced(m)
+		l.set(m, func(c *Config) { c.AllOriginSnapshotHolder = labHolder })
 		if set != nil {
 			l.set(m, func(c *Config) { set(m, c) })
 		}

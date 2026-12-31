@@ -137,14 +137,14 @@ are further keys allowed only with `all_origin:true` and read only by
   exchange of their summaries with the sequencer once a minute, which only shows what it would propose (task q15,
   [W6 wiring](Preferred-owner-W6-wiring.md)). In memory only; since `replication-serve` serves no filesystem, every count is zero. Alone,
   set it on the sequencer A's node first: without it A drops the summaries (older software closes the session on one), and a sender stops after two
-  without an answer, then tries one an hour. Together with `all_origin_snapshot_holder`, restart A last: its new install resets the senders.
+  without an answer, then tries one an hour. With `all_origin_snapshot_holder`, restart A last: its new install resets the senders.
 - `all_origin_snapshot_holder` (1-255 printable ASCII bytes, needs
   `all_origin_admin`): the hold tool's name; it turns the snapshot barrier on
   ([daemon wiring](Backup-policy.md#daemon-wiring-decisions-9b5)). Without
-  `all_origin_snapshot_checkpoints` the daemon refuses every barrier request. **Set it on
+  `all_origin_snapshot_checkpoints`, or `all_origin_retirement` [in its place](Checkpoints-W3-producer.md#a-set-beside-clients), it refuses any request. **Set it on
   every node**: with it, A admits work only once B has exchanged the snapshot
   records ([bb5](Backup-policy.md#records-in-as-stream-and-on-b-bb5)). A B
-  without the key, or of a version without bb5, closes the session on A's first
+  without the key, or older than bb5, closes the session on A's first
   ask, and A admits nothing.
   - *Turning it on.* First bring every node to a version with bb5. Then set the
     key and restart all nodes together, or one by one with the sequencer A
@@ -180,16 +180,16 @@ are further keys allowed only with `all_origin:true` and read only by
   Beside `all_origin_client_io` a write waits up to 3 s while A captures ([how](Checkpoints-W3-producer.md#beside-clients)). Before the first write a barrier is refused (`nothing is published`). Disposable volumes only: an authority takes at most 63 mutations. After a restart of A or B, or if any node ends inside a write or Sync (a clean stop waits about 5 s for it), it takes no write and no barrier until `ad5`; a restarted C stays out; data is never overwritten ([6a](../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)).
   Set it on every node or on none, all of this version: A grants nothing while a node has another key, and older software closes the session. `checkpoint producer` in the log names a failed pass; `WAITING(slot-holder)` a node that keeps a write open. Nothing deletes a checkpoint.
 - `all_origin_retention` (bool, needs `all_origin_promises` and
-  `all_origin_admin`): rolling journals, delivery of every node's stream to every
+  `all_origin_admin`): rolling journals, every node's stream to every
   replica, copies there, and `replication-lag`
   ([daemon wiring](Checkpoints-W3-daemon-wiring.md)). **It deletes nothing yet**, so
   journals and copies only grow. Set it on every node: one without it gets no
   copies and the others wait for it. Nodes may be restarted one by one. A node
-  that writes nothing itself stops confirming new frames after about 150,000
+  that writes nothing stops confirming new frames after about 150,000
   checkpoints per lifetime, or 20 hours beside two busy nodes
   ([limits](Checkpoints-W3-daemon-wiring.md#limits)).
 - `all_origin_client_io` (bool, needs `all_origin_retention`, beside
-  `all_origin_snapshot_holder` only with `all_origin_snapshot_checkpoints`): the client path through the distributed core
+  `all_origin_snapshot_holder` only with one of its producers): the client path through the distributed core
   ([design](../design/Core-client-io.md)). Only the lab exports call it. Set it on every node or on none, all of this version.
   A grants the first write once every node of the authority said that its disk holds no earlier data
   (A's log names one without the key), and then serves the others without B. It refuses writes
@@ -216,10 +216,10 @@ are further keys allowed only with `all_origin:true` and read only by
   requests do not fill it, and a full one ends all writing on the volume for good
   ([6c3](../design/Core-client-ledger.md)): the log says so at 50, 75, 90, 95 and 100 %, and
   `replication-lag` has `ledger` and [`retirement`](../design/Core-client-release.md#after-it-the-view-gives-the-claims-up-6c5d). For disposable volumes only. Each node may have it on or off, but
-  **once on it stays on for good** for that volume: without it a checkpoint with a retired claim is refused.
+  **once on it stays on** for that volume: without it a checkpoint with a retired claim is refused.
   Checkpoints get another format ([6c4](../design/Core-client-retirement.md#checkpoint-and-restore)): each writes the new mutations only.
   Without the key A then publishes nothing over them; the log names the key, and `ledger` says `MISSING(all_origin_retirement)`.
-  A restarted A, which refuses its authority for the data on its disk, says both too. While A runs it writes damaged files of its newest checkpoint again (`a damaged file is written again` in the log); after a restart it cannot, see below.
+  A restarted A, which refuses its authority for the data on its disk, says both too. While A runs it writes damaged files of its newest checkpoint again (`a damaged file is written again` in the log); after a restart it cannot.
 - `all_origin_nameless_end` (bool, needs `all_origin_retirement`; [tg5](../design/Core-client-receipts.md#the-space-of-an-object-without-a-name-tg5)): in A's view a file ends with its last name, and a removed name leaves no trace, so ordinary use no longer fills a volume; the ledger still does, after about 10,900 saves by rename.
   **A program in another guest that has the file open gets `STALE`, also for bytes that it saved with `fsync`.** Set it on every node or on none, before the volume's first write: it is fixed for that volume, and a checkpoint of the other setting is refused: the log of A, also of a restarted one, names the key, and `ledger` says `MISSING(all_origin_nameless_end)`, or `REFUSED(...)` if the key is set and was not. Before the first checkpoint only an authority that [says the setting](Takeover/19-the-successor.md#the-setting-in-the-authority) notices a change: A is not installed then. Older software refuses the checkpoints (version 4).
 - `all_origin_replica_inspect` (bool, needs `all_origin_client_io`): the admin socket tells its digest ([what it excludes](../design/Lab-mount.md#inspect-a-replica)).

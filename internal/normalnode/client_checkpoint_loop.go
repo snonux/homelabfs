@@ -69,13 +69,23 @@ func (p *checkpointer) runBeside(ctx context.Context, report func(error)) {
 // no new slot that would ask for it, and refuses every write until the disk works.
 // Other failures keep the interval. A pass that waits for a copy holds the
 // authority lease meanwhile, and in a quick row they would keep retention out.
+// While a snapshot set holds the gate no turn begins, however long the pause was. The
+// first one comes right behind its release: the set proved a checkpoint and retired nothing.
 func (p *checkpointer) rest(ctx context.Context, pause time.Duration) bool {
 	start := time.Now()
 	for end := start.Add(pause); ; {
 		select {
 		case <-ctx.Done():
 			return false
-		case <-time.After(min(time.Until(end), roomPoll)):
+		case <-time.After(max(0, min(time.Until(end), roomPoll))):
+		}
+		if p.setHolds() {
+			p.owes.Store(true)
+			end = time.Now().Add(roomPoll) // the next look
+			continue
+		}
+		if p.owes.Swap(false) {
+			return ctx.Err() == nil
 		}
 		if !time.Now().Before(end) || p.roomLow() {
 			return ctx.Err() == nil
@@ -84,6 +94,11 @@ func (p *checkpointer) rest(ctx context.Context, pause time.Duration) bool {
 			return ctx.Err() == nil
 		}
 	}
+}
+
+// setHolds reports whether a snapshot barrier holds the gate.
+func (p *checkpointer) setHolds() bool {
+	return p.r.snapshot != nil && p.r.snapshot.held(holdBarrier)
 }
 
 // unproven returns A's newest published slot, and whether it is at least twice the
@@ -101,7 +116,11 @@ func (p *checkpointer) unproven() (serial uint64, low bool) {
 	k, _ := cl.published.Newest()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return k.Slot.Serial, k.Slot.Serial >= p.obs.ProvenCut+2*p.slots
+	proven := p.obs.ProvenCut
+	if p.unretired {
+		proven = p.before
+	}
+	return k.Slot.Serial, k.Slot.Serial >= proven+2*p.slots
 }
 
 // roomLow says once for each newest slot that the room is low.

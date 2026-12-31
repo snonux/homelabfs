@@ -27,6 +27,7 @@ import (
 	"io"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
@@ -147,6 +148,12 @@ type checkpointer struct {
 	// capture beside clients (checkpointID).
 	diskFailed bool
 	attempt    checkpointAttempt
+	// owes: a snapshot set held the gate, or captured, since the last turn. The loop makes one up right behind the release.
+	owes atomic.Bool
+	// unretired: a set proved a checkpoint since the last good turn, and nothing left the view for it. before is the slot that was proven then
+	// (unproven). Both under mu.
+	unretired bool
+	before    uint64
 
 	// The authority lease guards these: every capture holds it.
 	wrote bool // the capture under way began to write (pass)
@@ -256,6 +263,9 @@ func (p *checkpointer) passed(err error, returns int) {
 	}
 	p.obs.Passes++
 	p.obs.Err = err
+	if err == nil && !p.owes.Load() {
+		p.unretired = false
+	}
 }
 
 // cameBack is the end of a node's return. What failed while the node was away, for want of
@@ -305,9 +315,9 @@ func (n *Node) CheckpointObservation() (CheckpointObservation, bool) {
 }
 
 // CheckpointCapturer captures for a snapshot barrier of the install
-// generation, whose gate the barrier holds: it always publishes a new
-// checkpoint. Without the producer, or beside the clients' own one, which has
-// no gate, it is nil.
+// generation, whose gate the barrier holds. The gated producer always publishes a
+// new checkpoint, and the one beside clients unless the current one has every slot
+// (setCapture). Without a producer it is nil.
 func (n *Node) CheckpointCapturer(generation uint64) barrier.Capturer {
 	if n.checkpoints == nil || n.repl.snapshot == nil {
 		return nil
@@ -327,9 +337,13 @@ func (c checkpointCapturer) Capture(ctx context.Context, id record.UUID) (out ba
 	}
 	defer end()
 	err = c.p.leased(ctx, func(ctx context.Context) error {
-		a, _, generation, ok := c.p.r.installedAt()
+		a, hash, generation, ok := c.p.r.installedAt()
 		if !ok || generation != c.generation || a.Closure != id {
 			return ErrSnapshotAuthority
+		}
+		if c.p.slots > 0 {
+			out, err = c.p.setCapture(ctx, a, hash, generation)
+			return err
 		}
 		e, err := c.p.prepare(ctx, a, generation, holdBarrier)
 		if err != nil {

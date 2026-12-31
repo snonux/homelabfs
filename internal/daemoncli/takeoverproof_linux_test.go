@@ -93,6 +93,7 @@ type proofCall struct {
 	data    string
 	request *fsapi.Request
 	late    bool // it was open, or not made yet, when the first answer of its node was there
+	open    bool // it was made before that answer: its word can be on its way, if its result is in the journal (selects)
 	done    bool // it was acknowledged
 }
 
@@ -246,7 +247,9 @@ func (p *proof) writes(m int, file fsapi.ObjectID, dispatch func(context.Context
 	}
 }
 
-// says is called as soon as an answer of node m is there: what is open then may not be acknowledged any more.
+// says is called as soon as an answer of node m is there. What is made later may not be acknowledged any more. What is
+// open then may be, only if the cut has it: the right ends with the result in the journal, and the client can hear of it
+// a moment later (part 14, "A stop in the middle": done before the stop stays done).
 func (p *proof) says(m int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -258,7 +261,9 @@ func (p *proof) says(m int) {
 		select {
 		case <-c.request.Completion().Done():
 		default:
-			c.late = c.late || c.node == m
+			if c.node == m {
+				c.late, c.open = true, true
+			}
 		}
 	}
 }
@@ -495,14 +500,14 @@ func (p *proof) journalsOf(m int) (out []survey.Journal) {
 	return out
 }
 
-// moreAfter checks the words of the clients: none is acknowledged behind the first answer of its node.
+// moreAfter checks the words of the clients: none that was made behind the first answer of its node is acknowledged.
 func (p *proof) moreAfter() {
 	p.t.Helper()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	done, late := [3]int{}, [3]int{}
 	for _, c := range p.calls {
-		if c.done && c.late {
+		if c.done && c.late && !c.open {
 			p.t.Errorf("%q is acknowledged behind the answer of daemon %d", c.data, c.node)
 		}
 		if c.done {

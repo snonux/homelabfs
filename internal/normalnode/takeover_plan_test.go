@@ -192,7 +192,6 @@ func TestPlanBlocksOfTheRequestAndTheNode(t *testing.T) {
 		{"held by a loss", func(f *planFacts) {
 			f.installed, f.held = false, &admin.NotInstalled{Reason: HeldClosed, Needs: "x", Also: []admin.HeldAlso{{Reason: HeldRetired}}}
 		}, []string{BlockNotInstalled, BlockLoss}},
-		{"snapshots", func(f *planFacts) { f.snapshots = true }, []string{BlockSnapshots}},
 		{"a takeover came before, and its base is not here", func(f *planFacts) { f.noBase = true }, []string{BlockNoBase}},
 		{"front end", func(f *planFacts) { f.o.FrontEnd = true }, []string{BlockFrontEnd}},
 		{"B was restarted", func(f *planFacts) {
