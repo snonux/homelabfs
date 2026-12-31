@@ -51,6 +51,14 @@ func (t Trigger) OfTakeover() bool {
 	return t == TriggerSequencer || t == TriggerCold || t == TriggerReplace
 }
 
+// ofManifest is t in a manifest, which knows no trigger of its own for a partner beside a sequencer that stays.
+func (t Trigger) ofManifest() uint8 {
+	if t == TriggerReplace {
+		return uint8(TriggerPartner)
+	}
+	return uint8(t)
+}
+
 // Hold is the record and status hold value.
 type Hold uint8
 

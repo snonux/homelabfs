@@ -285,6 +285,20 @@ func (p *checkpointer) cameBack() {
 	}
 }
 
+// startsOver is for an A that stays over a takeover (task n15). The slots of the new authority count from 1 again, and all that this producer
+// noted about slots, claims and copies was of the old one. The caller changes the authority, so no pass runs. A contradiction stays: it is
+// about the memory of this process, not about an authority.
+func (p *checkpointer) startsOver() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pressed, p.looked, p.unretired, p.before = 0, 0, false, 0
+	p.keptAt, p.keptPasses = 0, 0
+	p.obs.Proven, p.obs.ProvenCut, p.obs.Err, p.obs.Kept = record.Hash{}, 0, nil, nil
+}
+
 // Close cancels the captures in flight, the barrier's included, refuses new
 // ones and waits. A publication stops before its next rename, never between a
 // rename and its sync.

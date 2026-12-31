@@ -27,19 +27,25 @@ const doubtPause = 100 * time.Millisecond
 // doubt is what a call leaves for its caller: the change of which nobody knows here whether it was done, or that a sync failed for good.
 type doubt struct {
 	operation record.UUID // zero: nothing is in doubt
+	sent      record.UUID // the last request of the call
+	done      bool        // it was done, but this node could not say so under that authority any more (finishGated)
 	object    fsapi.ObjectID
 	hash      record.Hash // of the authority that it was sent under
 	origin    *origin.Origin
 	lost      bool // of a sync: this node's disk, or its room for one, failed
 }
 
-// doubts notes what sendOnce leaves in doubt. Until settled gives it back the origin forgets nothing that is over.
-func (c *Client) doubts(call clientCall, operation record.UUID, object fsapi.ObjectID, hash record.Hash, o *origin.Origin) {
-	if call.doubt == nil {
-		return
+// sends notes what a call sends, for the case that it ends in doubt.
+func (d *doubt) sends(operation record.UUID, object fsapi.ObjectID, hash record.Hash, o *origin.Origin) {
+	if d != nil {
+		*d = doubt{sent: operation, object: object, hash: hash, origin: o}
 	}
-	if _, known := o.Outcome(operation); !known {
-		*call.doubt = doubt{operation: operation, object: object, hash: hash, origin: o}
+}
+
+// doubts notes that the call is in doubt. Until settled gives it back the origin forgets nothing that is over.
+func (c *Client) doubts(call clientCall, done bool) {
+	if d := call.doubt; d != nil && d.sent.Valid() && !d.operation.Valid() {
+		d.operation, d.done = d.sent, done
 		c.open.Add(1)
 	}
 }
@@ -134,6 +140,8 @@ func (m *LabMount) becameOf(cred fsapi.Cred, q fsapi.Command, d doubt) (r fsapi.
 	switch {
 	case !ok:
 		return r, false
+	case hash == d.hash && !c.repl.etcdGate.opened(hash):
+		return r, false // nobody is told anything under it, and if the gate ended nobody will be
 	case hash == d.hash: // A sends the outcome on its next session with this node, if there is one
 		st, there := d.origin.Status(d.operation)
 		if !there || st.State == origin.Uncertain {
@@ -149,6 +157,9 @@ func (m *LabMount) becameOf(cred fsapi.Cred, q fsapi.Command, d doubt) (r fsapi.
 	}
 	if err != nil {
 		return r, false
+	}
+	if d.done && (!found || a.NoEffect || a.Value.Code != 0) {
+		return failed(fsapi.IO), true // what was done is part of every later authority: this one has another history
 	}
 	if r, known = toldBy(q, a, found); known {
 		return r, true

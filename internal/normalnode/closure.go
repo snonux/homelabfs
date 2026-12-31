@@ -98,12 +98,12 @@ func (s *roleState) build(ctx context.Context, a record.NormalAuthority) (*closu
 	if s.cfg.Trust == nil {
 		return nil, fmt.Errorf("normalnode: no trust delegate for A's committed view")
 	}
-	if err := s.secondErr(); err != nil {
-		return nil, err // no second view beside a held one, or after one that published
-	}
 	hash, err := record.NormalAuthorityHash(a)
 	if err != nil {
 		return nil, err
+	}
+	if err := s.secondErrUnder(hash); err != nil {
+		return nil, err // no second view beside a held one, or after one that published
 	}
 	if err := s.spentErr(hash); err != nil {
 		return nil, err
@@ -471,7 +471,11 @@ func (f *fencedSource) ExpectGrants(n int) error {
 // still holding claims, handles or readers stays open (logicalview.Store.Close
 // keeps uncertain state for inspection) and keeps its reservation; the
 // caller holds such a closure (roleState.held) instead of dropping it.
-func (c *closure) release() bool {
+func (c *closure) release() bool { return c.releaseUnder(false) }
+
+// releaseUnder is release. With succeeded the authority of c has a successor on this node (succession.replaces), and what the view
+// retains is no proof of anything any more.
+func (c *closure) releaseUnder(succeeded bool) bool {
 	if c == nil {
 		return true
 	}
@@ -486,8 +490,17 @@ func (c *closure) release() bool {
 	c.runs.letTrim()
 	// Under the lock and behind the fence: this Machine gives out nothing more.
 	c.spent = c.spent || c.machine != nil && c.machine.Spent()
-	if c.view != nil && c.view.Close() != nil {
-		return false
+	if succeeded && c.machine != nil && c.machine.Abandon() != nil {
+		return false // the budget is that of the next Machine too
+	}
+	if c.view != nil {
+		end := c.view.Close
+		if succeeded {
+			end = c.view.CloseSucceeded
+		}
+		if end() != nil {
+			return false
+		}
 	}
 	if c.answers != nil {
 		_ = c.answers.Release() // with the view the closure goes, and its table
@@ -539,14 +552,18 @@ func (s *roleState) reset(keep record.Hash) {
 	if s.closure == nil {
 		s.order.end.Store(nil)
 	}
+	next := s.succeeds(keep)
 	kept := s.held[:0]
 	for _, c := range s.held {
-		closed := c.release() // it waits for a publication that runs
+		closed := c.releaseUnder(next.replaces(c.hash)) // it waits for a publication that runs
 		if c.spent {
 			s.spend(c.hash)
 		}
 		if c.published.wrote() {
-			s.gone = true
+			if s.gone == nil {
+				s.gone = map[record.Hash]bool{}
+			}
+			s.gone[c.hash] = true
 		}
 		if !closed {
 			c.restart = c.runs.reserved(c.hash) // after release, which has the stream lock
@@ -555,6 +572,12 @@ func (s *roleState) reset(keep record.Hash) {
 	}
 	clear(s.held[len(kept):])
 	s.held = kept
+	if next != nil && next.view != nil && s.closure == nil { // its roles are about to be built, not kept
+		s.producer.Load().startsOver()
+		if r := s.order.repl; r != nil {
+			r.retired.startsOver()
+		}
+	}
 }
 
 // keepsOwnOrigin reports that a reset for keep keeps the origin: it is A's own origin with
@@ -591,7 +614,8 @@ func (s *roleState) heldErr() error {
 // the empty baseline: no claim, no cut, slots from 1, over acknowledged data. Until the
 // view retires, the claims alone prevent that (errHeld). With all of them retired the old
 // view closes, and the check of the disk (CheckEarlierData) lets the same authority pass.
-// It holds until a view can be restored from a checkpoint (6e).
+// It holds until a view can be restored from a checkpoint (6e). A view that a takeover left begins at everything that was
+// published before it, so it is no such second view (succession.replaces).
 var errGone = fmt.Errorf("normalnode: A's view of this lifetime has published and is gone; another would start empty over its data: %w", fsapi.Busy)
 
 // errSpent refuses a second Machine under an authority whose first one gave out a slot,
@@ -618,15 +642,21 @@ func (s *roleState) spentErr(hash record.Hash) error {
 	return nil
 }
 
-// secondErr reports why A builds no view now. An exit does not ask it (heldErr).
-func (s *roleState) secondErr() error {
+// secondErr reports why A builds no view now, under no authority that a takeover brought. An exit does not ask it (heldErr).
+func (s *roleState) secondErr() error { return s.secondErrUnder(record.Hash{}) }
+
+// secondErrUnder is secondErr for the authority hash.
+func (s *roleState) secondErrUnder(hash record.Hash) error {
 	if err := s.heldErr(); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.gone {
-		return errGone
+	next := s.succeeds(hash)
+	for old := range s.gone {
+		if !next.replaces(old) {
+			return errGone
+		}
 	}
 	return nil
 }

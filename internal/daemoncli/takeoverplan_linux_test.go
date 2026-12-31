@@ -151,7 +151,11 @@ func (l *planLab) plan(m int, args ...string) admin.TakeoverPlan {
 	if blocked := len(p.Blocks) > 0; blocked != errors.Is(err, errPlanBlocked) || blocked != (p.Verdict == admin.PlanBlocked) || (!blocked && err != nil) {
 		l.t.Fatalf("daemon %d: %d blocks, %s, but %v", m, len(p.Blocks), p.Verdict, err)
 	}
-	if len(p.NotKnown) < 8 || !strings.Contains(p.Note, "promises nothing") {
+	least := 8
+	if slices.ContainsFunc(p.NotKnown, func(u admin.PlanLine) bool { return u.Name == normalnode.UnknownLifeOfB }) {
+		least = 6 // A makes the plan about a lost B: nothing is unknown about the disk of A
+	}
+	if len(p.NotKnown) < least || !strings.Contains(p.Note, "promises nothing") {
 		l.t.Fatalf("daemon %d does not say what it cannot know: %s", m, out.String())
 	}
 	return p

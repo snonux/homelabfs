@@ -11,6 +11,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 )
 
 // ownerFillTime bounds how long one look fills the copies of the lost partner. The next look goes on.
@@ -23,6 +24,9 @@ func (n *Node) selectedHere(ctx context.Context, a record.NormalAuthority) (ref 
 	c := n.catchUp.Load()
 	if c.self != a.Sequencer {
 		return ref, false, fmt.Errorf("normalnode: this node is launch %s, and the sequencer of the authority is %s: what that one selected last is not known here", c.self.Incarnation, a.Sequencer.Incarnation)
+	}
+	if n.repl.retired.hasStopped() {
+		return ref, false, fmt.Errorf("%w. An A whose memory is in doubt does not stay: the way on is %s", errContradiction, takeover.NeedsTakeover)
 	}
 	own, err := c.lookAtOwn(ctx, a, &segment.OriginLooks{})
 	if err != nil {

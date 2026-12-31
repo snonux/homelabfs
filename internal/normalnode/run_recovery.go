@@ -100,7 +100,7 @@ func (s *roleState) begin(ctx context.Context, a record.NormalAuthority, mayKeep
 		return nil, err
 	}
 	if s.local == a.Sequencer {
-		if err := errors.Join(s.secondErr(), s.spentErr(hash)); err != nil {
+		if err := errors.Join(s.secondErrUnder(hash), s.spentErr(hash)); err != nil {
 			return nil, err // no disk helps this process
 		}
 	}

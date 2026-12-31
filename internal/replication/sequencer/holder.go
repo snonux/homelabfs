@@ -51,6 +51,47 @@ func (m *Machine) DenyQueued(ctx context.Context, code fsapi.Errno) error {
 	return errors.Join(errs...)
 }
 
+// Abandon gives back every place in the budget that this Machine has, that of an open slot too, and ends the Machine. The budget may be
+// that of a later Machine, which gets no turn as long as this one has it. The caller knows that nobody asks this one any more, and that
+// what became of its open slot was decided elsewhere (a takeover in which A stayed, task n15). Nobody gets an answer. A Machine
+// with runs is not abandoned.
+func (m *Machine) Abandon() error {
+	if m.runs.gave() {
+		return fmt.Errorf("%s: a run keeps what it has", errPrefix)
+	}
+	m.poisoned = true
+	var errs []error
+	for lease := range m.queued {
+		if err := lease.Release(); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		delete(m.queued, lease)
+	}
+	for lease := range m.barriers {
+		if err := lease.Release(); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		delete(m.barriers, lease)
+	}
+	if s := m.slot; s != nil {
+		if err := s.lease.Release(); err != nil {
+			errs = append(errs, err)
+		} else {
+			m.slot = nil
+		}
+	}
+	if b := m.barrier; b != nil {
+		if err := b.lease.Release(); err != nil {
+			errs = append(errs, err)
+		} else {
+			m.barrier = nil
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // DenyUngranted is DenyQueued for an A that grants nothing more. It answers the dispatched
 // request too, unless something of it is staged or it has its grant.
 func (m *Machine) DenyUngranted(ctx context.Context, code fsapi.Errno) error {

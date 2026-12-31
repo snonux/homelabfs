@@ -389,7 +389,7 @@ func CheckSuccessor(s Successor, p Pair, h AttemptHeader) (record.Hash, string) 
 // D2 attempt reservation, the I1 successor hash, the M2/M3 recovery refs, and
 // the successor input. Every retry builds the identical manifest.
 func BuildManifest(log Recorded, r Request, p Pair, s Successor) (record.TransitionManifest, error) {
-	m := record.TransitionManifest{Transition: s.Promise.Transition, Trigger: uint8(r.Header.Trigger), Promise: s.Promise,
+	m := record.TransitionManifest{Transition: s.Promise.Transition, Trigger: r.Header.Trigger.ofManifest(), Promise: s.Promise,
 		Sequencer: p.A, Partner: p.B, Reports: sortedRefs(s.Reports), Fences: sortedHashes(s.Fences),
 		Predecessors: sortedHashes(r.Header.Predecessors), Frontend: FrontendFor(r.Attempt)}
 	i1 := completed(log, codeI1)[record.UUID{}]
