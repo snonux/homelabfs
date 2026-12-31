@@ -43,7 +43,7 @@ func (t *takeoverControl) savesBase(ctx context.Context) (reply admin.TakeoverRe
 		return reply, refusedFor(takeoverNotBuilt, "nothing: without the keys no takeover came before", "this daemon runs without "+fenceDirField+" and "+guestField)
 	}
 	if reply.Files, err = t.fence.base(ctx); err == nil {
-		reply.Note = "copy both files under these names beside the authority file of the node that comes back, and start its daemon"
+		reply.Note = "copy these files under their names beside the authority file of the node that comes back, and start its daemon"
 	}
 	return reply, err
 }

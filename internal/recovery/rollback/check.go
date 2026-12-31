@@ -56,6 +56,10 @@ func Check(ctx context.Context, in restore.Input, limits logicalview.Limits) (*n
 	if err != nil {
 		return nil, none, err
 	}
+	_, cut := v.Through()
+	if len(result.Cuts) != 1 || cut == nil || result.Cuts[0].Selected != *cut {
+		return nil, none, fmt.Errorf("rollback: %w: the files end at another write than the record of the cut says", fsapi.Stale)
+	}
 	return v, result, nil
 }
 

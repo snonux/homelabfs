@@ -384,6 +384,7 @@ func TestWhoShowsACut(t *testing.T) {
 			"successor_roles.go inheritedTrust.same: view.Parts",
 			"successor_roles.go roleState.rootOf: view.Inherited",
 			"successor_roles.go succession.begins: view.Inherited",
+			"successor_roles.go succession.rootMode: view.Inherited",
 			"successor_roles.go succession.opens: view.Digest",
 			"successor_roles.go succession.opens: view.Succeed",
 			"successor_first_write.go succession.root: view.Inherited", // for the first write, which has it from no reply

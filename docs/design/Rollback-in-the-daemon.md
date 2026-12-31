@@ -77,6 +77,12 @@ promise in `L4` (the fence still builds them in memory), and `L7` begins with th
 | `L6` | `rollback-install --record` at A and B: the two frames of the new stream of A, `OriginOpen` and kind 19, read back |
 | `L7` | (1) `rollback-retire` at each old directory: `promise.Store.Retire` with the kind 19 frame, three receipts. (2) `rollback-install --authority` at all three new nodes: the authority, the view and the record, read back, three receipts. (3) **The commit:** one transaction compares the hold and the records of this transition, and the grant, the activation and the reservation at their revisions of `L2`. It writes the new grant, the activation with the same attempt, the policy with the new history and without the hold |
 
+**In etcd, as built with R4** ([keys and transactions](../spec/Coordination.md#rollback)), where this text was silent: `L2` and `L7` need a certificate with the operator's and
+the controller's rights, as `authority-register` does. The serial is one for the cluster, and `L2` takes it above what the statements know. There is one hold at a time, and
+`PutPolicy` refuses everything under it. The terms have the registry revision of etcd's policy, or `L2` refuses them. A takeover that has reserved and not ended blocks `L2`,
+also if the plan names it: end it first. `L2` marks the ended generations as used too, as policy and grant forget them. The activation has the plan hash as its manifest, and
+`L7` leaves a record of its own, so that it is known as committed also behind a later takeover.
+
 **A new daemon does not touch its promise store for a restored authority before etcd's activation names exactly that authority** (B3). Else it would meet the
 old grant, take it for another lineage and be quarantined for the rest of its life. Until then it says that it waits for the rollback.
 
@@ -99,7 +105,8 @@ always makes another configuration. *Corrected while it was built: the first tex
 - **The first change.** As ever no read has an answer before the first change of an authority. The lab mount makes one: it gives the root the mode that it has in the set.
 - **The next takeover** takes it as its predecessor, with the restored view as the base, as a takeover of a successor does.
 - **A's first two frames** are those of `L6`, byte for byte. A writes them when it opens its journal for the first time, before anything else.
-  They travel to B and C as every frame does. Every reader of A's stream has to know kind 19: the survey of a checkpoint's lease and the one of an unopened
+  B and C have the same two frames beside their authority, and put them into their copy of A's journal before they open one of their own. *(Review of 2026-12-31: with the
+  catch-up alone, an A that died before its first round blocked every takeover, and writes that C had confirmed by then stayed out of reach.)* Every reader of A's stream has to know kind 19: the survey of a checkpoint's lease and the one of an unopened
   stream do not today (m4).
 
 ## What keeps the old history out
@@ -138,7 +145,8 @@ overwritten one (m5). A crash in the middle of that write leaves no identity eit
 
 A volume that has formed can be rolled back once more on purpose: its authority is then one that served, its slots are counted, and the operator approves their
 loss with the plan. That is also the way on where a restored etcd does not know the rollback and no newer copy of etcd exists. (N3: a takeover before the first write needs no second rollback.
-Each node has a frame of its own from the start, as before the commit of a takeover, and the tests of R2 take such a volume over, also by a cold start.)
+Each node has a frame of its own from the start, as before the commit of a takeover, and the tests of R2 take such a volume over, also by a cold start. As under every
+first authority, a B that is lost before A and C have any frame of its journal has to come back once: A and C cannot know what it wrote.)
 
 `rollback-plan` wants the statements of **all** directories that etcd's activation, the marks and a superseded transition name, and refuses a `committed.json` under
 an authority that the plan does not name as one that served. So nothing hangs on the operator's memory.
@@ -170,8 +178,8 @@ Openly, with the slice that builds it (M7):
 | --- | --- | --- |
 | R1 | the restored view: a checkpoint as a base file with all its answers; `rollback-check` | a set of three real daemons, checked and read back; each fault of the validator |
 | R2 | `RestoredAuthority`; a daemon that installs one, starts again under it, and is taken over | in process: files, IDs, checkpoints and trims over a kind 19, a takeover, also right behind the formation (N3), a cold start; a missing or another view; an authority that etcd does not name yet |
-| R3 | handles with the generation | the server; an old handle after a rollback, and after a takeover behind it |
-| R4 | etcd: `L2`, `L7`, supersede, the refusals under a hold | contract tests over memory and a real etcd, races with a takeover before and behind `L2` |
+| R3 | handles with the generation. *Built 2026-12-31: [Lab mount](Lab-mount.md#file-handles)* | the server; an old handle after a rollback, and after a takeover behind it |
+| R4 | etcd: `L2`, `L7`, supersede, the refusals under a hold | contract tests over memory and a real etcd, races with a takeover before and behind `L2`. *Built 2026-12-31* (`internal/coord/rollback.go`), nothing calls it yet |
 | R5 | `rollback-state`, `rollback-shut`, `rollback-retire` | starts of a daemon on a shut directory, also one that had opened the file; a crash at each write |
 | R6 | plan with terms, approve, run, install; the machine | every step cut in two; the whole way with three real daemons; begin again before and behind the commit |
 | R7 | S01 step 5 and S02 in VMs with real ZFS and a Linux client | `cb5` |

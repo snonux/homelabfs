@@ -9,7 +9,6 @@ package normalnode
 // Without both of them, whole and of this very authority, nothing is installed: the volume would look empty.
 
 import (
-	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -24,6 +23,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/rollback"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
 	"golang.org/x/sys/unix"
 )
 
@@ -67,27 +67,30 @@ func (n *Node) beginsRestored(ctx context.Context, a record.NormalAuthority) err
 	if n.takeover.successors == nil {
 		return n.takeover.noSuccessor
 	}
-	base, err := n.takeover.successors.base(hash)
+	if err := n.onlyRestored(ctx, a); err != nil {
+		return err
+	}
+	start, err := n.takeover.successors.start(hash)
+	if err != nil {
+		return err
+	}
+	base, err := n.takeover.successors.base(hash) // the last look, as this file can be large and the daemon asks at each tick
 	if err != nil {
 		return err
 	}
 	if base == nil {
-		return fmt.Errorf("%w: %s is missing", ErrNoBase, n.takeover.successors.BasePath(hash))
-	}
-	start, err := loadStart(n.takeover.successors.StartPath(hash))
-	if err != nil {
-		return err
+		return fmt.Errorf("%w: %s is missing. It is the same file at each node: copy it from another one", ErrNoBase, n.takeover.successors.BasePath(hash))
 	}
 	if _, err := start.Verify(a, base); err != nil {
 		return err
 	}
-	if err := n.onlyRestored(ctx, a); err != nil {
+	if err := n.join(ctx, a, hash); err != nil { // before the frames, as every frame of a launch is behind its record
 		return err
 	}
 	if err := n.writesStart(ctx, a, start); err != nil {
 		return fmt.Errorf("normalnode: the first frames under a rollback: %w", err)
 	}
-	k := &succession{hash: hash, view: base, limits: settingsOf(n.repl.roles.cfg).limits}
+	k := &succession{hash: hash, view: base, limits: settingsOf(n.repl.roles.cfg).limits, restored: true}
 	for _, raw := range start.Predecessors {
 		p, err := record.DecodeNormalAuthority(raw)
 		if err != nil {
@@ -149,33 +152,50 @@ func namedInEtcd(ctx context.Context, reader ActivationReader, a record.NormalAu
 	return nil
 }
 
-func loadStart(path string) (s rollback.Start, err error) {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+// start reads what the rollback of that authority left out, and makes the file durable: a person brought it, and without it this node never
+// starts again under the authority.
+func (s *SuccessorFiles) start(hash record.Hash) (x rollback.Start, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	name := s.StartPath(hash)
+	fd, err := unix.Open(name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return s, fmt.Errorf("normalnode: the record of the rollback: %w", &fs.PathError{Op: "open", Path: path, Err: err})
+		return x, fmt.Errorf("normalnode: the record of the rollback, which is the same file at each node and can be copied from another one: %w", &fs.PathError{Op: "open", Path: name, Err: err})
 	}
-	f := os.NewFile(uintptr(fd), path)
+	f := os.NewFile(uintptr(fd), name)
 	defer func() { _ = f.Close() }()
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
-		return s, err
+		return x, err
 	}
 	if err := checkPrivateUpTo(st, maxStartBytes); err != nil {
-		return s, fmt.Errorf("normalnode: the record of the rollback %s: %w", path, err)
+		return x, fmt.Errorf("normalnode: the record of the rollback %s: %w", name, err)
 	}
 	raw := make([]byte, st.Size)
 	if _, err := io.ReadFull(f, raw); err != nil {
-		return s, fmt.Errorf("normalnode: the record of the rollback %s: %w", path, err)
+		return x, fmt.Errorf("normalnode: the record of the rollback %s: %w", name, err)
 	}
-	if s, err = rollback.DecodeStart(raw); err != nil {
-		err = fmt.Errorf("%s: %w", path, err)
+	if x, err = rollback.DecodeStart(raw); err != nil {
+		return x, fmt.Errorf("%s: %w", name, err)
 	}
-	return s, err
+	if err := s.synced(s.syncFile(f)); err != nil {
+		return x, err
+	}
+	return x, s.syncNames(path.Dir(name))
+}
+
+// copiesStart is for B and C. No look at the copies of this node runs beside it (takeover_unopened.go).
+func (n *Node) copiesStart(ctx context.Context, start rollback.Start, limits segment.OriginLimits) error {
+	if c := n.catchUp.Load(); c != nil {
+		defer c.begins()()
+	}
+	return receiver.BeginCopy(ctx, n.journal, limits, start.Open, start.Loss)
 }
 
 // writesStart makes the two frames of the rollback the first two of A's own stream. An earlier try may have written them, or the first alone; any
 // other frame there is refused. B and C open theirs, as before the commit of a takeover: without a frame of its own a node proves nothing when A
-// dies before the first write.
+// dies before the first write. Before that they put the two frames of A into their copy of its journal. The volume has files from the start, and
+// without a copy of that journal no takeover can begin if A is lost before the catch-up brought them.
 func (n *Node) writesStart(ctx context.Context, a record.NormalAuthority, start rollback.Start) error {
 	roles, self := n.repl.roles.cfg, n.repl.local
 	shared, ok := roles.Journals.(interface{ Shared() *SharedJournals })
@@ -186,12 +206,18 @@ func (n *Node) writesStart(ctx context.Context, a record.NormalAuthority, start 
 	switch {
 	case self == a.Sequencer:
 	case self == a.OwnerPartner:
+		if err := n.copiesStart(ctx, start, shared.Shared().limits); err != nil {
+			return err
+		}
 		return shared.Shared().begin(ctx, stream, self)
 	case self.Node == a.Sequencer.Node || self.Node == a.OwnerPartner.Node:
 		return nil // a later launch, which waits for a takeover
 	default: // C, which the authority names by its node alone. Only its first launch needs this
 		had, err := segment.OriginStreams(ctx, n.journal, a.Cluster, stream.Volume, self.Node)
 		if err != nil || slices.ContainsFunc(had, func(s record.OriginStream) bool { return s.Generation == stream.Generation && s.Epoch == stream.Epoch }) {
+			return err
+		}
+		if err := n.copiesStart(ctx, start, shared.Shared().limits); err != nil {
 			return err
 		}
 		return shared.Shared().begin(ctx, stream, self)
@@ -210,24 +236,5 @@ func (n *Node) writesStart(ctx context.Context, a record.NormalAuthority, start 
 	if err != nil {
 		return err
 	}
-	cursor, err := j.Cursor(ctx, nil)
-	if err != nil {
-		return err
-	}
-	has := 0
-	for ; has < len(frames); has++ {
-		raw, _, err := cursor.Next(ctx)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil || !bytes.Equal(raw, frames[has]) {
-			return errors.Join(fmt.Errorf("frame %d of this launch's journal is another one", has+1), err)
-		}
-	}
-	for _, raw := range frames[has:] {
-		if _, err := j.Append(ctx, raw); err != nil {
-			return err
-		}
-	}
-	return nil
+	return receiver.BeginsWith(ctx, j, frames...)
 }

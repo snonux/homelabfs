@@ -9,9 +9,8 @@
 > path's wiring or these keys; before changing the transition participant
 > (task 255), the restart driver (task 355) or the accept-loss key (task
 > 005). Sections: keys, defaults, default-path proof, tests, race run, not
-> done, transition participant (255), ordered first launch, restart driver (355), accept-loss key
-> (W2). [Not installed](#not-installed-ad5-t6) and
-> [Etcd watch](#etcd-watch-ad5-t1) (ad5) follow the defaults.
+> done, transition participant (255), ordered first launch, restart driver (355), accept-loss key (W2).
+> [Not installed](#not-installed-ad5-t6) and [Etcd watch](#etcd-watch-ad5-t1) (ad5) follow the defaults.
 
 ## Keys
 

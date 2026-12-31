@@ -106,6 +106,8 @@ practice; reuse is improbable, not excluded. The allocation therefore also
 names the object incarnation. Decision (standing default, smallest change): no
 separate incarnation field, because fsapi has no other incarnation to carry. No
 node, server instance, session, connection or credential is in a handle.
+Since 2026-12-31 the lab mount of the distributed core has a second layout, with the
+recovery generation ([Lab mount](design/Lab-mount.md#file-handles)); this one stays for a single node.
 
 **ESTALE.**
 

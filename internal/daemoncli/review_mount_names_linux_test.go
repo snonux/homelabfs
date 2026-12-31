@@ -58,10 +58,10 @@ func TestReviewMountOtherChangesOverATakeover(t *testing.T) {
 				}
 				f, s, h := fmt.Sprintf("x-%s-%d", c.name, n), fmt.Sprintf("s-%s-%d", c.name, n), fmt.Sprintf("h-%s-%d", c.name, n)
 				body := c.ask("CREATE", 8, append(be32(dirop(c.root, f), 1), none...))
-				if len(body) < 44 {
+				if len(body) < 60 {
 					return
 				}
-				fh := body[8:44]
+				fh := body[8:60]
 				set := be32(be32(opaque(nil, fh), 1), 0o640)
 				set = append(set, none...)
 				if c.ask("SETATTR", 2, set) == nil ||

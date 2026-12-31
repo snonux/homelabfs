@@ -629,6 +629,9 @@ func TestWhoRunsTheService(t *testing.T) {
 			"successor_activated.go sameActivation: y.Partner",
 			"successor_choice.go SuccessorFiles.Choose: x.Partner",
 		},
+		"The authority of a rollback compares the partner's launch with etcd, and opens no service": {
+			"restored.go namedInEtcd: x.Partner",
+		},
 		"V1 compares the partner's launch with etcd and with its own launch, and opens no service": {
 			"successor_replica.go SuccessorFiles.keepsFollowed: now.Partner",
 			"successor_serve.go successorServer.activated: a.Partner",

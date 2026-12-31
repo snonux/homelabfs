@@ -36,6 +36,8 @@ func (c *Client) GetPolicy(ctx context.Context) (Snapshot, error) {
 
 // PutPolicy atomically replaces a complete policy at an exact expected revision.
 // Expected zero creates only. Changes do not revoke sessions or activate a history.
+// Under a loss_hold it changes nothing at all, of no volume and no mode: L7 of the rollback
+// needs the policy as its L2 left it. The hold itself comes and goes by these two only.
 func (c *Client) PutPolicy(ctx context.Context, expected int64, p Policy) (Snapshot, error) {
 	if err := c.check(); err != nil {
 		return Snapshot{}, err
@@ -43,7 +45,7 @@ func (c *Client) PutPolicy(ctx context.Context, expected int64, p Policy) (Snaps
 	if c.capability != Operator {
 		return Snapshot{}, ErrDenied
 	}
-	if expected < 0 || p.Registry.Cluster != c.cluster {
+	if expected < 0 || p.Registry.Cluster != c.cluster || p.LossHold != nil {
 		return Snapshot{}, ErrDenied
 	}
 	if err := p.Validate(); err != nil {
@@ -57,6 +59,9 @@ func (c *Client) PutPolicy(ctx context.Context, expected int64, p Policy) (Snaps
 		old, err := c.GetPolicy(ctx)
 		if err != nil {
 			return Snapshot{}, err
+		}
+		if old.Policy.LossHold != nil {
+			return Snapshot{}, fmt.Errorf("%w: transition %s", ErrLossHold, old.Policy.LossHold.Transition)
 		}
 		if old.Revision != expected {
 			return Snapshot{}, ErrConflict
@@ -99,6 +104,9 @@ func (c *Client) Allocate(ctx context.Context, req Request) (Allocation, error) 
 	}
 	snapshot, err := c.GetPolicy(ctx)
 	if err != nil {
+		return Allocation{}, err
+	}
+	if err := snapshot.Policy.held(req.Volume); err != nil {
 		return Allocation{}, err
 	}
 	if snapshot.Revision != req.PolicyRevision {

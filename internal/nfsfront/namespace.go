@@ -108,7 +108,7 @@ func (s *Server) created(ctx context.Context, c *call, e *encoder, dir fsapi.Obj
 	e.uint32(status)
 	if status == nfs3OK {
 		e.bool(true)
-		e.opaque(encodeHandle(res.Attr.Object))
+		e.opaque(s.handleOf(res.Attr.Object))
 		e.bool(true)
 		s.fattr(e, res.Attr)
 	}

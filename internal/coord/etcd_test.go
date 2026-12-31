@@ -39,6 +39,7 @@ type testEtcd struct {
 	endpoint string
 	next     byte
 	stop     func()
+	config   *embed.Config
 }
 
 func TestEtcdContract(t *testing.T) {
@@ -156,7 +157,17 @@ func (s *testEtcd) fixture(t *testing.T) fixture {
 		t.Cleanup(func() { _ = c.Close() })
 		clients = append(clients, c)
 	}
-	return fixture{clients[0], clients[1], clients[2], func(revision int64) error { _, err := s.root.Compact(t.Context(), revision); return err }}
+	for _, name := range []string{"operator", "controller"} {
+		if _, err := s.root.UserGrantRole(t.Context(), "both", fmt.Sprintf("%s-%d", name, s.next)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	both, err := NewEtcd(t.Context(), s.clientConfig(t, "both", Operator, clusterID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = both.Close() })
+	return fixture{clients[0], clients[1], clients[2], func(revision int64) error { _, err := s.root.Compact(t.Context(), revision); return err }, both}
 }
 
 func (s *testEtcd) clientConfig(t *testing.T, name string, cap Capability, clusterID [16]byte) EtcdConfig {
@@ -182,19 +193,8 @@ func startEtcd(t *testing.T) *testEtcd {
 	cfg.AdvertisePeerUrls = cfg.ListenPeerUrls
 	cfg.InitialCluster = cfg.InitialClusterFromName(cfg.Name)
 	cfg.ClientTLSInfo = transport.TLSInfo{CertFile: cert, KeyFile: key, TrustedCAFile: pki.ca, ClientCertAuth: true, MinVersion: tls.VersionTLS13}
-	server, err := embed.StartEtcd(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var once sync.Once
-	stop := func() { once.Do(server.Close) }
-	t.Cleanup(stop)
-	select {
-	case <-server.Server.ReadyNotify():
-	case <-time.After(15 * time.Second):
-		t.Fatal("embedded etcd start timeout")
-	}
-	s := &testEtcd{pki: pki, endpoint: clientURL.String(), stop: stop}
+	s := &testEtcd{pki: pki, endpoint: clientURL.String(), config: cfg}
+	s.serve(t)
 	config := s.clientConfig(t, "root", Operator, id(1))
 	transport, err := loadTLS(config)
 	if err != nil {
@@ -207,7 +207,7 @@ func startEtcd(t *testing.T) *testEtcd {
 	t.Cleanup(func() { _ = s.root.Close() })
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	for _, name := range []string{"root", "operator", "controller", "daemon"} {
+	for _, name := range []string{"root", "operator", "controller", "daemon", "both"} {
 		if _, err := s.root.UserAddWithOptions(ctx, name, "", &clientv3.UserAddOptions{NoPassword: true}); err != nil {
 			t.Fatal(err)
 		}
@@ -222,6 +222,23 @@ func startEtcd(t *testing.T) *testEtcd {
 		t.Fatal(err)
 	}
 	return s
+}
+
+// serve starts the server on the directory of its configuration.
+func (s *testEtcd) serve(t *testing.T) {
+	t.Helper()
+	server, err := embed.StartEtcd(s.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	s.stop = func() { once.Do(server.Close) }
+	t.Cleanup(s.stop)
+	select {
+	case <-server.Server.ReadyNotify():
+	case <-time.After(15 * time.Second):
+		t.Fatal("embedded etcd start timeout")
+	}
 }
 
 func newPKI(t *testing.T) *testPKI {

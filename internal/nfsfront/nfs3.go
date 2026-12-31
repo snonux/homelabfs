@@ -309,7 +309,7 @@ func (s *Server) lookup(ctx context.Context, c *call, e *encoder) bool {
 		return true
 	}
 	e.uint32(nfs3OK)
-	e.opaque(encodeHandle(child))
+	e.opaque(s.handleOf(child))
 	e.bool(true)
 	s.fattr(e, res.Attr)
 	s.postAttr(ctx, e, c.cred, dir)
@@ -565,7 +565,7 @@ func (s *Server) create(ctx context.Context, c *call, e *encoder) bool {
 	e.uint32(status)
 	if status == nfs3OK {
 		e.bool(true)
-		e.opaque(encodeHandle(attr.Object))
+		e.opaque(s.handleOf(attr.Object))
 		e.bool(true)
 		s.fattr(e, attr)
 	}

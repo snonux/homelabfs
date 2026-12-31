@@ -506,8 +506,8 @@ scope, feature deferred); the owner may override.* Off by default.
   `loss-approve`, `accept-loss` and `loss-resume` are denied (above), and
   even if admitted would be rejected (`loss.ErrUnwired`). The full sequence over a real socket runs against
   the R08 simulator world (`TestW2AcceptLossOverAdminSocket`).
-- **Not done.** coord
-  `loss_hold` and the namespace serial, a durable step
+- **Not done.** coord's
+  `loss_hold` and namespace serial for accept-loss ([a rollback has them](../Coordination.md#rollback)), a durable step
   store, a daemon evidence source, the typed request-identity wire version,
   and releasing or superseding a held reservation.
 
@@ -518,7 +518,7 @@ completion after it. A crash at any point resumes the same transition.
 | --- | --- |
 | `L0 PLANNED` | Preview only. No durable change. |
 | `L1 APPROVED` | Verify the token against the exact plan bytes, the current evidence digest and the expected registry revision; persist intent. A mismatch refuses with no change. |
-| `L2 RESERVED` | One coordination transaction (RC10) compares the policy revision and requires a normal policy (no emergency policy installed, [Coordination](../Coordination.md)); puts a `loss_hold{closure, transition}` into that policy, which bumps its revision; reserves the closure and registers the transition; allocates a fresh random recovery-generation UUID linked to the predecessors; and allocates the next identity-namespace serial. The controller then refuses to continue, with `registry-rollback`, unless the serial is above `observed_max_serial`; the reservation stays and the closure stays `BLOCKED`. Last, it re-reads the emergency registry (see below). From here the old generation can never be reopened. |
+| `L2 RESERVED` | One coordination transaction (RC10) compares the policy revision and requires a normal policy (no emergency policy installed, [Coordination](../Coordination.md)); puts a `loss_hold{closure, transition}` into that policy, which bumps its revision; reserves the closure and registers the transition; allocates a fresh random recovery-generation UUID linked to the predecessors (a rollback brings it, and `L2` [claims it](../Coordination.md#rollback), create-only); and allocates the next identity-namespace serial. The controller then refuses to continue, with `registry-rollback`, unless the serial is above `observed_max_serial`; the reservation stays and the closure stays `BLOCKED`. Last, it re-reads the emergency registry (see below). From here the old generation can never be reopened. |
 | `L3 PRESERVED` | Emergency recheck, then preserve every listed holder's old streams, replica copies and control roots: rename into a `loss-preserved/<transition>/` tree on the same pool, sync, and record a manifest of exact file hashes. Re-verify the hashes. Nothing is deleted or rewritten. |
 | `L4 FENCED` | Re-verify positive exclusion of every former launch and serving generation in the plan. Persist the new promise (RC07) at the prospective A and B before any acknowledgement. Missing exclusion stops here, waiting. |
 | `L5 MATERIALIZED` | Install the baseline plus the selected cut into fresh private roots on prospective A and B; verify both durable receipts. |

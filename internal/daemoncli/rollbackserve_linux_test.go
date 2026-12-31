@@ -28,6 +28,7 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
 	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/recovery/rollback"
+	"git.buetow.org/homelabfs/internal/testport"
 )
 
 // rolling is a volume that is rolled back.
@@ -293,6 +294,46 @@ func TestAVolumeBeginsWithASnapshotSet(t *testing.T) {
 	x.makes(4, 2)
 	x.has(2)
 	x.takes(0xc3)
+}
+
+// A client that never unmounted has handles of before the rollback. The volume and the file live on under the same IDs, and still each of its calls is
+// stale, also behind the next takeover. A new mount sees the file as the set has it.
+func TestAHandleOfBeforeARollbackIsStale(t *testing.T) {
+	x := newRolling(t)
+	testNFSLoopback, testNFSUnreservedPorts = true, true // reserved ports need root
+	t.Cleanup(func() { testNFSLoopback, testNFSUnreservedPorts = false, false })
+	x.fresh(0xa1, func(_ int, c *Config) {
+		withLabMount(c, "127.0.0.1:"+itoa(testport.Reserve(t)))
+		c.AllOriginNFSLabTakeover, c.AllOriginPromiseGeneration = true, uuidN(0xa1).String() // withLabMount has that of before
+	})
+	x.made()
+	for m := range x.configs {
+		x.installs(m, nil)
+	}
+	x.commits()
+	x.forms()
+	x.floors()
+	generation := x.before.RecoveryGeneration
+	old := func(c *mountClient, fh []byte) {
+		t.Helper()
+		c.isStale("before the rollback", inGeneration(fh, generation[:]))
+		c.isStale("a build without generations", inGeneration(fh, nil))
+		if got := c.rpc.read(t, c.rpc.lookup(t, c.root, "file 0"), 0, 4096); len(got) != 0 {
+			t.Errorf("an old handle wrote %q", got)
+		}
+	}
+	atA, atC := x.mountAt(0, "a"), x.mountAt(2, "c")
+	file := atC.rpc.lookup(t, atC.root, "file 0")
+	if volume := x.before.Volumes[0].Volume; !bytes.Equal(file[4:20], volume[:]) {
+		t.Fatalf("the volume has another ID: %x", file)
+	}
+	old(atA, file)
+	old(atC, file)
+	x.takenOver()
+	old(atC, file)
+	if body := atC.ask("GETATTR", 1, opaque(nil, file)); body == nil {
+		t.Error("a handle of behind the rollback ended with the takeover")
+	}
 }
 
 // Each thing that is wrong beside the authority file, or on the disk, holds that node alone, and it writes nothing into its journals. Once it is

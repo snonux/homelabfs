@@ -10,7 +10,7 @@ only the project's own test client.
 > **What:** how two guests mount one shared volume with a kernel NFS client, and how a node's own
 > copy of it is rebuilt and compared. **When:** before work on the lab mount or on the check of the
 > replicas (L08). **Sections:** switch it on, how a call travels, durability, doubt, a larger volume, a volume that goes on, node C comes back, over a takeover, what a node says of its export, what a client sees,
-> limits; the view of a replica at one slot; inspect a replica.
+> file handles, limits; the view of a replica at one slot; inspect a replica.
 
 ## Switch it on
 
@@ -256,6 +256,7 @@ and excludes `all_origin_nfs_lab_restart` and `all_origin_nfs_lab_large`.
   call. A client that asked again would send the change a second time.
 - **What still ends the mount at C:** a change or a sync that failed on C's own disk (an error, or for a sync no room), and that C leads itself.
   Then every call gets `NFS3ERR_IO`, as [without the key](#doubt-ends-the-run).
+- **The handles go on.** A takeover keeps the [recovery generation](#file-handles) that they carry.
 - **A daemon that stops** answers the calls that wait with `NFS3ERR_IO`, else it could not end.
 - **A's clients** had their answers from C, through A. Their mount ends with A. They mount anew at C, and find
   all that they were told. B passes no calls on: it leads now and does not listen.
@@ -345,6 +346,22 @@ Either guest may mount A, C or both. There is no third.
 - **Not more than that.** No locks between guests, and [the rules above](#with-an-attribute-cache) on what is seen when.
   Two guests must not write one file at the same time.
 - **A slow call of one guest at A holds up the other there:** A passes on one call at a time.
+
+## File handles
+
+Since 2026-12-31 every file handle of this mount carries the recovery generation of the volume, always; no key. 52 bytes: `"HFS" 0x02`, the volume,
+the object, the generation. MOUNT at A and at C, LOOKUP, CREATE and the like and READDIRPLUS all give the same one.
+
+- **Why.** After a [rollback](Rollback-in-the-daemon.md#what-keeps-the-old-history-out) the volume and its files keep their IDs. The kernel of a
+  client that never unmounted would send its unwritten pages again.
+- **A handle of another generation, or without one,** is `NFS3ERR_STALE` for every call, and has no effect. A malformed one is `NFS3ERR_BADHANDLE`, as ever.
+- **It is fixed before the export listens.** The front end starts under an installed authority and takes its generation. A daemon never gets
+  another one, so a call that waits over a takeover is checked too, and before it waits.
+- **An older build** gave handles without a generation. A client that was mounted then has to mount again.
+- **Not here:** `nfs-serve` and the M1 export without `all_origin_nfs_lab_mount` keep [the first layout](../NFS4-result.md), 36 bytes. A rolled-back volume cannot
+  have the M1 export: `all_origin_restored` needs takeovers, and that export excludes them.
+
+Tests: `TestAHandleOfAnotherGenerationIsStale` and its neighbours (the front end), `TestAMountGoesOnOverATakeover`, `TestAHandleOfBeforeARollbackIsStale`.
 
 ## Limits
 

@@ -145,7 +145,7 @@ func (s *Server) objectNamed(c *call, a *fsapi.Attr) []byte {
 	if c.proc == procCreate {
 		e.bool(true) // post_op_fh3
 	}
-	e.opaque(encodeHandle(a.Object))
+	e.opaque(s.handleOf(a.Object))
 	e.bool(true)
 	s.fattr(e, a)
 	if c.proc == procCreate {

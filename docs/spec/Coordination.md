@@ -6,7 +6,7 @@
 > internal/coordination or its etcd use. **Sections:** Principal capabilities
 > and namespace; Policy and manual emergency admission; Allocation and
 > uncertain outcomes; Closure reservation (RC02 addendum); The first authority;
-> Publication claims (qa5); Reads, notifications and simulation; Validation
+> Withdrawals; Rollback; Publication claims (qa5); Reads, notifications and simulation; Validation
 > scope and dependencies. This
 > summary is not normative; the text below decides.
 
@@ -59,7 +59,7 @@ foreign clusters and sibling names are outside the grants. The controller needs
 read/write on reservation keys because its transaction compares absence before
 writing. RBAC cannot prevent a trusted controller from bypassing this API or
 semantically invalidating a grant; controller credentials must remain private.
-There is no key-delete or history-cleanup API. Restoring old etcd snapshots,
+There is no key-delete or history-cleanup API. A [rollback](#rollback) has keys of its own, which only the operator's role has. Restoring old etcd snapshots,
 namespace reuse and manual edits require the controlled recovery procedure from
 Takeover; a fresh/reduced etcd revision is never authority over storage promises.
 
@@ -208,7 +208,7 @@ most 32 × 2 × 8 KiB = 512 KiB (grant values are already far smaller).
 
 - **Attempt** (`transitions/`): `Format`, `Cluster`, `Attempt`, `Controller`
   (node and incarnation), `Trigger` (1 sequencer, 2 partner, 3 cold; 4 placement and 5 admit
-  assigned by EM20 and accepted by the reservation code since EM21),
+  assigned by EM20 and accepted by the reservation code since EM21; 6 a [rollback](#rollback), never from `Reserve`),
   `Members` (volume UUIDs, ascending, 1 to 32), `Predecessors` (lowercase hex
   `NormalAuthorityHash` of each predecessor authority, ascending),
   `Supersedes` (attempt UUIDs, ascending, 0 to 32), `PolicyRevision`, and
@@ -395,6 +395,47 @@ the launch, the authority's hash and the ordinals of the `FENCE_REQUESTED` and o
 
 **An etcd whose roles are older** than this key refuses the controller there. `CheckController` then says so, also to
 `takeover-start`: provision again from `Permissions`.
+
+## Rollback
+
+Status: implemented by slice R4 of `or3` (`internal/coord/rollback.go`); nothing calls it yet. It is the etcd side of `L2` and `L7` of a
+[rollback to a snapshot set](../design/Rollback-in-the-daemon.md#l1-to-l7), for a closure of one volume. *Decided under the owner's
+delegation, the safest default each time; the owner may override.*
+
+| Key | Meaning | Written by |
+|---|---|---|
+| `policy`, field `LossHold` | closure, transition and members of the one rollback that is between `L2` and `L7`; absent else, and then the bytes are those of before | `L2`, `L7` |
+| `losses/<transition>` | plan hash, ended generations, serial, both launches, revisions that the plan saw | `L2`, create-only |
+| `losses/<transition>/committed` | the bytes of the activation of `L7` | `L7`, create-only |
+| `generations/<generation>` | the recovery generation is used, for good | `L2`: the new one create-only, each ended one if it has no key |
+| `loss-serial` | the last identity-namespace serial of the cluster | `L2` |
+
+Values are canonical JSON of format 1, at most 8 KiB. **Only the operator's role reads and writes the last four.** Both transactions also write
+the controller's keys, so their certificate is of a user with both roles, as for `authority-register`. A node's certificates have no right there.
+
+- **`BeginRollback` (`L2`)** compares the policy, the grant, the activation and the reservation with the revisions of the plan, and that all
+  it creates is absent. It writes the hold, the loss, the reservation, `transitions/<transition>` (trigger 6, and as its controller no launch
+  that ever runs, so no node takes a step for it), the configuration, the serial and the generations. It refuses a generation that etcd or the plan knows (`ErrGenerationUsed`), an
+  epoch not above all of etcd, an active authority that the plan does not end, and another registry revision than the policy's.
+- **It takes a reservation** only of the attempt that made the active authority, or of the rollback whose hold it supersedes. A takeover that runs is `ErrRediscover`,
+  also if the plan saw or named it: it has to end first.
+- **Superseding.** `Supersedes` has to name the hold. The hold and the two records of each named rollback are compared as they are, also as absent. The earlier one then gets `ErrRollbackSuperseded` for ever, and its generation stays used.
+- **`CommitRollback` (`L7`)** compares the policy, the records and the reservation at the revision of `L2`, and the grant and the activation as `L2` saw them. It
+  writes the grant, the activation (`Manifest` is the plan hash, `Lineage` the new authority's), `committed`, and the policy with the new history and without the hold. The registry revision stays.
+- **Uncertain answers.** Both look again, and the same call can be made again at any time: it finds its own records, `L7` also behind a later takeover.
+  `ErrUnavailable` leaves the outcome open. `GetRollback` says `HELD`, `COMMITTED` or `SUPERSEDED`; `ErrNotFound` is an `L2` that was not made, or an etcd from before it.
+
+**Under a hold** nobody else changes the volume, whatever revision he read:
+
+| Call | |
+|---|---|
+| `Reserve`, `Activate`, `Allocate` | `ErrLossHold` for a member of the hold; it is an `ErrConflict` too, so a takeover has lost the race. Other closures go on |
+| `PutPolicy` | `ErrLossHold` for everything, an emergency too: the policy is one value, and `L7` needs it as it is. It never brings or takes a hold itself |
+| `RegisterFirst` | `ErrOtherAuthority` by the reservation; `ErrLossHold` where it would take the stored policy |
+| `RecordWithdrawal` | `ErrConflict`, as beside every reservation that the activation does not name |
+| a build from before | refuses the policy as not canonical, so it reserves, activates and allocates nothing |
+
+The [etcd gate](#withdrawals) of a daemon that serves ends by the reservation, as for a takeover. No key is ever deleted.
 
 ## Publication claims (qa5)
 
