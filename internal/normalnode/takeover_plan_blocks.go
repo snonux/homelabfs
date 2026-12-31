@@ -289,7 +289,7 @@ func (f planFacts) diskBlocks(l *planLines) {
 		l.add(BlockVolumes, "none: the first version takes over one volume only", "frames here tie %d volumes together", len(tied))
 	}
 	if most, _ := d.limits(); d.after() > most {
-		l.add(BlockSlots, "a newer checkpoint that this node has", "%d slots follow slot %d, the last one of a checkpoint here that can be used; one takeover takes %d, and %d of them are left for what is written up to C1", d.after(), d.base(), planSlots, planSlots-most)
+		l.add(BlockSlots, "a newer checkpoint, or with transactions a later start on which all nodes agree", "%d slots follow slot %d, the last one of a checkpoint or an agreed start here that can be used; one takeover takes %d, and %d of them are left for what is written up to C1", d.after(), d.base(), planSlots, planSlots-most)
 	}
 	if err := d.reports(); err != nil {
 		l.add(BlockReport, "none: one takeover takes no more of a node, and no trim runs beside all_origin_retirement. A copy into a new volume keeps the files", "this node could not report behind C1, and then the volume stays closed: %v", err)

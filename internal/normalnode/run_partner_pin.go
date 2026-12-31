@@ -186,7 +186,8 @@ func (r *Replication) unlatch(stream record.OriginStream) {
 // oldestReleased is the lowest frame of stream that belongs to a slot that the ordinary
 // role released and that covered, the last frame which a checkpoint covers, does not have
 // whole, with that slot's last frame; or 0 if there is none. A slot that the checkpoint
-// cuts into is kept whole: a recovery that starts in it would need its beginning.
+// cuts into is kept whole: a recovery that starts in it would need its beginning. What B forgot by a start that not
+// every node has is pinned from covered on, which is the cut of the last one that every node has.
 func (p *KeptPartner) oldestReleased(stream record.OriginStream, covered uint64) (from, last uint64) {
 	p.lock.Lock()
 	defer p.lock.Unlock()
@@ -194,6 +195,9 @@ func (p *KeptPartner) oldestReleased(stream record.OriginStream, covered uint64)
 		if s.stream == stream && s.last > covered && (from == 0 || s.first < from) {
 			from, last = s.first, s.last
 		}
+	}
+	if through := p.receipts.onDisk[stream]; through > covered && (from == 0 || covered+1 < from) {
+		from, last = covered+1, max(last, through)
 	}
 	return from, last
 }

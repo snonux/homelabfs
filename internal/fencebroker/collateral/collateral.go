@@ -28,7 +28,7 @@ import (
 
 const (
 	// Schema names the inventory document.
-	Schema       = "homelabfs.fence-collateral/1"
+	Schema       = "homelabfs.fence-collateral/2"
 	maxInventory = 64 << 10
 )
 
@@ -62,11 +62,16 @@ type Guest struct {
 	// which it reads once. No file shows it: the file may have changed since.
 	LoadedClusterSHA256 string `json:"loaded_cluster_sha256"`
 	// OwnVolumes are the volumes that a daemon there serves by its own configuration
-	// (volume_id, as nfs-serve does), whether the cluster file names them or not.
-	OwnVolumes  []string `json:"own_volumes"`
-	EtcdMembers []string `json:"etcd_members"`
-	Mounts      []string `json:"mounts"`
-	Workloads   []string `json:"workloads"`
+	// (volume_id, as nfs-serve does), whether the cluster file names them or not. One that
+	// it does not name is in no other guest.
+	OwnVolumes []string `json:"own_volumes"`
+	// AllOriginVolumes are the volumes of every configuration of replication-serve there
+	// (volume_id), also if its daemon is down or takes no part any more: it can start
+	// again. The cluster file names none of them, and every node of the volume has it.
+	AllOriginVolumes []string `json:"all_origin_volumes"`
+	EtcdMembers      []string `json:"etcd_members"`
+	Mounts           []string `json:"mounts"`
+	Workloads        []string `json:"workloads"`
 	// Complete is the statement of whoever looked that nothing else runs there and
 	// that nothing is added until the stop. The host cannot show it.
 	Complete bool `json:"complete"`
@@ -90,6 +95,12 @@ func New(inventory, clusterFile string) Source {
 	return Source{inventory: inventory, clusterFile: clusterFile, read: filestore.ReadFile}
 }
 
+// NewUnprivileged is New for tests and simulations: the files are the caller's own, and the
+// directories above are not looked at.
+func NewUnprivileged(inventory, clusterFile string) Source {
+	return Source{inventory: inventory, clusterFile: clusterFile, read: filestore.ReadFileUnprivileged}
+}
+
 // Roles returns every role that the target hosts, or could host without a change of
 // its cluster file, in the launch that the request names.
 //
@@ -105,8 +116,10 @@ func (s Source) Roles(ctx context.Context, allow codec.Allowlist, target codec.E
 	if err != nil {
 		return fencebroker.Found{}, err
 	}
-	// Only a volume of the cluster file can have a takeover.
-	if err := covers(roles, g.stated(), req); err != nil {
+	if err := covers(roles, g, req); err != nil {
+		return fencebroker.Found{}, err
+	}
+	if err := v.agree(allow, roles, g, req); err != nil {
 		return fencebroker.Found{}, err
 	}
 	for _, r := range append(g.own(), g.stated()...) {
@@ -222,9 +235,12 @@ func (v Inventory) consistent(allow codec.Allowlist, clusterDigest string, inClu
 			}
 			key := c.what + " " + c.id
 			other, taken := holder[key]
-			// Members of a volume of the cluster file all have it.
-			if shared := c.what == ownVolume && slices.Contains(inCluster, fencebroker.Role{Kind: fencebroker.RoleReplica, Subject: record.UUID(u)}); taken && (other == g.Name || !shared) {
+			// Members of a volume of the cluster file all have it, and so have the nodes of an all-origin one.
+			if shared := c.what == allOriginVolume || c.what == ownVolume && replica(inCluster, record.UUID(u)); taken && (other == g.Name || !shared) {
 				return fmt.Errorf("%w: %s and %s both have %s", ErrInventory, other, g.Name, key)
+			}
+			if other, taken := holder[otherKind[c.what]+" "+c.id]; taken {
+				return fmt.Errorf("%w: %s has %s, and %s has it as %s", ErrInventory, g.Name, key, other, otherKind[c.what])
 			}
 			holder[key] = g.Name
 		}
@@ -237,7 +253,10 @@ func (v Inventory) consistent(allow codec.Allowlist, clusterDigest string, inClu
 	return nil
 }
 
-const ownVolume = "own volume"
+const ownVolume, allOriginVolume = "own volume", "all-origin volume"
+
+// otherKind: a volume is one guest's own or an all-origin one, never both.
+var otherKind = map[string]string{ownVolume: allOriginVolume, allOriginVolume: ownVolume}
 
 // claim is one identity that only one guest can have.
 type claim struct{ what, id string }
@@ -247,7 +266,7 @@ func (g Guest) claims() []claim {
 	for _, l := range []struct {
 		what string
 		ids  []string
-	}{{ownVolume, g.OwnVolumes}, {"etcd member", g.EtcdMembers}, {"mount", g.Mounts}, {"workload", g.Workloads}} {
+	}{{ownVolume, g.OwnVolumes}, {allOriginVolume, g.AllOriginVolumes}, {"etcd member", g.EtcdMembers}, {"mount", g.Mounts}, {"workload", g.Workloads}} {
 		for _, id := range l.ids {
 			out = append(out, claim{l.what, id})
 		}
@@ -289,6 +308,10 @@ func volumeRoles(raw []byte, t codec.EnrolledTarget) (out []fencebroker.Role, er
 	return out, nil
 }
 
+func replica(roles []fencebroker.Role, volume record.UUID) bool {
+	return slices.Contains(roles, fencebroker.Role{Kind: fencebroker.RoleReplica, Subject: volume})
+}
+
 // wholeVolume is every role that a volume can have.
 func wholeVolume(v record.UUID) []fencebroker.Role {
 	return []fencebroker.Role{{Kind: fencebroker.RoleSequencer, Subject: v}, {Kind: fencebroker.RolePartner, Subject: v}, {Kind: fencebroker.RoleReplica, Subject: v}}
@@ -300,9 +323,9 @@ func identity(id string) record.UUID {
 	return record.UUID(u)
 }
 
-// own returns every role of the volumes that a daemon serves by its own configuration.
+// own returns every role of the volumes that no cluster file has to name.
 func (g Guest) own() (out []fencebroker.Role) {
-	for _, id := range g.OwnVolumes {
+	for _, id := range slices.Concat(g.OwnVolumes, g.AllOriginVolumes) {
 		out = append(out, wholeVolume(identity(id))...)
 	}
 	return out
@@ -322,10 +345,11 @@ func (g Guest) stated() (out []fencebroker.Role) {
 }
 
 // covers refuses a request for a volume or view that this guest does not have.
-// Its proof would close a view that lives elsewhere and goes on.
-func covers(inCluster, stated []fencebroker.Role, req codec.Request) error {
+// Its proof would close a view that lives elsewhere and goes on. Only a volume that
+// other nodes have too can have a takeover: one of the cluster file or an all-origin one.
+func covers(inCluster []fencebroker.Role, g Guest, req codec.Request) error {
 	for _, v := range req.Views {
-		if !slices.Contains(stated, fencebroker.Role{Kind: fencebroker.RoleMount, Subject: v}) {
+		if !slices.Contains(g.stated(), fencebroker.Role{Kind: fencebroker.RoleMount, Subject: v}) {
 			return fmt.Errorf("%w: view %v is not in this guest", ErrInventory, v)
 		}
 	}
@@ -337,8 +361,48 @@ func covers(inCluster, stated []fencebroker.Role, req codec.Request) error {
 		volumes = append(volumes, a.Volume)
 	}
 	for _, v := range volumes {
-		if !slices.Contains(inCluster, fencebroker.Role{Kind: fencebroker.RoleReplica, Subject: v}) {
-			return fmt.Errorf("%w: volume %v is not in the cluster file", ErrInventory, v)
+		if !replica(inCluster, v) && !slices.Contains(g.AllOriginVolumes, text(v)) {
+			return fmt.Errorf("%w: volume %v is neither in the cluster file nor an all-origin volume of %s: its configuration counts, also if no daemon runs", ErrInventory, v, g.Name)
+		}
+	}
+	return nil
+}
+
+// agree refuses all-origin volumes about which the guests contradict each other, the
+// cluster file or the authority of the request: then whoever looked has not looked well,
+// and "complete" is worth nothing. It is for a stop only. A stop that is recorded keeps
+// its answer (Present), whoever has the volumes by now.
+//
+// A guest without a volume that another one has is refused as a whole, as volumeRoles
+// does for a volume of the cluster file.
+func (v Inventory) agree(allow codec.Allowlist, inCluster []fencebroker.Role, target Guest, req codec.Request) error {
+	for _, g := range v.Guests {
+		for _, id := range g.AllOriginVolumes {
+			switch {
+			case replica(inCluster, identity(id)):
+				return fmt.Errorf("%w: %s has all-origin volume %s, which the cluster file names", ErrInventory, g.Name, id)
+			case !slices.Contains(target.AllOriginVolumes, id):
+				return fmt.Errorf("%w: %s has all-origin volume %s, which was not seen in %s", ErrInventory, g.Name, id, target.Name)
+			}
+		}
+	}
+	missing := func(volume record.UUID, member func(node record.UUID) bool) error {
+		for _, t := range allow.Targets {
+			g := v.Guests[slices.IndexFunc(v.Guests, func(g Guest) bool { return g.Name == t.Name })] // look found each one
+			if !replica(inCluster, volume) && member(t.Node) && !slices.Contains(g.AllOriginVolumes, text(volume)) {
+				return fmt.Errorf("%w: %s should have all-origin volume %s, which was not seen there", ErrInventory, t.Name, text(volume))
+			}
+		}
+		return nil
+	}
+	for _, a := range req.Form1.Predecessors {
+		if err := missing(a.Volume, func(n record.UUID) bool { return slices.Contains(a.Members, n) }); err != nil {
+			return err
+		}
+	}
+	for _, a := range req.Form2.FencePredecessors { // it names no members, so each guest has to have it
+		if err := missing(a.Volume, func(record.UUID) bool { return true }); err != nil {
+			return err
 		}
 	}
 	return nil

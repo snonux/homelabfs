@@ -363,9 +363,9 @@ node as its A, and a takeover of one leaves the others alone.
 - **The broker's plan names every volume of a guest,** with the roles sequencer, partner and replica, as a stop of the guest ends all its daemons. A takeover of one volume
   therefore stops the old A's guest also for the volumes that are healthy there: they lose that node, as in a power cut.
 - **Memory.** A daemon with the keys for the takeover fence limits itself to 5/8 of the system's memory. With several, give each a `GOMEMLIMIT`.
-- **Open: the broker's own [inventory](Fence-store.md#collateral-inventory) does not fit yet,** not with one volume either. It wants each daemon to have loaded the broker's cluster
-  file, and that file to name the volume; the file of these daemons names none, as the volumes are in etcd. As read from the code, it would refuse
-  such a takeover. The VM tests have a simple inventory of their own (`fencehost`). It has to be settled before a real broker is used.
+- **The broker's own [inventory](Fence-store.md#collateral-inventory)** names each volume of a guest in `all_origin_volumes`, and refuses a stop while
+  the guests differ in that. So configure a new volume at all three nodes before a takeover can be needed. All daemons of a guest load the same
+  cluster file, byte for byte. Still open: the command that writes that document; it should compare the volumes with those in etcd.
 
 *Decided 2026-12-31 under the owner's delegation; the owner may override:* one daemon stays with one volume, and a policy is not raised.
 Tried in VMs at a low load by the row `ThreeVolumes` ([run sheet](../lab/Native-suite.md#8-rows-in-vms)).

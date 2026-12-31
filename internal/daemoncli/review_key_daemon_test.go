@@ -157,9 +157,35 @@ func TestReviewKeyStopsWhileTransactionsRun(t *testing.T) {
 	}
 }
 
+// delivered waits until the others have all that daemon m wrote so far. One that leaves with a part of a write of its own keeps them from
+// every later start (part 18, item 8).
+func (s *txnCluster) delivered(m int) {
+	s.t.Helper()
+	stream, most := s.own(m), uint64(0)
+	s.await("the frames of a daemon at the others", func() bool {
+		o, ok := s.serves[m].catchUp.DeliveryObservation()
+		n := 0
+		for _, l := range o.Lag {
+			if l.Stream != stream {
+				continue
+			}
+			if most == 0 {
+				most = l.OwedTail
+			}
+			if l.Through >= most {
+				n++
+			}
+		}
+		return ok && most > 0 && n == 2
+	})
+}
+
 // C is cut off from the others until A takes no more, and comes back in the same launch. What was refused is nowhere, what was
-// answered is everywhere once, and the volume goes on.
+// answered is everywhere once, and the volume goes on. A takes no more once its journal has 48 MB that C lacks: each write here
+// has 16 KiB, so that this comes soon.
 func TestReviewKeyCAwayAndBack(t *testing.T) {
+	const size = 16 << 10
+	body := func(n int) []byte { return bytes.Repeat([]byte{byte('a' + n%26)}, size) }
 	s := newTxnCluster(t)
 	mark := filepath.Join(t.TempDir(), "cut")
 	o := retentionServeOptions
@@ -172,15 +198,16 @@ func TestReviewKeyCAwayAndBack(t *testing.T) {
 	s.run(o)
 	s.register()
 	file := s.must(2, createCommand(s.root(2), "moves")).Attr.Object
+	s.delivered(2)
 	if err := os.WriteFile(mark, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	want, no, name, moved := []byte{}, 0, "moves", 0
+	want, no, taken, name, moved := []byte{}, 0, 0, "moves", 0
 	write := func(n int) error {
-		_, err := s.call(1, clientRoot, fsapi.Command{Operation: fsapi.Write, Object: file, Offset: int64(n), Data: []byte{'x'}})
+		_, err := s.call(1, clientRoot, fsapi.Command{Operation: fsapi.Write, Object: file, Data: body(n)})
 		return err
 	}
-	for n := 0; no < 5 && n < 300; n++ {
+	for n := 0; no < 5 && n < 5000; n++ {
 		if n%8 == 7 {
 			s.number++ // one try only
 			to := fmt.Sprint("moved ", n)
@@ -191,22 +218,23 @@ func TestReviewKeyCAwayAndBack(t *testing.T) {
 			case out.Claimed:
 				t.Fatalf("claimed and not done: %+v", out)
 			}
-			want = append(want, 0)
 			continue
 		}
 		switch err := write(n); {
 		case err == nil:
-			want = append(want, 'x')
-		case errors.Is(err, fsapi.NoSpace) || errors.Is(err, fsapi.Unavailable):
+			want, taken = body(n), taken+1
+		case errors.Is(err, fsapi.NoSpace):
 			t.Logf("change %d: %v", n, err)
-			no, want = no+1, append(want, 0)
+			no++
+		case errors.Is(err, fsapi.Unavailable): // until A and B have the next start
+			time.Sleep(10 * time.Millisecond)
 		default:
 			t.Fatalf("change %d: %v", n, err)
 		}
 	}
-	t.Logf("%d changes, %d moves, %d refused", len(want), moved, no)
-	if no == 0 {
-		t.Fatal("the view is never full")
+	t.Logf("%d changes, %d moves, %d refused", taken, moved, no)
+	if no == 0 || taken < 500 {
+		t.Fatalf("%d changes, and then %d refused", taken, no)
 	}
 	refused := s.number + 1
 	out := s.renameOnce(name, "last", refused)
@@ -216,9 +244,9 @@ func TestReviewKeyCAwayAndBack(t *testing.T) {
 	if err := os.Remove(mark); err != nil {
 		t.Fatal(err)
 	}
-	for n := len(want); n < 300; n++ {
+	for n := range 150 {
 		s.await("a write behind the return of C", func() bool { return write(n) == nil })
-		want = append(want, 'x')
+		want = body(n)
 	}
 	s.await("the same transaction", func() bool {
 		out = s.renameOnce(name, "last", refused)
@@ -229,8 +257,8 @@ func TestReviewKeyCAwayAndBack(t *testing.T) {
 	}
 	for m := 1; m < 3; m++ {
 		found := s.must(m, fsapi.Command{Operation: fsapi.Lookup, Unreferenced: true, Parent: s.root(m), Name: "last"})
-		if got := s.must(m, fsapi.Command{Operation: fsapi.Read, Object: found.Attr.Object, Size: 1000}); !bytes.Equal(got.Data, want) {
-			t.Errorf("daemon %d has %q, not %q", m, got.Data, want)
+		if got := s.must(m, fsapi.Command{Operation: fsapi.Read, Object: found.Attr.Object, Size: 2 * size}); !bytes.Equal(got.Data, want) {
+			t.Errorf("daemon %d has %d bytes of %q, not %d of %q", m, len(got.Data), got.Data[:1], len(want), want[:1])
 		}
 		if _, err := s.call(m, clientRoot, fsapi.Command{Operation: fsapi.Lookup, Unreferenced: true, Parent: s.root(m), Name: name}); !errors.Is(err, fsapi.NotFound) {
 			t.Errorf("daemon %d still has %s: %v", m, name, err)
@@ -255,8 +283,9 @@ func (s *txnCluster) renameOnce(from, to string, number uint64) fsapi.Transactio
 	return waitFor(s, s.service().Execute(q))
 }
 
-// Part 17 item 6: a C that was started again never is. The volume ends.
-func TestReviewKeyCStartedAgainEndsTheVolume(t *testing.T) {
+// Part 17 item 6: a C that was started again never is there again under this authority. The volume goes on without it (it ended after
+// 62 changes until A and B made starts alone, part 18).
+func TestReviewKeyCStartedAgain(t *testing.T) {
 	s := newTxnCluster(t)
 	s.run(retentionServeOptions)
 	s.register()
@@ -280,8 +309,10 @@ func TestReviewKeyCStartedAgainEndsTheVolume(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("after %d files: %v; C says %v", n, err, lastWarnings(s.logs[2].String()))
-	if err == nil {
+	if err != nil {
+		t.Fatalf("after %d changes: %v; C says %v", n, err, lastWarnings(s.logs[2].String()))
+	}
+	if _, ok := s.serves[0].node.Replication().SessionWith(s.serves[2].node.Identity().Node); ok {
 		t.Fatal("C is back: part 17 item 6 is right, change this test")
 	}
 	s.stop()

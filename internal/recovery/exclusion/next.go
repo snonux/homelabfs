@@ -102,6 +102,8 @@ func (e *Excluder) proveNext(ctx context.Context, c takeover.Case, g guest, n *n
 		return waitClose(g.node(), "exclusion: launch %v of the guest of node %v is over, and the broker is asked about the one before again", n.at.Launch.Launch, g.node())
 	case bad == nil:
 		return e.accept(ctx, c, g, n.nonce, n.answer)
+	case e.notStopped(c.Attempt, next, bad) && errors.Is(bad, ErrRefused): // else nobody hears why the stop that a person approved does not come
+		return takeover.WaitFor("discovery", fmt.Errorf("%w; the stop was asked for: %v", n, bad)) //nolint:errorlint // its word about a stop is not one about g
 	case e.notStopped(c.Attempt, next, bad):
 		return takeover.WaitFor("discovery", n)
 	case reason != "":
