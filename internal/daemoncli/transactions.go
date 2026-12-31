@@ -23,8 +23,8 @@ func checkTransactions(c Config) error {
 		return errors.New("all_origin_transactions requires all_origin_client_io and all_origin_retention")
 	case c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotCheckpoints || hasLabNFSKey(c):
 		return errors.New("all_origin_transactions excludes all_origin_checkpoints, _retirement, _snapshot_holder, _snapshot_checkpoints and the all_origin_nfs_lab keys: no checkpoint can hold a transaction yet, and no mount goes beside one")
-	case c.AllOriginTransition || c.AllOriginAcceptLoss || c.AllOriginEmergency || c.AllOriginPlacement || c.AllOriginReplicaInspect || c.AllOriginTakeover || c.Trim:
-		return errors.New("all_origin_transactions excludes all_origin_transition, _accept_loss, _emergency, _placement, _replica_inspect, _takeover and trim: nobody has shown yet that they go with transactions")
+	case c.AllOriginTransition || c.AllOriginAcceptLoss || c.AllOriginEmergency || c.AllOriginPlacement || c.AllOriginReplicaInspect || c.AllOriginRestored || c.Trim:
+		return errors.New("all_origin_transactions excludes all_origin_transition, _accept_loss, _emergency, _placement, _replica_inspect, _restored and trim: nobody has shown yet that they go with transactions")
 	}
 	return nil
 }

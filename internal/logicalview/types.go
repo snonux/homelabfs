@@ -104,11 +104,15 @@ type Config struct {
 	Authority  record.NormalAuthority
 	Generation fsapi.UUID
 	Baseline   []storage.Snapshot
-	Sources    []record.SourceCoverage
-	Domains    []Domain
-	Budget     *admission.Budget
-	Verifier   Verifier
-	Limits     Limits
+	// Used are operations of before the Baseline, in ascending order and none twice: the view
+	// knows them for good, as those of the receipts. A baseline with a receipt floor needs
+	// Limits.Ledger, and as many of them as its floor says. Only New takes them.
+	Used     []fsapi.UUID
+	Sources  []record.SourceCoverage
+	Domains  []Domain
+	Budget   *admission.Budget
+	Verifier Verifier
+	Limits   Limits
 	// NamelessEnd, false by default, lets an object end with its last name, in the slot that
 	// takes it, and a removed name leave no trace (nameless.go). It is fixed when the view is
 	// new, and Restore refuses a state with another setting. It needs Limits.Ledger and

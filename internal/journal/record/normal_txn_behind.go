@@ -38,7 +38,7 @@ type txnBelow struct {
 	floors   map[fsapi.SessionID][]uint64 // of each of them, with zero for none
 	affinity TxnAffinity
 	results  map[NormalRef]RequestID // the answers that no floor covers yet, by their frame in P
-	used     map[UUID]bool           // the operations of all transactions, and of the writes that took effect
+	used     map[UUID]bool           // the operations of the transactions that committed, and of the writes that took effect
 }
 
 func belowStart(start MixedClosureCheckpoint, a NormalAuthority) (*txnBelow, error) {
@@ -93,8 +93,9 @@ func belowStart(start MixedClosureCheckpoint, a NormalAuthority) (*txnBelow, err
 	return b, nil
 }
 
-// fresh refuses a grant with the operation of a transaction of below the start, or of a write that
-// took effect there. One that was declined may be asked for again under a successor.
+// fresh refuses a grant with the operation of a transaction that committed below the start, or of a write that
+// took effect there. One that was declined may be asked for again under a successor. A repeat of a transaction that was
+// refused or aborted is answered by its session, not by this.
 func (b *txnBelow) fresh(graph map[NormalRef]NormalRecord) error {
 	if b == nil {
 		return nil

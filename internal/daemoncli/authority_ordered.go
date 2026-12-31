@@ -151,6 +151,7 @@ type firstNode struct {
 	firstIdentity
 	takeover, gate bool
 	restored       bool
+	transactions   bool   // format 1 has no place for it either, and its writer refuses the key
 	formation      string // empty in format 1, which is for no ordered formation
 }
 
@@ -170,6 +171,7 @@ type orderedIdentity struct {
 	Takeover    bool   `json:"all_origin_takeover"`
 	Gate        bool   `json:"all_origin_etcd_gate"`
 	Restored    bool   `json:"all_origin_restored"`
+	Transacts   bool   `json:"all_origin_transactions"`
 	Formation   string `json:"formation_id"`
 	Node        string `json:"node_id"`
 	Incarnation string `json:"incarnation_id"`
@@ -181,7 +183,7 @@ func (x firstNode) file() any {
 		return x.firstIdentity
 	}
 	return orderedIdentity{Version: x.Version, Cluster: x.Cluster, Revision: x.Revision, Registry: x.Registry, Volume: x.Volume, Promise: x.Promise, Port: x.Port,
-		NFSLab: x.NFSLab, Large: x.Large, Retires: x.Retires, NamelessEnd: x.Ends, Takeover: x.takeover, Gate: x.gate, Restored: x.restored, Formation: x.formation, Node: x.Node, Incarnation: x.Incarnation}
+		NFSLab: x.NFSLab, Large: x.Large, Retires: x.Retires, NamelessEnd: x.Ends, Takeover: x.takeover, Gate: x.gate, Restored: x.restored, Transacts: x.transactions, Formation: x.formation, Node: x.Node, Incarnation: x.Incarnation}
 }
 
 func readFirstIdentity(name string, ordered bool) (x firstNode, err error) {
@@ -201,12 +203,12 @@ func readFirstIdentity(name string, ordered bool) (x firstNode, err error) {
 	}
 	var file orderedIdentity
 	if err := cluster.DecodeStrict(raw, &file); err != nil {
-		return x, fmt.Errorf("format 2, with all_origin_retirement, all_origin_nameless_end, all_origin_takeover, all_origin_etcd_gate, all_origin_restored and formation_id: %w", err)
+		return x, fmt.Errorf("format 2, with all_origin_retirement, all_origin_nameless_end, all_origin_takeover, all_origin_etcd_gate, all_origin_restored, all_origin_transactions and formation_id: %w", err)
 	}
 	if _, err := fsapi.ParseUUID(file.Formation); err != nil {
 		return x, fmt.Errorf("formation_id: %w", err)
 	}
-	x.takeover, x.gate, x.restored, x.formation = file.Takeover, file.Gate, file.Restored, file.Formation
+	x.takeover, x.gate, x.restored, x.transactions, x.formation = file.Takeover, file.Gate, file.Restored, file.Transacts, file.Formation
 	err = json.Unmarshal(raw, &x.firstIdentity) // the fields that both formats have
 	return x, err
 }

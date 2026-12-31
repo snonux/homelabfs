@@ -110,7 +110,7 @@ func (s *Starts) partsOf(start origintxn.Start, images []storage.Snapshot) (kept
 		if err := storage.ValidateSnapshot(images[i], s.images, s.limits.Bytes); err != nil {
 			return k, nil, fmt.Errorf("the image of volume %x: %w", x.Volume[:4], err)
 		}
-		raw, err := storage.EncodeImage(images[i].Image, s.images)
+		raw, err := storage.EncodeFloored(images[i].Image, s.images)
 		if err != nil {
 			return k, nil, fmt.Errorf("the image of volume %x: %w", x.Volume[:4], err)
 		}
