@@ -296,7 +296,10 @@ func TestTheRoomOfARealDisk(t *testing.T) {
 	on := func(device uint64) SpaceSource {
 		return func(context.Context) (vfs.Space, error) { return vfs.Space{Total: 9, Free: 9, Device: device}, nil }
 	}
-	if got := places(on(1 << 60)); !slices.Equal(got, []uint8{record.PlaceJournals, record.PlaceControl}) {
+	was := n.catchUp.Swap(&CatchUp{o: CatchUpOptions{Space: on(1 << 60)}}) // the root of the journals, as in a daemon
+	apart := places(n.journalSpace())
+	n.catchUp.Store(was)
+	if got := apart; !slices.Equal(got, []uint8{record.PlaceJournals, record.PlaceControl}) {
 		t.Fatal(got)
 	}
 	if n.takeover.space, n.takeover.besideSpace = on(0), on(0); len(places(on(0))) != 3 {
