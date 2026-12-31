@@ -99,14 +99,14 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/8r3.md) · needs `hb5`
 
 - State: Its parts are the tasks `hb5` and `rc5`.
-- Next: Close it when `hb5` is done; check its goal in the notes first.
+- Next: Close it when `hb5` is done; check its goal in the notes first. Open: a checkpoint of A reads the whole history, so on a long journal it takes longer than the view has room for, and writes are refused meanwhile (newest note).
 
 ### mb5: Launch guard: a VM starts only where its volume is allowed
 
 [notes](docs/todo-notes/mb5.md)
 
 - State: G1 and G2 merged; the guard is off. The variant `mb5-5c-on` is parked for good (needs a second disk, which f3 does not get).
-- Next: Takeover side and broker process (slices 6 to 9), after `ad5` has a real caller.
+- Next: Takeover side and broker process (slices 6 to 9), after `ad5` has a real caller. The inventory of slice 6 does not fit the daemons of an all-origin volume (newest note).
 
 ### lz3: Move a volume's preferred owner to the node that uses it most
 

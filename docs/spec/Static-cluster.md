@@ -368,7 +368,7 @@ node as its A, and a takeover of one leaves the others alone.
   such a takeover. The VM tests have a simple inventory of their own (`fencehost`). It has to be settled before a real broker is used.
 
 *Decided 2026-12-31 under the owner's delegation; the owner may override:* one daemon stays with one volume, and a policy is not raised.
-Tried in VMs by the row `ThreeVolumes` ([run sheet](../lab/Native-suite.md#8-rows-in-vms)).
+Tried in VMs at a low load by the row `ThreeVolumes` ([run sheet](../lab/Native-suite.md#8-rows-in-vms)).
 
 ## Local verification and remaining gates
 

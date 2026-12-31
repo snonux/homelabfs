@@ -107,6 +107,7 @@ func TestLabRowThreeVolumesThreeVMs(t *testing.T) {
 		}
 	}
 	lostA.quiet("A of this volume is lost", 1, 2)
+	atB, atC := lostA.confirmed(1), lostA.confirmed(2)
 	goOnFar()
 	if lacks := lostC.behind(0, 2); lacks.FramesBehind <= lacked.FramesBehind || lacks.Through < lacked.Through {
 		t.Errorf("A of the second volume says of its lost C %+v, and before %+v", lacks, lacked)
@@ -114,7 +115,6 @@ func TestLabRowThreeVolumesThreeVMs(t *testing.T) {
 		t.Logf("A of the second volume counts %d frames that its lost C lacks", lacks.FramesBehind)
 	}
 
-	atB, atC := lostA.confirmed(1), lostA.confirmed(2)
 	attempt := lostA.begins("")
 	lostA.sees = func(step string, n int) {
 		if n != atC && step != "V1" && step != "" {
@@ -126,7 +126,7 @@ func TestLabRowThreeVolumesThreeVMs(t *testing.T) {
 	lostA.sees = nil
 	lostA.rowsGoOn(2, 5)
 	if n := lostA.confirmed(1); n != atB { // it has the order now, and serves no client
-		t.Errorf("B of the volume without its A confirmed %d calls since the cut", n-atB)
+		t.Errorf("B of the volume without its A confirmed %d calls after the cut", n-atB)
 	}
 	goOnFar()
 	for i, longest := range stalls() {
