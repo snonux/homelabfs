@@ -272,6 +272,9 @@ func (s *s02) plan(label string, pred record.NormalAuthority, observedMax uint64
 	for _, n := range []Node{NodeA, NodeB, NodeC} {
 		p.Preserve = append(p.Preserve, loss.Preserve{Holder: s.fw.Launch(n), Stream: stream, Through: 4, Last: &cert})
 	}
+	if s.set != nil { // a rollback, not an accepted loss
+		p.Terms = sha256.Sum256([]byte("s02 terms"))
+	}
 	if s.set != nil && s.hashOf(pred) == s.fw.hash {
 		p.Cuts, p.Suffixes = s.set.res.Cuts, s.set.suffixes()
 		for i := range p.Preserve {
@@ -321,7 +324,7 @@ func (s *s02) run(plan []byte, lin s02Lineage, stores [nodeCount]*promise.Store)
 func (s *s02) effects(lin s02Lineage, promises map[record.UUID]fence.PromiseStore) loss.Effects {
 	return loss.Effects{Registry: s.registry, Emergency: s.emergency, Fences: &completionLog{}, Promises: promises,
 		Preserver: loss.DirPreserver{Root: func(l record.Launch) string { return s.pool(s.nodeOf(l)) }, Rel: func(p loss.Preserve) string { return treeOf(p.Stream) }},
-		Excluder:  s02Excluder{s}, Materialize: s02Materializer{s}, Recorder: s02Recorder{s}, Installer: s02Installer{s}, Lineage: lin,
+		Excluder:  s02Excluder{s}, Materialize: s02Materializer{s}, Recorder: s02Recorder{s}, Retirer: s02Retirer{s}, Installer: s02Installer{s}, Lineage: lin,
 		Evidence: func(context.Context) ([32]byte, error) { return admin.RecoveryEvidenceDigest(s.report), nil }}
 }
 
@@ -353,7 +356,11 @@ func (s *s02) rollback() {
 	if s.g1Gen == s.fw.Authority.RecoveryGeneration || s.observedMaxSerial() != 1 {
 		s.t.Fatalf("G1 %v serial %d", s.g1Gen, s.observedMaxSerial())
 	}
-	s.restartAll(promise.StartupReady, promise.StartupRecoveryOnly)
+	ab := promise.StartupReady // by the promise of L4
+	if s.set != nil {          // a rollback stores none
+		ab = promise.StartupRecoveryOnly
+	}
+	s.restartAll(ab, promise.StartupRecoveryOnly)
 	s.openG1()
 	s.armAll(g1)
 	s.writeTrees(g1, "K1\nK2\nK5\n")
@@ -370,7 +377,8 @@ func (s *s02) observedMaxSerial() uint64 {
 
 // restartAll reopens every node's predecessor-lineage store from its
 // control root with a linearizable grant read, as a restart does. A and B
-// hold the rollback promise; C, D and E may write a counter floor.
+// hold the promise of an accepted loss; the others, and all of them after a
+// rollback from a set, may write a counter floor.
 func (s *s02) restartAll(ab, others promise.StartupState) {
 	for n := range nodeCount {
 		want := others
@@ -758,19 +766,35 @@ func (r s02Recorder) Read(_ context.Context, l record.Launch) ([]byte, []byte, e
 	return f[0], f[1], nil
 }
 
-// s02Installer is every node installing the kind 19: each retires the
-// superseded authority's volume in its promise store before the new
+// retire is every node retiring the superseded authority's volume in its
+// promise store by the kind 19.
+func (s *s02) retire(ctx context.Context, frame []byte) error {
+	pred, stores := s.fw.Authority, s.fw.Stores
+	if len(s.installed) != 0 {
+		pred, stores = s.installed[len(s.installed)-1].Authority, s.g1
+	}
+	for n := range nodeCount {
+		if err := stores[n].Retire(ctx, pred, frame); err != nil {
+			return fmt.Errorf("%s retires the predecessor: %w", n, err)
+		}
+	}
+	return nil
+}
+
+// s02Retirer is the first part of L7 of a rollback.
+type s02Retirer struct{ s *s02 }
+
+func (r s02Retirer) Retire(ctx context.Context, frame []byte) error { return r.s.retire(ctx, frame) }
+
+// s02Installer is every node installing the kind 19. For an accepted loss
+// the machine calls no retirer, so each node retires here, before the new
 // authority counts as installed.
 type s02Installer struct{ s *s02 }
 
 func (i s02Installer) Install(ctx context.Context, in loss.Install) error {
-	pred, stores := i.s.fw.Authority, i.s.fw.Stores
-	if len(i.s.installed) != 0 {
-		pred, stores = i.s.installed[len(i.s.installed)-1].Authority, i.s.g1
-	}
-	for n := range nodeCount {
-		if err := stores[n].Retire(ctx, pred, in.Loss); err != nil {
-			return fmt.Errorf("%s retires the predecessor of %v: %w", n, in.Authority.RecoveryGeneration, err)
+	if i.s.set == nil {
+		if err := i.s.retire(ctx, in.Loss); err != nil {
+			return err
 		}
 	}
 	i.s.installed = append(i.s.installed, in)

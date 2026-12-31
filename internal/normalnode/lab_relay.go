@@ -65,7 +65,7 @@ func (c *Client) LabRelay() (*LabRelay, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.repl.local != a.Sequencer || c.survives && !record.FirstAuthority(a) { // behind a takeover only the partner takes clients
+	if c.repl.local != a.Sequencer || c.survives && record.TakenOver(a) { // behind a takeover only the partner takes clients
 		return nil, fsapi.Unsupported
 	}
 	l := c.relay

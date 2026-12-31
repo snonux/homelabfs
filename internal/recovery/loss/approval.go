@@ -35,6 +35,9 @@ func ApproveAction(action string, plan []byte, confirm string, approver admin.Pe
 	if err != nil {
 		return nil, errors.Join(ErrRefused, err)
 	}
+	if action != p.action() {
+		return nil, errors.Join(ErrRefused, errors.New("loss: the plan is for "+p.action()+" and not for "+action))
+	}
 	digest := admin.LossDigest(plan)
 	planHex := hex.EncodeToString(digest[:])
 	if err := admin.CheckLossActionConfirm(action, confirm, p.Closure.String(), planHex); err != nil {
@@ -53,7 +56,17 @@ func ApproveAction(action string, plan []byte, confirm string, approver admin.Pe
 	return b, nil
 }
 
-// verifyApproval binds the token to the exact plan bytes: plan digest,
+// CheckApproval says whether approval is one of exactly these plan bytes. What else L1 compares it does not know.
+func CheckApproval(plan, approval []byte) error {
+	p, err := DecodePlan(plan)
+	if err != nil {
+		return errors.Join(ErrRefused, err)
+	}
+	_, err = verifyApproval(plan, approval, p)
+	return err
+}
+
+// verifyApproval binds the token to the exact plan bytes: action, plan digest,
 // closure, transition, expected registry revision, evidence digest and the
 // suffix count. The token grants nothing alone.
 func verifyApproval(plan, approval []byte, p Plan) (admin.LossApproval, error) {
@@ -62,7 +75,7 @@ func verifyApproval(plan, approval []byte, p Plan) (admin.LossApproval, error) {
 		return admin.LossApproval{}, errors.Join(ErrRefused, err)
 	}
 	digest := admin.LossDigest(plan)
-	ok := a.PlanSHA256 == hex.EncodeToString(digest[:]) && a.Closure == p.Closure.String() && a.Transition == p.Transition.String() &&
+	ok := a.Action == p.action() && a.PlanSHA256 == hex.EncodeToString(digest[:]) && a.Closure == p.Closure.String() && a.Transition == p.Transition.String() &&
 		a.ExpectedRegistryRevision == u64(p.RegistryRevision) && a.EvidenceSHA256 == hex.EncodeToString(p.Evidence[:]) &&
 		a.Acknowledged.ExcludedSuffixes == u64(uint64(len(p.Suffixes)))
 	if !ok {

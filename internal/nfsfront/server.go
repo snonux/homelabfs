@@ -45,6 +45,12 @@ type Config struct {
 	// Volume and Root identify the exported volume and its root directory.
 	Volume fsapi.UUID
 	Root   fsapi.ObjectID
+	// Generation is the recovery generation of a volume of the distributed
+	// core. Every file handle then carries it, and one without it or with
+	// another is stale (mount.go). It never changes while the server lives: a
+	// takeover keeps it, and a rollback starts other daemons. Zero, as for a
+	// single node, keeps the layout without it.
+	Generation fsapi.UUID
 	// IOBytes is the largest READ or WRITE payload the service admits.
 	IOBytes int
 	// Clients lists the only source addresses admitted. It must not be empty.
@@ -176,8 +182,8 @@ func New(c Config) (*Server, error) {
 		return nil, fmt.Errorf("nfsfront: %w: no final refusal reporter (a blocked volume would answer JUKEBOX forever)", fsapi.Invalid)
 	}
 	if c.ObjectMode && (c.Authority == nil || c.FinalRefusal == nil || c.View != (View{}) || c.Claim != nil ||
-		c.UnpinnedReads || c.References != 0 || c.IdleRelease != 0 || c.OpenHandles > 0) {
-		return nil, fmt.Errorf("nfsfront: %w: object mode requires explicit authority and refusal, whole volume and no reference settings", fsapi.Invalid)
+		c.UnpinnedReads || c.References != 0 || c.IdleRelease != 0 || c.OpenHandles > 0 || c.Generation.Valid()) {
+		return nil, fmt.Errorf("nfsfront: %w: object mode requires explicit authority and refusal, whole volume and no generation or reference settings", fsapi.Invalid)
 	}
 	if err := errors.Join(c.checkObjectObserver(), c.checkRelay()); err != nil {
 		return nil, err

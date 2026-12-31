@@ -100,7 +100,7 @@ func (s *Server) readdir(ctx context.Context, c *call, e *encoder, plus bool) bo
 	}
 	// The reply never exceeds one I/O payload, whatever the client asks.
 	maxcount = min(maxcount, uint32(s.c.IOBytes))
-	minEntry := entrySize("", plus)
+	minEntry := s.entrySize("", plus)
 	limit := min(int(max(maxcount/uint32(minEntry), 1)), maxPageEntries)
 	res, status := s.readdirPage(ctx, c.cred, dir, cookie, verf, limit)
 	if status != nfs3OK {
@@ -113,7 +113,7 @@ func (s *Server) readdir(ctx context.Context, c *call, e *encoder, plus bool) bo
 	body := &encoder{}
 	n := 0
 	for _, ent := range res.Entries {
-		size := entrySize(ent.Name, plus)
+		size := s.entrySize(ent.Name, plus)
 		if used+size > int(maxcount) {
 			break
 		}
@@ -146,10 +146,10 @@ func (s *Server) readdir(ctx context.Context, c *call, e *encoder, plus bool) bo
 // entrySize is the XDR size of one entry3 or entryplus3, including its
 // value_follows discriminant; for READDIRPLUS it counts both attributes and
 // the handle as present.
-func entrySize(name string, plus bool) int {
+func (s *Server) entrySize(name string, plus bool) int {
 	n := 4 + 8 + 4 + len(name) + pad(len(name)) + 8
 	if plus {
-		n += 4 + fattrSize + 4 + 4 + handleSize
+		n += 4 + fattrSize + 4 + 4 + s.handleBytes()
 	}
 	return n
 }
@@ -165,7 +165,7 @@ func (s *Server) entry(ctx context.Context, cred fsapi.Cred, e *encoder, ent fsa
 	// GETATTR needs no permission beyond the directory read the page took.
 	s.postAttr(ctx, e, cred, ent.Object)
 	e.bool(true)
-	e.opaque(encodeHandle(ent.Object))
+	e.opaque(s.handleOf(ent.Object))
 }
 
 // readdirPage reads one service page. Cookie 0 starts a listing; any other

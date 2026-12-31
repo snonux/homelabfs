@@ -145,6 +145,9 @@ func (p *proof) refusesAll(slot uint64, why string, who ...int) {
 // Every node shows the same data: under the first authority, behind a takeover, with the lost node back, and behind a second one that
 // the node which came back wins. While a takeover runs none shows any.
 func TestAllNodesShowTheSameDataOverTwoTakeovers(t *testing.T) {
+	if labHolder != "" {
+		t.Skip("no node with the snapshot barrier has an inspection")
+	}
 	l := newWholeLab(t)
 	p := l.p
 	p.ends()

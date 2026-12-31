@@ -108,6 +108,14 @@ type Installer interface {
 	Install(ctx context.Context, in Install) error
 }
 
+// Retirer is for a rollback only (docs/design/Rollback-in-the-daemon.md, L7).
+// Every old directory retires each predecessor's volumes in its promise store
+// with the kind-19 frame, before any new node has the authority. The nodes that
+// install are new and hold no promise about the old generation.
+type Retirer interface {
+	Retire(ctx context.Context, loss []byte) error
+}
+
 // Lineage supplies what the plan does not carry: the predecessor
 // authorities (their hashes must be the plan's), the successor authority of
 // the new generation, the new A stream, and the transition promise for each
@@ -127,7 +135,8 @@ type Effects struct {
 	Preserver   Preserver
 	Excluder    Excluder
 	Fences      fence.CompletionLog
-	Promises    map[record.UUID]fence.PromiseStore // prospective A and B node -> RC07 store
+	Promises    map[record.UUID]fence.PromiseStore // prospective A and B node -> RC07 store; not used by a rollback
+	Retirer     Retirer                            // of a rollback, which needs one
 	Materialize Materializer
 	Recorder    Recorder
 	Installer   Installer

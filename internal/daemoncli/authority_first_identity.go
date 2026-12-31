@@ -99,7 +99,7 @@ func identifyFirst(ctx context.Context, name, dst string, ordered bool) (firstNo
 		return zero, fmt.Errorf("authority-first-identity node %s: %w", c.NodeID, err)
 	}
 	t := firstTermsOf(c)
-	return firstNode{takeover: t.takeover, gate: t.gate, formation: formation, firstIdentity: firstIdentity{Version: firstFormat(ordered), Cluster: m.Cluster.String(), Revision: m.Revision, Registry: registry, Volume: t.volume, Promise: t.promise,
+	return firstNode{takeover: t.takeover, gate: t.gate, restored: t.restored, formation: formation, firstIdentity: firstIdentity{Version: firstFormat(ordered), Cluster: m.Cluster.String(), Revision: m.Revision, Registry: registry, Volume: t.volume, Promise: t.promise,
 		Port: t.port, NFSLab: t.nfsLab, Large: t.large, Retires: t.retires, Ends: t.namelessEnd, Node: launch.Node.String(), Incarnation: launch.Incarnation.String()}}, nil
 }
 
@@ -174,5 +174,5 @@ func (x firstNode) agree(first firstNode) error {
 }
 
 func (x firstNode) terms() firstTerms {
-	return firstTerms{volume: x.Volume, promise: x.Promise, port: x.Port, nfsLab: x.NFSLab, large: x.Large, retires: x.Retires, namelessEnd: x.Ends, takeover: x.takeover, gate: x.gate}
+	return firstTerms{volume: x.Volume, promise: x.Promise, port: x.Port, nfsLab: x.NFSLab, large: x.Large, retires: x.Retires, namelessEnd: x.Ends, takeover: x.takeover, gate: x.gate, restored: x.restored}
 }

@@ -413,7 +413,8 @@ back), and from `L2` on the old generation can never be reopened, so no
 second loss transition can name the same predecessor. If it happens anyway,
 two loss records claim the same predecessor; that `L7` stops, the volume
 stays retired (safe), and the operator must resolve the two records before
-anything is installed. No automatic route replaces a retirement.
+anything is installed. No automatic route replaces a retirement. In a rollback,
+one by a superseded transition is a receipt for the one that supersedes it.
 
 **Order (P2).** Promises are comparable only within one
 `(Cluster, RecoveryGeneration)` lineage, resolved as above. For a candidate

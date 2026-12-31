@@ -22,7 +22,13 @@ func (p Policy) Validate() error {
 		if p.EmergencyGeneration.Valid() || p.ServingNode.Valid() || len(p.Recovery) != 0 {
 			return fmt.Errorf("normal policy contains emergency permissions")
 		}
+		if p.LossHold != nil {
+			return p.LossHold.validate(registry)
+		}
 	case Emergency:
+		if p.LossHold != nil {
+			return fmt.Errorf("emergency policy with a loss_hold")
+		}
 		n, ok := registry.Node(p.ServingNode)
 		if !p.EmergencyGeneration.Valid() || !ok || n.Admission != cluster.Admitted || len(p.Recovery) > 4096 {
 			return fmt.Errorf("invalid emergency generation or serving node")

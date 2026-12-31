@@ -305,6 +305,9 @@ const lostTree = "replica-lost-v3"
 // trees are the directories that this version writes below the journal root.
 var trees = []string{"origin-v3", "replica-v3", "replica-quarantine-v3", "replica-gated-v3", lostTree, "origin-reclaim-v3", segment.OriginSpool, closurestore.Root}
 
+// IsTree reports whether this version writes a directory of this name below the journal root.
+func IsTree(name string) bool { return name == BirthTree || slices.Contains(trees, name) }
+
 func (s *scan) directory(ctx context.Context, dir string) error {
 	entries, err := readEntries(ctx, s.root, dir)
 	var entry *fs.PathError // the entry that could not be looked at, a link for one, by its own name (R1)

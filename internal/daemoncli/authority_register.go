@@ -64,6 +64,9 @@ func runAuthorityRegister(ctx context.Context, args []string, output, stderr io.
 	if !c.AllOrigin || len(c.AllOriginEtcdEndpoints) == 0 {
 		return errors.New("authority-register requires all_origin and the all_origin_etcd keys")
 	}
+	if err := cluster.CheckNotShut(c.ControlDir); err != nil {
+		return err
+	}
 	policy, first, err := firstInEtcd(ctx, c, o)
 	if err != nil {
 		return fmt.Errorf("authority-register: %w", err)

@@ -250,8 +250,8 @@ func (s *Server) failedForGood() bool {
 
 // checked answers one NFSv3 call that passed admission: a mutation through a
 // read-only view answers ROFS (view.go), and handles of deleted or foreign
-// objects, or of objects outside a subtree view (confine.go), answer STALE,
-// before the call reaches the service.
+// objects, of another generation (mount.go), or of objects outside a subtree
+// view (confine.go), answer STALE, before the call reaches the service.
 func (s *Server) checked(ctx context.Context, c *call) []byte {
 	if !gated(c) {
 		return s.nfs(ctx, c)
@@ -268,7 +268,10 @@ func (s *Server) checked(ctx context.Context, c *call) []byte {
 	// The call is in flight on the objects its handles name until its
 	// reply is ready (task 265, refs.go).
 	d := *c.args
-	ids := s.argHandles(&d, c.proc)
+	ids, old := s.argHandles(&d, c.proc)
+	if old {
+		return refused(c, nfs3ErrStale)
+	}
 	s.refs.begin(c.cred, ids)
 	s.checkCache(ctx, c.epoch)
 	defer func() {

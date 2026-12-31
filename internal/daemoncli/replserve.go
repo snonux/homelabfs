@@ -267,7 +267,7 @@ func (opts *serveOptions) checkStart(c Config) error {
 // startReplicationServe builds the normal node start. Without all_origin it
 // constructs nothing.
 func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts serveOptions) (*replicationServe, error) {
-	if err := opts.checkStart(c); err != nil {
+	if err := errors.Join(opts.checkStart(c), cluster.CheckNotShut(c.ControlDir)); err != nil {
 		return nil, err
 	}
 	s := newReplicationServe(c, log, opts)
@@ -467,6 +467,9 @@ func (s *replicationServe) openJournal(ctx context.Context, c Config) (newRoot b
 	}
 	dir := filepath.Join(c.ControlDir, "normal-journal")
 	if s.inUse, s.journal, err = openServedJournal(ctx, dir); err != nil {
+		return false, err
+	}
+	if err := cluster.CheckNotShut(c.ControlDir); err != nil { // again, behind the lock that a shut takes too
 		return false, err
 	}
 	newRoot, s.controlDir = emptyDir(dir), c.ControlDir

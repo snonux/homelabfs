@@ -62,7 +62,8 @@ func TestIdleKinds(t *testing.T) {
 			got = append(got, kind)
 		}
 	}
-	want := []uint16{record.NormalOpen, record.NormalFrontierKind, record.NormalCloseKind, record.NormalForwardedReportKind, record.NormalRecoveryKind, record.NormalTransitionManifestKind}
+	want := []uint16{record.NormalOpen, record.NormalFrontierKind, record.NormalCloseKind, record.NormalForwardedReportKind, record.NormalRecoveryKind, record.NormalTransitionManifestKind,
+		record.NormalLossRecoveryKind} // the last one is the second frame of A under the authority of a rollback, from before its first write
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("%v, not %v", got, want)

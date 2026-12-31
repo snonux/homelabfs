@@ -42,7 +42,7 @@ func frontendPair(a record.NormalAuthority, x, y record.Launch) bool {
 // node is the lost one, the partner.
 func (v view) clientsNode() bool {
 	a := v.auth.authority
-	if v.goesOn && !record.FirstAuthority(a) {
+	if v.goesOn && record.TakenOver(a) {
 		return v.sender == a.OwnerPartner && v.receiver == a.Sequencer
 	}
 	return frontendPair(a, v.sender, v.receiver)
@@ -51,7 +51,7 @@ func (v view) clientsNode() bool {
 // frontend: behind a takeover nobody passes calls on.
 func (v view) frontend(f transport.Frame) error {
 	a := v.auth.authority
-	if v.goesOn && !record.FirstAuthority(a) || !v.session.frontend || !v.session.ready || !frontendPair(a, v.sender, v.receiver) {
+	if v.goesOn && record.TakenOver(a) || !v.session.frontend || !v.session.ready || !frontendPair(a, v.sender, v.receiver) {
 		return fmt.Errorf("not the READY lab frontend session")
 	}
 	body, err := transport.DecodeFrontendFrame(f)

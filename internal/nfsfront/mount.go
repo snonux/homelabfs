@@ -9,27 +9,76 @@ import "git.buetow.org/homelabfs/internal/fsapi"
 // practice (a collision is probabilistic, not excluded): it also names the
 // object incarnation, and a deleted object's handle stays stale. No node,
 // server instance, session or credential is in a handle.
-const handleSize = 4 + 16 + 16
+//
+// With Config.Generation the layout is "HFS" 0x02, Home, Allocation,
+// Generation, and no other handle is valid: after a rollback the volume and
+// its objects live on, but what a client wrote before must not come back.
+const (
+	handleSize      = 4 + 16 + 16
+	generationBytes = 16
+)
 
-var handleMagic = [4]byte{'H', 'F', 'S', 1}
+var (
+	handleMagic           = [4]byte{'H', 'F', 'S', 1}
+	generationHandleMagic = [4]byte{'H', 'F', 'S', 2}
+)
 
 func encodeHandle(id fsapi.ObjectID) []byte {
-	b := make([]byte, 0, handleSize)
+	b := make([]byte, 0, handleSize+generationBytes)
 	b = append(b, handleMagic[:]...)
 	b = append(b, id.Home[:]...)
 	return append(b, id.Allocation[:]...)
 }
 
-// decodeHandle accepts well-formed handles. A handle of another volume is
-// well formed but stale here; Server.local refuses it before dispatch.
-func (s *Server) decodeHandle(fh []byte) (fsapi.ObjectID, bool) {
-	var id fsapi.ObjectID
-	if len(fh) != handleSize || [4]byte(fh[:4]) != handleMagic {
-		return id, false
+// handleOf is the handle that this server gives for id.
+func (s *Server) handleOf(id fsapi.ObjectID) []byte {
+	b := encodeHandle(id)
+	if g := s.c.Generation; g.Valid() {
+		copy(b, generationHandleMagic[:])
+		b = append(b, g[:]...)
+	}
+	return b
+}
+
+// handleBytes is the length of every handle of this server.
+func (s *Server) handleBytes() int {
+	if s.c.Generation.Valid() {
+		return handleSize + generationBytes
+	}
+	return handleSize
+}
+
+// parseHandle reads a handle of either layout. The generation is zero for one
+// without.
+func parseHandle(fh []byte) (id fsapi.ObjectID, generation fsapi.UUID, ok bool) {
+	switch {
+	case len(fh) == handleSize && [4]byte(fh) == handleMagic:
+	case len(fh) == handleSize+generationBytes && [4]byte(fh) == generationHandleMagic:
+		if generation = fsapi.UUID(fh[handleSize:]); !generation.Valid() {
+			return id, generation, false
+		}
+	default:
+		return id, generation, false
 	}
 	copy(id.Home[:], fh[4:20])
-	copy(id.Allocation[:], fh[20:])
-	return id, id.Valid()
+	copy(id.Allocation[:], fh[20:handleSize])
+	return id, generation, id.Valid()
+}
+
+// decodeHandle accepts well-formed handles of this server's generation. A
+// handle of another volume is well formed but stale here; Server.local refuses
+// it before dispatch.
+func (s *Server) decodeHandle(fh []byte) (fsapi.ObjectID, bool) {
+	id, generation, ok := parseHandle(fh)
+	return id, ok && generation == s.c.Generation
+}
+
+// superseded reports a well-formed handle of another generation, or of none,
+// at a server that has one. It is stale. A server without a generation knows
+// only its own layout, and every other handle is malformed to it.
+func (s *Server) superseded(fh []byte) bool {
+	_, generation, ok := parseHandle(fh)
+	return ok && s.c.Generation.Valid() && generation != s.c.Generation
 }
 
 // MOUNT v3 procedures (RFC 1813 appendix I).
@@ -66,7 +115,7 @@ func (s *Server) mount(c *call) []byte {
 			return e.b
 		}
 		e.uint32(mnt3OK)
-		e.opaque(encodeHandle(s.exportRoot()))
+		e.opaque(s.handleOf(s.exportRoot()))
 		e.uint32(1)
 		e.uint32(authSys)
 		return e.b

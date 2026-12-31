@@ -481,6 +481,14 @@ func (x *takeoverVMs) relaunches(m int) {
 // comesBack starts VM m again, brings its daemon the files of the successor, and waits until it has all copies.
 func (x *takeoverVMs) comesBack(m int) {
 	x.t.Helper()
+	x.joins(m)
+	x.copiesAt(m, x.at, x.next)
+	x.t.Logf("%s is back and has the copies", x.names[m])
+}
+
+// joins starts VM m again, and its daemon with the files of the successor.
+func (x *takeoverVMs) joins(m int) {
+	x.t.Helper()
 	if _, err := x.fences.Start(x.t.Context(), x.names[m]); err != nil {
 		x.t.Fatal(err)
 	}
@@ -497,7 +505,12 @@ func (x *takeoverVMs) comesBack(m int) {
 		x.t.Fatalf("no hash in %s: %v", r.Files[0], err)
 	}
 	x.relaunches(m)
-	for _, from := range []int{x.at, x.next} {
+}
+
+// copiesAt waits until node m has the journals of these nodes, but for a few frames.
+func (x *takeoverVMs) copiesAt(m int, nodes ...int) {
+	x.t.Helper()
+	for _, from := range nodes {
 		x.until("the copies of "+x.names[from]+" at "+x.names[m], func() error {
 			lag, err := x.lag(from)
 			if err != nil {
@@ -511,7 +524,6 @@ func (x *takeoverVMs) comesBack(m int) {
 			return fmt.Errorf("%+v", lag.Entries)
 		})
 	}
-	x.t.Logf("%s is back and has the copies", x.names[m])
 }
 
 // unblocked says what the plan at x.at has against a takeover.

@@ -377,7 +377,7 @@ func TestReviewMountEveryChange(t *testing.T) {
 		if st != 0 {
 			return st, nil
 		}
-		return st, body[4:40]
+		return st, handleAt(t, "LOOKUP "+name, append(be32(nil, 1), body...))
 	}
 	attrs := func(m int, fh []byte) string {
 		st, body := x.nfs(m, 1, opaque(nil, fh))

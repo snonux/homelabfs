@@ -18,6 +18,7 @@ type RollbackInput struct {
 	PreviewInput
 	Artifact string
 	Suffixes []record.LossSuffix
+	Terms    record.Hash // SHA-256 of the terms, which the plan has no other place for (internal/recovery/rollback)
 }
 
 // PreviewRollback builds an intentional rollback plan (L0: no durable
@@ -25,7 +26,8 @@ type RollbackInput struct {
 // RESTORE_BASELINE for Artifact, which the evidence builder does only for a
 // set the restore validator accepted while no launch serves; the plan's
 // only baseline is that offer's checkpoint. Every former launch must have a
-// positive exclusion route, as for accept-loss. L1-L7 then run unchanged.
+// positive exclusion route, as for accept-loss. L1-L7 then run with the two
+// differences that Machine names.
 func PreviewRollback(in RollbackInput) (Plan, error) {
 	rep, err := admin.DecodeRecoveryEvidence(in.Evidence)
 	if err != nil {
@@ -45,7 +47,10 @@ func PreviewRollback(in RollbackInput) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	p.Suffixes = slices.Clone(in.Suffixes)
+	p.Suffixes, p.Terms = slices.Clone(in.Suffixes), in.Terms
+	if !p.Rollback() {
+		return Plan{}, errors.New("loss: a rollback plan needs the hash of its terms")
+	}
 	return finishPlan(p, rep)
 }
 
@@ -57,6 +62,15 @@ func restoreOffer(rep admin.RecoveryEvidence, match func(admin.EvidenceChoice) b
 		}
 	}
 	return nil
+}
+
+// RestoreOffer is the set and the slots that the RESTORE_BASELINE choice of rep for the baseline of p names.
+func RestoreOffer(rep admin.RecoveryEvidence, p Plan) (artifact string, slots uint64, err error) {
+	if slots, err = offeredSlots(admin.ActionRestoreBaseline, rep, p); err != nil {
+		return "", 0, err
+	}
+	offer := restoreOffer(rep, func(c admin.EvidenceChoice) bool { return *c.Checkpoint == hexOf(p.Baselines[0]) })
+	return *offer.Artifact, slots, nil
 }
 
 // offeredSlots is what loss-approve acknowledges for action: the

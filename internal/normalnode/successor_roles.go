@@ -5,6 +5,7 @@ package normalnode
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -26,6 +27,8 @@ type succession struct {
 	limits logicalview.Limits
 	gone   []record.UUID // the nodes that S4 gave up, for good
 	before []record.Hash // every authority that this one came of, as the kept activation of this node names them
+
+	restored bool // it came of a rollback, and not of a takeover
 }
 
 // succeeds is what the authority hash begins with, or nil.
@@ -58,6 +61,18 @@ func (k *succession) begins(ctx context.Context, a record.NormalAuthority) (file
 		hash, err = baselineHash(files, limits)
 	}
 	return files, limits, hash, err
+}
+
+// rootMode is the mode of the root in the files that the old authority left.
+func (k *succession) rootMode() (uint16, error) {
+	if files := k.image(); files != nil {
+		for _, o := range files.Objects {
+			if o.Attr.Object == files.Root {
+				return o.Attr.Mode, nil
+			}
+		}
+	}
+	return 0, fmt.Errorf("normalnode: %w: the files of the old authority have no root", fsapi.Stale)
 }
 
 // opens opens A's view with c, whose baseline is what baseline or begins gave.
@@ -142,9 +157,13 @@ func (s *roleState) rootOf(a record.NormalAuthority, hash record.Hash) fsapi.Obj
 // EarlierAnswer is what the call with this ID was told, or would have been told, under the authority before the one that a takeover
 // brought here. False: no slot of it ever had the ID, so nothing was done. It is not done again either way: A's ledger has the ID
 // for good, and a request with it is Stale. That the caller means the same request, only the bytes of Answer.Grant show.
+// Behind a rollback, and behind each takeover that follows it, an ID without an answer is an error: the snapshot set has the answers of one
+// authority, and not of those before it.
 func (n *Node) EarlierAnswer(ctx context.Context, operation record.UUID) (nextview.Answer, bool, error) {
 	return n.repl.earlierAnswer(ctx, operation)
 }
+
+var errBeforeRollback = errors.New("normalnode: the snapshot set of the rollback has no answer for this ID; what became of it is not known here")
 
 func (r *Replication) earlierAnswer(ctx context.Context, operation record.UUID) (nextview.Answer, bool, error) {
 	hash, ok := r.installedHash()
@@ -155,5 +174,9 @@ func (r *Replication) earlierAnswer(ctx context.Context, operation record.UUID) 
 	if k.view == nil { // the sessions of the transactions answer for themselves; a mount that outlives a takeover is refused beside them
 		return nextview.Answer{}, false, fmt.Errorf("normalnode: the answers to ordinary calls from before a takeover with transactions: %w", fsapi.Unsupported)
 	}
-	return k.view.Answer(ctx, operation)
+	a, ok, err := k.view.Answer(ctx, operation)
+	if err == nil && !ok && (k.restored || k.view.RolledBack()) {
+		err = errBeforeRollback
+	}
+	return a, ok, err
 }

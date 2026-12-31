@@ -880,6 +880,7 @@ type s01Rollback struct {
 	emergency *loss.MemEmergency
 	promises  map[record.UUID]*s01Promises
 	installed []loss.Install
+	retired   int
 	fences    s01Fences
 	cmd       *loss.Command
 }
@@ -999,7 +1000,7 @@ func (r *s01Rollback) input() loss.RollbackInput {
 	for i := range int(nodeCount) {
 		preserve = append(preserve, loss.Preserve{Holder: s.w.Launch(Node(i)), Stream: s.w.Stream(NodeA), Through: last.Sequence, Last: &last})
 	}
-	return loss.RollbackInput{Artifact: hex.EncodeToString(r.res.SetDigest[:]), Suffixes: r.suffixes(), PreviewInput: loss.PreviewInput{Evidence: r.report,
+	return loss.RollbackInput{Artifact: hex.EncodeToString(r.res.SetDigest[:]), Suffixes: r.suffixes(), Terms: sha256.Sum256([]byte("s01 terms")), PreviewInput: loss.PreviewInput{Evidence: r.report,
 		Transition: r.transition(), RegistryRevision: rev.Registry, PolicyRevision: rev.Policy, EmergencyRevision: em.Revision, Cuts: r.res.Cuts,
 		Baselines: []record.Hash{r.res.Checkpoint}, Preserve: preserve, A: r.newLaunch(NodeA), B: r.newLaunch(NodeB)}}
 }
@@ -1136,7 +1137,7 @@ func (r *s01Rollback) effects() loss.Effects {
 	}
 	return loss.Effects{Registry: r.registry, Emergency: r.emergency, Fences: &r.fences, Promises: stores,
 		Preserver: loss.DirPreserver{Root: func(l record.Launch) string { return s.pool(r.machineOf(l.Node)) }, Rel: func(loss.Preserve) string { return "live" }},
-		Excluder:  s01Excluder{r}, Materialize: s01Materializer{r}, Recorder: s01Recorder{r}, Installer: s01Installer{r}, Lineage: s01Lineage{r},
+		Excluder:  s01Excluder{r}, Materialize: s01Materializer{r}, Recorder: s01Recorder{r}, Retirer: s01Retirer{r}, Installer: s01Installer{r}, Lineage: s01Lineage{r},
 		Evidence: func(context.Context) ([32]byte, error) { return admin.RecoveryEvidenceDigest(r.report), nil }}
 }
 
@@ -1229,6 +1230,17 @@ func (c s01Recorder) Read(_ context.Context, l record.Launch) ([]byte, []byte, e
 	}
 	frame, err := os.ReadFile(filepath.Join(c.dir(l), "2"))
 	return open, frame, err
+}
+
+// s01Retirer ends the old generation; no successor is installed before.
+type s01Retirer struct{ r *s01Rollback }
+
+func (e s01Retirer) Retire(context.Context, []byte) error {
+	if len(e.r.installed) != 0 {
+		return errors.New("a successor is installed before the old generation is retired")
+	}
+	e.r.retired++
+	return nil
 }
 
 type s01Installer struct{ r *s01Rollback }

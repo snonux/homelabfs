@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
@@ -64,6 +65,9 @@ func runAuthorityInstall(ctx context.Context, args []string, output, stderr io.W
 	}
 	if !c.AllOrigin {
 		return fmt.Errorf("authority-install requires all_origin (the all-origin wiring is off by default)")
+	}
+	if err := cluster.CheckNotShut(c.ControlDir); err != nil {
+		return err
 	}
 	a, err := readAuthority(*source)
 	if err == nil && a.Cluster != want {

@@ -52,8 +52,8 @@ func (c *Client) neverWrites(ctx context.Context, keys ...string) error {
 // ErrMayWrite: etcd would take a write of a certificate that must write nothing there.
 var ErrMayWrite = errors.New("coordination: etcd lets a certificate write that is to write nothing")
 
-// CheckWritesNothing is nil only if etcd itself refuses this certificate each key that a controller writes for volume, and
-// the policy. That the Client of a daemon refuses every write is another lock, and is not asked. It writes nothing. An
+// CheckWritesNothing is nil only if etcd itself refuses this certificate each key that a controller writes for volume, the
+// policy, and the records of a rollback. That the Client of a daemon refuses every write is another lock, and is not asked. It writes nothing. An
 // etcd without access control is an ErrMayWrite, and so is a single right.
 func (c *Client) CheckWritesNothing(ctx context.Context, volume fsapi.UUID) error {
 	if err := c.check(); err != nil {
@@ -65,7 +65,7 @@ func (c *Client) CheckWritesNothing(ctx context.Context, volume fsapi.UUID) erro
 	if _, err := c.GetPolicy(ctx); err != nil && !errors.Is(err, ErrNotFound) {
 		return err // as CheckController
 	}
-	for _, key := range append(c.controllerKeys(volume), c.prefix+"policy") {
+	for _, key := range append(c.controllerKeys(volume), c.prefix+"policy", c.lossKey(volume), c.generationKey(volume), c.serialKey()) {
 		switch err := c.neverWrites(ctx, key); {
 		case err == nil:
 			return fmt.Errorf("%w: %s", ErrMayWrite, key)

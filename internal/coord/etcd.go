@@ -157,6 +157,14 @@ func Permissions(cluster fsapi.UUID, capability Capability) ([]Permission, error
 	for _, name := range []string{"transitions/", "reservations/", "activations/", "withdrawals/"} {
 		out = append(out, Permission{Start: p + name, End: clientv3.GetPrefixRangeEnd(p + name), Write: capability == Controller})
 	}
+	// The records of a rollback: the operator's alone. Its transactions write the controller's keys too, so they need a user
+	// with both roles. The controller's certificate is on every node and gets nothing for it.
+	if capability == Operator {
+		for _, name := range []string{"losses/", "generations/"} {
+			out = append(out, Permission{Start: p + name, End: clientv3.GetPrefixRangeEnd(p + name), Write: true})
+		}
+		out = append(out, Permission{Start: p + "loss-serial", Write: true})
+	}
 	if capability == Controller {
 		out[1].Write = true
 		out = append(out, Permission{Start: configurations, End: clientv3.GetPrefixRangeEnd(configurations), Write: true})
