@@ -27,6 +27,19 @@ func (o *Origin) Outcome(id record.UUID) (Outcome, bool) {
 	return Outcome{Cut: *op.selected, Result: op.result, NoEffect: op.choiceKind == choiceDecline, After: op.grant.Mutation.Redo.Objects}, true
 }
 
+// Unanswered returns the results of the operations that wait for PUBLISHED or for M's acceptance of them, in no order.
+func (o *Origin) Unanswered() []record.NormalRef {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	var out []record.NormalRef
+	for _, op := range o.grants {
+		if op.state == Resulted {
+			out = append(out, *op.resultRef)
+		}
+	}
+	return out
+}
+
 // Own returns this origin's durable frames of the operation that grant names, in stream
 // order: its fragment, its choice and its result, as far as each is synced. It is nil for a
 // grant that this origin does not know, and for an operation that has its reply. A sequencer
