@@ -239,9 +239,9 @@ it alone carries the control kinds 49 to 57, on the control class
 `Config.Takeover` (off by default) dials and takes it, `DialTakeover` and `AcceptTakeover`; any other refuses it as before. No Negotiator names it.
 
 Feature bit 6 adds **tag 23 FRONTEND** only with `features` = 67, the
-base runtime plus this bit. Both HELLOs and session manifests must agree.
-This descriptor carries ordinary records and controls, including retention,
-and excludes transaction, one-order, takeover and restart features. The
+base runtime plus this bit, or 79, the one order (15) plus this bit. Both HELLOs and session manifests must agree.
+67 carries ordinary records and controls, including retention,
+and excludes transaction and one-order features, which 79 has. Both exclude takeover and restart features. The
 [M1 profile](../design/Core-client-io.md#m1-for-one-disposable-volume)
 uses the control connection of that same normal session. The codec alone
 enables no caller. The authorizer must require READY, the exact installation
@@ -395,7 +395,7 @@ rule ("always assume the default": fail closed, smallest scope):
 - Every frame after the handshake is a 3.0 envelope: tag 22 CONTROL on the
   class its kind fixes, and the `HFSNREC` typed frames. 1.0 PING, CLOSE and
   ERROR are not sent on a normal session, so an idle normal session expires at
-  the configured read timeout. Only with `features` = 67 does each side send
+  the configured read timeout. Only with `features` = 67 or 79 does each side send
   an empty PING on every connection that wrote nothing for a third of that
   timeout (Correlation = Connection, no Binding); the receiver checks its
   identities and drops it, without a PONG. A build of `features` 67 from before

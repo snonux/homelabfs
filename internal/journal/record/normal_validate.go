@@ -310,13 +310,14 @@ func validateNormalRecovery(v NormalRecovery) error {
 // runtimeCapability is the exact negotiated HFSNCAP with normal records and
 // normal control (features 3); transactionCapability adds the transaction
 // kinds (features 7), orderCapability those of the one order (features 15).
-// frontendCapability adds only the M1 frontend (features 67) to the base.
+// frontendCapability adds only the M1 frontend (features 67) to the base, orderFrontendCapability to the one order (79).
 // SessionManifest binds the one its session negotiated.
 var (
-	runtimeCapability     = [24]byte{'H', 'F', 'S', 'N', 'C', 'A', 'P', 0, 0, 3, 0, 3, 0, 3, 0, 3, 23: 3}
-	transactionCapability = [24]byte{'H', 'F', 'S', 'N', 'C', 'A', 'P', 0, 0, 3, 0, 3, 0, 3, 0, 3, 23: 7}
-	orderCapability       = [24]byte{'H', 'F', 'S', 'N', 'C', 'A', 'P', 0, 0, 3, 0, 3, 0, 3, 0, 3, 23: 15}
-	frontendCapability    = [24]byte{'H', 'F', 'S', 'N', 'C', 'A', 'P', 0, 0, 3, 0, 3, 0, 3, 0, 3, 23: 67}
+	runtimeCapability       = [24]byte{'H', 'F', 'S', 'N', 'C', 'A', 'P', 0, 0, 3, 0, 3, 0, 3, 0, 3, 23: 3}
+	transactionCapability   = [24]byte{'H', 'F', 'S', 'N', 'C', 'A', 'P', 0, 0, 3, 0, 3, 0, 3, 0, 3, 23: 7}
+	orderCapability         = [24]byte{'H', 'F', 'S', 'N', 'C', 'A', 'P', 0, 0, 3, 0, 3, 0, 3, 0, 3, 23: 15}
+	frontendCapability      = [24]byte{'H', 'F', 'S', 'N', 'C', 'A', 'P', 0, 0, 3, 0, 3, 0, 3, 0, 3, 23: 67}
+	orderFrontendCapability = [24]byte{'H', 'F', 'S', 'N', 'C', 'A', 'P', 0, 0, 3, 0, 3, 0, 3, 0, 3, 23: 79}
 )
 
 // validateControl reports whether value is a control body type and, if so,
@@ -326,7 +327,7 @@ func validateControl(value any) (valid, ok bool) {
 	case ControlHeader:
 		return v.Sender.Node != v.Receiver.Node, true
 	case SessionManifest:
-		valid = (v.Capability == runtimeCapability || v.Capability == transactionCapability || v.Capability == orderCapability || v.Capability == frontendCapability) && cutBefore(v.Visible, v.Selected)
+		valid = (v.Capability == runtimeCapability || v.Capability == transactionCapability || v.Capability == orderCapability || v.Capability == frontendCapability || v.Capability == orderFrontendCapability) && cutBefore(v.Visible, v.Selected)
 		return valid && grantKinds(v.Unresolved) && refKinds(v.Retained, NormalAcceptanceKind), true
 	case SessionReady:
 		return v.Local != v.Peer, true

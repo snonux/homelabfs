@@ -24,8 +24,7 @@ Status: 2026-12-31. Built, off by default; three real daemons over real connecti
    A full view answers a transaction with `AuthorityUnavailable`, not claimed, while the next start may still make room: ask again.
 
 4. **What it excludes.** Checkpoints, retirement and the end of nameless files, snapshots, and a resync or an inspection of a replica: no checkpoint holds a
-   transaction yet (`errCutRuns`). Any mount: a cache domain has no barrier yet ([part 7](07-one-order-visible-cuts.md), T1), and Sync of another
-   origin excludes transactions. Transition, accepted loss, emergency, placement and `trim` (of the older store): nobody tried them together. Nor a rollback (`all_origin_restored`).
+   transaction yet (`errCutRuns`). Of the mounts all but the plain one of item 9. Transition, accepted loss, emergency, placement and `trim` (of the older store): nobody tried them together. Nor a rollback (`all_origin_restored`).
    `all_origin_takeover` goes with it, and then takes the place of `all_origin_retirement` ([part 16](16-the-takeover-of-a-daemon.md), item 10).
    The flags `--restart`, `--ordered-restart-port` and `--ordered-formation-dir` are refused too. `all_origin_readiness` alone is taken and leaves the volume
    closed, as it does without the key (`TestReviewKeyWithReadiness`).
@@ -50,3 +49,13 @@ Status: 2026-12-31. Built, off by default; three real daemons over real connecti
 8. **New journals beside an old control directory** are refused at the install (`ErrEarlierData`), if `transactions/` keeps a start of another
    authority: it proves that the node held data. Otherwise no start of the new authority could be agreed on, and the writing would end after it had taken
    data (`TestReviewKeyOldStartsBesideNewJournals`).
+
+9. **A mount beside transactions** (2026-12-31). `all_origin_nfs_lab` with `all_origin_nfs_lab_mount` goes with the key, on all nodes: NFS clients at A and at C, as in the [lab mount](../../design/Lab-mount.md).
+   - *What it does.* The changes of a client are ordinary writes of C. A transaction (part 21) goes between them, and both mounts see it with their next call; the handle of a file that a transaction moved stays good. A client cannot ask for a transaction.
+   - *Why no cache domain.* No node keeps data for a mount: each READ, LOOKUP and GETATTR asks A for its newest cut. So nothing has to be cleaned before a transaction, and T1 of [part 7](07-one-order-visible-cuts.md) is not needed for it.
+     What the kernel of a client keeps is as old as behind a change of another client ([what a client sees](../../design/Lab-mount.md#what-a-client-sees-of-the-other-one)).
+   - *Sync.* A sync of C goes into the one order as a barrier (part 5): it waits for an open transaction, and a transaction waits for it. Its frame lies in C's journal, and starts, trims and what A passes on to B (part 18, item 8) take it like the others. It counts as held at A until A's copy of C's journal has it.
+   - *On the wire* such a node offers features 79, the 15 of transactions and bit 6 of the mount. It has no session with a node that lacks either.
+   - *Excluded still:* the M1 export (numbered requests), C's restart, the large volume, and a mount that goes on over a takeover, as nobody could tell it what became of the calls that were under way.
+     So the mount ends for good once C, or the session between A and C, is lost, while the volume goes on with transactions alone (`TestTransactionsBehindTheLastSyncOfC`). Removed files keep their room, as `all_origin_nameless_end` is excluded.
+   - Checked with three real daemons and NFS clients over TCP: `TestAMountGoesWithTransactions` (three times what a view has room for, a transaction behind each eighth change), `TestASyncMeetsTransactions` (both at once).

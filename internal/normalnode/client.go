@@ -181,8 +181,8 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	if c.Client.LabTakeover && (!c.Client.LabMount || !c.Client.Retirement || c.Client.LabRestart) {
 		return c, fmt.Errorf("a mount over a takeover needs the lab mount and retirement, and excludes a restart with data")
 	}
-	if (c.Client.Barriers || c.Client.Numbered) && c.Roles != nil && c.Roles.runs != nil {
-		return c, fmt.Errorf("client Sync and numbered requests need a single install without runs")
+	if c.Client.Numbered && c.Roles != nil && c.Roles.runs != nil {
+		return c, fmt.Errorf("numbered requests need a single install without runs")
 	}
 	if c.Client.Numbered && (c.Client.Retirement || c.Client.Checkpoints != nil) {
 		return c, fmt.Errorf("numbered requests exclude retirement and checkpoints") // a repeated number is answered from what nothing may retire

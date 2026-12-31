@@ -51,6 +51,6 @@ homelabfs transaction --config FILE --volume UUID --number N status|cancel|retir
    A `status` is refused then too, so an unknown outcome waits for the new start.
 
 8. **What it does not do.** Paths are UTF-8 and at most 1,024 bytes each, as JSON carries them; a file with another name needs a mount. No expectations about revisions or parents can be given yet.
-   No other node and no guest can ask: that needs the kinds 40 to 46 between nodes ([part 4](04-request-wire-decisions.md)), and for a mount the barrier of a cache domain ([part 7](07-one-order-visible-cuts.md), T1).
+   No other node can ask: that needs the kinds 40 to 46 between nodes ([part 4](04-request-wire-decisions.md)). Nor can a guest: NFS has no call for it. Its mount goes beside transactions ([part 17](17-the-key.md), item 9).
 
 Checked: `TestTheTransactionCommand` (three real daemons), `TestTheTransactionCommandBehindATakeover`, `TestTransaction…` in `internal/admin`.

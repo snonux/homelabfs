@@ -362,7 +362,9 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 	stream, r := c.serial.Stream(), c.runs
 	stop, unpin := s.order.certificates.Stop(func(record.UUID) record.OriginStream { return stream }) // one volume (build)
 	r.unpin = unpin
-	m.Network = runNetwork{c.published, r}
+	if m.Network, err = s.syncsOver(c, runNetwork{c.published, r}); err != nil {
+		return err
+	}
 	lock := &streamLock{s: c.serial, rights: r.rights}
 	c.machine, err = sequencer.NewWithRuns(context.Background(), m, sequencer.RunInputs{Stop: stop, Now: s.cfg.runs.now, Base: begins.base,
 		Certificates: JournalCertificates{Journal: func(of record.OriginStream) *segment.OriginSource {

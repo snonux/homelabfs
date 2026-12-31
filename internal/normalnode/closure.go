@@ -273,13 +273,8 @@ func (s *roleState) sequencer(a record.NormalAuthority, c *closure, baseline rec
 	if c.runs != nil {
 		err = s.machineWithRuns(a, c, config)
 	} else {
-		if s.cfg.barriers {
-			link, ok := c.carrier.(*SessionCarrier)
-			if !ok {
-				return fmt.Errorf("client Sync needs the session carrier")
-			}
-			c.syncRoute = &syncRoute{Network: c.published, link: link}
-			config.Network = c.syncRoute
+		if config.Network, err = s.syncsOver(c, c.published); err != nil {
+			return err
 		}
 		c.machine, err = sequencer.New(config)
 	}
@@ -297,6 +292,19 @@ func (s *roleState) sequencer(a record.NormalAuthority, c *closure, baseline rec
 	}
 	c.recipient, err = memory.New(m)
 	return err
+}
+
+// syncsOver is n with the syncs of remote origins, where the client path has them.
+func (s *roleState) syncsOver(c *closure, n sequencer.Network) (sequencer.Network, error) {
+	if !s.cfg.barriers {
+		return n, nil
+	}
+	link, ok := c.carrier.(*SessionCarrier)
+	if !ok {
+		return nil, fmt.Errorf("client Sync needs the session carrier")
+	}
+	c.syncRoute = &syncRoute{Network: n, link: link}
+	return c.syncRoute, nil
 }
 
 // readConfig serves reads from the same committed view the Machine feeds.

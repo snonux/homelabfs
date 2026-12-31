@@ -44,6 +44,9 @@ func (s *SessionCarrier) capability() transport.NormalCapability {
 	cap := runtimeCapability
 	if s.lab != nil {
 		cap.Features = transport.FrontendFeatures
+		if s.repl.roles != nil && s.repl.roles.cfg.runs != nil {
+			cap.Features = transport.OrderFrontendFeatures
+		}
 	}
 	return cap
 }
