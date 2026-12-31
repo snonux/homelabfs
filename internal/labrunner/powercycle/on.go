@@ -79,10 +79,15 @@ func (r *Runner) boots(ctx context.Context, d Target) error {
 	if r.Now[g.Name] == s.id {
 		return nil
 	}
+	return r.runs(g, s.id)
+}
+
+// runs writes down the launch of a guest that this start, or a person in its place, gave it.
+func (r *Runner) runs(g Target, id string) error {
 	if r.Now == nil {
 		r.Now = map[string]string{}
 	}
-	r.Now[g.Name] = s.id
+	r.Now[g.Name] = id
 	return r.save()
 }
 
@@ -116,8 +121,7 @@ func (r *Runner) pairLives(ctx context.Context) error {
 		case s.known && !s.up:
 			return fmt.Errorf("%w: %s went down in the takeover", ErrOperator, g.Name)
 		case s.known && r.Now[g.Name] == "": // a person started it, and said so
-			r.Now[g.Name] = s.id
-			if err := r.save(); err != nil {
+			if err := r.runs(g, s.id); err != nil {
 				return err
 			}
 		case s.known && s.id != r.Now[g.Name]:
@@ -171,6 +175,11 @@ func (r *Runner) recovers(ctx context.Context) error {
 	}
 	if s := r.observe(ctx, sequencer); !s.known || s.up {
 		return fmt.Errorf("%w: %s is %s; it stays down until the pair has taken over", ErrOperator, sequencer.Name, s)
+	}
+	if s := r.observe(ctx, lost); s.known && s.up && r.Now[lost.Name] == "" { // a person started it, and said so
+		if err := r.runs(lost, s.id); err != nil {
+			return err
+		}
 	}
 	if err := r.begins(ctx, leader); err != nil {
 		return err

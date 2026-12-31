@@ -712,6 +712,31 @@ func TestThePairGoesDownInTheTakeover(t *testing.T) {
 	c.on(r)
 }
 
+// A person started all three guests again while the takeover waited, and says so. The stop is that of the launch that A has now.
+func TestAPersonStartedAllGuestsAgain(t *testing.T) {
+	c := newCluster(t)
+	c.off(c.runner())
+	c.after = func(_ Target, op string) error {
+		if op == Takeover {
+			for _, g := range []string{"ga", "gb", "gc"} {
+				c.up[g], c.starts[g] = true, 3
+			}
+		}
+		return nil
+	}
+	c.status = func(_ string, l *admin.ReplicationLag) {
+		if x := l.Takeover.Controller; c.starts["ga"] == 3 && x != nil && x.Attempt != "" {
+			x.Over, x.State, x.Approval = false, "WAITING", &admin.TakeoverApproval{Stop: true, Node: nodeA, Launch: "ga-3"}
+		}
+	}
+	rep, err := c.runner().On(t.Context())
+	fails(t, rep, err, ErrOperator, "ga-2")
+	r := c.runner()
+	r.Again = []string{"ga", "gb", "gc"}
+	rep, err = r.On(t.Context())
+	fails(t, rep, err, ErrWaiting, "launch ga-3, stop true")
+}
+
 func TestFilesAreTheReviewedOnes(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "observe")
 	write := func(text string) {
