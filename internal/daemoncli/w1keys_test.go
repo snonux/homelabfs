@@ -333,6 +333,10 @@ func TestW1KeysCombinations(t *testing.T) {
 			withSnapshotCheckpoints(c)
 			c.AllOriginReadiness, c.AllOriginTransition = true, true
 		},
+		"a barrier beside the clients' producer with transition": func(c *Config) {
+			besideProducer(c)
+			c.AllOriginReadiness, c.AllOriginTransition = true, true
+		},
 		"snapshot checkpoints with the clients' producer": func(c *Config) { withSnapshotCheckpoints(c); c.AllOriginClientIO, c.AllOriginCheckpoints = true, true },
 		"snapshot checkpoints with the lab export": func(c *Config) {
 			withSnapshotCheckpoints(c)
@@ -340,8 +344,12 @@ func TestW1KeysCombinations(t *testing.T) {
 		},
 		"client io without retention":                    func(c *Config) { withRetention(c); c.AllOriginRetention, c.AllOriginClientIO = false, true },
 		"client io with a snapshot gate and no producer": func(c *Config) { withRetention(c); c.AllOriginClientIO, c.AllOriginSnapshotHolder = true, "h" },
-		"checkpoints without client io":                  func(c *Config) { withRetention(c); c.AllOriginCheckpoints = true },
-		"retirement without checkpoints":                 func(c *Config) { withRetention(c); c.AllOriginClientIO, c.AllOriginRetirement = true, true },
+		"client io with a snapshot gate and checkpoints alone": func(c *Config) {
+			besideProducer(c)
+			c.AllOriginRetirement = false
+		},
+		"checkpoints without client io":  func(c *Config) { withRetention(c); c.AllOriginCheckpoints = true },
+		"retirement without checkpoints": func(c *Config) { withRetention(c); c.AllOriginClientIO, c.AllOriginRetirement = true, true },
 		"nameless end without retirement": func(c *Config) {
 			withRetention(c)
 			c.AllOriginClientIO, c.AllOriginCheckpoints, c.AllOriginNamelessEnd = true, true, true

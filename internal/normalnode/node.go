@@ -469,7 +469,7 @@ func attachConfigured(r *Replication, c ReplicationConfig) error {
 		return fmt.Errorf("replication role state replaces dependencies and reads")
 	case c.Roles != nil:
 		roles := *c.Roles
-		if c.Checkpoints != nil && c.Checkpoints.FromCatchUp {
+		if c.Checkpoints != nil && c.Checkpoints.FromCatchUp || c.SnapshotGate && c.Client != nil && c.Client.Checkpoints != nil {
 			if _, err := sharedJournals(c); err != nil {
 				return err
 			}

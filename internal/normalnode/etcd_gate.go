@@ -42,8 +42,8 @@ func (n *Node) startEtcdGate(c ReplicationConfig) error {
 	if !c.EtcdGate {
 		return nil
 	}
-	if n.promises == nil || n.takeover == nil || c.Client == nil || c.SnapshotGate {
-		return errors.New("normalnode: the etcd gate needs the promise floor, the takeover start and the client path, without a snapshot gate")
+	if n.promises == nil || n.takeover == nil || c.Client == nil {
+		return errors.New("normalnode: the etcd gate needs the promise floor, the takeover start and the client path")
 	}
 	n.repl.etcdGate = &EtcdGate{node: n, changed: make(chan struct{})}
 	return nil

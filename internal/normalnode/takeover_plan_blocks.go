@@ -46,7 +46,6 @@ const (
 	BlockLostFrames   = takeover.BlockLostFrames
 	BlockEndAside     = takeover.BlockEndAside
 	BlockTransaction  = takeover.BlockTransaction
-	BlockSnapshots    = takeover.BlockSnapshots
 	BlockFrontEnd     = takeover.BlockFrontEnd
 	BlockSlots        = takeover.BlockSlots
 	BlockReport       = takeover.BlockReport
@@ -135,9 +134,6 @@ func (f planFacts) nodeBlocks(l *planLines) {
 	}
 	if f.noBase {
 		l.add(BlockNoBase, "bring the base of this authority from a node that has served it since the last takeover, and put it beside the authority file; this node takes it from there by itself", "manifest version %d and epoch %d say that a takeover made this authority, and this node does not have what it began with", f.authority.ManifestVersion, f.authority.Volumes[0].Epoch)
-	}
-	if f.snapshots {
-		l.add(BlockSnapshots, "none today for this authority: the barrier goes only with a restart. "+takeover.RestartCost, "this node can hold a snapshot, and nothing passes a snapshot on to a next authority yet")
 	}
 	if f.o.FrontEnd {
 		l.add(BlockFrontEnd, "unmount the volume. A front end that is part of the daemon goes only with a restart, and then there is no way today. "+takeover.RestartCost, "this node serves a mounted front end, and nothing closes one in a takeover yet")
