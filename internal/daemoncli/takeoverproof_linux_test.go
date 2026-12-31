@@ -240,6 +240,9 @@ func (p *proof) writes(m int, file fsapi.ObjectID, dispatch func(context.Context
 		p.mu.Lock()
 		c.done = r.Code == fsapi.OK
 		p.mu.Unlock()
+		if r.Code != fsapi.OK { // a node that stopped refuses at once, and does so for minutes
+			time.Sleep(10 * proofPause)
+		}
 	}
 }
 

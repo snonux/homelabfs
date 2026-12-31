@@ -165,11 +165,15 @@ func TestAColdStartBehindACutCopy(t *testing.T) {
 	dirs := l.ownJournals(2)
 	own := dirs[len(dirs)-1]
 	copied := l.copyAt(1, own)
-	_, n := l.lastFrame(copied)
-	raw, err := os.ReadFile(filepath.Join(own, segment.FrameName(n+1)))
-	if err != nil { // as C goes down behind B, it has some that B has not
-		_, has := l.lastFrame(own)
-		t.Fatalf("B has %d frames of %d: %v", n, has, err)
+	last, n := l.lastFrame(copied)
+	next := filepath.Join(own, segment.FrameName(n+1))
+	raw, err := os.ReadFile(next)
+	if errors.Is(err, fs.ErrNotExist) { // C went down behind B, and as a rule it wrote some more. Else its power went before it sent this one
+		raw = l.nextFrame(last)
+		err = os.WriteFile(next, raw, 0o600)
+	}
+	if err != nil {
+		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(copied, segment.FrameName(n+1)), raw[:200], 0o600); err != nil {
 		t.Fatal(err)
@@ -331,8 +335,12 @@ func TestASecondColdStartBehindACutWrite(t *testing.T) {
 			l.noneServes(1, 2)
 			l.goesDown(1)
 			l.goesDown(2)
-			if prepared := l.ownJournals(1); own { // B was asked for I3, and C not yet
-				name, n := l.lastFrame(prepared[len(prepared)-1])
+			if own {
+				prepared := slices.DeleteFunc(append(l.ownJournals(1), l.ownJournals(2)...), func(dir string) bool { return !strings.Contains(dir, "/e00000000000000000002/") })
+				if len(prepared) != 1 { // the node with the lower ID is asked first, and the end comes behind its answer
+					t.Fatal("the journals of the new epoch:", prepared)
+				}
+				name, n := l.lastFrame(prepared[0])
 				if err := os.Truncate(name, 50); err != nil || n != 1 {
 					t.Fatal(name, err)
 				}

@@ -184,3 +184,4 @@ Open of T15:
 - `takeover-plan` does not show the lines `CANNOT_SERVE` and `CANNOT_FENCE`.
 
 Next: T16.
+- **2026-12-31** Row R03 of 205, in VMs: `S2` never ended when B was started again with a long journal. Each ask for what the node holds began a new look, and none was done within one ask. Cured: the look is kept until the node writes a frame, and the status names a node that is at work (`TestALookThatIsLongerThanAnAsk`, `TestTheStatusNamesANodeThatIsBusy`). Three tests that failed now and then (`TestProofSurveyWithAKill`, `TestAColdStartBehindACutCopy`, `TestASecondColdStartBehindACutWrite`) were at fault themselves: the first took "busy" for an error, the others cut a frame that was not always the one they meant.

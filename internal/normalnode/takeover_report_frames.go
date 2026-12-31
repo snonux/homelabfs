@@ -160,6 +160,7 @@ func (r *nodeReport) storeFrames(ctx context.Context, stream record.OriginStream
 	if err != nil {
 		return err
 	}
+	r.memory().parts.holds = nil
 	for _, raw := range frames {
 		got, err := ingest(ctx, stream.Origin, raw)
 		if errors.Is(err, receiver.ErrReleased) {
