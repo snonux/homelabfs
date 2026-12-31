@@ -24,6 +24,7 @@ type SharedJournals struct {
 	// installed is when the checkpoint that a resync installed on backend was read whole.
 	installed receiver.InstalledReadback
 	cuts      atomic.Bool // Node.takesCuts
+	frames    ownJournals
 
 	mu    sync.Mutex // held while a source opens
 	open  map[record.OriginStream]*SharedJournal
@@ -45,6 +46,16 @@ type SharedJournal struct {
 	*segment.OriginSource
 	stream record.OriginStream
 	lock   sync.Mutex
+	frames *ownJournals
+}
+
+// Append is that of the source, and notes the first frame of the stream.
+func (j *SharedJournal) Append(ctx context.Context, frame []byte) (record.NormalRef, error) {
+	ref, err := j.OriginSource.Append(ctx, frame)
+	if err == nil && j.frames != nil {
+		j.frames.begins(ref)
+	}
+	return ref, err
 }
 
 // Stream returns the stream.
@@ -102,7 +113,7 @@ func (s *SharedJournals) Journal(ctx context.Context, stream record.OriginStream
 			return nil, err
 		}
 	}
-	j := &SharedJournal{OriginSource: src, stream: stream}
+	j := &SharedJournal{OriginSource: src, stream: stream, frames: &s.frames}
 	s.open[stream] = j
 	return j, nil
 }

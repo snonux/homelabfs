@@ -57,7 +57,7 @@ Nothing was found that loses or falsifies acknowledged data in what is built.
   lifetime. One that fails is reported, and the next slot makes a new one due.
 - *F2: pauses.* Only a failure that began to write doubles the pause. A full view makes no new slot, so after a failure of the store's disk there is
   also a try every 2 s while the room is low.
-- *F2: an origin that is gone right after its acknowledged write.* A's copy of its stream never reaches the cut. **Fail closed:** A does not
+- *F2: an origin that is gone right after its acknowledged write.* A fills its copy from memory ([since 2026-12-30](Core-client-release.md#a-copy-that-stays-behind)). If it cannot, **fail closed:** A does not
   checkpoint past the gap, does not retire, and names the node. The view fills up and refuses before a grant. Nothing is lost: the frames are on
   O's disk and in A's memory, which is why A must not give that up. If O never comes back, the way out is `ad5` (Still open, item 5).
 - *F3: a hang is reported,* after 30 s and each hour. *F4:* the current checkpoint is taken from the store, never from a counter.

@@ -79,6 +79,8 @@ type SessionCarrier struct {
 	// Only one worker dispatches. A socket close can drop its session
 	// while that worker still holds an admitted ordinary message.
 	dispatching atomic.Pointer[carrierLink]
+	// tells sends what has to be there before a DURABLE (own_frames.go); nil: nothing.
+	tells atomic.Pointer[tellOwn]
 	// limit bounds one Send, which may hold A's stream lock; zero leaves it to
 	// the transport's write deadline. Set before the first session: by
 	// startReplication (startClient), before the node has an endpoint.
@@ -87,8 +89,9 @@ type SessionCarrier struct {
 	order func() *orderwire.End
 
 	mu      sync.Mutex
-	links   map[fsapi.UUID]*carrierLink // by peer node
-	early   map[fsapi.UUID][]inbound    // by session, before the peer's READY (receive)
+	links   map[fsapi.UUID]*carrierLink     // by peer node
+	begun   map[fsapi.UUID]record.NormalRef // by node: the last carrierLink.journal, also after its session
+	early   map[fsapi.UUID][]inbound        // by session, before the peer's READY (receive)
 	inbox   []inbound
 	own     []ownMessage // of this node to itself, for the worker (carrier_own.go)
 	closing []fsapi.UUID // sessions to close on the worker
@@ -141,6 +144,8 @@ type carrierLink struct {
 	launch record.Launch
 	header record.ControlHeader // local -> peer
 	link   Link
+	// journal is the first frame of the peer's own journal, by its manifest; nil: it named none.
+	journal *record.NormalRef
 }
 
 // inbound is one message. on is the registration it arrived on: a later session
