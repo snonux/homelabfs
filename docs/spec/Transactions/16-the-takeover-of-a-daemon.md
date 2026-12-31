@@ -4,7 +4,7 @@
 > what both nodes of the pair begin the next one with.
 > **When:** before changing the report, the choice or the start of a successor for `runs`, or the record `PartnerKept` (kind 34).
 
-Status: 2026-12-31. Design; the steps in item 8 say what is built. Until all are, the plan refuses a volume with transactions (`TRANSACTION`).
+Status: 2026-12-31. Design; the steps in item 9 say what is built. No daemon runs transactions yet. The plan refuses only what no successor could be made of (`TRANSACTION`, item 7).
 *Decided under the owner's delegation; the owner may override.*
 
 1. **Two readers of one history.** `ad5` selects each slot of the pair's survey and repeats the ordinary writes from slot 1. It knows no transaction, and
@@ -22,7 +22,7 @@ Status: 2026-12-31. Design; the steps in item 8 say what is built. Until all are
    - B's roles are sealed before the first record is written, and each frame is let go once it is. So a repeat, also for another attempt, finds the same set and writes only what is missing. A set without its closing record is none.
    - It holds only what lies above the last agreed start ([part 15](15-memory-below-a-start.md), item 6).
    - The records stay for good and count for each later report. So a set that a report has no room for is not begun: this launch of B refuses by name, and one that is started again makes its report without the memory.
-     The plan has to reserve the most that B may hold, at B and at C, which gets the set at `S2` (a set that just fits at B can be too much for both together), before anything is closed (7d).
+     The plan counts what B holds, at B and at C, which gets the set at `S2` (a set that just fits at B can be too much for both together), before anything is closed (item 7).
    - **The report still says that B's RAM is lost if there ever was anything in it**, also if B let it go since. `S4` reads the other word as one that B accepted no step of A's own work (`survey.LostSequencer`), and behind a set with a frame that is false. Who knows better reads the set (item 4).
    - The report says of each of these frames that A had it on its disk: A sends B none before its choice is synced, and B's seal has no slot without a choice. An A with less was set back.
 
@@ -52,19 +52,28 @@ Status: 2026-12-31. Design; the steps in item 8 say what is built. Until all are
    `M4` holds that file against the digest. `V1` makes the history from the disk once more, and wants the same digest and the file. So behind `V1` both have what the third node needs.
    An authority behind a takeover finds what it began with itself in the store. A node without that ends the attempt by name (`no-base`).
 
-7. **The third node** gets the evidence and one start as a file (`keepstore.Give`, part 14): a command writes it at A or B, a person copies it, and
+7. **What the plan asks before anything is closed** (`takeover_plan_runs.go`), at `D1` and `D5`. Behind `C1` each of these would keep the volume closed.
+   - *The size.* A successor's evidence is held against the limit of a report (256 MiB, and what is left of the margin): the work on both disks, what the authority itself began from, and each frame in B's memory twice (in B's journal, and for the journal of A).
+     Both nodes give the last two one name in their lists, so what both have counts once. A witness in the evidence has each statement of its disk once: with all repeats they were larger than the frames.
+   - *That what the authority began from can be read.* A look reads all of it from the store of takeovers and holds it against its digest, goes on where the last look had no more time, and takes the result for an hour, as with a checkpoint. `L1` would wait for it without an end.
+   - *The room.* 640 MiB in the control directory: the evidence has at most 320, beside the seals and in the store of takeovers, and no node knows alone how much the other one brings. What given-up attempts left there is no free space any more. B's set counts in the directory of the journals, at both.
+   - *`TRANSACTION`* refuses: a node with the other setting; a node that makes starts, or a journal of this authority that begins behind its first frame (until 7b, second half: what lies below a start can go at any moment, on the disk and in B's memory);
+     and the node of B, if no launch has B's memory any more and its journal does not have the end of the set. That is so behind most cold starts. Only the lost node with its disk helps then.
+   - A store of takeovers that is full is no refusal: the pair serves, and can be of no next pair until there is room.
+
+8. **The third node** gets the evidence and one start as a file (`keepstore.Give`, part 14): a command writes it at A or B, a person copies it, and
    the node takes it before it starts, as [the base](../Takeover/21-a-node-that-comes-back.md#the-base) without transactions.
 
-8. **Steps.** Each is off, reviewed by itself, and refuses what the later ones bring.
+9. **Steps.** Each is off, reviewed by itself, and refuses what the later ones bring.
 
    | Step | What | Built |
    | --- | --- | --- |
    | 7a | kind 34, B's set before its report, and its reader | 2026-12-31 (`run_partner_journal.go`); no daemon has the roles |
    | 7b, first half | the evidence from the survey of the pair, whole journals only; the rule for a lost A (`RecoverInput.Lost`, `selection.OwnKept`); cut ends from the reports | 2026-12-31 (`run_pair_evidence.go`), which refuses a trimmed journal; no caller |
    | 7b, second half | the agreed start in the reports, and `AsksLast` raised; journals that a trim cut below it | |
-   | 7c | the setting in the authority; `S4` always reads the set, as each node does at `S5`; `L1` to `M4` with it | 2026-12-31 (`takeover_choice_runs.go`); the plan still refuses each authority with transactions |
-   | 7d, first half | `I3` and `V1`: the roles of the successor with `runs` at both nodes, the store of takeovers, and a node of the pair that starts again | 2026-12-31 (`successor_runs.go`); the plan still refuses |
-   | 7d, second half | in the plan the room for B's set and for the evidence (256 MiB at the most, in memory and beside the seals, where given up attempts have left theirs), a base from the store of takeovers, and the refusal of a trimmed journal, and then no block any more | |
+   | 7c | the setting in the authority; `S4` always reads the set, as each node does at `S5`; `L1` to `M4` with it | 2026-12-31 (`takeover_choice_runs.go`) |
+   | 7d, first half | `I3` and `V1`: the roles of the successor with `runs` at both nodes, the store of takeovers, and a node of the pair that starts again | 2026-12-31 (`successor_runs.go`) |
+   | 7d, second half | the plan (item 7), and no refusal of every authority with transactions any more | 2026-12-31 (`takeover_plan_runs.go`) |
    | 7e | the command for the third node | |
 
-9. **Not here:** the key that lets a daemon run transactions. It also needs a capacity policy in a daemon, so that B's pin can end (part 9), and the resync on request beside transactions.
+10. **Not here:** the key that lets a daemon run transactions. It also needs a capacity policy in a daemon, so that B's pin can end (part 9), and the resync on request beside transactions.

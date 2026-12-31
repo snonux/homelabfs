@@ -92,6 +92,24 @@ func (m *Memory) Seal() ([][]byte, error) {
 	return out, nil
 }
 
+// kept gives the length of each frame that Seal would give. ok is false where Seal gives ErrLost. It changes nothing.
+func (m *Memory) kept(frame func(int)) (ok bool) {
+	if self := m.streams.self; m.lost || self != m.authority.Sequencer && self != m.authority.OwnerPartner {
+		return false
+	}
+	for _, h := range m.held {
+		if h.choiceAccept.raw == nil {
+			continue
+		}
+		frame(len(h.fragment.raw))
+		frame(len(h.choice.raw))
+		if h.result.raw != nil {
+			frame(len(h.result.raw))
+		}
+	}
+	return true
+}
+
 // Outbox drains the messages M emitted.
 func (m *Memory) Outbox() []Message {
 	out := m.out
