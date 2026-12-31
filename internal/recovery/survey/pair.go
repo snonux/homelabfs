@@ -202,9 +202,12 @@ func (b Both) Check(a record.NormalAuthority, p record.TransitionPromise) error 
 		said = append(said, r.Records...)
 	}
 	attempt := b.Attempt(a, p)
-	var err error
-	if attempt.Kept, err = KeptWordOf(a, b.Disks[0].Journals); err != nil { // both nodes have the same ones
-		return fmt.Errorf("%w: %w", ErrPair, err)
+	attempt.Kept = KeptWord{}
+	if len(b.Disks) > 0 { // both have the same journals; without any there is no set, whatever is said
+		var err error
+		if attempt.Kept, err = KeptWordOf(a, b.Disks[0].Journals); err != nil {
+			return fmt.Errorf("%w: %w", ErrPair, err)
+		}
 	}
 	if own, err := attempt.lost(said); err != nil || own != b.Basis.Own || own == selection.OwnUnknown {
 		return fmt.Errorf("%w: what is said to be proven of the lost sequencer is not so by the reports: %w", ErrPair, errors.Join(err, ErrNotProven))

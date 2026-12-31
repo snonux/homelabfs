@@ -331,6 +331,7 @@ func TestAStartThatIsNotOfItsEvidence(t *testing.T) {
 	for i := range other.Equivalents {
 		other.Equivalents[i].Authority = hashOf(t, other.Predecessors[0])
 	}
+	other.Lost = []record.Hash{hashOf(t, other.Predecessors[0])}
 	if err := b.take(t, 2, file(evidence(other), all[2])); !errors.Is(err, ErrHandover) {
 		t.Errorf("a start of another line: %v", err)
 	}

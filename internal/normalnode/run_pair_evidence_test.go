@@ -607,3 +607,73 @@ func TestTheEndThatTheReportOfCNames(t *testing.T) {
 		t.Fatal("no report names an end")
 	}
 }
+
+// A node makes no evidence from a survey that lacks the set, or behind a takeover of another line.
+func TestWhatIsNoEvidenceOfThePair(t *testing.T) {
+	k := newKeeping(t, 9502, 1, true)
+	b, err := k.both()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := k.evidenceOf(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := k.next()
+	later.RegistryRevision, later.ManifestVersion = later.RegistryRevision+1, later.ManifestVersion+1
+	for name, x := range map[string]struct {
+		change func(*survey.Both)
+		old    record.NormalAuthority
+		before *origintxn.Takeover
+		base   record.Hash
+		want   error
+	}{
+		"no set": {func(b *survey.Both) {
+			b.Disks = slices.Clone(b.Disks)
+			b.Disks[0].Journals = slices.DeleteFunc(slices.Clone(b.Disks[0].Journals), func(j survey.Journal) bool { return j.Stream == k.ownOf() })
+		}, k.old, nil, e.Baseline, errNoKept},
+		"a set, and the survey stands on something else": {func(b *survey.Both) { b.Basis.Own = selection.OwnNone }, k.old, nil, e.Baseline, errNoKept},
+		"one disk": {func(b *survey.Both) { b.Disks = b.Disks[:1] }, k.old, nil, e.Baseline, fsapi.Invalid},
+		"the takeover before is of another authority": {func(*survey.Both) {}, k.old, &e, record.Hash{}, fsapi.Stale},
+		"two beginnings": {func(*survey.Both) {}, e.Successor, &e, e.Baseline, fsapi.Stale},
+		"no beginning":   {func(*survey.Both) {}, k.old, nil, record.Hash{}, origintxn.ErrContradiction},
+	} {
+		y := b
+		x.change(&y)
+		if _, err := pairEvidence(x.old, later, y, x.before, x.base); !errors.Is(err, x.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// Each node holds the word of the survey against the journals that both have.
+func TestANodeReadsTheSetItself(t *testing.T) {
+	k := newKeeping(t, 9503, 1, true)
+	b, err := k.both()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Basis.Own != selection.OwnKept {
+		t.Fatalf("%+v", b.Basis)
+	}
+	other := b
+	other.Basis.Own = selection.OwnNone
+	if err := other.Check(k.old, k.promise); err == nil {
+		t.Error("a set with frames passes for a word that A had no work")
+	}
+	other = b
+	other.Disks = slices.Clone(b.Disks)
+	for i := range other.Disks {
+		other.Disks[i].Journals = slices.Clone(b.Disks[i].Journals)
+		at := slices.IndexFunc(other.Disks[i].Journals, func(j survey.Journal) bool { return j.Stream == k.ownOf() })
+		frames, _, err := survey.Kept(k.old, b.Disks[i].Journals)
+		if err != nil {
+			t.Fatal(err)
+		}
+		j := &other.Disks[i].Journals[at]
+		j.Frames = slices.Delete(slices.Clone(j.Frames), len(frames), len(frames)+1) // the word that closes the set
+	}
+	if err := other.Check(k.old, k.promise); err == nil {
+		t.Error("a set that is not whole passes")
+	}
+}
