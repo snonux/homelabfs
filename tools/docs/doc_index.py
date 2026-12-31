@@ -191,6 +191,7 @@ LIVE = [
         ("docs/lab/Guest-gate-run.md", "NFS guest gate run sheet (b55, tb5): preconditions, steps and times, undo, state after every fault, rehearsal (r9 passed)."),
         ("docs/Lab-readiness.md", "Plan-bound boot and restoration readiness."),
         ("docs/Lab-runner.md", "Plan-bound lab runner (hfs-lab)."),
+        ("docs/Power-cycle-harness.md", "Power a disposable cluster off and on in order (hfs-lab power-off, power-on)."),
         ("docs/FreeBSD-test-lab.md", "Disposable three-VM FreeBSD lab, memory admission and cleanup."),
         ("docs/Prepared-lab-preflight.md", "Prepared lab admission driver."),
         ("docs/Live-smoke-runner.md", "Stage 2 live smoke runner (hfs-smoke-driver)."),
