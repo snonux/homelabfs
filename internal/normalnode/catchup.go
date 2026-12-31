@@ -49,7 +49,10 @@ type CatchUpOptions struct {
 	Interval  time.Duration
 	Report    func(op string, peer record.UUID, err error)
 	Retention *CatchUpRetention
-	Space     SpaceSource
+	// BelowStarts, if not zero, is the pause between two passes of the trim below the agreed starts of a volume with
+	// transactions (retention_start.go). It needs those, and excludes Retention.
+	BelowStarts time.Duration
+	Space       SpaceSource
 	// Returns: the node that is neither A nor B can come back with its data (9d5, Takeover part
 	// 20). It sends its stream to A and keeps no copy, and there is no mesh: A must be the only
 	// one that knows it, and nothing that others confirmed may lie on its disk. Every node of
@@ -159,7 +162,7 @@ func (n *Node) StartCatchUp(o CatchUpOptions) (*CatchUp, error) {
 	if n.repl == nil || n.carrier == nil {
 		return nil, fmt.Errorf("normalnode: catch-up needs role state and a session carrier")
 	}
-	if o.Retention != nil && n.promises == nil {
+	if (o.Retention != nil || o.BelowStarts != 0) && n.promises == nil {
 		return nil, fmt.Errorf("normalnode: retention needs the promise floor") // see startRetention
 	}
 	if o.Returns && o.After != nil {
@@ -195,6 +198,9 @@ func newCatchUp(repl *Replication, carrier *SessionCarrier, o CatchUpOptions) (*
 		return nil, fmt.Errorf("normalnode: catch-up needs shared journals")
 	}
 	journals := shared.Shared()
+	if err := o.belowStarts(repl.roles.cfg.runs); err != nil {
+		return nil, err
+	}
 	if o.Retention != nil && repl.roles.cfg.holds != nil && !repl.roles.cfg.runs.trimsBelowStarts(o.Retention) {
 		return nil, errTrimAndRetirement
 	}

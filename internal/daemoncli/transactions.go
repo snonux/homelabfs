@@ -7,8 +7,11 @@ package daemoncli
 // in this process.
 
 import (
+	"cmp"
 	"errors"
+	"time"
 
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/normalnode"
 )
 
@@ -35,4 +38,24 @@ func transactionsOf(c Config) *normalnode.TransactionsOptions {
 		return nil
 	}
 	return &normalnode.TransactionsOptions{Limits: serveStoreLimits}
+}
+
+// trimPause is the time between two passes of the trim that the key brings. What goes needs three of them: the word that all nodes keep a
+// start, a release, and the word of the other nodes about that. Until then it counts for a takeover, so the pause is short.
+const trimPause = 5 * time.Second
+
+// withTrim turns the trim below the agreed starts on in o. A test that brings a trim of its own has that one.
+func (s *replicationServe) withTrim(c Config, o *normalnode.CatchUpOptions) {
+	if c.AllOriginTransactions && o.Retention == nil {
+		o.BelowStarts = cmp.Or(s.opts.trimPause, trimPause)
+	}
+}
+
+// journalLimits are the limits of the journals and copies of this node. With transactions they are left early, or a trim, which
+// takes whole instances, would leave too much.
+func journalLimits(c Config, limits segment.OriginLimits) segment.OriginLimits {
+	if c.AllOriginTransactions && limits.Roll == 0 {
+		limits.Roll = normalnode.JournalRoll
+	}
+	return limits
 }

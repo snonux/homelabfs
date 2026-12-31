@@ -228,7 +228,7 @@ are further keys allowed only with `all_origin:true` and read only by
 
 ### What a full disk does
 
-The disk is the one with the journal directory. No key frees space there: nothing is trimmed yet. `replication-lag` shows `archive`. No acknowledged write is lost. More disk or a higher quota helps only *before* it is full. The write floor prevents that, unless others fill the disk just then, or the file system counts this node's own writes seconds late. ZFS near its limit does not (at most 0.12 MiB late with 4 to 8 MiB left, FreeBSD 15.1). A shared pool needs a reservation for this dataset, on **every** node. Never delete journals or `closure-v3/`.
+The disk is the one with the journal directory. Only `all_origin_transactions` trims there. `replication-lag` shows `archive`. No acknowledged write is lost. More disk or a higher quota helps only *before* it is full. The write floor prevents that, unless others fill the disk just then, or the file system counts this node's own writes seconds late. ZFS near its limit does not (at most 0.12 MiB late with 4 to 8 MiB left, FreeBSD 15.1). A shared pool needs a reservation for this dataset, on **every** node. Never delete journals or `closure-v3/`.
 
 | Key | Below the limit (a tenth, at most 16 GiB, at least 57 MiB, or 34 without `all_origin_retirement`) | Below the [write floor](Checkpoints-W3-daemon-wiring.md#the-write-floor), 8 MiB | No byte left in the middle of a write |
 |---|---|---|---|

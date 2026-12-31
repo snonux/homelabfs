@@ -463,6 +463,11 @@ func (t *gcTrim) run(ctx context.Context, in delivery.Input, src *segment.Origin
 	if t.g.repl != nil {
 		pins = append(pins, t.g.repl.order.certificates.pins(t.stream())...)
 	}
+	last, err := t.certificatePin(ctx, src)
+	if err != nil {
+		return false, err
+	}
+	pins = append(pins, last...)
 	d, err := t.decide(ctx, in, src, pins, p)
 	if err != nil || d.through == 0 {
 		return false, err
@@ -679,7 +684,7 @@ func (t *gcTrim) config(src *segment.OriginSource, backend segment.Backend, d gc
 		Discharge: retention.DischargeFunc(func(_ context.Context, release record.NormalRef) ([]record.Launch, error) {
 			// The last check before anything is unlinked. lag predates this
 			// pass's release frame, so only a reused one is ever discharged.
-			if _, _, generation, ok := t.g.repl.installedAt(); !ok || generation != t.generation {
+			if !t.g.repl.stillInstalled(t.generation) {
 				return nil, errRetentionReinstalled
 			}
 			if err := t.g.floorOpen(t.authority); err != nil {

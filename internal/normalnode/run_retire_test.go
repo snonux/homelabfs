@@ -22,7 +22,10 @@ import (
 // an agreed start. The view has room for that many claims, and A's stream alone never makes a start due.
 func newBelowWorld(t *testing.T, seed uint64, room int) *cutWorld {
 	t.Helper()
-	w := newCutWorld(t, seed, vfs.Lose)
+	return newBelowWorldOver(newCutWorld(t, seed, vfs.Lose), room)
+}
+
+func newBelowWorldOver(w *cutWorld, room int) *cutWorld {
 	limits := func(l *logicalview.Limits) {
 		l.Claims, l.Versions, l.Ledger, l.MaxSnapshotBytes = room, room+1, 1024, 256<<10
 	}

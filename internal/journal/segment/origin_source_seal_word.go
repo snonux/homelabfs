@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"git.buetow.org/homelabfs/internal/ctxlock"
-	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 // What a seal in a copy says of the frame behind it (task ad5, finding 14 of docs/reviews/REVIEW-ad5-t15.md). No node sends a
@@ -79,6 +78,5 @@ func (s *OriginSource) dueSeal(ctx context.Context, index uint64, begins []byte)
 	}
 	defer s.mu.Unlock()
 	seal := s.openSeal()
-	due := s.next != s.openFirst && !s.fitsOpen(record.MaxFrame)
-	return s.next, due && seal.index == index && bytes.HasPrefix(seal.encode(), begins), nil
+	return s.next, s.sealDue() && seal.index == index && bytes.HasPrefix(seal.encode(), begins), nil
 }

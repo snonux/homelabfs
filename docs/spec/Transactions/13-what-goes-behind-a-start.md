@@ -7,8 +7,8 @@
 > **Sections:** 1 the rule; 2 starts; 3 takeovers; 4 journals and copies; 5 what a recovery
 > reads; 6 what is left.
 
-Status: 2026-12-30. Built, off by default, in Go only. No daemon sets `runsConfig.starts` or a
-`startLeaser`. [Part 12](12-a-checkpoint-while-a-runs.md), items 13 to 17, has what this rests on.
+Status: 2026-12-31. Built, off by default. A daemon with [the key](17-the-key.md) does it
+([part 20](20-the-trim-in-a-daemon.md)). [Part 12](12-a-checkpoint-while-a-runs.md), items 13 to 17, has what this rests on.
 
 1. **The rule.** Each node removes by its own store and asks nobody, as in the trim (part 12, item
    17). All of it needs a start of the installed authority of which this node noted that every node

@@ -1,6 +1,7 @@
 package receiver
 
 import (
+	"cmp"
 	"maps"
 
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -41,7 +42,8 @@ func (u checkpointUse) within(limit checkpointUse) bool {
 	return u.above(limit) == checkpointUse{}
 }
 
-// instanceLimits returns the instance limits of l with the defaults filled in.
+// instanceLimits returns the instance limits of l with the defaults filled in, or
+// what an instance has when it is left early.
 func instanceLimits(l segment.OriginLimits) (frames, bytes int64) {
 	frames, bytes = int64(l.Instance.Segments), l.Instance.Bytes
 	if frames == 0 {
@@ -49,6 +51,9 @@ func instanceLimits(l segment.OriginLimits) (frames, bytes int64) {
 	}
 	if bytes == 0 {
 		bytes = 64 << 20
+	}
+	if l.Roll > 0 {
+		bytes = min(bytes, l.Roll)
 	}
 	return frames, bytes
 }
@@ -102,6 +107,9 @@ func (r *Receiver) budgetAllowsIn(instances []segment.OriginInstance, size int64
 	if n := len(instances); n > 0 {
 		open := instances[n-1]
 		frames, bytes := instanceLimits(r.cfg.OwnLimits)
+		if open.Bytes > bytes { // not left early, for want of instances
+			bytes = cmp.Or(r.cfg.OwnLimits.Instance.Bytes, 64<<20)
+		}
 		if !open.Sealed && open.Last-open.First+1 < uint64(frames) && size <= bytes-open.Bytes {
 			use, older = use.plus(r.used[open.Index]), instances[:n-1]
 		}
