@@ -37,7 +37,6 @@ type reviewReading struct {
 	wanted  map[record.NormalRef]bool
 	old     map[record.NormalRef]bool
 	floor   string
-	from    map[record.OriginStream]uint64
 }
 
 func reviewSaid(s ckpt.Stream) string {
