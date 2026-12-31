@@ -27,7 +27,7 @@ In the code the trigger is `TriggerReplace` (7), since 2 is the unbuilt one. The
 - **The place.** Only at A, and only in the launch that the authority names (`COMMAND_NOT_ON_A`, `OWN_LAUNCH_OVER`). A later launch of A does not know what the one before gave out from its memory. The lost node is the node of B (`LOST_NODE_NOT_B`). `--cold` with it is refused, `--on-b` means nothing here.
 - **A is asked like any node of a pair.** It stops its gates at `D3`, promises, closes, and reports its own journal. It gets no exception from [the rights of part 14](14-the-rights-of-a-serving-node.md) for being the one that goes on: its old view, its place in the order and its budget end with the old authority, and `I5` gives it new ones, as at a B that becomes A.
 - **C keeps its clients.** Those of its mount wait, as [over a takeover](../../design/Lab-mount.md#over-a-takeover), and go on at `V1`. Clients of B's mount move to C. A serves none of its own, before and after.
-- **B comes back** as [a node that comes back](21-a-node-that-comes-back.md) does, with `takeover-base` from A or C, and keeps copies. From then on the next takeover can lose A or C.
+- **B comes back** as [a node that comes back](21-a-node-that-comes-back.md) does, with `takeover-base` from A or C, and keeps copies. From then on the next takeover can lose A or C. *A B whose disk was set back* comes back on that disk, by [these steps](../../design/Fill-an-older-disk.md#the-disk-of-the-partner-or-of-the-sequencer).
 
 ## The survey
 

@@ -85,6 +85,7 @@ type CatchUp struct {
 	closeOnce sync.Once
 	closeErr  error
 	late      time.Duration              // when a release that still runs is reported (release)
+	gone      goneLooks                  // of fillGone, on the service's goroutine
 	resync    resyncMemory               // of the replica resync, from one step to the next
 	follow    resyncFollow               // of RoleConfig.Resync (resync_follow.go)
 	asking    sync.Mutex                 // held by RequestResync
