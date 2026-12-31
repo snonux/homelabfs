@@ -137,6 +137,7 @@ type checkpointer struct {
 	// a capture waits for the copies on A's disk.
 	slots    uint64
 	copyWait time.Duration
+	filler   func() *copyFiller // for the copies that stay behind (copy_fill.go), or nil
 	// The loops only (client_checkpoint_loop.go): when a pass is late, who hears
 	// of it, and whether the last pass began to write. telling orders the reports.
 	limit   time.Duration

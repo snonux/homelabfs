@@ -58,6 +58,7 @@ type catchUpTransport struct {
 	ingest  ingestFunc
 	report  func(op string, peer record.UUID, err error)
 	table   *progressTable
+	kept    keptProgress                   // copy_fill.go
 	pushed  map[record.UUID]*pushedSession // of push's goroutine
 	// out has the latest connection opened here, by peer node, and dials the turn to open one
 	// (bulk_dial.go). mu guards both.
@@ -94,7 +95,13 @@ func newCatchUpTransport(carrier *SessionCarrier, dialer BulkDialer, ingest inge
 	t := &catchUpTransport{carrier: carrier, dialer: dialer, ingest: ingest, report: report, table: newProgressTable(), staging: make(chan struct{}, 1),
 		pushed: map[record.UUID]*pushedSession{}, last: map[record.UUID]record.OriginStream{}, served: map[record.UUID]*bulkReader{}, takes: map[record.UUID]record.Launch{}, out: map[record.UUID]*bulkPeer{}, dials: map[record.UUID]chan struct{}{}}
 	t.ctx, t.cancel = context.WithCancel(context.Background())
-	take := takeProgress(t.table.take)
+	take := takeProgress(func(from record.Launch, session record.UUID, frame []byte) error {
+		err := t.table.take(from, session, frame)
+		if err == nil {
+			t.kept.keep(from, frame)
+		}
+		return err
+	})
 	carrier.progress.Store(&take)
 	return t
 }

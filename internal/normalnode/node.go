@@ -537,6 +537,9 @@ func (n *Node) close() error {
 		close(idle)
 		n.repl.drainOrigin(idle)
 	}
+	if catchUp := n.catchUp.Load(); catchUp != nil && n.endpoint != nil {
+		catchUp.handOver()
+	}
 	var err error
 	if n.endpoint != nil {
 		err = n.endpoint.Close()

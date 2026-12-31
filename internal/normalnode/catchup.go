@@ -344,6 +344,7 @@ func (c *CatchUp) step(ctx context.Context) {
 	if r.receiver == nil {
 		return
 	}
+	c.transport.kept.drop(r.volume.Epoch, func(s record.OriginStream) uint64 { return r.receiver.Status(s).Through })
 	err := r.flush(ctx)
 	checkpoints, cerr := r.receiver.Checkpoints()
 	c.o.Report("receiver checkpoints", record.UUID{}, errors.Join(err, cerr))

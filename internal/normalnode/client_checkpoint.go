@@ -87,6 +87,7 @@ func (n *Node) startClientCheckpoints(c ReplicationConfig) error {
 	if err != nil {
 		return err
 	}
+	p.filler = n.filler
 	n.checkpoints = p
 	n.services = append(n.services, p)
 	go p.runBeside(p.ctx, o.Report)
@@ -266,6 +267,7 @@ func (p *checkpointer) due(ctx context.Context, a record.NormalAuthority, genera
 // and the view's state.
 type clientCut struct {
 	SnapshotCut
+	cl    *closure // whose cut it is
 	next  uint64
 	state logicalview.RecoveryState
 }
@@ -310,7 +312,7 @@ func (w *cutWish) take(ctx context.Context, c *closure) error {
 		return errCutHandle // it ends with the read; a checkpoint would keep it for ever
 	}
 	w.taken <- clientCut{SnapshotCut: SnapshotCut{Authority: w.authority, Cut: k, Own: ckpt.Stream{Stream: c.serial.Stream()}, Covered: c.machine.Coverage()},
-		next: c.serial.Next(), state: state}
+		cl: c, next: c.serial.Next(), state: state}
 	return nil
 }
 
@@ -352,7 +354,7 @@ func (e *checkpointEvidence) captureBeside(ctx context.Context, cut clientCut) (
 	if err != nil {
 		return view, meta, err
 	}
-	if err := e.awaitCopies(ctx, cut.Covered); err != nil {
+	if err := e.awaitCopies(ctx, cut.cl, cut.Covered); err != nil {
 		return view, meta, err
 	}
 	var others []ckpt.Stream
@@ -364,31 +366,6 @@ func (e *checkpointEvidence) captureBeside(ctx context.Context, cut clientCut) (
 	}
 	meta, err = e.Meta(ctx, view)
 	return view, meta, err
-}
-
-// awaitCopies waits until A's disk holds what the cut rests on. A write is
-// acknowledged from its origin's disk and A's memory; the copy on A's disk
-// follows with the next delivery. A checkpoint of what only A's memory holds
-// would name frames that A cannot show after a restart. After copyWait the
-// capture is given up (SnapshotCut.View names the stream).
-func (e *checkpointEvidence) awaitCopies(ctx context.Context, covered []record.SourceCoverage) error {
-	behind := func() bool {
-		return slices.ContainsFunc(e.others, func(s CheckpointStream) bool {
-			instances, end := s.Source.Instances(), uint64(0)
-			if n := len(instances); n > 0 {
-				end = instances[n-1].Last
-			}
-			return slices.ContainsFunc(covered, func(c record.SourceCoverage) bool { return c.Stream == s.Stream && c.Through > end })
-		})
-	}
-	for end := time.Now().Add(e.p.copyWait); behind() && time.Now().Before(end); {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(cutPoll):
-		}
-	}
-	return nil
 }
 
 // wholeLedger returns state with exactly one resolved claim for each slot from 1
