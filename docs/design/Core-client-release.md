@@ -174,15 +174,17 @@ Now A fills its copy itself (`copy_fill.go`, under [D2](../spec/Replication-prot
 
 - **When.** A checkpoint pass finds the copy behind. Without a session with the origin it fills at once, else after 3 s without progress.
 - **From what.** The `FrameStore` (writes), the memory role (syncs) and the origin's own receiver checkpoints, which stand between the
-  writes. A gets those as PROGRESS, and keeps the ones that its copy lacks: at most 512, or 512 KiB, of a journal, and 8 journals.
+  writes. An origin sends them as PROGRESS before each DURABLE (`own_frames.go`). A keeps what its copy lacks: at most 512, or 512 KiB, of a journal, and 8 journals.
+- **No copy yet**: A fills before it lists the copies. If a takeover began the journal, A knows frame 1 by its hash in the manifest.
 - **If one is missing** nothing is written, and `last_pass` names the frame and its node; only a takeover helps then. That can be a frame that A
-  refused, or a checkpoint from the first seconds of a session or from the moment between its write and its PROGRESS.
+  refused, a checkpoint before A's first bulk connection to that launch (about a second), or an opening written since the session began and
+  not delivered yet. An origin that stops before A knows of any frame still ends the writes.
 - **Stopped in the middle**, the copy is a beginning of the journal, and the next pass goes on.
 
-A node that stops in order also sends its last frames and waits for the word of the copies, for at most 3 s (`handOver`). A crash does not need
+A node that stops in order also sends what it has then and waits for the word of the copies, for at most 3 s (`handOver`). A crash does not need
 it. Not helped: a node that is killed with its own slot open ([holder](Core-client-io.md)).
 
-**Tests.** `copy_fill_test.go`; `TestWritesGoOnWithoutTheLastFramesOfB` with real daemons.
+**Tests.** `copy_fill_test.go`, `own_frames_test.go`; `TestWritesGoOnWithoutTheLastFramesOfB` with real daemons.
 
 ## A copy whose last frame was cut off
 

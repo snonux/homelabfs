@@ -206,7 +206,15 @@ the creator; the last one is the very frame that the creator named; and no place
 has two different frames. Else nothing is written. The frames then go through D5
 like any others, so a creator that comes back with other bytes gets a conflict.
 Checkpoints of the creator count as frames of the gap; A has their bytes from
-PROGRESS. How it is built:
+PROGRESS. The opening that a takeover or a receiver writes as frame 1 is in no
+message: A builds it, and takes it only if its hash is the one in the creator's
+session manifest.
+
+This rests on one condition: **a creator never reuses a position whose frame it
+has sent**, also not after a failed write. For only the last frame is held
+against the creator's word. A frame in the middle that the creator sent and then
+replaced would be written, and would show only later, as a conflict, once the
+creator sends its own frame for that place. How it is built:
 [A copy that stays behind](../../design/Core-client-release.md#a-copy-that-stays-behind).
 
 **D3. How a replica stores foreign streams (G-03).** Options: (a) in the
