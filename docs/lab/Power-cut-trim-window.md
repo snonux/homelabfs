@@ -385,7 +385,8 @@ acknowledged command missing.
 1. the undo of half a frame on a full dataset, with at least 3 + 3 power-offs; a VM is enough.
    **Met on 2026-12-26** in a VM, from `8853cefe` ([r99](results/20261226-power-cut-r99-vm/about.txt));
 2. these cuts again on the canary's build, or a canary built from `8853cefe`: `trim.go` and `lifecycle.go` have
-   changed on `main` since;
+   changed on `main` since. **Met for `a80ac077`** in VMs; for a later build that gets the key they are due
+   again ([runbook 04, part C](Runbooks/04-one-server.md#c-rc5-trim));
 3. the 12 `daemon.log` files of r6 read before its dataset is cleaned;
 4. that f3's own disk honours a flush;
 5. the canary's plan, driver and evidence check with a run that has `trim`; today they have none.
