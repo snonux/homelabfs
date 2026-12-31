@@ -114,9 +114,9 @@ func checkW1Keys(c Config, statusOnly bool) error {
 		return fmt.Errorf("all_origin_etcd_endpoints, all_origin_etcd_ca, all_origin_etcd_cert and all_origin_etcd_key go together")
 	case c.AllOriginEtcdWatch && !etcd:
 		return fmt.Errorf("all_origin_etcd_watch requires the all_origin_etcd keys")
-	case c.AllOriginTakeover && (!c.AllOriginRetirement || !c.AllOriginReadiness || !etcd):
-		// Retirement brings checkpoints, client I/O, retention, promises and admin.
-		return fmt.Errorf("all_origin_takeover requires all_origin_retirement, all_origin_readiness and the all_origin_etcd keys")
+	case c.AllOriginTakeover && (!c.AllOriginRetirement && !c.AllOriginTransactions || !c.AllOriginReadiness || !etcd):
+		// Either of the two brings client I/O, retention, promises and admin, and lets A forget: retirement below checkpoints, transactions below the agreed starts.
+		return fmt.Errorf("all_origin_takeover requires all_origin_retirement or all_origin_transactions, all_origin_readiness and the all_origin_etcd keys")
 	case len(c.AllOriginEtcdEndpoints) > 16:
 		return fmt.Errorf("at most 16 all_origin_etcd_endpoints")
 	}

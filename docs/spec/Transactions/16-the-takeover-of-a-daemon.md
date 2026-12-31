@@ -4,7 +4,7 @@
 > what both nodes of the pair begin the next one with.
 > **When:** before changing the report, the choice or the start of a successor for `runs`, or the record `PartnerKept` (kind 34).
 
-Status: 2026-12-31. Design; the steps in item 9 say what is built. No daemon runs transactions yet. The plan refuses only what no successor could be made of (`TRANSACTION`, item 7).
+Status: 2026-12-31. Built (item 9), off by default: `all_origin_takeover` beside `all_origin_transactions` ([part 17](17-the-key.md)). Three real daemons and etcd take over with it (item 10). The plan refuses only what no successor could be made of (`TRANSACTION`, item 7).
 *Decided under the owner's delegation; the owner may override.*
 
 1. **Two readers of one history.** `ad5` selects each slot of the pair's survey and repeats the ordinary writes from slot 1. It knows no transaction, and
@@ -65,7 +65,7 @@ Status: 2026-12-31. Design; the steps in item 9 say what is built. No daemon run
    - *That what the authority began from can be read.* A look reads all of it from the store of takeovers and holds it against its digest, goes on where the last look had no more time, and takes the result for an hour, as with a checkpoint. `L1` would wait for it without an end.
    - *The room.* 640 MiB in the control directory: the evidence has at most 320, beside the seals and in the store of takeovers, and no node knows alone how much the other one brings. What given-up attempts left there is no free space any more. B's set counts in the directory of the journals, at both.
    - *`TRANSACTION`* refuses: a node with the other setting; a journal of this authority that begins behind its first frame, if no agreed start in this node's store covers what is gone; a node that cannot begin at the start, as below (also one with a new disk, part 14, item 5);
-     and the node of B, if no launch has B's memory any more and its journal does not have the end of the set. That is so behind most cold starts. Only the lost node with its disk helps then.
+     and the node of B, if no launch has B's memory any more and its journal does not have the end of the set. That is so behind most cold starts. Only the disk of the lost node has it then, and no command reads that yet.
    - *That both nodes can begin at the start.* Each says its last agreed start, and each one from there on at which it can begin (`TakeoverFacts.Starts`): all its files were read, for an hour as above, and the journals here have the frame at each of its cuts. The controller, and a plan with the answer of the other node, take the later agreed one and refuse (`TRANSACTION`) if one of the two cannot begin there.
      As long as neither node noted one of this authority, each needs the one that the evidence of the authority names. A start that is damaged and not asked for refuses nothing. A copy that was set back below the cut refuses also where `S2` could fill it again: only a disk that lost what it had synced is in that state.
    - A store of takeovers that is full is no refusal: the pair serves, and can be of no next pair until there is room.
@@ -89,4 +89,10 @@ Status: 2026-12-31. Design; the steps in item 9 say what is built. No daemon run
    | 7d, second half | the plan (item 7), and no refusal of every authority with transactions any more | 2026-12-31 (`takeover_plan_runs.go`) |
    | 7e | the base for the third node, by the command that is there | 2026-12-31 (`successor_runs_base.go`) |
 
-10. **Not here:** the key that lets a daemon run transactions ([part 17](17-the-key.md)). It excludes `all_origin_takeover` until three real daemons were seen to take over with it.
+10. **With real daemons** (`daemoncli/takeovertransactions_linux_test.go`; three daemons, etcd, a broker over pretended guests). One command brings the volume
+    back, the successor answers a repeated transaction as before and decides new ones; six that were under way as A was lost each get one final answer, and the files are where it says.
+    The lost node comes back with `takeover-base`, also without its journals and starts; the nodes agree on starts again, and a second takeover has it as a member of the pair.
+    `HFS_TAKEOVER_TRANSACTIONS=1` runs the older tests of a takeover with the key. Those of a cold start fail then, as they have to:
+    - **No cold start.** Once B was started again, its memory of A's own work is gone, and the plan refuses (`TRANSACTION`) before anything is closed (`TestAColdStartWithTransactionsIsRefused`).
+      So a power cut of all nodes ends such a volume, though its files are on the disks: no command reads the disk of A for it yet.
+    - **Behind a takeover the volume takes about 60 changes until the lost node is back** ([part 17](17-the-key.md), item 6). Measured: 62, whatever was before.

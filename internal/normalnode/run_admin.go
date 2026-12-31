@@ -13,7 +13,7 @@ const (
 	// Whether the wait ends by itself A cannot tell: it does not know whether B has room, or whether
 	// its launch is gone, nor does an origin that is away know whether it comes back.
 	partnerWaitNeeds = "every other write waits behind this one; ask the partner's node for this same status: if its partner_pin is PIN_FULL, the wait ends once it has room; if that node was started again, or why names operations in doubt that stay, only a new authority ends it"
-	partnerPinNeeds  = "every node of the volume, so that they agree on a later start: a node that is away holds that up, and so this. A node that was started again stays away until a new authority, which takes a takeover (with all_origin_transactions there is none yet: this volume then takes no more writes). Starting this node again with a higher bound needs a new authority too; nothing is lost meanwhile, but in the end every write waits"
+	partnerPinNeeds  = "every node of the volume, so that they agree on a later start: a node that is away holds that up, and so this. A node that was started again stays away until a new authority, which takes a takeover. Starting this node again with a higher bound needs a new authority too; nothing is lost meanwhile, but in the end every write waits"
 	// adminRestartBytes bounds the text of RestartWait: its beginning says what waits and its end
 	// what to do, so the middle goes.
 	adminRestartBytes = 900
