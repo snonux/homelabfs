@@ -180,7 +180,7 @@ func readHandover(ctx context.Context, r io.Reader, authority record.Hash, limit
 		in.err = fmt.Errorf("%w: a start is among them, and this node keeps none", ErrHandover)
 	}
 	if in.err == nil && count > uint64(room/fileCost) { //nolint:gosec // not negative
-		in.err = fmt.Errorf("%w: %d files, and there is room for %d", ErrFull, count, room/fileCost)
+		in.tooLong(int64(min(count, math.MaxInt64/8))*8, fmt.Errorf("%w: %d files, and there is room for %d", ErrFull, count, room/fileCost)) //nolint:gosec // it fits
 	}
 	var frame []byte
 	files := map[string][]byte{}
@@ -276,12 +276,24 @@ func (h *handoverReader) number() int64 {
 	return int64(n)
 }
 
+// tooLong is for a length above the room here: full if so many bytes are there, else the length itself is damaged.
+func (h *handoverReader) tooLong(n int64, full error) {
+	switch _, err := io.CopyN(io.Discard, h.r, n); {
+	case err == nil:
+		h.err = full
+	case errors.Is(err, io.EOF):
+		h.err = fmt.Errorf("%w: a length of %d is more than there is", ErrHandover, n)
+	default:
+		h.err = err
+	}
+}
+
 func (h *handoverReader) some(n, limit int64) []byte {
 	if h.err == nil {
 		h.err = h.ctx.Err()
 	}
 	if h.err == nil && n > limit {
-		h.err = fmt.Errorf("%w: %d bytes, and there is room for %d", ErrFull, n, limit)
+		h.tooLong(n, fmt.Errorf("%w: %d bytes, and there is room for %d", ErrFull, n, limit))
 	}
 	if h.err != nil {
 		return nil

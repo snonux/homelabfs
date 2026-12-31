@@ -60,7 +60,7 @@ func (n *Node) SaveBase(ctx context.Context) ([]string, error) {
 		return n.saveRuns(ctx, hash)
 	}
 	if on, _ := a.Runs(); ok && on && !record.FirstAuthority(a) {
-		return nil, fmt.Errorf("%w in its store. The log of its daemon says why. The other node that serves since the takeover can write it", ErrNoBase)
+		return nil, fmt.Errorf("%w in its store. If it was of the takeover, the log of its daemon says why. The other node that serves since the takeover can write it", ErrNoBase)
 	}
 	if !ok || n.repl.roles.succeeds(hash) == nil || n.repl.roles.succeeds(hash).view == nil {
 		return nil, fmt.Errorf("%w, or it came of no takeover", ErrNoBase)
