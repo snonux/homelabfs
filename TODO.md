@@ -119,8 +119,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/205.md) · needs `9d5`, `ad5`, `hb5`
 
-- State: Driver and judge done ([run sheet](docs/lab/Native-suite.md)); its 8 parts held on three FreeBSD VMs. With writing clients, a takeover and a resync, fifteen rows have tests that run in VMs (`tools/cloud/rows.sh`): all of R, F and D04 and D05 but R06 and F01's own (`tools/cloud/takeover.sh`), each within the limits that the run sheet names.
-- Next: R06 (several volumes). A new partner beside a living owner (the rest of R03 and F05) is not built. The last step is the lab, once Paul decides how lab work goes on.
+- State: Driver and judge done ([run sheet](docs/lab/Native-suite.md)); its 8 parts held on three FreeBSD VMs. With writing clients, a takeover and a resync, sixteen rows have tests that run in VMs (`tools/cloud/rows.sh`): all of R, F and D04 and D05 but F01's own (`tools/cloud/takeover.sh`), each within the limits that the run sheet names.
+- Next: A new partner beside a living owner (the rest of R03 and F05) is not built. The last step is the lab, once Paul decides how lab work goes on.
 
 ## 2. One server: features that are built and wait for their last proof
 
