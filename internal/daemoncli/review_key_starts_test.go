@@ -18,7 +18,7 @@ import (
 func withStarts(t *testing.T) *txnCluster {
 	t.Helper()
 	s := newTxnCluster(t)
-	s.run(retentionServeOptions)
+	s.run(txnServeOptions())
 	s.register()
 	file := s.must(1, createCommand(s.root(1), "a")).Attr.Object
 	for n := range 100 {
@@ -46,7 +46,7 @@ func TestReviewKeyCAgainBesideItsOwnStarts(t *testing.T) {
 	if len(kept) == 0 {
 		t.Fatal("C keeps no start")
 	}
-	s.startOne(2, retentionServeOptions)
+	s.startOne(2, txnServeOptions())
 	want, err := record.NormalAuthorityHash(s.auth)
 	if err != nil {
 		t.Fatal(err)
