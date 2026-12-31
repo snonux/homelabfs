@@ -11,9 +11,13 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/cluster"
@@ -29,14 +33,14 @@ const fenceStatementHelp = `usage: homelabfs fence-statement --config FILE [--co
 
 Says what runs in this guest, for the inventory of the fence broker: a stop of the guest ends all of
 it. Give it inside each guest after each start of the guest, while everything runs, and keep what it prints on the host:
-when a takeover needs it, the guest may answer nothing. It changes nothing.
+when a takeover needs it, the guest may answer nothing. It changes nothing. A daemon that starts in this very moment can be refused by it once: start it again.
 
 --config       every configuration of a homelabfs daemon in this guest, also of one that is off. Those with
                all_origin need all_origin_takeover and its keys. They are compared with the daemons that run
                and with the policy in etcd: a volume that this node has there and no configuration here refuses.
 --view, --etcd-member, --workload
-               what no configuration names: a mount with a view, a member of etcd (by the UUID that the
-               run gave it), another workload.
+               what runs here beside the daemons: a mount with a view, a member of etcd (by the UUID that the
+               run gave it), another workload. If all_origin_etcd_endpoints has an address of this guest, name the member.
 --by           your short name in lower case. You answer for what no file shows.
 --nothing-else your word that nothing else runs here, and that nothing is added before the statement is made anew.
 
@@ -118,8 +122,12 @@ func (l *guestLook) at(ctx context.Context, name string) error {
 	if err := l.launch(c); err != nil {
 		return err
 	}
-	registry, sum, err := (cluster.JSONFile{Path: c.AllOriginCluster}).LoadSum(ctx)
+	loaded, release, err := l.daemon(ctx, c)
 	if err != nil {
+		return err
+	}
+	registry, sum, err := (cluster.JSONFile{Path: c.AllOriginCluster}).LoadSum(ctx)
+	if err = errors.Join(err, release()); err != nil {
 		return fmt.Errorf("the static cluster file: %w", err)
 	}
 	file := hex.EncodeToString(sum[:])
@@ -127,7 +135,10 @@ func (l *guestLook) at(ctx context.Context, name string) error {
 		return errors.New("its static cluster file is not that of the configurations before, byte for byte")
 	}
 	g.ClusterSHA256, g.LoadedClusterSHA256 = file, file // a daemon that is off loads it at its next start
-	if err := l.daemon(ctx, c, file); err != nil {
+	if loaded != nil && loaded.ClusterSHA256 != file {
+		return errors.New("its daemon runs with another static cluster file than the one that is there now: put the old one back, or start the daemon again")
+	}
+	if err := l.etcdHere(ctx, c); err != nil {
 		return err
 	}
 	g.AllOriginVolumes = append(g.AllOriginVolumes, c.VolumeID)
@@ -162,25 +173,60 @@ func (l *guestLook) launch(c Config) error {
 	return nil
 }
 
-// daemon compares the files with what the daemon of c has loaded, if it runs. One that runs and does not answer is an error: nobody
-// knows then what it loaded.
-func (l *guestLook) daemon(ctx context.Context, c Config, file string) error {
+// daemon asks the daemon of c what it has loaded, and compares the launch of the guest. It returns nil for one that is off. Then none starts
+// before release, so whatever starts loads the files that are there now, or later ones. That a daemon answers nothing says not that it is off: it may be
+// starting or ending, or have no socket. The lock of its journal says it, which each one has from before its socket until behind it.
+func (l *guestLook) daemon(ctx context.Context, c Config) (loaded *admin.TakeoverLoaded, release func() error, err error) {
 	r, err := admin.Call(ctx, filepath.Join(c.ControlDir, serveAdminSocket), admin.Request{Version: 1, Operation: "replication-lag"})
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
-		return nil // it is off, or was killed and left its socket
+		lock, err := lockJournalDir(filepath.Join(c.ControlDir, "normal-journal"), unix.LOCK_EX)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return nil, func() error { return nil }, nil // it never ran
+		case err != nil:
+			return nil, nil, fmt.Errorf("a daemon has this control_dir and does not say what it loaded: it is starting, ending or busy, or was started without all_origin_admin: %w", err)
+		}
+		return nil, lock.Close, nil
 	}
 	if err != nil {
-		return fmt.Errorf("its daemon runs and does not say what it loaded: %w", err)
+		return nil, nil, fmt.Errorf("its daemon runs and does not say what it loaded: %w", err)
 	}
 	if r.ReplicationLag == nil || r.ReplicationLag.Takeover == nil || r.ReplicationLag.Takeover.Loaded == nil {
-		return errors.New("its daemon runs and does not say what it loaded: it is of an older build, or has no all_origin_takeover: start it with this configuration and build")
+		return nil, nil, errors.New("its daemon runs and does not say what it loaded: it is of an older build, or has no all_origin_takeover: start it with this configuration and build")
 	}
-	loaded := r.ReplicationLag.Takeover.Loaded
-	if loaded.ClusterSHA256 != file {
-		return errors.New("its daemon runs with another static cluster file than the one that is there now: put the old one back, or start the daemon again")
+	loaded = r.ReplicationLag.Takeover.Loaded
+	if loaded.Volume != c.VolumeID {
+		return nil, nil, fmt.Errorf("the daemon that has this control_dir serves volume %q, and this configuration is for %s", loaded.Volume, c.VolumeID)
 	}
 	if loaded.VM != l.target.VM.String() || loaded.GuestIncarnation != l.target.Launch.Incarnation.String() || loaded.GuestLaunch != l.target.Launch.Launch.String() {
-		return fmt.Errorf("its daemon runs with another launch of the guest than %s says now", guestField)
+		return nil, nil, fmt.Errorf("its daemon runs with another launch of the guest than %s says now", guestField)
+	}
+	return loaded, func() error { return nil }, nil
+}
+
+// etcdHere refuses if a member of etcd runs in this guest by the configuration and nobody named one: a stop takes its vote too.
+func (l *guestLook) etcdHere(ctx context.Context, c Config) error {
+	if len(l.statement.Guest.EtcdMembers) != 0 {
+		return nil
+	}
+	here, err := net.InterfaceAddrs()
+	if err != nil {
+		return err
+	}
+	for _, endpoint := range c.AllOriginEtcdEndpoints {
+		u, err := url.Parse(endpoint)
+		if err != nil {
+			return err
+		}
+		all, err := net.DefaultResolver.LookupIPAddr(ctx, u.Hostname()) // an address is given back as it is
+		if err != nil {
+			return fmt.Errorf("is the etcd %s in this guest? %w", endpoint, err)
+		}
+		for _, a := range all {
+			if a.IP.IsLoopback() || slices.ContainsFunc(here, func(h net.Addr) bool { n, ok := h.(*net.IPNet); return ok && n.IP.Equal(a.IP) }) {
+				return fmt.Errorf("all_origin_etcd_endpoints has %s, which is in this guest: name that member with --etcd-member", endpoint)
+			}
+		}
 	}
 	return nil
 }
@@ -208,7 +254,7 @@ func (t *takeoverControl) loaded() *admin.TakeoverLoaded {
 	if !ok {
 		return nil
 	}
-	out := &admin.TakeoverLoaded{ClusterSHA256: hex.EncodeToString(sum[:])}
+	out := &admin.TakeoverLoaded{Volume: t.c.VolumeID, ClusterSHA256: hex.EncodeToString(sum[:])}
 	if t.fence != nil {
 		g := t.fence.node.Guest
 		out.VM, out.GuestIncarnation, out.GuestLaunch = g.VM.String(), g.Launch.Incarnation.String(), g.Launch.Launch.String()

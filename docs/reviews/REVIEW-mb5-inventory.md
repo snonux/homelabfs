@@ -173,3 +173,10 @@ missed. Test: `TestReviewInventoryShowsAnOldStatementOfAnotherGuest`. **Cure:** 
 - **The VM tests** fail if the broker stops a guest without a look at this inventory. Read only.
 
 Ran: the six new tests, once each, on Linux without `-race`. Not run: the author's tests, VMs, FreeBSD, `go vet`, the linter. That FreeBSD refuses at a full queue is from the note in `powercut`, not tried here.
+
+## Cures (the author)
+
+- **1, 3, 7:** cured as proposed; `takeover.loaded` has `volume_id`. The tests are turned round, with the control that a daemon that is off holds nobody up behind the look (`TestReviewInventoryOffAndEtcdHere`).
+- **2:** cured as proposed, also for a loopback address and a name.
+- **4, 6:** the text of the steps.
+- **5:** `Encode` refuses what is in a list twice; the steps ask for a trial on the host at once, as only that finds two persons or one view in two guests.

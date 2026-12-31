@@ -56,7 +56,12 @@ func (s Statement) check() error {
 	case !s.Guest.Complete:
 		return fmt.Errorf("%w: nobody says that it is complete", ErrStatement)
 	}
+	seen := map[claim]bool{}
 	for _, c := range append(s.Guest.claims(), claim{"VM", s.VM}) {
+		if seen[c] {
+			return fmt.Errorf("%w: %s %s is in it twice", ErrStatement, c.what, c.id)
+		}
+		seen[c] = true
 		if u, err := fsapi.ParseUUID(c.id); err != nil || !u.Valid() {
 			return fmt.Errorf("%w: %s %q is no identity", ErrStatement, c.what, c.id)
 		}

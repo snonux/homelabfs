@@ -19,6 +19,7 @@ import (
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fencebroker"
 	"git.buetow.org/homelabfs/internal/fencebroker/collateral"
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/exclusiontest"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/fencehost"
 )
@@ -36,7 +37,7 @@ func (l *wholeLab) ownInventory() {
 	l.t.Helper()
 	s := &fencehost.Statements{Dir: l.t.TempDir()}
 	for m := range l.configs {
-		said, err := l.states(m)
+		said, err := l.states(m, "--etcd-member", uuidN(96+byte(m)).String())
 		if err != nil {
 			l.t.Fatal(err)
 		}
@@ -48,7 +49,12 @@ func (l *wholeLab) ownInventory() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.rig.Inventory = s
-	l.rig.Planned = func(*exclusiontest.Guest) (out []fencebroker.Role) {
+	l.rig.Planned = func(g *exclusiontest.Guest) (out []fencebroker.Role) {
+		for m := range l.configs {
+			if g == l.rig.Guest(l.node(m)) { // etcd is on the loopback, so it counts as in each guest
+				out = append(out, fencebroker.Role{Kind: fencebroker.RoleEtcd, Subject: record.UUID(uuidN(96 + byte(m)))})
+			}
+		}
 		for _, k := range []fencebroker.RoleKind{fencebroker.RoleSequencer, fencebroker.RolePartner, fencebroker.RoleReplica} {
 			out = append(out, fencebroker.Role{Kind: k, Subject: l.rig.Volume})
 		}
@@ -87,11 +93,14 @@ func TestAStatementIsComparedWithTheDaemonAndEtcd(t *testing.T) {
 	}
 	refused := func(says string, more ...string) {
 		t.Helper()
-		if out, err := l.states(0, more...); err == nil || !strings.Contains(err.Error(), says) || len(out) != 0 {
+		if out, err := l.states(0, append(more, "--etcd-member", uuidN(90).String())...); err == nil || !strings.Contains(err.Error(), says) || len(out) != 0 {
 			t.Errorf("want %q: %v\n%s", says, err, out)
 		}
 	}
 	refused("has two configurations here", "--config", configName(l.configs[0]))
+	if _, err := l.states(0); err == nil || !strings.Contains(err.Error(), "name that member") {
+		t.Error("etcd is here:", err)
+	}
 
 	static, guest := l.configs[0].AllOriginCluster, l.configs[0].AllOriginTakeoverGuestLaunch
 	kept := map[string][]byte{}
@@ -125,7 +134,7 @@ func TestAStatementIsComparedWithTheDaemonAndEtcd(t *testing.T) {
 	// A daemon that is off says nothing, and its files count.
 	l.stopOne(0)
 	put(static, append(slices.Clone(kept[static]), '\n'))
-	if raw, err = l.states(0); err != nil {
+	if raw, err = l.states(0, "--etcd-member", uuidN(90).String()); err != nil {
 		t.Fatal(err)
 	}
 	if s, err := collateral.DecodeStatement(raw); err != nil || s.Guest.ClusterSHA256 == g.ClusterSHA256 || s.Guest.LoadedClusterSHA256 != s.Guest.ClusterSHA256 {

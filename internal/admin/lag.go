@@ -162,9 +162,10 @@ type Takeover struct {
 	Loaded *TakeoverLoaded `json:"loaded,omitempty"`
 }
 
-// TakeoverLoaded is the SHA-256 of the static cluster file, and the launch of the guest if the daemon has the keys of a fence. The
+// TakeoverLoaded is the volume of this daemon, the SHA-256 of the static cluster file, and the launch of the guest if the daemon has the keys of a fence. The
 // command fence-statement asks for it.
 type TakeoverLoaded struct {
+	Volume           string `json:"volume_id"`
 	ClusterSHA256    string `json:"cluster_sha256"`
 	VM               string `json:"vm,omitempty"`
 	GuestIncarnation string `json:"guest_incarnation,omitempty"`

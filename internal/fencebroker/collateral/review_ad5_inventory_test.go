@@ -11,13 +11,15 @@ import (
 	"testing"
 )
 
-// Finding 5: what one guest alone gets wrong is taken there and refused on the host, where nobody can ask the guest any more.
-func TestReviewInventoryShowsASlipIsFoundOnTheHostOnly(t *testing.T) {
+// Finding 5: what one guest alone gets wrong is refused there, as nobody can ask the guest any more when the host finds it.
+func TestReviewInventoryASlipIsFoundInTheGuest(t *testing.T) {
 	t.Parallel()
-	r := newRig(t)
-	r.ofAllOrigin(everywhere(allOrigin)...)
-	twice := said(t, 0, func(s *Statement) { s.Guest.Mounts = append(s.Guest.Mounts, s.Guest.Mounts...) }) // Encode takes it
-	if raw, err := Compose(uid(run), r.raw, []byte(emptied()), twice, said(t, 1, nil), said(t, 2, nil)); !errors.Is(err, ErrInventory) || raw != nil {
+	s := Statement{StatedBy: "tester", VM: text(uid(vm)), Guest: Guest{Node: text(uid(node)), Incarnation: text(uid(incarnation)), Launch: text(uid(launch)), Mounts: []string{text(uid(view)), text(uid(view))}, Complete: true}}
+	if _, err := s.Encode(); !errors.Is(err, ErrStatement) || !strings.Contains(err.Error(), "twice") {
+		t.Fatal(err)
+	}
+	s.Guest.Mounts = s.Guest.Mounts[:1]
+	if _, err := s.Encode(); err != nil {
 		t.Fatal(err)
 	}
 }

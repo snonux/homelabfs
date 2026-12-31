@@ -82,18 +82,21 @@ without a time source on f3 a guest with an open operation stays down.
 Built 2026-12-31 (mb5). The broker's [inventory](../Fence-store.md#collateral-inventory) comes from two commands, and a person who runs both. Neither changes anything
 that runs, and the broker trusts neither: it holds the document to all its rules at each look. Tried in VMs, with a broker of a test around it.
 
-1. **In each guest, while all its daemons run:** `homelabfs fence-statement --config FILE... --by NAME --nothing-else >statement-0.json`, as the user of the daemons. Name the
-   configuration of **every** daemon there, also of one that is off, and by `--view`, `--etcd-member` and `--workload` what no configuration names.
-   `--nothing-else` is your word for the rest. Do it again after **each** start of a guest, for that guest: a new launch makes its old statement useless. The daemon need not run then.
-2. **Bring the statements to the host at once,** with a copy of the static cluster file. When a takeover needs them, the guest is gone.
+1. **In each guest, while all its daemons run:** `homelabfs fence-statement --config FILE... --by NAME --nothing-else >NEW-FILE`, as the user of the daemons (an old name would lose the old statement if the command refuses). Name the
+   configuration of **every** daemon there, also of one that is off, and by `--view`, `--etcd-member` and `--workload` what else runs there. If `all_origin_etcd_endpoints` has an address of this guest, it asks for `--etcd-member`.
+   `--nothing-else` is your word for the rest. Do it again after **each** start of a guest, for that guest: a new launch makes its old statement useless for a stop of it. The daemon need not run then.
+   Do it again also after a change of a configuration, the cluster file, a mount or a member of etcd: nothing notices an old statement of a guest that is not the one to be stopped.
+2. **Bring the statements to the host at once,** with a copy of the static cluster file, and try step 3 with any run and `-out` to a name that you throw away: what only the host can refuse
+   (two persons, one view in two guests, another cluster file) has to come out now. When a takeover needs them, the guest is gone.
 3. **On the host, for one run:** `hfs-fence inventory -run UUID -allowlist FILE -cluster FILE -statement FILE... -out FILE`, one statement for each enrolled guest. It prints the
    SHA-256, which the audit of each stop names. It never replaces a file, so take a new name. No path may contain the name of a guest: the helper would count
-   the command as that guest. Then give the file to root, writable by nobody else.
+   the command as that guest. It runs as root, and takes each input, by its absolute path, only if it is root's and nobody else can write to it or to a directory above it (so not under `/tmp`).
 
 **What `fence-statement` compares,** and refuses if it differs:
 
 - the launch that the host handed in (`all_origin_takeover_guest_launch`): one node and one launch for all configurations, and the one that each running daemon started with;
-- the static cluster file: the same bytes for all, and what each running daemon loaded (`takeover.loaded` in `replication-lag`). A daemon that runs and does not say it refuses the statement;
+- the static cluster file: the same bytes for all, and what each running daemon loaded (`takeover.loaded` in `replication-lag`). A daemon that runs and does not say it refuses the statement. Only one without the lock of its `normal-journal` counts as off, and none starts in the moment of that look;
+- the volume of the daemon that has the `control_dir` of a configuration;
 - the volumes of this node in the policy of etcd: one without a configuration on the command line refuses. So etcd has to answer. The other way round is allowed, as a volume counts from its configuration on.
 
 A daemon with `all_origin` but without `all_origin_takeover` refuses, as nothing says then which launch it is in. A daemon without `all_origin` is taken as `own_volumes`, by its
