@@ -95,10 +95,10 @@ func New(inventory, clusterFile string) Source {
 	return Source{inventory: inventory, clusterFile: clusterFile, read: filestore.ReadFile}
 }
 
-// NewUnprivileged is New for tests and simulations: the files are the caller's own, and the
-// directories above are not looked at.
-func NewUnprivileged(inventory, clusterFile string) Source {
-	return Source{inventory: inventory, clusterFile: clusterFile, read: filestore.ReadFileUnprivileged}
+// NewForTest is New for tests and simulations, whose files are not root's: they bring the
+// reader. A test of the package filestore refuses a call of it outside the tests.
+func NewForTest(inventory, clusterFile string, read func(string) ([]byte, error)) Source {
+	return Source{inventory: inventory, clusterFile: clusterFile, read: read}
 }
 
 // Roles returns every role that the target hosts, or could host without a change of

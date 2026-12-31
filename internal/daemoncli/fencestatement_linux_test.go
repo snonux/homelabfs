@@ -19,6 +19,7 @@ import (
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fencebroker"
 	"git.buetow.org/homelabfs/internal/fencebroker/collateral"
+	"git.buetow.org/homelabfs/internal/fencebroker/filestore"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/exclusiontest"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/fencehost"
@@ -32,10 +33,15 @@ func (l *wholeLab) states(m int, more ...string) ([]byte, error) {
 	return out.Bytes(), err
 }
 
+// ownFiles is the broker's inventory over files of this user.
+func ownFiles(document, cluster string) collateral.Source {
+	return collateral.NewForTest(document, cluster, filestore.ReadFileUnprivileged)
+}
+
 // ownInventory gives the broker its own inventory, from what each guest says now.
 func (l *wholeLab) ownInventory() {
 	l.t.Helper()
-	s := &fencehost.Statements{Dir: l.t.TempDir()}
+	s := &fencehost.Statements{Dir: l.t.TempDir(), Source: ownFiles}
 	for m := range l.configs {
 		said, err := l.states(m, "--etcd-member", uuidN(96+byte(m)).String())
 		if err != nil {
