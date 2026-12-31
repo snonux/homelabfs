@@ -295,13 +295,16 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"copy_fill.go copyFiller.missing: recipient.Barrier", // memory only; what it fills is A's own copy, as a delivery does
 			"copy_fill.go copyFiller.missing: recipient.HeldBarriers",
 			"run_retire.go closure.giveUpBelow: recipient.Holding",
-			"closure.go closure.release: c.machine",
-			"closure.go closure.release: c.serial",
-			"closure.go closure.release: machine.Spent",
-			"closure.go closure.release: serial.mu",
+			"closure.go closure.releaseUnder: c.machine",
+			"closure.go closure.releaseUnder: c.serial",
+			"closure.go closure.releaseUnder: machine.Spent",
+			"closure.go closure.releaseUnder: machine.Abandon", // behind the fence, once a takeover ended the authority
+			"closure.go closure.releaseUnder: serial.mu",
 			"ended_sessions.go closure.withdraw: serial.quiet",
 			"ended_sessions.go closure.withdrawEnded: machine.Withdraw",
 			"ended_sessions.go closure.withdrawEnded: machine.CancelBarrier",
+			"takeover_selected_owner.go Node.fillsPartner: machine.Coverage", // it fills its own copy, also once a step of the attempt stopped it
+			"takeover_selected_owner.go Node.fillsPartner: serial.quiet",
 			"serving_gate.go closure.cancelStopped: carrier.Control",
 			"serving_gate.go closure.cancelStopped: machine.CancelFrom",
 			"serving_gate.go closure.cancelStopped: serial.quiet",
@@ -398,6 +401,8 @@ func TestWhoShowsACut(t *testing.T) {
 			"successor_base.go Node.SaveBase: succeeds().view",
 			"successor_base.go Node.WriteBase: k.view",
 			"successor_roles.go Replication.earlierAnswer: k.view",
+			"closure.go roleState.reset: next.view",
+			"successor_roles.go succession.replaces: k.view",
 			"successor_roles.go succession.opens: k.view",
 			"successor_roles.go succession.trust: k.view",
 			"successor_serve.go successorServer.serves: k.view",
@@ -489,7 +494,8 @@ func TestWhoShowsACut(t *testing.T) {
 		"refused: a snapshot, a checkpoint": {
 			"snapshot_gate.go Node.SnapshotConflict: published.Newest",
 			"client_checkpoint.go cutWish.take: machine.Coverage",
-			"copy_fill.go checkpointEvidence.awaitNew: machine.Coverage", // which copies to fill
+			"copy_fill.go checkpointEvidence.awaitNew: machine.Coverage",     // which copies to fill
+			"takeover_selected_owner.go Node.fillsPartner: machine.Coverage", // the same, for the controller of a takeover
 			"client_checkpoint.go cutWish.take: published.Newest",
 			"client_checkpoint.go cutWish.take: view.CheckpointState",
 			"snapshot_view.go SnapshotGate.cut: machine.Coverage",
@@ -511,8 +517,9 @@ func TestWhoShowsACut(t *testing.T) {
 			"closure.go closure.readConfig: c.view",
 		},
 		"builds it": {
-			"closure.go closure.release: c.view",
-			"closure.go closure.release: view.Close",
+			"closure.go closure.releaseUnder: c.view",
+			"closure.go closure.releaseUnder: view.Close",
+			"closure.go closure.releaseUnder: view.CloseSucceeded",
 			"closure.go roleState.build: s.view",
 			"closure.go roleState.sequencer: c.published",
 			"closure.go roleState.sequencer: c.view",

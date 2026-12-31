@@ -26,7 +26,7 @@ func (n *Node) selectedHere(ctx context.Context, a record.NormalAuthority) (ref 
 		return ref, false, fmt.Errorf("normalnode: this node is launch %s, and the sequencer of the authority is %s: what that one selected last is not known here", c.self.Incarnation, a.Sequencer.Incarnation)
 	}
 	if n.repl.retired.hasStopped() {
-		return ref, false, fmt.Errorf("%w. An A whose memory is in doubt does not stay: the way on is %s", errContradiction, takeover.NeedsTakeover)
+		return ref, false, fmt.Errorf("normalnode: the view of this A contradicts the checkpoint on its disk. Such an A does not stay: the way on is %s", takeover.NeedsTakeover)
 	}
 	own, err := c.lookAtOwn(ctx, a, &segment.OriginLooks{})
 	if err != nil {
