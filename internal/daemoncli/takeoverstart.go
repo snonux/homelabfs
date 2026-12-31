@@ -208,7 +208,7 @@ func notInstalledLag(node *normalnode.Node, takeover *takeoverControl, hook lagH
 		if err == nil {
 			lag.NotInstalled, lag.Takeover = node.AdminNotInstalled(), node.AdminTakeover()
 			if lag.Takeover != nil {
-				lag.Takeover.Controller = takeover.status()
+				lag.Takeover.Controller, lag.Takeover.Loaded = takeover.status(), takeover.loaded()
 			}
 			normalnode.FitLag(&lag) // the hook made it fit without this
 		}

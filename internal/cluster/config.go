@@ -3,6 +3,7 @@ package cluster
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -57,24 +58,30 @@ var _ Loader = JSONFile{}
 
 // Load reads one bounded, strictly named JSON snapshot. Every field is required;
 // duplicate/unknown keys, case aliases, nulls and trailing values are rejected.
-func (f JSONFile) Load(ctx context.Context) (_ Config, retErr error) {
+func (f JSONFile) Load(ctx context.Context) (Config, error) {
+	c, _, err := f.LoadSum(ctx)
+	return c, err
+}
+
+// LoadSum is Load with the SHA-256 of the file.
+func (f JSONFile) LoadSum(ctx context.Context) (_ Config, sum [sha256.Size]byte, retErr error) {
 	if err := ctx.Err(); err != nil {
-		return Config{}, err
+		return Config{}, sum, err
 	}
 	file, err := openPrivate(f.Path)
 	if err != nil {
-		return Config{}, err
+		return Config{}, sum, err
 	}
 	defer func() { retErr = errors.Join(retErr, file.Close()) }()
 	data, err := io.ReadAll(io.LimitReader(file, maxConfigBytes+1))
 	if err != nil {
-		return Config{}, err
+		return Config{}, sum, err
 	}
 	c, err := Decode(data)
 	if err != nil {
-		return Config{}, err
+		return Config{}, sum, err
 	}
-	return c, ctx.Err()
+	return c, sha256.Sum256(data), ctx.Err()
 }
 
 // Decode reads and validates the exact bytes of a static cluster file, for a

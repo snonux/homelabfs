@@ -115,3 +115,84 @@ The three tests of 2 and 4 are turned round.
 - **The words** in the spec match the code.
 
 New tests, once with `-race`: `TestReviewInventoryTwoSeveralVolumes`, `TestReviewInventoryTwoTheRefusalIsOnlyText`. Not run: the other tests again, anything of the other branch.
+
+# The commands that write it
+
+2026-12-31, independent. The change: `b98500a4d` to `d44e52349` against `origin/main`: `homelabfs fence-statement`, `hfs-fence inventory`, `takeover.loaded`, the
+loader. **Verdict: PASS with conditions.** Before the merge: 1 (code) and 7. Before a broker acts by such a document on a real host: 2 to 6. No finding lets the broker prove
+the end of a wrong launch: request, statement and enrolment have to name the same VM, node and launch.
+
+| # | Severity | What | Due |
+|---|---|---|---|
+| 1 | Medium: says "fine" where it does not know | A daemon that runs and has no socket, or refuses the connection, counts as off | before the merge |
+| 2 | Medium: a stop can take a member of etcd that no plan names | A configuration shows etcd at this guest, and nobody asks | before a real host |
+| 3 | Low | A daemon's answer does not say of which volume it is | same, best with 1 |
+| 4 | Low: holds up a takeover | The steps leave out what the host's command wants, and can destroy a good statement | same, text |
+| 5 | Low: holds up a takeover | Slips come out on the host only, when the guest is gone | same |
+| 6 | Low | The old statement of a guest that is not to be stopped goes through | same, text |
+| 7 | Nit | `internal/daemoncli/replserve_test.go` is not `gofmt`ed (`slices` before `runtime`) | before the merge |
+
+**1.** `guestLook.daemon` returns "off" for a missing socket and for `ECONNREFUSED`. Then `loaded_cluster_sha256` is the file of now, which nobody loaded. A daemon runs all the same if
+
+- it was started before `all_origin_admin` was in its configuration: an operator adds the keys and asks before the restart;
+- it is starting (the file is loaded first, the socket comes last, behind the journals and etcd) or stopping;
+- FreeBSD: a full queue of a living socket gives `ECONNREFUSED` too, where Linux gives `EAGAIN`. `internal/powercut/review_window_test.go` knows it.
+
+The spec promises the opposite: "A daemon that runs and does not say it refuses the statement". Tests: `TestReviewInventoryShowsADaemonWithoutASocketCountsAsOff`,
+`TestReviewInventoryShowsARefusedConnectionCountsAsOff`; in both the lock of a running daemon is held. **Cure:** call it off only if the exclusive lock on `normal-journal` can be had, as
+`clearServeSocket` does (no such directory: it never ran). Read the cluster file under that lock. A daemon that starts in that moment is refused once: say so in the help. A
+short gap stays between the load of the file and the lock, which the last line of the help covers.
+
+**2.** The help and the spec call a member of etcd something "that no configuration names". But `all_origin_etcd_endpoints` does: in the native topology they are the addresses of the three nodes
+(`internal/nativesuite/make.go`, `etcdEndpoints`). Without `--etcd-member` the statement is taken, no later step can notice, and the stop takes a vote of etcd that the plan did not weigh. In the VM
+tests etcd is outside, so they cannot show it. By reading only, no test. **Cure:** refuse if an endpoint has an address of this system (`net.InterfaceAddrs`) and no
+`--etcd-member` is given. The tests with etcd on the loopback then have to name one.
+
+**3.** Two configurations with one `control_dir`, or one whose `volume_id` was edited, are both answered for by the one daemon there. etcd catches the edited one, as it names the old volume. Test:
+`TestReviewInventoryShowsOneDaemonAnswersForAnotherVolume`. **Cure:** the volume in `takeover.loaded`, compared.
+
+**4.** `hfs-fence inventory` reads by `filestore.ReadFile`: **every input**, not only the result, has to be root's, by an absolute path, with no directory above it that others can write (so not
+under `/tmp`). The step says it of the result alone. And `>statement-0.json` empties the old file before the command begins: if etcd does not answer, the good statement is gone. **Cure:** say both; write to a new name.
+
+**5.** A view given twice, or another `--by` than in the other guests, is taken in the guest and refused on the host. Test: `TestReviewInventoryShowsASlipIsFoundOnTheHostOnly`. **Cure:** the steps say to compose
+once at once, for a trial, with any run; `Encode` refuses what is in a list twice.
+
+**6.** "A new launch makes its old statement useless" holds for the guest to be stopped. Of another guest the old one is believed. It cannot stop or prove anything wrong, but what was added there is
+missed. Test: `TestReviewInventoryShowsAnOldStatementOfAnotherGuest`. **Cure:** the words. Also say that a changed configuration, cluster file or mount needs a new statement, not only a start.
+
+## What held
+
+- **`takeover.loaded`.** The digest is of the very bytes that were decoded. The registry of the daemon and that of the node are now the same bytes; before, a change between the two loads could split
+  them. The launch is the one value that C3 and the join record use too, read once. Nothing changes either after the start, and the socket opens later. `FitLag` never cuts it.
+- **The loader** changes nothing else. Only the start loads, twice; each caller gets its own copy, a failed load is tried again, and a new start has a new `Once`.
+- **Nothing gets lost on the way** from statement to document, and a field that is gone or spelt otherwise refuses: `TestReviewInventoryNothingIsLostBetween`.
+- **A volume left out** is refused while etcd names it for this node, also if its configuration says `all_origin: false`. The policy is read from the quorum. One that etcd does not know is the person's word, and the text says so.
+- **Another user** than the daemons' is refused (socket and `control_dir`), not taken for "off". A daemon that hangs or has all its slots taken is an error.
+- **The file of the result:** new only, no link followed, 0600, synced with its directory. A write that fails leaves a cut file, which the broker refuses; the next try needs another name.
+- **`Compose`** asks for the stop of each guest what `Roles` asks, but for the request.
+- **The VM tests** fail if the broker stops a guest without a look at this inventory. Read only.
+
+Ran: the six new tests, once each, on Linux without `-race`. Not run: the author's tests, VMs, FreeBSD, `go vet`, the linter. That FreeBSD refuses at a full queue is from the note in `powercut`, not tried here.
+
+## Cures (the author)
+
+- **1, 3, 7:** cured as proposed; `takeover.loaded` has `volume_id`. The tests are turned round, with the control that a daemon that is off holds nobody up behind the look (`TestReviewInventoryOffAndEtcdHere`).
+- **2:** cured as proposed, also for a loopback address and a name.
+- **4, 6:** the text of the steps.
+- **5:** `Encode` refuses what is in a list twice; the steps ask for a trial on the host at once, as only that finds two persons or one view in two guests.
+
+## Second look at the commands (the reviewer)
+
+2026-12-31, only `02e6390a2`, by reading; no test ran. **Verdict: PASS.** All seven findings are cured, nothing is due before the merge.
+
+- **The lock is released on every path.** `at` calls `release` also if `LoadSum` fails; `lockJournalDir` closes what it opened if it refuses; a command that is killed loses it with its process. It is held for one read of
+  a small file, not while etcd is asked. A daemon that hangs at its end keeps its lock, so it is not off.
+- **No daemon is refused for good.** One that starts in that moment fails before it writes a journal, and an empty `normal-journal` that it made still counts as new. Its error speaks of "a start with trim"
+  (`openServedJournal`, or of the socket in `clearServeSocket`), which sends the operator the wrong way. *Nit, no date:* name `fence-statement` there too.
+- **The gap stays, as said before:** a daemon that has read the cluster file and has no lock yet counts as off, and goes on with what it read. So "whatever starts loads the files that are there now, or later
+  ones" in the comment of `daemon` is not true for it. The last line of the help covers it. *Nit, words.*
+- **`etcdHere`** fails closed for a name that nobody resolves and an endpoint that is no URL. It misses `0.0.0.0` and a proxy or forwarded address: these stay the person's word. One `--etcd-member` ends the
+  question, whatever its UUID is.
+- **The volume** of an older build is empty, so its answer refuses. The value is the one that the daemon started with, not that of the file.
+- **Twice in a list** is refused by `Encode` and `DecodeStatement`. A volume that is own and all-origin cannot come from the command, and the host refuses it.
+- **The text** says what the code does. The tests of 1, 3 and 5 that were turned round expect the refusal for its reason.
