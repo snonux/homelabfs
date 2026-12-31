@@ -45,6 +45,6 @@ func (l *lines) coldPair(s *seen, here, there Facts) {
 // build that can have run under any authority of this daemon lets a sequencer serve a client. Whoever changes that has to pass false.
 func Equivalents(noOwnClients bool) func(context.Context, Survey) ([]selection.Equivalent, error) {
 	return func(ctx context.Context, s Survey) ([]selection.Equivalent, error) {
-		return WithoutSequencer(s.Cold && noOwnClients)(ctx, s)
+		return WithoutSequencer(s.Cold && noOwnClients, nil)(ctx, s)
 	}
 }

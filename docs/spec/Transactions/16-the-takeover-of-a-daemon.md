@@ -33,6 +33,8 @@ Status: 2026-12-31. Design; the steps in item 8 say what is built. Until all are
      A set with a frame also denies that A had no work of its own (`NoOwnWrites`), whatever launch reports. The launch of B that the authority names, if it lives and never had its roles, accepted nothing, and writes an empty set (7c). No other launch ever writes one, nor a role that lost its memory.
    - *A grant to C or B* without a choice in the journal of its origin, whose report is whole, has no effect.
    - *A grant to A itself, so each phase of a transaction:* a choice in B's set counts, and so does one in a copy of A's journal, which A had synced. Both nodes have both behind `S2`. A grant without either has no effect, and it can only be the last slot: at any other place above the start of the evidence it is a contradiction. Below that B has forgotten, and nobody asks.
+   - The record of a takeover names the authorities whose A was lost (`Takeover.Lost`), so each later recovery applies the rule to the same ones. A disk or a journal of such an A under that authority in the evidence is a contradiction. The node may come back and serve later authorities.
+   - The reader of ordinary writes alone (`survey.Decide`) does not know what is in the set, and waits for the slots of A's own.
    - Without the proof the recovery waits as before.
 
 5. **One word about a cut end** (finding 12 of the [review of T15](../../reviews/REVIEW-ad5-t15.md)). A report names each cut end of an own journal that its node accepted. It held that end against its own disk alone, so the recovery holds each one against what both disks say, as `selection` does today.
@@ -55,8 +57,9 @@ Status: 2026-12-31. Design; the steps in item 8 say what is built. Until all are
    | Step | What | Built |
    | --- | --- | --- |
    | 7a | kind 34, B's set before its report, and its reader | 2026-12-31 (`run_partner_journal.go`); no daemon has the roles |
-   | 7b | the evidence from the survey of the pair; the rule for a lost A; cut ends from the reports; journals that a trim cut below the start | |
-   | 7c | the setting in the authority; `L1` to `M4` with it; the store at both nodes | |
+   | 7b, first half | the evidence from the survey of the pair, whole journals only; the rule for a lost A (`RecoverInput.Lost`, `selection.OwnKept`); cut ends from the reports | 2026-12-31 (`run_pair_evidence.go`), which refuses a trimmed journal; no caller |
+   | 7b, second half | the agreed start in the reports, and `AsksLast` raised; journals that a trim cut below it | |
+   | 7c | the setting in the authority; `S4` always reads the set, as each node does at `S5`; `L1` to `M4` with it; the store at both nodes | |
    | 7d | `V1`: the roles of the successor with `runs`, over three nodes with real cuts | |
    | 7e | the command for the third node | |
 

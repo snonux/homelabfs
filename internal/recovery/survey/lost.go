@@ -16,7 +16,7 @@ var (
 	// ErrOwnWrites means that only its own clients are in the way: they can have been told of a write that no other disk has.
 	ErrOwnWrites = fmt.Errorf("%w: its own clients can have been told of a write that only its disk has", ErrNotProven)
 	// ErrOwnDenied means that Attempt.NoOwnWrites is wrong. Whatever else rests on that word can be wrong too.
-	ErrOwnDenied = errors.New("survey: the lost sequencer is said to have had no clients of its own, and its owner partner lives and holds a step of a write of one")
+	ErrOwnDenied = errors.New("survey: the lost sequencer is said to have had no clients of its own, and its owner partner holds or held a step of a write of one")
 )
 
 // LostSequencer proves what stands for the reports of the missing launches when the sequencer's disk never comes back (S4;
@@ -76,15 +76,18 @@ func (a Attempt) lost(said []record.OriginCloseReport) (selection.OwnWrites, err
 			}
 		}
 	}
+	if a.Kept.Whole {
+		own = selection.OwnKept // also if there is nothing in it, and whatever became of the launch that wrote it
+	}
 	for _, n := range a.Authority.Admitted {
 		if n != gone.Node && !whole[n] {
 			return 0, fmt.Errorf("%w: node %s has no report", ErrNotProven, n)
 		}
 	}
 	switch {
-	case a.NoOwnWrites && denied:
+	case a.NoOwnWrites && (denied || a.Kept.Frames > 0):
 		return selection.OwnDenied, ErrOwnDenied
-	case a.NoOwnWrites:
+	case a.NoOwnWrites && !a.Kept.Whole:
 		own = selection.OwnNone
 	}
 	return own, nil
@@ -103,6 +106,9 @@ func (a Attempt) withoutSequencer(in *selection.Input, reports []Report) {
 	own, err := a.lost(said)
 	if err != nil && own != selection.OwnDenied {
 		return
+	}
+	if own == selection.OwnKept { // this reader does not know what is in the set, so the slots of the sequencer's own wait
+		own = selection.OwnUnknown
 	}
 	in.Frontier.Basis = selection.FrontierLostSequencer
 	in.Lost = &selection.LostSequencer{Node: a.Authority.Sequencer.Node, Own: own}

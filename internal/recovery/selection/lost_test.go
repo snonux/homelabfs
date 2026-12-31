@@ -147,3 +147,39 @@ func TestADeclineOfTheNextLaunchWithoutTheSeal(t *testing.T) {
 	in.Frontier.Basis, in.Equivalents[0].Proof = FrontierSurvey, FrontierSurvey
 	wantBlock(t, Select(in), ReasonContradiction, 2)
 }
+
+// All that the partner accepted is in the evidence. Then a choice decides a slot of the sequencer's own as one of another node
+// does, also a DECLINE and also below others, and only the last grant can be without one.
+func TestTheKeptMemoryOfThePartnerDecides(t *testing.T) {
+	world := func(choose func(*scenario, uint64), later bool) Decision {
+		s := newScenario(o1, o2, nodeA)
+		s.choose(s.grant(o1), o1, 10, true)
+		k := s.grant(nodeA)
+		s.source(holder(o1, 10), holder(nodeA, 30))
+		if choose != nil {
+			choose(s, k)
+		}
+		if later {
+			s.choose(s.grant(o1), o1, 20, true)
+			s.source(holder(o1, 20))
+		}
+		s.closed(o1, 3, s.in.Frontier.Through)
+		s.closed(o2, 2, 0)
+		s.lose(OwnKept)
+		return Select(s.in)
+	}
+	commit, decline := func(s *scenario, k uint64) { s.choose(k, nodeA, 20, true) }, func(s *scenario, k uint64) { s.choose(k, nodeA, 20, false) }
+	for _, later := range []bool{false, true} {
+		d := world(commit, later)
+		wantReady(t, d)
+		wantSlot(t, d, 2, OutcomeCommit, BasisCommit)
+		d = world(decline, later)
+		wantReady(t, d)
+		wantSlot(t, d, 2, OutcomeNoEffect, BasisDecline)
+	}
+	d := world(nil, false)
+	wantReady(t, d)
+	wantSlot(t, d, 2, OutcomeNoEffect, BasisClosedAbsence)
+	wantBlock(t, world(nil, true), ReasonContradiction, 2)
+	wantBlock(t, world(func(s *scenario, k uint64) { commit(s, k); s.choose(k, nodeA, 22, false) }, false), ReasonContradiction, 2)
+}

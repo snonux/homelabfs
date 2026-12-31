@@ -267,7 +267,7 @@ func (s *earlierScan) frame(ctx context.Context, name string, info vfs.Info) (sl
 // phaseSlot is the slot of a phase grant of the transaction engine, or of the fragment that
 // carries one. slotOf knows ordinary writes alone and calls such a fragment one without a
 // grant, so the look named a healthy journal of transactions damaged (O1 of the review of
-// 4d-4d). The look only asks whose data it is; whoever takes a frame for a write still asks
+// 4d-4d). The look only asks whose data it is, and the plan of a takeover how far the slots go (F1 of the review of 7b); whoever takes a frame for a write still asks
 // slotOf, and is refused.
 func phaseSlot(payload any) (record.OrderedSlot, bool) {
 	if f, ok := payload.(record.OriginFragment); ok {

@@ -192,7 +192,7 @@ type Both struct {
 
 // Attempt is what a decision over b is held against, with what S3 and S4 proved: every launch that does not report is over.
 func (b Both) Attempt(a record.NormalAuthority, p record.TransitionPromise) Attempt {
-	out := Attempt{Authority: a, Promise: p, Excluded: slices.Clone(b.Basis.GivenUp), NoOwnWrites: b.Basis.Own == selection.OwnNone}
+	out := Attempt{Authority: a, Promise: p, Excluded: slices.Clone(b.Basis.GivenUp), NoOwnWrites: b.Basis.Own == selection.OwnNone, Kept: KeptWord{Whole: b.Basis.Own == selection.OwnKept}}
 	for _, d := range b.Disks {
 		for _, l := range d.Lifetimes {
 			if l != d.Reporter {
@@ -215,7 +215,15 @@ func (b Both) Check(a record.NormalAuthority, p record.TransitionPromise) error 
 	for _, r := range b.Reports {
 		said = append(said, r.Records...)
 	}
-	if own, err := b.Attempt(a, p).lost(said); err != nil || own != b.Basis.Own || own == selection.OwnUnknown {
+	attempt := b.Attempt(a, p)
+	attempt.Kept = KeptWord{}
+	if len(b.Disks) > 0 { // both have the same journals; without any there is no set, whatever is said
+		var err error
+		if attempt.Kept, err = KeptWordOf(a, b.Disks[0].Journals); err != nil {
+			return fmt.Errorf("%w: %w", ErrPair, err)
+		}
+	}
+	if own, err := attempt.lost(said); err != nil || own != b.Basis.Own || own == selection.OwnUnknown {
 		return fmt.Errorf("%w: what is said to be proven of the lost sequencer is not so by the reports: %w", ErrPair, errors.Join(err, ErrNotProven))
 	}
 	return nil

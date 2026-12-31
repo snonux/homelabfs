@@ -88,7 +88,7 @@ func (r *random) closes(slots uint64) {
 		mine := r.launches[2*n : 2*n+2]
 		if n == 0 && lost {
 			in.Frontier.Basis = selection.FrontierLostSequencer
-			in.Lost = &selection.LostSequencer{Node: node, Own: selection.OwnWrites(r.IntN(4))}
+			in.Lost = &selection.LostSequencer{Node: node, Own: selection.OwnWrites(r.IntN(5))}
 			for _, l := range mine {
 				in.Excluded = append(in.Excluded, l)
 				in.Equivalents = append(in.Equivalents, selection.Equivalent{Missing: l, IssuedThrough: slots, Proof: selection.FrontierLostSequencer})

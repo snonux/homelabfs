@@ -10,6 +10,18 @@ import (
 // ErrKept: the records of what the partner kept do not belong together. No launch writes such ones.
 var ErrKept = fmt.Errorf("%w: what the owner partner kept in memory", ErrInput)
 
+// KeptWord says if a set is whole, and how many frames it has.
+type KeptWord struct {
+	Whole  bool
+	Frames int
+}
+
+// KeptWordOf is that of the set in journals.
+func KeptWordOf(a record.NormalAuthority, journals []Journal) (KeptWord, error) {
+	frames, whole, err := Kept(a, journals)
+	return KeptWord{whole, len(frames)}, err
+}
+
 // Kept is what the partner of a had in memory of the sequencer's own work when it ended, from its own journal in journals
 // (record.PartnerKept). whole is false if the last record of it is not there, and then frames is nil: nobody can count on
 // what is missing. A whole set can have no frame. Only the launch that a names wrote one.

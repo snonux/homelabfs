@@ -401,7 +401,7 @@ func (s *state) checkLost() {
 	}
 	node := record.Launch{Node: l.Node}
 	switch l.Own {
-	case selection.OwnNone, selection.OwnUnaccepted:
+	case selection.OwnNone, selection.OwnUnaccepted, selection.OwnKept:
 	case selection.OwnDenied:
 		s.block(selection.ReasonContradiction, 0, node, "it is said to have had no clients of its own, and its owner partner holds a step of a write of one")
 	default:
@@ -416,8 +416,13 @@ func (s *state) checkLost() {
 		}
 	}
 	for _, g := range s.grants {
-		if s.ofLost(g.Origin) && !s.mayBeOpen(g) {
+		if !s.ofLost(g.Origin) || s.mayBeOpen(g) {
+			continue
+		}
+		if l.Own != selection.OwnKept {
 			s.block(selection.ReasonContradiction, g.Serial, g.Origin, "an own write of the lost sequencer, against the proof that none took effect")
+		} else if !slices.ContainsFunc(s.in.Choices, func(c selection.Choice) bool { return c.Grant == g.Ref }) {
+			s.block(selection.ReasonContradiction, g.Serial, g.Origin, "an own slot of the lost sequencer without a choice, and it is not the last one")
 		}
 	}
 }
@@ -434,7 +439,7 @@ func (s *state) mayBeOpen(g selection.Grant) bool {
 		return false
 	}
 	for _, c := range s.in.Choices {
-		if c.Grant == g.Ref && c.Commit {
+		if c.Grant == g.Ref && (c.Commit || s.in.Lost.Own == selection.OwnKept) {
 			return false
 		}
 	}
