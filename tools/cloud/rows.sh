@@ -36,6 +36,9 @@ for v in "n0 freebsd 2400" "n1 freebsd 2401" "n2 freebsd 2402" "r0 rocky 2404"; 
 	read -r name kind port <<<"$v"
 	$VM address "$name" >/dev/null 2>&1 || $VM make "$kind" "$name" "$port"
 done
+for n in n0 n1 n2; do # the first start of a new VM is two, which the fence host cannot do
+	[ -e "${HFS_VMS:-$HOME/hfs-vms}/$n/seeded" ] || { $VM start "$n" 7>&- && $VM stop "$n"; }
+done
 if $VM list | grep '^\(n[012]\|r0\) .* running$'; then
 	echo "these VMs run: stop them first ($VM stop NAME)"
 	exit 2
