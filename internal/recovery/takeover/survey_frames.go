@@ -175,10 +175,13 @@ func conflict(at record.NormalRef, err error) error {
 // the very frame that was named.
 func (c Courier) carry(ctx context.Context, l lack, from, to record.Launch) error {
 	stream := l.last.Stream
+	gives, takes := c, c
+	gives.names = func(err error) error { return moves(from.Node, err) }
+	takes.names = func(err error) error { return moves(to.Node, err) }
 	for l.after == nil || *l.after != l.last {
-		raw, err := c.pull(ctx, from, record.ReportAsk{What: record.ReportRead, Stream: &stream, After: l.after, Through: l.last.Sequence}, mostFrames)
+		raw, err := gives.pull(ctx, from, record.ReportAsk{What: record.ReportRead, Stream: &stream, After: l.after, Through: l.last.Sequence}, mostFrames)
 		if err != nil {
-			return moves(from.Node, err)
+			return gives.names(err)
 		}
 		frames, err := framesOf(raw)
 		if err == nil && len(frames) == 0 {
@@ -189,13 +192,13 @@ func (c Courier) carry(ctx context.Context, l lack, from, to record.Launch) erro
 			end, err = record.NormalReference(frames[len(frames)-1])
 		}
 		if err != nil {
-			return moves(from.Node, err)
+			return gives.names(err)
 		}
 		if end.Stream != stream || l.after != nil && end.Sequence <= l.after.Sequence || end.Sequence > l.last.Sequence || end.Sequence == l.last.Sequence && end != l.last {
 			return conflict(l.last, fmt.Errorf("node %s sent frame %d in its place", from.Node, end.Sequence))
 		}
-		if _, err := c.push(ctx, to, record.ReportAsk{What: record.ReportStore, Stream: &stream}, raw); err != nil {
-			return moves(to.Node, err)
+		if _, err := takes.push(ctx, to, record.ReportAsk{What: record.ReportStore, Stream: &stream}, raw); err != nil {
+			return takes.names(err)
 		}
 		l.after = &end
 	}
@@ -218,18 +221,9 @@ const surveysDiffer = "surveys-differ"
 // each says beside its report (Says), with what S4 proved; the other one keeps it. There is a digest only if both gave the same.
 func (c Courier) Agree(ctx context.Context, pair [2]record.Launch, says [2]record.ReportSaid) (record.Hash, error) {
 	var got [2]record.Hash
-	look, err := c.NewID()
-	if err != nil {
-		return record.Hash{}, err
-	}
 	for i, at := range pair {
 		other := says[1-i]
-		other.Look = look
-		raw, err := record.EncodeReportSaid(other)
-		if err != nil {
-			return record.Hash{}, err
-		}
-		left, err := c.push(ctx, at, record.ReportAsk{What: record.ReportSurvey}, raw)
+		left, err := c.question(ctx, record.ReportSurvey, at, func(look record.UUID) ([]byte, error) { other.Look = look; return record.EncodeReportSaid(other) })
 		if err != nil {
 			return record.Hash{}, asks(at.Node, at, err)
 		}

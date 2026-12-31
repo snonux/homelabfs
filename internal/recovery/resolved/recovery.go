@@ -116,8 +116,8 @@ func (b *builder) name(refs ...record.NormalRef) {
 func (s Survey) frames() map[record.NormalRef]bool {
 	out := map[record.NormalRef]bool{}
 	add := func(raw []byte) {
-		if ref, err := record.NormalReference(raw); err == nil {
-			out[ref] = true
+		if at, err := record.PlaceOf(raw); err == nil { // the survey decoded it
+			out[at.Ref(raw)] = true
 		}
 	}
 	for _, j := range s.Both.Disks[0].Journals { // both disks have the same

@@ -11,6 +11,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/netip"
 	"os"
@@ -537,9 +538,15 @@ func TestTakeoverPlanAfterARestart(t *testing.T) {
 func TestTakeoverPlanCommand(t *testing.T) {
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
-	hook := takeoverPlanHook(ended, Config{}, &normalnode.Node{})
-	if _, err := hook(t.Context(), admin.TakeoverPlanRequest{}); !errors.Is(err, normalnode.ErrNoPlan) {
-		t.Fatal(err)
+	asked := 0
+	for _, runs := range []func() bool{nil, func() bool { asked++; return true }} { // each plan asks whether an attempt runs now
+		hook := takeoverPlanHook(ended, Config{}, &normalnode.Node{}, runs)
+		if _, err := hook(t.Context(), admin.TakeoverPlanRequest{}); !errors.Is(err, normalnode.ErrNoPlan) {
+			t.Fatal(err)
+		}
+	}
+	if (*takeoverControl)(nil).attemptRuns() || asked != 1 {
+		t.Fatal(asked)
 	}
 	c, file := fixtureConfig(t)
 	c.AllOrigin, c.AllOriginAuthority = true, filepath.Join(c.ControlDir, "authority")
@@ -555,4 +562,33 @@ func TestTakeoverPlanCommand(t *testing.T) {
 	if !strings.Contains(help.String(), "promises nothing about a later moment") {
 		t.Fatal(help.String())
 	}
+}
+
+// With the keys of a whole takeover a plan at B and at C asks the other one what it has, for the room here. It is no block that nobody
+// answers: the plan says that it does not know it.
+func TestTakeoverPlanAsksTheOtherNodeForItsRoom(t *testing.T) {
+	l := newWholeLab(t)
+	asks := func(m int) string {
+		for _, u := range l.plan(m, l.named()...).NotKnown {
+			if u.Name == normalnode.UnknownSpace {
+				return u.Reason
+			}
+		}
+		return ""
+	}
+	for _, m := range []int{1, 2} {
+		eventually(t, "a plan that knows what the other node has", func() error {
+			if why := asks(m); why != "" { // a look there can be on its way
+				return errors.New(why)
+			}
+			return nil
+		})
+	}
+	l.stopOne(1)
+	eventually(t, "a plan without the other node", func() error {
+		if why := asks(2); !strings.Contains(why, "how much the other node has") {
+			return fmt.Errorf("it says %q", why)
+		}
+		return nil
+	})
 }

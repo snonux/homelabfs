@@ -79,23 +79,30 @@ From `I4` on the volume has only the successor. If a node of the pair ends befor
 
 #### The free space
 
-From `C1` to `V1` each node of the pair writes to two directories. **Before `C1`** each look at a node, and its plan, asks both file systems what is free (`takeover_space.go`; `Bavail`, so a ZFS quota counts), and holds that against an upper bound. Too little is `NO_ROOM_FOR_SUCCESSOR`, with how much is there and how much is wanted:
+From `C1` to `V1` each node of the pair writes to three directories. **Before `C1`** each look at a node, and its plan, asks their file systems what is free (`takeover_space.go`; `Bavail`, so a ZFS quota counts), and holds that against an upper bound. Too little is `NO_ROOM_FOR_SUCCESSOR`, with how much is there and how much is wanted. Blocks of a disk are counted, not work: a frame is a file, so its bytes and 4 KiB.
 
 | Counted | Where |
 | --- | --- |
-| 8 MiB for all that is small or has a limit: promise, answers, recovery, manifest, authority, join records, first frame | in both |
-| the next base: twice the bytes that the view of the volume may have, the base of the present authority, and 1 KiB for each slot that this node knows | in both, as the two can share one pool |
-| the own report twice, as the seal and as frames, by the numbers of [part 13](13-building-the-messages.md#what-a-report-takes); 21 MiB for that of the other node; what the [write floor](../Checkpoints-W3-daemon-wiring.md#the-write-floor) keeps from copies | control directory |
-| 32 MiB of frames that still come, from the old authority or with `S2`; 8 MiB at a node that a step stopped, so that `D5` does not refuse what was written since `D1` | control directory |
+| 8 MiB for all that is small or has a limit: promise, answers, recovery, manifest, authority, join records, first frame | everywhere |
+| the next base: twice the bytes that the view of the volume may have, the base of the present authority, and 1 KiB for each slot that this node or the other one knows | everywhere |
+| the own report as seals, by the numbers of [part 13](13-building-the-messages.md#what-a-report-takes). A launch that ends within `S1` leaves its seal and its frames, and the next one makes both again: so one for this start and each of the 8 that are left to a stopped node, but no more than fit into the 64 MiB that a look keeps, and one for the moment of a repeat | control directory, journals |
+| the same as frames; what the [write floor](../Checkpoints-W3-daemon-wiring.md#the-write-floor) keeps from copies | journals |
+| the frames that still come from the old authority: 32 MiB of work, which can be 128 MiB of a disk if all are small. At a node that a step stopped 8 and 32 MiB | journals |
+| **what `S2` brings:** of each journal what the other node has more, and its report | journals |
 
-So a small volume wants some 65 MiB in the control directory and some 10 MiB beside the authority file. *Decided, the safest default each time:*
+- **Who adds what `S2` brings.** The facts of a node have what is free and wanted at each place, what each journal takes on its disk, its slots and its report (`FactsSpace`). The controller, which has both, adds what each one lacks. So a node far behind is refused at `D1`, before anything is stopped. The plan asks the other node the same and shows the same line. If it gets no answer, or does not ask as an attempt of this node runs, that is no block: it says so, and why, under `FREE_SPACE` in `not_known`. The advice names the node that lacks the room. A node that has not read all of its journals says nothing of this, and `WAITING(discovery)` stands.
+- **`D5` takes what `D1` let through:** its bound is 96 MiB lower, more than the 24 MiB of work that may be written in between can take, here or as what this node then lacks. It refuses only if more was written, or somebody else took the space.
+- **The three places.** The journals (`normal-journal`) can be a dataset of their own. A file system is asked once, for the sum (by its device number). Different ones can still share one pool, and nobody here can tell. So the one of the journals is asked for all, and that of the control directory for what goes beside the authority file too. So journals on a disk of their own want 11 MiB and the seals too much. A small control directory beside them holds nobody.
 
-- **At `D5` it ends the attempt,** as every refusal there. Both nodes are stopped by then, but no promise is given. A person makes room and gives the command again.
-- **Behind a promise that closed the authority nothing is asked any more.** To end the attempt then would open nothing. A write that fails is tried again or named, as before.
+*In numbers,* with the limits of the daemon today. **A small volume** (some 5 starts, 500 slots) wants 145 MiB for all in one file system, 49 at `D5`; if they are apart 11 in the control directory and 10 beside the authority file. **At the limits** of part 13 up to 401 MiB (2,881 starts and 15,000 slots; 305 at `D5`), 84 in a control directory apart, and 25 beside the authority file. A node that lacks all of 256 MiB of work wants some 610 MiB more if the volume had small writes, and 320 with frames of 12 KB. *Decided, the safest default each time:*
+
+- **The margin is four times the work.** That is right for small frames only, and three times too much for large ones. *Why:* nobody knows what will be written, and too low a number closes the volume. Too high a one is said while the volume serves, and room for it helps. So a healthy node with less than those 145 MiB is refused.
+- **At `D5` it ends the attempt,** as every refusal there. Both nodes are stopped by then, but no promise of this node is given. A person makes room and gives the command again.
+- **Behind a promise that closed the authority nothing is asked any more** at that node; what it has still counts for the other one. To end the attempt then would open nothing. A write that fails is tried again or named, as before.
 - **A file system that says no size** (`ENOSYS`, `EOPNOTSUPP`, or zero blocks) is no block, or no takeover would ever begin there. The plan has `FREE_SPACE` in `not_known`. Every other error is `WAITING(discovery)`, which can pass. A call that does not return is `DISK_HANGS`.
-- **Not certain:** the bound does not know how much more the other node has. If this node lacks more than 32 MiB of frames, `S2` can still find the disk full. Nor does it keep others from filling the disk behind the look. The journals count as a part of the control directory: a file system of their own below it is not asked.
+- **Not certain:** nothing keeps others from filling the disk behind the look. What ZFS or UFS takes for a small file beside its blocks was not measured. The directory of the fence (`all_origin_takeover_fence_dir`) is not asked.
 
-**Shown by** `TestAPlanWantsRoomForWhatATakeoverWrites`, `TestAFullDiskIsABlockUntilC1`, `TestAnUnknownRoomIsSaid`, `TestTheRoomOfADiskThatHangs`, `TestABaseFitsItsRoom`, with a file system that a test speaks for.
+**Shown by** `TestAPlanWantsRoomForWhatATakeoverWrites`, `TestTheRoomThatATakeoverNeeds`, `TestTheRoomAtD5IsNoLessThanAtD1`, `TestReviewSRShowsALookThatKnowsWhatS2Brings`, `TestAPlanCountsWhatTheOtherNodeBrings`, `TestAFullDiskIsABlockUntilC1`, `TestAnUnknownRoomIsSaid`, `TestTheRoomOfADiskThatHangs`, `TestABaseFitsItsRoom`, with a file system that a test speaks for; `TestTakeoverPlanAsksTheOtherNodeForItsRoom` with real daemons.
 
 ### The cold start of a successor
 

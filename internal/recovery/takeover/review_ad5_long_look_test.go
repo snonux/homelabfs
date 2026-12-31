@@ -1,7 +1,7 @@
 package takeover
 
-// Attacks of the independent review of the line of a busy node (task ad5; docs/reviews/REVIEW-ad5-long-look.md). A test that names a
-// finding holds what the code does today, and the cure turns it round.
+// Attacks of the independent review of the line of a busy node (task ad5; docs/reviews/REVIEW-ad5-long-look.md). The test of finding 4
+// was turned round with its cure.
 
 import (
 	"slices"
@@ -14,8 +14,8 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// Finding 4: the line stays when the node has answered, until the step is done. The asks of the other node and the frames that move
-// then go on under "C is at work". Behind the step it is gone.
+// Finding 4: the line goes when the node has answered, and does not wait for the end of the step. Before the cure the asks of the other node
+// and the frames that move went on under "C is at work".
 func TestReviewLongLookLineStays(t *testing.T) {
 	d := surveyed3(t)
 	var last Stand
@@ -23,9 +23,12 @@ func TestReviewLongLookLineStays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	busy, stale := 20, 0
+	busy, stale, shown := 20, 0, 0
 	d.before = func(q *ReportCall) error {
 		is := last.Hold == transition.Waiting && strings.Contains(last.Detail, id(nodeC).String()+" is at work")
+		if is && busy > 0 {
+			shown++
+		}
 		if is && busy == 0 && q.Ask.To.Node == id(nodeB) {
 			stale++
 		}
@@ -44,10 +47,9 @@ func TestReviewLongLookLineStays(t *testing.T) {
 	if got := s.run(s.start(d.command())); got != atI4 {
 		t.Fatal(got)
 	}
-	if stale == 0 {
-		t.Fatal("cured: the line goes when the node answers")
+	if stale != 0 || shown == 0 {
+		t.Fatalf("%d asks of B under the line of C, which was there for %d asks", stale, shown)
 	}
-	t.Log("asks of B under the line of C:", stale)
 }
 
 // While a node is busy the status is a wait, and the step still runs. A command that names another attempt or none is refused then, one

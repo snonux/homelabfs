@@ -153,14 +153,15 @@ func TestReview7b2OnlyPhasesChangeTheFacts(t *testing.T) {
 	hash := m.promise.PredecessorAuthority
 	same, phases, fragments := 0, 0, 0
 	for _, raw := range frames {
-		ref, err := record.NormalReference(raw)
+		named, err := record.DecodeNamed(raw)
 		if err != nil {
 			t.Fatal(err)
 		}
+		ref := named.Ref
 		d := planDisk{self: m.launches[roleB][0].Node, authority: m.old}
 		s := &planStream{stream: ref.Stream}
 		for _, h := range []record.Hash{hash, {9}} { // the authority of the frames, and another one
-			f, err := d.factsOf(s, raw, ref, h)
+			f, err := d.factsOf(s, raw, named, h)
 			if err != nil {
 				t.Fatalf("frame %d of %s, kind %d: %v", ref.Sequence, ref.Stream.Journal, ref.Kind, err)
 			}

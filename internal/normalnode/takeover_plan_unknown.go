@@ -9,6 +9,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 )
 
@@ -57,8 +58,11 @@ func (f planFacts) notKnown() []admin.PlanLine {
 	}
 	for _, s := range f.disk.spaces {
 		if s.unmeasured() {
-			l.add(UnknownSpace, "see to it by hand before a takeover: behind C1 a full disk keeps the volume closed until there is room", "how much is free in %s, as its file system does not say it: %v. A takeover may need %d MiB. It is no block, or none could ever begin here", s.place, s.err, inMiB(f.disk.needs(s)))
+			l.add(UnknownSpace, "see to it by hand before a takeover: behind C1 a full disk keeps the volume closed until there is room", "how much is free in %s, as its file system does not say it: %v. A takeover may need %d MiB. It is no block, or none could ever begin here", takeover.PlaceName(s.place), s.err, inMiB(f.disk.needs(s)))
 		}
+	}
+	if err := f.disk.otherErr; err != nil {
+		l.add(UnknownSpace, "make the plan again when the reason is over. takeover-start asks it before it stops anything, and refuses by NO_ROOM_FOR_SUCCESSOR", "how much the other node has that this one lacks, and whether there is room for it here: %v", err)
 	}
 	if f.disk.checkpoint != nil {
 		l.add(UnknownClaims, "nothing now", "whether every claim that the checkpoint names can be read, and what its baseline holds: the plan verifies its bytes and reads its header only")

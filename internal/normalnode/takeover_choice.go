@@ -265,10 +265,11 @@ func (m madeChoice) kept(self record.Launch) (*record.NormalRef, error) {
 			continue
 		}
 		for _, raw := range j.Frames {
-			ref, err := record.NormalReference(raw)
-			if err != nil || ref.Kind != record.NormalRecoveryKind {
+			at, err := record.PlaceOf(raw) // read decoded it
+			if err != nil || at.Kind != record.NormalRecoveryKind {
 				continue
 			}
+			ref := at.Ref(raw)
 			f, err := record.DecodeNormal(raw)
 			if err != nil {
 				return nil, err

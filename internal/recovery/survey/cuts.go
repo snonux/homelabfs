@@ -43,9 +43,9 @@ func LongestNamed(a record.NormalAuthority) (func(raw []byte, stream record.Orig
 	return func(raw []byte, stream record.OriginStream) (through uint64, err error) {
 		s := &sealer{sayings: sayings{scope: c}, lifetimes: map[record.Launch]*lifetime{}}
 		s.out.slots = map[record.NormalRef]record.NormalGrant{}
-		r, ref, err := decode(raw)
+		f, err := record.DecodeNamed(raw)
 		if err == nil {
-			err = errors.Join(s.place(ref.Stream, ref, false), s.payload(ref, r, false), s.unknown)
+			err = errors.Join(s.place(f.Ref.Stream, f.Ref, false), s.payload(f, false), s.unknown)
 		}
 		for _, x := range s.statements {
 			if x.Stream == stream {

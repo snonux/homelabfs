@@ -173,29 +173,33 @@ func TestReviewSRCutsWithinS2(t *testing.T) {
 	}
 }
 
-// Finding 1: the bound of the frames that S2 brings is the same whatever this node lacks, and the controller lets a pair pass of which
-// one node has nearly all that a report reads and the other nothing. Whoever cures that turns the last want round.
+// Finding 1, turned round: the other node has 200 MiB that this one lacks, and the pair is refused before the close, in a plan and by what the
+// controller hears. With that room free it passes.
 func TestReviewSRShowsWhatS2BringsWithoutRoom(t *testing.T) {
 	const brought = 200 << 20 // less than MaxReportWork, so nobody refuses the pair for it
 	for _, stopped := range []bool{false, true} {
-		behind := planDisk{stopped: stopped}
-		if need := behind.needs(spaceAt{}); need >= brought {
-			t.Errorf("stopped %v: %d MiB are asked now", stopped, need>>20)
-		}
 		f := planGood(t)
 		f.disk.stopped = stopped
+		f.disk.other = &record.FactsSpace{Journals: []record.JournalWork{{Stream: record.OriginStream{Journal: planID(70)}, Bytes: brought}}}
 		planSpaces(&f, nil)
+		if l := spaceLines(f); len(l) != 1 || l[0].Name != takeover.BlockRoom {
+			t.Errorf("stopped %v: %+v", stopped, l)
+		}
+		if at := f.disk.told().Places[0]; takeover.Brought(at.Place, f.disk.told(), f.disk.other) != brought || at.Free != at.Wants {
+			t.Errorf("stopped %v: %+v", stopped, at)
+		}
+		planSpaces(&f, func(a, _, _ *spaceAt) { a.free += brought })
 		if l := spaceLines(f); len(l) != 0 {
 			t.Errorf("%+v", l)
 		}
 	}
 }
 
-// Finding 2: the margins count the bytes of work, and a disk gives each frame a file of whole blocks. A frame of some 300 bytes is 1.3 KiB of
-// work and 4 KiB of the disk. Whoever cures that turns the want round.
+// Finding 2, turned round: a disk gives each frame a file of whole blocks. A frame of some 300 bytes is 1.3 KiB of work and 4 KiB of the
+// disk, and the bound has room for the margins as such frames.
 func TestReviewSRShowsFramesTakeMoreThanTheirWork(t *testing.T) {
 	stream := originStream(newHeldNode(t, nil).auth, id(2), id(61))
-	dir, work, disk := t.TempDir(), int64(0), int64(0)
+	dir, work, disk, counted := t.TempDir(), int64(0), int64(0), uint64(0)
 	for n := uint64(1); n <= 200; n++ {
 		raw := ownFrame(t, stream, n)
 		name := filepath.Join(dir, segment.FrameName(n))
@@ -206,12 +210,17 @@ func TestReviewSRShowsFramesTakeMoreThanTheirWork(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		counted += record.DiskOf(raw)
 		work, disk = work+record.WorkOf(raw), disk+info.Sys().(*syscall.Stat_t).Blocks*512
 	}
 	t.Logf("%d bytes of work, %d of the disk", work, disk)
 	of := func(margin int64) int64 { return margin / work * disk } // whole sets of 200
-	if of(record.ReportWorkMargin) <= record.ReportWorkMargin || of(record.ReportWorkUnderWay) <= record.ReportWorkUnderWay {
-		t.Error("the margin is enough here")
+	at := spaceAt{place: record.PlaceJournals}
+	if of(record.ReportWorkMargin) <= record.ReportWorkMargin || uint64(of(record.ReportWorkMargin)) > (planDisk{}).needs(at)-spaceSteps || uint64(of(record.ReportWorkUnderWay)) > (planDisk{stopped: true}).needs(at)-spaceSteps {
+		t.Error("the margin is not enough")
+	}
+	if uint64(disk) > counted {
+		t.Errorf("%d bytes are counted for %d of the disk", counted, disk)
 	}
 }
 
@@ -222,8 +231,8 @@ func TestReviewSROddSpaces(t *testing.T) {
 		want bool
 	}{{0, true}, {^uint64(0), false}} {
 		f := planGood(t)
-		planSpaces(&f, func(a, b *spaceAt) { a.free, b.free = x.free, x.free })
-		if l := spaceLines(f); (len(l) == 2) != x.want || !x.want && len(l) != 0 {
+		planSpaces(&f, func(a, b, c *spaceAt) { a.free, b.free, c.free = x.free, x.free, x.free })
+		if l := spaceLines(f); (len(l) == 3) != x.want || !x.want && len(l) != 0 {
 			t.Errorf("%d free: %+v", x.free, l)
 		}
 		for _, l := range spaceLines(f) {

@@ -3,7 +3,8 @@ package normalnode
 // The plan of a takeover (task ad5, T3; docs/spec/Takeover/15-the-status-of-a-takeover.md,
 // "The plan of a takeover"): what D1 would find at this node now, and everything that this node
 // knows to block it. It only reads: etcd with the rights of a daemon, the journals that are
-// open anyway, and the RAM. It asks no other node, reserves nothing and writes nothing. What it
+// open anyway, and the RAM. It asks the other node of the pair one thing, what that has of the journals
+// (planOther), and it reserves nothing and writes nothing. What it
 // gathers is here, what follows from it in takeover_plan_blocks.go, without a read.
 
 import (
@@ -34,6 +35,7 @@ type PlanReader interface {
 type PlanOptions struct {
 	FrontEnd bool // it serves a FUSE or NFS front end of the volume
 	Whole    bool // it has the keys of a whole takeover; without them takeover-start is refused, whatever this node could serve
+	Attempt  bool // its controller goes on with an attempt now
 }
 
 // ErrNoPlan: a node without ReplicationConfig.Takeover makes no plan.
@@ -87,11 +89,55 @@ func (n *Node) planFacts(ctx context.Context, ask admin.TakeoverPlanRequest, o P
 	}
 	ctx, cancel := context.WithTimeout(ctx, planReads)
 	defer cancel()
+	node := f // the reads below write to f
 	var wg sync.WaitGroup
 	wg.Go(func() { f.etcd = readPlanEtcd(ctx, n.takeover.attempts, f.authority.Volumes[0].Volume) })
 	wg.Go(func() { f.disk = n.planDiskInTime(ctx, f.authority, f.hash) })
+	var other *record.FactsSpace
+	var otherErr error
+	wg.Go(func() { other, otherErr = n.planOther(ctx, node) })
 	wg.Wait()
+	f.disk.other, f.disk.otherErr = other, otherErr
 	return f
+}
+
+// planOther is what the other node of the pair says of its space, as D1 asks it. That is a look at its disk, and changes nothing there.
+// An error is no block: takeover-start asks again.
+// It is not asked while an attempt of this node runs: there is one session of this node with that one, and a new one ends that of the
+// controller, with the answer that it waits for.
+func (n *Node) planOther(ctx context.Context, f planFacts) (*record.FactsSpace, error) {
+	other, ok := f.other()
+	switch {
+	case !ok:
+		return nil, nil // and a block
+	case n.takeover.fence == nil:
+		return nil, errors.New("this node runs without the keys of a whole takeover, and asks nobody")
+	case f.o.Attempt:
+		return nil, errors.New("an attempt of this node runs, and a question beside it would break into its session. Its own looks ask for the room")
+	case f.installed && !f.ready(other):
+		return nil, fmt.Errorf("there is no session with node %s that is ready", other)
+	}
+	said, err := n.TakeoverFacts(n.takeover.fence.route)(ctx, other)
+	if err != nil {
+		return nil, err
+	}
+	return spaceSaid(said, f.hash)
+}
+
+// spaceSaid is the space in what another node said, if it runs under the authority hash.
+func spaceSaid(said takeover.Facts, hash record.Hash) (*record.FactsSpace, error) {
+	node := said.By.Node
+	switch its, err := record.NormalAuthorityHash(said.Authority); {
+	case err != nil:
+		return nil, fmt.Errorf("the authority of node %s cannot be read: %w", node, err)
+	case its != hash:
+		return nil, fmt.Errorf("node %s runs under another authority, %x and not %x", node, its[:6], hash[:6])
+	case said.Space == nil && said.Asks < record.AsksLast:
+		return nil, fmt.Errorf("node %s runs an older build, which does not say it", node)
+	case said.Space == nil:
+		return nil, fmt.Errorf("node %s does not know all of its journals now", node)
+	}
+	return said.Space, nil
 }
 
 // planNode is what this node knows without etcd and without its journals.

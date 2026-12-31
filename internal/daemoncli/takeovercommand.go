@@ -56,6 +56,7 @@ Every try leaves lines in the audit of the daemon, also a refused one. See below
 --stops-recorded  you know from the fence broker that it recorded the stop of each earlier launch
              of a guest that was started again since the authority began, or that its launch guard started
              that guest again in the same boot of the host. Without it such a guest is refused (CANNOT_FENCE). --cold says it too.
+             hfs-fence broker-show, on the host of the guests, says what is recorded.
              If it is not true, the attempt waits for that record with the volume closed.
 ` + olderBuildHelp
 

@@ -8,6 +8,8 @@ import (
 	"hash/crc32"
 	"reflect"
 	"slices"
+
+	"git.buetow.org/homelabfs/internal/workstats"
 )
 
 const normalHeaderBytes = 172
@@ -32,7 +34,7 @@ func EncodeNormal(r NormalRecord) ([]byte, error) {
 	if kind == 0 {
 		return nil, &Error{Unsupported, "normal payload type"}
 	}
-	if err := normalRecordContext(r); err != nil {
+	if _, err := normalRecordContext(r); err != nil {
 		return nil, err
 	}
 	header, err := marshal(normalHeader{r.Stream, r.Sequence, r.Operation, r.Creator, r.Observed})
@@ -64,21 +66,27 @@ func EncodeNormal(r NormalRecord) ([]byte, error) {
 // DecodeNormal validates one exact normal 3.0 to 3.4, 3.6 or 3.7 frame and owns decoded slices.
 // It rejects both legacy 1.0 and emergency 2.0 rather than reinterpreting them.
 func DecodeNormal(data []byte) (NormalRecord, error) {
-	var r NormalRecord
+	r, _, err := decodeNormal(data)
+	return r, err
+}
+
+// decodeNormal gives beside the record the grant that an OriginFragment encloses, which has to be decoded to check it.
+func decodeNormal(data []byte) (r NormalRecord, grant *NormalRecord, err error) {
+	workstats.FrameDecoded()
 	kind, body, err := normalBody(data, "HFSNREC\x00")
 	if err != nil {
-		return r, err
+		return r, nil, err
 	}
 	p := normalPayload(kind)
 	if p == nil {
-		return r, &Error{Unsupported, "normal record kind"}
+		return r, nil, &Error{Unsupported, "normal record kind"}
 	}
 	if len(body) < normalHeaderBytes {
-		return r, failure("normal creator header size")
+		return r, nil, failure("normal creator header size")
 	}
 	var h normalHeader
 	if err := unmarshal(body[:normalHeaderBytes], &h, false); err != nil {
-		return r, err
+		return r, nil, err
 	}
 	var payload any
 	switch binary.BigEndian.Uint16(data[10:]) {
@@ -92,13 +100,13 @@ func DecodeNormal(data []byte) (NormalRecord, error) {
 		payload = v.Elem().Interface()
 	}
 	if err != nil {
-		return r, err
+		return r, nil, err
 	}
 	r = NormalRecord{h.Stream, h.Sequence, h.Operation, h.Creator, h.Observed, payload}
-	if err := normalRecordContext(r); err != nil {
-		return NormalRecord{}, err
+	if grant, err = normalRecordContext(r); err != nil {
+		return NormalRecord{}, nil, err
 	}
-	return r, nil
+	return r, grant, nil
 }
 
 // EncodeNormalAuthority serializes installed authority as a distinct 3.0 object.
@@ -152,7 +160,65 @@ func NormalReference(data []byte) (NormalRef, error) {
 	if err != nil {
 		return NormalRef{}, err
 	}
-	return NormalRef{r.Stream, r.Sequence, r.Creator, normalKind(r.Payload), sha256.Sum256(data)}, nil
+	return refOf(r, data), nil
+}
+
+// NamedFrame is a whole frame, decoded once, with its reference. Grant is what an OriginFragment encloses, nil in any other one.
+type NamedFrame struct {
+	NormalRecord
+	Ref   NormalRef
+	Grant *NamedFrame
+}
+
+// DecodeNamed is DecodeNormal and NormalReference together, of the frame and of the grant in it, for a reader that needs both.
+func DecodeNamed(data []byte) (out NamedFrame, err error) {
+	r, grant, err := decodeNormal(data)
+	if err != nil {
+		return out, err
+	}
+	out = NamedFrame{NormalRecord: r, Ref: refOf(r, data)}
+	if grant != nil {
+		raw := r.Payload.(OriginFragment).GrantBytes
+		out.Grant = &NamedFrame{NormalRecord: *grant, Ref: refOf(*grant, raw)}
+	}
+	return out, nil
+}
+
+func refOf(r NormalRecord, data []byte) NormalRef {
+	return NormalRef{r.Stream, r.Sequence, r.Creator, normalKind(r.Payload), sha256.Sum256(data)}
+}
+
+// PlaceOf is NormalReference without the hash and without a look at the payload: the envelope with its checksum, and the header.
+// It is only for bytes that this process decoded already since it read them, as those of a journal that a report is made of.
+func PlaceOf(data []byte) (out NormalPlace, err error) {
+	kind, body, err := normalBody(data, "HFSNREC\x00")
+	if err != nil {
+		return out, err
+	}
+	if normalPayload(kind) == nil {
+		return out, &Error{Unsupported, "normal record kind"}
+	}
+	if len(body) < normalHeaderBytes {
+		return out, failure("normal creator header size")
+	}
+	var h normalHeader
+	if err := unmarshal(body[:normalHeaderBytes], &h, false); err != nil {
+		return out, err
+	}
+	return NormalPlace{h.Stream, h.Sequence, h.Creator, kind}, nil
+}
+
+// NormalPlace is a NormalRef as far as the header says it. It is a type of its own, so that nobody takes it for a name of bytes.
+type NormalPlace struct {
+	Stream   OriginStream
+	Sequence uint64
+	Creator  Launch
+	Kind     uint16
+}
+
+// Ref names the bytes that the place was taken from.
+func (p NormalPlace) Ref(data []byte) NormalRef {
+	return NormalRef{p.Stream, p.Sequence, p.Creator, p.Kind, sha256.Sum256(data)}
 }
 
 // VerifyNormalGraph checks actual complete bytes against every exact graph ref.
@@ -351,10 +417,18 @@ func normalKind(payload any) uint16 {
 	return 0
 }
 
-func normalRecordContext(r NormalRecord) error {
+// normalRecordContext holds the payload against the header. It gives the grant that a fragment encloses, as it decodes that.
+func normalRecordContext(r NormalRecord) (grant *NormalRecord, err error) {
 	if r.Creator.Node != r.Stream.Origin {
-		return failure("normal creator is not stream origin")
+		return nil, failure("normal creator is not stream origin")
 	}
+	if p, ok := r.Payload.(OriginFragment); ok {
+		return originFragmentContext(r, p)
+	}
+	return nil, payloadContext(r)
+}
+
+func payloadContext(r NormalRecord) error {
 	switch p := r.Payload.(type) {
 	case NormalGrant:
 		if r.Creator != p.Authority.Sequencer || r.Operation != p.Operation || !sameOriginHistory(r.Stream, p.Origin) {
@@ -376,8 +450,6 @@ func normalRecordContext(r NormalRecord) error {
 		if r.Creator != p.Reporter {
 			return failure("normal close report issuer binding")
 		}
-	case OriginFragment:
-		return originFragmentContext(r, p)
 	case LifetimeReport, LifetimeSeal:
 		return lifetimeContext(r)
 	case SourceRelease, ReplicaPolicy:
@@ -422,23 +494,23 @@ func segmentContext(r NormalRecord) error {
 // launch of the node may enclose an ordinary grant too (Takeover part 2, stage-then-DECLINE).
 // That alone gives it no right: who acts on such a fragment needs A's seal, from the graph
 // (verifyFragmentOrigin) or as an Adoption.
-func originFragmentContext(r NormalRecord, p OriginFragment) error {
+func originFragmentContext(r NormalRecord, p OriginFragment) (*NormalRecord, error) {
 	// Inspect the closed kind before recursive decoding. A fragment cannot
 	// contain a fragment, even temporarily while validating hostile bytes. It
 	// encloses a kind 3 grant or a kind 40-53 phase grant.
 	if len(p.GrantBytes) < 24 || !bytes.Equal(p.GrantBytes[:8], []byte("HFSNREC\x00")) || !grantKind(binary.BigEndian.Uint16(p.GrantBytes[12:])) {
-		return failure("origin fragment requires a grant frame")
+		return nil, failure("origin fragment requires a grant frame")
 	}
 	grant, err := DecodeNormal(p.GrantBytes)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	g, ok := grantOf(grant)
 	_, ordinary := grant.Payload.(NormalGrant)
 	if !ok || r.Stream != g.Origin || r.Creator != g.OriginLaunch && (!ordinary || r.Creator.Node != g.OriginLaunch.Node) || r.Operation != g.Operation {
-		return failure("origin fragment grant/creator binding")
+		return nil, failure("origin fragment grant/creator binding")
 	}
-	return nil
+	return &grant, nil
 }
 
 const controlHeaderBytes = 128
@@ -629,10 +701,9 @@ func controlContext(c NormalControl) error {
 // request walks a Request so its internal intent carries no selected
 // metadata: A selects it. Every other Intent rule still applies.
 func (w *wire) request(v reflect.Value) {
-	t := v.Type()
-	for i := 0; i < v.NumField(); i++ {
-		w.unselected = t.Field(i).Name == "Document"
-		w.value(v.Field(i), t.Field(i).Tag.Get("wire"))
+	for i, f := range planOf(v.Type()) {
+		w.unselected = f.name == "Document"
+		w.value(v.Field(i), f.tag)
 	}
 	w.unselected = false
 	if w.err == nil {
