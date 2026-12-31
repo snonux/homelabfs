@@ -75,7 +75,7 @@ Cut on 2026-12-25. Each is a change and a review of its own, behind the key, and
 
 ## The key `all_origin_takeover`
 
-`all_origin_takeover` ([Configuration](../Configuration.md); bool, needs `all_origin_retirement`, `all_origin_readiness` and the etcd keys) lets this node answer the asks of a [takeover](12-participant-messages.md): it takes takeover sessions of admitted nodes, and does the four steps for the launch that etcd names as controller. With `all_origin_takeover_etcd_cert` and `_key` it has a [controller](18-building-the-controller.md#9d-to-9f); `takeover-start` is still refused.
+`all_origin_takeover` ([Configuration](../Configuration.md); bool, needs `all_origin_retirement` or `all_origin_transactions`, `all_origin_readiness` and the etcd keys) lets this node answer the asks of a [takeover](12-participant-messages.md): it takes takeover sessions of admitted nodes, and does the four steps for the launch that etcd names as controller. With `all_origin_takeover_etcd_cert` and `_key` it has a [controller](18-building-the-controller.md#9d-to-9f); `takeover-start` is still refused.
 
 **A step stops the volume at this node for good, and no command makes the successor yet that alone ends that: so set the key only on a volume that may be lost.** A node whose authority is closed runs on without it, serves nothing, and says [why](../Replication-protocol-W1-config.md#not-installed-ad5-t6).
 

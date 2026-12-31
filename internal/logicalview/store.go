@@ -16,11 +16,16 @@ import (
 // A failed verifier or incomplete source/baseline leaves the gate unopened.
 func New(ctx context.Context, config Config) (*Store, error) {
 	for _, baseline := range config.Baseline {
-		if baseline.Image.ReceiptFloor != 0 { // nobody would know the IDs below it
-			return nil, fmt.Errorf("%w: a new view on files with a receipt floor", fsapi.Unsupported)
+		if floor := baseline.Image.ReceiptFloor; floor > 0 && (config.Limits.Ledger == 0 || floor > uint64(len(config.Used))) { // nobody would know the IDs below it
+			return nil, fmt.Errorf("%w: a new view on files with a receipt floor of %d, and %d operations", fsapi.Unsupported, floor, len(config.Used))
 		}
 		if baseline.Image.NamelessEnd { // nor the IDs of the objects that ended
 			return nil, fmt.Errorf("%w: a new view on files whose nameless objects ended", fsapi.Unsupported)
+		}
+	}
+	for i := range config.Used {
+		if i > 0 && compareID(config.Used[i-1], config.Used[i]) >= 0 {
+			return nil, fmt.Errorf("%w: the operations before a baseline are not in their order", fsapi.Invalid)
 		}
 	}
 	return open(ctx, config)
@@ -87,7 +92,7 @@ func open(ctx context.Context, config Config) (*Store, error) {
 	}
 	// The verifier sees independent owned baseline bytes; it cannot mutate the
 	// live versions, and the transient arena includes this full copy.
-	s.config.Baseline = nil
+	s.config.Baseline, s.config.Used = nil, nil
 	if err = s.verifyBaseline(ctx, v); err != nil {
 		return nil, err
 	}
@@ -545,6 +550,12 @@ func configure(c *Config) error {
 // and receipts into a new ledger. It returns that size too.
 func baselineBounds(c Config) (known ledger, total int64, err error) {
 	known = newLedger(c.Limits)
+	if len(c.Used) > c.Limits.ledger() {
+		return known, 0, fsapi.NoSpace
+	}
+	for _, id := range c.Used {
+		known.put(id, 3)
+	}
 	for _, baseline := range c.Baseline {
 		n, err := snapshotBytes(baseline, c.Limits.Storage, c.Limits.MaxSnapshotBytes-total)
 		if err != nil {
@@ -565,6 +576,13 @@ func baselineBounds(c Config) (known ledger, total int64, err error) {
 		}
 	}
 	return known, total, nil
+}
+
+// CheckBaseline is whether New would find room for the baseline and the operations of before it. It
+// is for who must know that before anything depends on the new view.
+func CheckBaseline(l Limits, baseline []storage.Snapshot, used []fsapi.UUID) error {
+	_, _, err := baselineBounds(Config{Limits: l.WithDefaults(), Baseline: baseline, Used: used})
+	return err
 }
 
 // Room is what one view of one volume with these limits reserves of its budget:

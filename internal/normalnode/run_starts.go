@@ -449,7 +449,7 @@ func (c *CatchUp) startProver(ctx context.Context, r *catchUpRound, a record.Nor
 		return nil, err
 	}
 	p.first = fsservice.TransactionRecovery{Evidence: origintxn.RecoverInput{Baseline: baseline, OwnWrites: runs.ownWrites, OthersWrites: runs.othersWrites},
-		Images: []storage.Snapshot{image}, Limits: limits, MaxBytes: c.roles.Limits.WithDefaults().MaxSnapshotBytes}
+		Images: []storage.Snapshot{image}, Limits: limits, MaxBytes: c.roles.Limits.WithDefaults().MaxSnapshotBytes, WithoutReceipts: c.roles.Limits.Ledger > 0}
 	p.frames = func(ctx context.Context, a record.NormalAuthority, start *origintxn.Start) (streamFrames, error) {
 		return r.framesOf(ctx, a, r.starts.hash, start, cmp.Or(runs.starts.bytes, startBytes))
 	}

@@ -19,7 +19,10 @@ type txnCluster struct {
 	*catchUpCluster
 	session fsapi.SessionID
 	number  uint64
+	at      int // the daemon that is A
 }
+
+var txnSession = fsapi.SessionID{Principal: record.Principal{Realm: uuidN(21), Subject: "u"}, Anchor: uuidN(7), Nonce: uuidN(22)}
 
 func withTransactions(c *Config) {
 	withRetention(c)
@@ -41,12 +44,12 @@ func newTxnCluster(t *testing.T) *txnCluster {
 		}
 	})
 	s.published, s.settings = true, record.RunsManifest()
-	return &txnCluster{catchUpCluster: s, session: fsapi.SessionID{Principal: record.Principal{Realm: uuidN(21), Subject: "u"}, Anchor: uuidN(7), Nonce: uuidN(22)}}
+	return &txnCluster{catchUpCluster: s, session: txnSession}
 }
 
 func (s *txnCluster) service() fsapi.TransactionService {
 	s.t.Helper()
-	service, err := s.serves[0].node.Transactions()
+	service, err := s.serves[s.at].node.Transactions()
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -81,10 +84,15 @@ func (s *txnCluster) register() {
 func (s *txnCluster) rename(from, to string) fsapi.TransactionOutcome {
 	s.t.Helper()
 	s.number++
+	return s.asks(s.number, from, to)
+}
+
+func (s *txnCluster) request(number uint64, from, to string) fsapi.ExecuteRequest {
+	s.t.Helper()
 	at := func(name string) fsapi.Endpoint {
-		return fsapi.Endpoint{Volume: uuidN(7), View: s.serves[0].roles.PermissionView, Components: []string{name}}
+		return fsapi.Endpoint{Volume: uuidN(7), View: s.serves[s.at].roles.PermissionView, Components: []string{name}}
 	}
-	o, err := fsapi.NewOriginalRequest(fsapi.TransactionSpec{Version: 1, ID: fsapi.TransactionID{Session: s.session, Number: s.number}, Operation: fsapi.Rename, Source: at(from), Destination: at(to), Replacement: fsapi.NoReplace})
+	o, err := fsapi.NewOriginalRequest(fsapi.TransactionSpec{Version: 1, ID: fsapi.TransactionID{Session: s.session, Number: number}, Operation: fsapi.Rename, Source: at(from), Destination: at(to), Replacement: fsapi.NoReplace})
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -92,6 +100,13 @@ func (s *txnCluster) rename(from, to string) fsapi.TransactionOutcome {
 	if err != nil {
 		s.t.Fatal(err)
 	}
+	return q
+}
+
+// asks is rename under a number of its own, which may have been used.
+func (s *txnCluster) asks(number uint64, from, to string) fsapi.TransactionOutcome {
+	s.t.Helper()
+	q := s.request(number, from, to)
 	for end := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		out := waitFor(s, s.service().Execute(q))
 		if again := !out.Claimed && out.Code == fsapi.AuthorityUnavailable; !again || time.Now().After(end) {
@@ -173,6 +188,35 @@ func TestTransactionsGoOnOverAgreedStarts(t *testing.T) {
 	s.stop()
 }
 
+// So many files that the receipts of the changes would not fit into the view beside them: a start has none, and the
+// view gives them up, so the changes go on.
+func TestTransactionsGoOnWithManyFiles(t *testing.T) {
+	s := newTxnCluster(t)
+	s.run(retentionServeOptions)
+	s.register()
+	again := func(m int, c fsapi.Command) (r fsapi.Result) { // the receipts since the last start take room until the next one
+		s.t.Helper()
+		s.await("room", func() bool {
+			var err error
+			r, err = s.call(m, clientRoot, c)
+			return err == nil
+		})
+		return r
+	}
+	var file fsapi.ObjectID
+	for n := range 47 {
+		file = again(1, createCommand(s.root(1), "f"+strconv.Itoa(n))).Attr.Object
+	}
+	for n := range 70 {
+		again(1+n%2, fsapi.Command{Operation: fsapi.Write, Object: file, Data: []byte(strconv.Itoa(n))})
+	}
+	if out := s.rename("f46", "g"); out.State != fsapi.Committed {
+		t.Fatalf("%+v", out)
+	}
+	s.shows(2, "g", "69")
+	s.stop()
+}
+
 // A and B decide transactions while node C is away. (A node that is started again has no session with
 // A before the next authority, with the key or without: A keeps to C's first launch.)
 func TestTransactionsWithoutNodeC(t *testing.T) {
@@ -231,6 +275,7 @@ func TestTheKeyOfTransactions(t *testing.T) {
 		"inspection":      func(c *Config) { c.AllOriginReplicaInspect = true },
 		"trim":            func(c *Config) { c.Trim = true },
 		"nameless files":  func(c *Config) { c.AllOriginNamelessEnd = true },
+		"a rollback":      func(c *Config) { c.AllOriginRestored = true },
 		"a replica fetch": func(c *Config) { c.AllOriginReplicaResync = true },
 	} {
 		c := good

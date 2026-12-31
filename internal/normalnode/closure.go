@@ -149,6 +149,18 @@ func (s *roleState) baseline(ctx context.Context, a record.NormalAuthority) (sto
 	return h.history.Images()[0], h.limits, h.history.Baseline(), nil
 }
 
+// used are the operations of before what baseline returns, where its files have no receipts.
+func (s *roleState) used(a record.NormalAuthority) ([]fsapi.UUID, error) {
+	if s.cfg.runs == nil {
+		return nil, nil
+	}
+	h, err := s.beginning(a)
+	if err != nil || h.history == nil {
+		return nil, err
+	}
+	return h.history.Used(), nil
+}
+
 // captured captures this node's committed state, and names it.
 func (s *roleState) captured(ctx context.Context, a record.NormalAuthority) (snapshot storage.Snapshot, limits storage.Limits, hash record.Hash, err error) {
 	if ac, ok := s.cfg.Committed.(AuthorityCommitted); ok {
@@ -192,7 +204,11 @@ func (s *roleState) view(ctx context.Context, a record.NormalAuthority, c *closu
 		return record.Hash{}, err
 	}
 	limit := s.cfg.Limits
-	config := logicalview.Config{Authority: a, Generation: generation, Baseline: []storage.Snapshot{snapshot}, Budget: c.budget, Verifier: c.verifier, Domains: s.cfg.runs.inventory(), Limits: limit, NamelessEnd: s.cfg.NamelessEnd}
+	used, err := s.used(a)
+	if err != nil {
+		return record.Hash{}, err
+	}
+	config := logicalview.Config{Authority: a, Generation: generation, Baseline: []storage.Snapshot{snapshot}, Used: used, Budget: c.budget, Verifier: c.verifier, Domains: s.cfg.runs.inventory(), Limits: limit, NamelessEnd: s.cfg.NamelessEnd}
 	if c.view, err = after.opens(ctx, config); err != nil {
 		return record.Hash{}, fmt.Errorf("normalnode: committed view: %w", err)
 	}

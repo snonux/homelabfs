@@ -288,6 +288,6 @@ func (f planFacts) transactionBlock(l *planLines) {
 		}
 	}
 	if d.runs.lost && d.readsOwn(f.authority.OwnerPartner.Node) {
-		l.add(BlockTransaction, "a person: start the lost node again with its disk. Nobody else has what it did itself last", "this node is B, and what the launch that the authority names kept in memory of the sequencer's own work is gone: a takeover would wait for it behind C1, with the volume closed")
+		l.add(BlockTransaction, "no command helps yet: nobody else has what the lost node did itself last. Keep the disks of all three nodes as they are", "this node is B, and what the launch that the authority names kept in memory of the sequencer's own work is gone: a takeover would wait for it behind C1, with the volume closed")
 	}
 }

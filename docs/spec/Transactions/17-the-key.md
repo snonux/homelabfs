@@ -25,7 +25,8 @@ Status: 2026-12-31. Built, off by default; three real daemons over real connecti
 
 4. **What it excludes.** Checkpoints, retirement and the end of nameless files, snapshots, and a resync or an inspection of a replica: no checkpoint holds a
    transaction yet (`errCutRuns`). Any mount: a cache domain has no barrier yet ([part 7](07-one-order-visible-cuts.md), T1), and Sync of another
-   origin excludes transactions. Transition, accepted loss, emergency, placement and trim: nobody tried them together. `all_origin_takeover`: the next step.
+   origin excludes transactions. Transition, accepted loss, emergency, placement and trim: nobody tried them together. Nor a rollback (`all_origin_restored`).
+   `all_origin_takeover` goes with it, and then takes the place of `all_origin_retirement` ([part 16](16-the-takeover-of-a-daemon.md), item 10).
    The flags `--restart`, `--ordered-restart-port` and `--ordered-formation-dir` are refused too. `all_origin_readiness` alone is taken and leaves the volume
    closed, as it does without the key (`TestReviewKeyWithReadiness`).
 
@@ -38,7 +39,7 @@ Status: 2026-12-31. Built, off by default; three real daemons over real connecti
    new disk has no base to begin from ([part 14](14-a-start-for-another-node.md), item 5), so it means no later start and the end of the
    writing. *That is why the key is only for a volume whose data may go.*
    *What it costs:* a node that is away holds up every later start; the journals and B's pin (64 MiB) then grow. A network outage heals. **A node that was
-   started again does not come back in this authority, and with the key no takeover makes another: one restart of any daemon ends the writing for good**
+   started again does not come back in this authority: only a takeover makes another, and none is possible once B's daemon was the one ([part 16](16-the-takeover-of-a-daemon.md), item 10). Without `all_origin_takeover` one restart of any daemon ends the writing for good**
    (C: `TestReviewKeyCStartedAgainEndsTheVolume`; A and B are named by their launch). What was answered stays on the disks.
    **A's view is full before the pin is: with C away the writing ends after about 60 changes** (`UNAVAILABLE`, after a minute `NO_SPACE`; measured with three daemons),
    and no answered write is lost. *Open, before a real use:* the memory could go by a start that A and B have, as each write has two copies; only a trim needs the word of
