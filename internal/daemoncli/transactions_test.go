@@ -58,6 +58,10 @@ func (s *catchUpCluster) waitsLonger() {
 	}
 }
 
+// inDoubt: a session ended while the write was on its way, which only a machine with the race detector is slow enough for (patient). Each write here can
+// be done again.
+func inDoubt(err error) bool { return proofRace && errors.Is(err, fsapi.IO) }
+
 func txnServeOptions() serveOptions {
 	o := retentionServeOptions
 	patient(&o)
@@ -303,7 +307,7 @@ func TestTransactionsNeedTheKeyOnEveryNode(t *testing.T) {
 	s.configs[2].AllOriginTransactions = false
 	writeAllOrigin(t, configName(s.configs[2]), s.configs[2])
 	s.settings = record.Hash{} // else C refuses the authority itself
-	s.start(retentionServeOptions)
+	s.start(txnServeOptions())
 	s.install(0, 1)
 	node := func(m int) *normalnode.Replication { return s.serves[m].node.Replication() }
 	s.await("A and B with a session", func() bool {
