@@ -250,6 +250,9 @@ func (b Both) Check(a record.NormalAuthority, p record.TransitionPromise) error 
 		if attempt.Kept, err = KeptWordOf(a, b.Disks[0].Journals); err != nil {
 			return fmt.Errorf("%w: %w", ErrPair, err)
 		}
+		if err := b.within(a); err != nil {
+			return fmt.Errorf("%w: %w", ErrPair, err)
+		}
 	}
 	if own, err := attempt.lost(said); err != nil || own != b.Basis.Own || own == selection.OwnUnknown {
 		return fmt.Errorf("%w: what is said to be proven of the lost sequencer is not so by the reports: %w", ErrPair, errors.Join(err, ErrNotProven))

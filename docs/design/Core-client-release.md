@@ -59,7 +59,7 @@ claims that no checkpoint has yet; the bound of about 460 for the volume fell wi
 
 **The order in a pass.** Checkpoint published, or healed if it was damaged; read back whole; copies and A's own stream read; claims and files
 compared; the memory role's release; the turn under A's stream lock, in memory only. Healing never comes after a turn: a claim that is gone heals nothing.
-What one pass read counts for no other: the next one starts from nothing.
+What one pass read of the store, or behind a claim, counts for no other.
 
 **What was decided while building.**
 
@@ -71,7 +71,7 @@ What one pass read counts for no other: the next one starts from nothing.
 - *A copy that ends before what the last checkpoint has of it* ends the pass, and names its origin.
 - *The hashes of whole claims* live for one pass. An artifact with claims that are left over is decoded once more in the next one.
 
-**The status.** `replication-lag` of A has `retirement`: `last_pass` (why the producer's last pass failed, if it did), `state`, `through` (the last retired slot), `copies_read` (when a pass last read all copies whole up to it,
+**The status.** `replication-lag` of A has `retirement`: `last_pass` (why the producer's last pass failed, if it did), `state`, `through` (the last retired slot), `copies_read` (since when all copies up to it were read,
 as read on A's disk) and `refused` (each origin whose copy A refuses now or could not read then; at most four lines, `omitted` counts the rest). `kept` is why the last turn took nothing, from the first such pass on, with
 `WARNING(claims-kept)`: until a turn goes through it is never `OK`. `WARNING(one-disk)`: as far as A knows, the slots of those
 origins are on one disk only. It is said too, without waiting for a pass, for a copy that is missing or ends before a frame of a retired slot (a new catch-up

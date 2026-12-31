@@ -107,11 +107,11 @@ func mustRef(t testing.TB, r NormalRecord) NormalRef {
 	return ref
 }
 
-// TestNormalRefKindHoles keeps undefined kinds 16, 20..31 and 35+ unknown
+// TestNormalRefKindHoles keeps undefined kinds 16, 20..31 and 36+ unknown
 // even though NormalRef.Kind widened to cover 19, 32 and 33.
 func TestNormalRefKindHoles(t *testing.T) {
 	f := newRetentionFixture(t)
-	for _, kind := range []uint16{16, 20, 31, 35} {
+	for _, kind := range []uint16{16, 20, 31, 36} {
 		r := f.release(9, 5)
 		p := r.Payload.(SourceRelease)
 		p.Last.Kind = kind

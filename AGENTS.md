@@ -18,14 +18,15 @@ environment** (Paul). Start with `docs/Cloud-handoff.md`; the open tasks are in
 `TODO.md`, milestone M1 first. There:
 - Claude may start VMs in its own environment, Linux and FreeBSD, to test
   (`tools/cloud/vm.sh`). They are not the lab; the lab rules below do not limit them.
-- The lab (f0 to f3, Rocky) cannot be reached and is not needed. Its rules below
-  stay binding for whoever has access.
+- The lab (f0 to f3, Rocky) cannot be reached and is not needed: here VMs only (Paul,
+  2026-12-31). The tests on real hosts run later, elsewhere, by
+  `docs/lab/Runbooks.md`. Its rules below stay binding for whoever has access.
 - "On the task" in this file and in the docs means the task's entry in `TODO.md`
   and its notes in `docs/todo-notes/`. The `ask` task database is no longer used.
 - Tests run by `tools/cloud/`. The EC2 machine and its scripts are gone.
 - The repository is public: no secret, email address, home path or raw evidence.
 
-Before working on the lab, read `docs/Lab-operations.md` and
+Before working on the lab, read `docs/lab/Runbooks.md` first, then `docs/Lab-operations.md` and
 `docs/Test-automation.md`. Use the user's f3s skill for infrastructure details.
 
 - **f3 carries production since 2026-12-25:** the k3s node `r2` (12 GiB of f3's

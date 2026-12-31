@@ -144,7 +144,7 @@ every 10 s, up to 10 s, three failures. The mount's line is printed: `hard,timeo
 ## K03: repeated and stale calls
 
 **K03-repeat.** Before: a pod on `w1` with `rwo-a`.
-1. Restart kubelet there (`k3s-agent`). 2. Start a second pod on `w1` with the same claim. 3. Delete it. 4. Delete the first; start it again.
+1. Restart kubelet there (`k3s-agent`; the VM runs and [runbook 03](../../lab/Runbooks/03-csi.md) have a server in each worker, unit `k3s`). 2. Start a second pod on `w1` with the same claim. 3. Delete it. 4. Delete the first; start it again.
 - Expect at 1: the same mounts, `s` and `g`. The authority's `Epoch` may rise, since a repeat [moves it](../../spec/CSI-host-api.md); the pod waits then and gets no error.
 - Expect at 2 the same `s` and a higher `g`; at 3 the first pod writes on; at 4 a higher `s`.
 - FAIL: two NFS mounts of the volume, an error in the first pod, a generation that comes back.
@@ -240,10 +240,12 @@ Without KVM they are emulated, about ten times slower:
 - No bhyve: no VM process that the host sees end, no `guest_vm`, no `vm-bhyve` shutdown.
 - `vm.sh cut` loses what the guest had not flushed. It says nothing about a real disk.
 - One segment joins all four VMs. In the lab a guest and its host have a bridge of their own.
-- SELinux (G7) counts only if the workers were enforcing during the run. The result says which it was.
+- SELinux (G7): the VM runs do not show it, also with enforcing workers, since their k3s ran without `--selinux`. [Runbook 03](../../lab/Runbooks/03-csi.md#g7-selinux) has how.
 - One etcd: no loss of a member, no restored copy.
 
 ## The lab step, for Paul
+
+**The commands are in [runbook 03](../../lab/Runbooks/03-csi.md)**, for whoever runs it. What follows are its conditions and its order.
 
 **Open, and not possible today.** f3 carries `r2` and has no room, f2 is out, and `r0` to `r2` are production workers. `hfs-test0..2` are no Kubernetes workers. Before a lab run all of this must be true:
 
@@ -256,7 +258,7 @@ Then:
 1. `vm list` on both hosts, before every step. Stop if anything of `r2` differs from the start.
 2. On each host a new dataset with a quota, and in it the three volumes; for each `nfs-csi-init --disposable-validation`, then `nfs-supervise`. Provision each claim at one host only.
 3. On each worker load the filter rules, make `/etc/homelabfs-csi` and `/var/lib/homelabfs-csi` (root, 0700), make the keys there, and label the node `homelabfs.buetow.org/canary=true`.
-4. Fill `deploy/csi/` with `envsubst`; `kubectl diff`, read it, then `kubectl apply`, against the isolated cluster's own kubeconfig only.
+4. Fill `deploy/csi/` with `envsubst` (three volumes need the runbook's `fill.py`: the template has one); `kubectl diff`, read it, then `kubectl apply`, against the isolated cluster's own kubeconfig only.
 5. The cases in the order above, by hand. This time write down the times: a normal umount after a planned restart must work at the first attempt (G8). Look for denials in the audit log (G7).
 6. `K01-guest-cut` last, only on a worker that nothing else uses, and only if you accept that its volumes stay blocked. Leave it out otherwise: `UNTESTED`.
 7. End: delete the pods, wait for free claims, stop the supervisors with SIGTERM (they must accept), remove the filter rules last. Keep the datasets until the evidence is reviewed.
