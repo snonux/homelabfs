@@ -94,3 +94,42 @@ A real host, FreeBSD, `vm-bhyve`, a file store with a power cut (I used the stor
 **S1, text, low.** Point 3 of part 11 says that an approval of before a later *stop* names an old launch. With the new `Newest` only a later *start* does that. If a granted launch is stopped before it ever started, an old approval is for the newest launch again, also a used one with other white space. It gives one launch more, but the one before is revoked and never ran, so it is still one start (`TestReviewAStopOfAGrantThatNeverStarted`). **Cure:** strike "or a later stop".
 
 Not checked: as above; the takeovers in VMs run beside this.
+
+## The launch that the guest is told
+
+2026-12-31, by another reviewer, of `3a2ece940`. **Verdict: BLOCK, until L1 is cured** (a few lines). No fenced guest starts without its approval by this change. But L1 lets another machine take the launch of a guest, and then the proof of a stop can be wrong. That was not so before.
+
+| | Severity | Due | Finding |
+|---|---|---|---|
+| L1 | high | before the merge | A clone of a guest is told the launch of the guest that it was cloned from |
+| L2 | medium | before the merge | Without the tmpfs an old launch file on the disk stays, and the daemon believes it |
+| L3 | low | before a real host | A FILE right in `/var/run` or `/var/db` hides that whole directory at boot |
+| L4 | low | before the next VM run | The first launch in the VM tests is checked less than before |
+| L5 | low, text | with L1 | Four sentences |
+
+**L1.** `vm clone` of vm-bhyve keeps `bhyve_options`, so with it the permit of the *old* guest, and removes the UUID, so the clone gets a new one (`vm::generalise`). If somebody starts the clone while that permit is there (in each start by the guard for a moment, behind a killed guard for as long as it stays), bhyve gives the clone the serial number and the SKU of the other guest.
+Its disk has the node's identity, so its daemon starts as node A in launch L. Then the permit goes, the broker stops the guest itself, and the helper looks for processes and contexts of that name only: it proves that L ended, while a daemon in L runs on in the clone and can serve what is stale. Before this change such a daemon found no launch file and did not start.
+So points 4 (*a clone … does not carry the launch*) and 5 (*no proof is given meanwhile*) of part 11 are not true. The firmware says which machine it is: type 1 has the UUID of `-U`, and the old VM test compared just that; `system` in `smbios.go` reads over it.
+**Cure:** take the UUID at offset 8 (the first three fields little endian), and refuse with `ErrNone` if it is not the VM of the SKU. A configuration that was copied by hand with its UUID stays open: say so in the limits.
+Tests: `TestReviewTheTextIsForThisMachine` (**red** until the cure), `TestReviewACloneIsNotSeenByTheProof` (the host's side as it is).
+
+**L2.** If the mount fails, the service ends before the command. If the command refuses the directory, or cannot open `/dev/mem`, it leaves the file as well. A file that a person once put on the disk below, as the grant still prints it, is then there; the daemon looks at owner and mode only, not at the file system, and rc starts it in any case.
+It joins with an earlier launch, whose end may be proven. Point 3 of part 11 promises that there is no file. **Cure:** the service removes FILE before it mounts, and again on each failure. Safer still: the daemon refuses a file for which `EmptiedByBoot` says no. Test: `TestReviewNoOldLaunchWithoutATmpfs` (**red**).
+
+**L3.** The service mounts over the directory of `homelabfs_launch_out`, whatever is in it. `/var/run/launch` hides the pid files and sockets of the boot, `/var/db/launch` the package database, `/etc/launch` all of `/etc`. **Cure:** mount only over an empty directory, else warn and fail. Test: `TestReviewNothingIsHiddenByTheTmpfs` (**red**).
+
+**L4.** `handsIn` writes the first launch from what the test knows, and `TestRealVM` looks at its first launch only for the refusal. Before, both compared the serial number, and `handsIn` the UUID, with what the machine says. **Cure:** compare `kenv smbios.system.serial` and `.uuid` there again; the missing node does not hinder that.
+
+**L5.** (a) Runbook, section 2, step 5: `kenv | grep smbios` is empty on a guest of `bhyveload` even if all is well, as `smbios.go` itself says. Use `dd if=/dev/mem bs=4096 skip=241 count=2 | strings`. (b) The same step does not say that the service comes with the package, so a guest with a copied program has none. (c) It asks for 0600 for the daemon's user; the launch file is root's, 0444. (d) Part 11, points 3 to 5, as in L1 and L2.
+
+**What held**
+
+- **The permit.** It is written behind the record of the start, for the launch of that record. A half one names no launch, or makes bhyve end. The next start never carries the text of a killed guard, and a refused one leaves none (`TestReviewTheNextStartDoesNotCarryTheOldLaunch`).
+- **A second run of the same guest by hand** with a permit that stayed. It is the same launch of the same VM, in the same boot of the host. `arm`, `stop`, `observe` and the look behind a later start all refuse beside the permit. Once it is gone they see the process, the context or `vm list`. A stop of L then ends that run too, and its join record names L. Apart from L1 I found no wrong proof.
+- **A fenced launch** gets no permit: `RecordStart` refuses it before anything is written.
+- **The tables.** I compiled `smbiostbl.c` of releng/15.1 with small stubs; the parser reads the launch from its real table. It lies at `0xF1000`, and bhyve makes it behind `bhyveload`, so the loader cannot spoil it. 5,000 damaged tables: no panic, no half answer.
+- **bhyve's options.** The two values have no `%` and no `\`, and nothing in vm-bhyve sets the same names. vm-bhyve puts `-U` behind `-k`, which does not matter.
+- **The boot.** `FILESYSTEMS` puts the service behind the ZFS mounts, `BEFORE` puts it ahead of `homelabfs`, and its failure does not stop the boot. By reading; there is no `rcorder` here.
+- **The file** is replaced by a rename, so a daemon that reads sees the old or the new one, and within one boot both are the same.
+
+**Not checked:** a real bhyve, FreeBSD, any VM, the whole packages, lint. I read vm-bhyve in its branch `master`, not in the 1.7.5 of a host, so look there too that `vm clone` removes the UUID.
