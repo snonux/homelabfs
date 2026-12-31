@@ -341,7 +341,7 @@ so the key, is replicated to another host; the runbook has that step.
 
 ## Collateral inventory
 
-Task mb5, slice 6, first half, 2026-12-24; code and fakes only, nothing imports it.
+Task mb5, slice 6, first half, 2026-12-24, all-origin volumes 2026-12-31; code only, no command uses it.
 A stop interrupts everything in the guest, so the broker refuses a plan that does not
 name every role there. `internal/fencebroker/collateral` tells it which roles these are.
 
@@ -354,13 +354,13 @@ guests ran**. The broker reads them anew at [each look](#looks-and-ends):
   takeover, and nobody can be asked then. The plan has to name all three, with
   what the stop means for the quorum. A guest outside a volume is refused as a whole,
   because it could still be the origin of writes there, and no role says that.
-- **One inventory document,** `homelabfs.fence-collateral/1`: strict JSON, every field
+- **One inventory document,** `homelabfs.fence-collateral/2` (never `/1`): strict JSON, every field
   once. It has `schema`, `run`, `allowlist_sha256`, `stated_by` and for **every enrolled
   guest** `name`, `node`, `incarnation`, `launch`, `cluster_sha256`,
-  `loaded_cluster_sha256`, `own_volumes`, `etcd_members`, `mounts` (the views), `workloads`
+  `loaded_cluster_sha256`, `own_volumes`, `all_origin_volumes`, `etcd_members`, `mounts` (the views), `workloads`
   and `complete`. An empty list is written as `[]`; a missing one is an error.
 
-**Two things that no file says** are therefore written down by a person; without them the
+**Three things that no file says** are therefore written down by a person; without them the
 broker refuses:
 
 - `loaded_cluster_sha256`: the digest of the cluster file that every daemon of the guest
@@ -368,13 +368,13 @@ broker refuses:
   (`cluster_sha256`) may be another by now. Whoever looks compares the start of the
   daemon with the last change of the file. No daemon reports the digest yet; if one does,
   its answer can replace the statement.
-- `own_volumes`: every volume that a daemon serves by its own configuration (`volume_id`,
-  as `nfs-serve` does), whether the cluster file names it or not. It counts as sequencer,
-  partner and replica too. A takeover of one that is not in the cluster file is refused.
+- `own_volumes`: every volume that a daemon serves by its own configuration (`volume_id`, as `nfs-serve` does), whether the cluster file names it or
+  not. It counts as sequencer, partner and replica too. A takeover of one that is not in the cluster file is refused.
+- `all_origin_volumes`: every volume that a daemon there replicates under an installed authority (`volume_id`, as `replication-serve` does). Its
+  cluster file has an empty `volumes`, so only this list says it. It counts whole too, every node of it has it, and it **can** have a takeover.
 
-`stated_by` is the person who answers for this: a short name in lower case. The audit record
-of **each stop** names the SHA-256 of the inventory and of the cluster file, this person
-and the authorization. The document itself is not copied into the store: whoever writes
+`stated_by` is the person who answers for this: a short name in lower case. The audit record of **each stop** names the SHA-256 of the
+inventory and of the cluster file, this person and the authorization. The document itself is not copied into the store: whoever writes
 it keeps it in the run's evidence folder, or the digest leads to nothing.
 
 **Refused,** with no role returned and nothing stopped:
@@ -386,20 +386,20 @@ it keeps it in the run's evidence folder, or the digest leads to nothing.
   that needs the [join record](Takeover/08-rc01-close-and-notes.md#t2-launch-join);
 - a `cluster_sha256` or `loaded_cluster_sha256` of **any** guest that is not the digest of
   the cluster file: it runs with other volumes than the broker knows;
-- an enrolled guest that is missing, twice in it or not `complete`, or a guest that is not
-  enrolled or has another node than its enrolment;
-- one incarnation, launch, etcd member, view, workload or own volume in two guests, or
-  twice in one. The error names both guests and the identity. Only an own volume that the
-  cluster file names too may be in several guests;
+- an enrolled guest that is missing, twice in it or not `complete`, or a guest that is not enrolled or has another node than its enrolment;
+- one incarnation, launch, etcd member, view, workload or own volume in two guests, or anything
+  twice in one. The error names both guests and the identity. Only an all-origin volume, or an own one that the
+  cluster file names too, may be in several guests, and no volume is own in one place and all-origin in another;
 - an identity that is no UUID in its usual spelling, or no `stated_by`;
-- a request for a view that is not among the guest's mounts, or for a volume that is not in
-  the cluster file. A proof about this guest would close a view that lives elsewhere.
+- a request for a view that is not among the guest's mounts, or for a volume that is neither in the cluster file
+  nor an all-origin one of this guest: its proof would close a view that lives elsewhere. Also a request (form 1) whose authority has
+  an enrolled member in whose guest the all-origin volume was not seen.
 
 **Decided:** all of this is the narrow choice, and it can refuse a plan that would have been
 right. A member of etcd is named by a UUID that the run gives it, because etcd's own ID is
 none.
 
-**Limits.** `mounts`, `workloads`, `etcd_members`, `own_volumes`, `loaded_cluster_sha256`
+**Limits.** `mounts`, `workloads`, `etcd_members`, `own_volumes`, `all_origin_volumes`, `loaded_cluster_sha256`
 and `complete` are statements of whoever looked into the guest, like `clients_enclosed` of the preflight: f3 cannot check them.
 Whatever starts in the same launch after the look is not seen, so the run starts nothing
 in between. If an inventory is refused after a first stop was sent, no other is sent, but

@@ -70,8 +70,7 @@ func newRig(t *testing.T) *rig {
 		Authorization: record.Artifact{Kind: 6, ID: uid(0x77), Length: 1, SHA256: record.Hash{1}}}
 	r.put(r.cluster, clusterFile())
 	r.put(r.inventory, r.document())
-	r.source = New(r.inventory, r.cluster)
-	r.source.read = filestore.ReadFileUnprivileged // the directories above a test's are not root's
+	r.source = NewUnprivileged(r.inventory, r.cluster) // the directories above a test's are not root's
 	return r
 }
 
@@ -110,14 +109,14 @@ func (r *rig) document() string { return r.documentOf(entry(0)) }
 
 func (r *rig) documentOf(guests ...string) string {
 	allow := sha256.Sum256(r.raw)
-	return fmt.Sprintf(`{"schema":"homelabfs.fence-collateral/1","run":%q,"allowlist_sha256":%q,"stated_by":"tester","guests":[%s]}`,
+	return fmt.Sprintf(`{"schema":"homelabfs.fence-collateral/2","run":%q,"allowlist_sha256":%q,"stated_by":"tester","guests":[%s]}`,
 		text(uid(run)), hex.EncodeToString(allow[:]), strings.Join(guests, ","))
 }
 
 // entry is guest hfs-test<n>, with an identity of its own in each place.
 func entry(n byte) string {
 	c := digest([]byte(clusterFile()))
-	return fmt.Sprintf(`{"name":"hfs-test%d","node":%q,"incarnation":%q,"launch":%q,"cluster_sha256":%q,"loaded_cluster_sha256":%q,"own_volumes":[],"etcd_members":[%q],"mounts":[%q],"workloads":[%q],"complete":true}`,
+	return fmt.Sprintf(`{"name":"hfs-test%d","node":%q,"incarnation":%q,"launch":%q,"cluster_sha256":%q,"loaded_cluster_sha256":%q,"own_volumes":[],"all_origin_volumes":[],"etcd_members":[%q],"mounts":[%q],"workloads":[%q],"complete":true}`,
 		n, text(uid(node+n)), text(uid(incarnation+n)), text(uid(launch+n)), c, c, text(uid(etcd+n)), text(uid(view+n)), text(uid(work+n)))
 }
 
@@ -176,7 +175,7 @@ func TestAnInventoryOfAnythingElseIsRefused(t *testing.T) {
 		"empty":                        func(r *rig) { r.put(r.inventory, "") },
 		"oversized":                    func(r *rig) { r.put(r.inventory, r.document()+strings.Repeat(" ", maxInventory)) },
 		"trailing":                     func(r *rig) { r.put(r.inventory, r.document()+"{}") },
-		"other schema":                 edit("collateral/1", "collateral/2"),
+		"other schema":                 edit("collateral/2", "collateral/1"),
 		"other run":                    edit(q(run), q(run+1)),
 		"other allowlist":              func(r *rig) { r.req.AllowlistSHA256[0]++ },
 		"other node":                   edit(`"node":`+q(node), `"node":`+q(node+1)),
@@ -191,11 +190,29 @@ func TestAnInventoryOfAnythingElseIsRefused(t *testing.T) {
 		"loaded another file":          edit(`"loaded_cluster_sha256":"`+here, `"loaded_cluster_sha256":"`+strings.Repeat("0", 64)),
 		"loaded file not said":         edit(`"loaded_cluster_sha256":"`+here+`",`, ""),
 		"own volumes not said":         edit(`"own_volumes":[],`, ""),
-		"own volume without identity":  edit(`"own_volumes":[]`, `"own_volumes":["x"]`),
-		"nobody stands for it":         edit(`"tester"`, `""`),
-		"no person":                    edit(`"tester"`, `"the lab"`),
-		"person too long":              edit(`"tester"`, `"`+strings.Repeat("a", 33)+`"`),
-		"person not said":              edit(`"stated_by":"tester",`, ""),
+		"all-origin volumes not said":  edit(`"all_origin_volumes":[],`, ""),
+		"all-origin without identity":  edit(`"all_origin_volumes":[]`, `"all_origin_volumes":["x"]`),
+		"all-origin volume twice": func(r *rig) {
+			edit(`"all_origin_volumes":[]`, `"all_origin_volumes":[`+q(0x03)+`,`+q(0x03)+`]`)(r)
+			r.req.Form1.Predecessors[0].Volume = uid(0x03)
+		},
+		"own and all-origin": func(r *rig) {
+			edit(`"own_volumes":[],"all_origin_volumes":[]`, `"own_volumes":[`+q(0x03)+`],"all_origin_volumes":[`+q(0x03)+`]`)(r)
+			r.req.Form1.Predecessors[0].Volume = uid(0x03)
+		},
+		"another all-origin volume": func(r *rig) {
+			edit(`"all_origin_volumes":[]`, `"all_origin_volumes":[`+q(0x04)+`]`)(r)
+			r.req.Form1.Predecessors[0].Volume = uid(0x03)
+		},
+		"form 2, another all-origin volume": func(r *rig) {
+			edit(`"all_origin_volumes":[]`, `"all_origin_volumes":[`+q(0x04)+`]`)(r)
+			r.req.Form1, r.req.Form2.FencePredecessors = codec.Form1Binding{}, []codec.PredecessorAuthority{{Volume: uid(0x03)}}
+		},
+		"own volume without identity": edit(`"own_volumes":[]`, `"own_volumes":["x"]`),
+		"nobody stands for it":        edit(`"tester"`, `""`),
+		"no person":                   edit(`"tester"`, `"the lab"`),
+		"person too long":             edit(`"tester"`, `"`+strings.Repeat("a", 33)+`"`),
+		"person not said":             edit(`"stated_by":"tester",`, ""),
 		"takeover of an own volume": func(r *rig) {
 			edit(`"own_volumes":[]`, `"own_volumes":[`+q(0x03)+`]`)(r)
 			r.req.Form1.Predecessors[0].Volume = uid(0x03)
@@ -338,6 +355,47 @@ func TestAnOwnVolumeIsReported(t *testing.T) {
 		for _, kind := range []fencebroker.RoleKind{fencebroker.RoleSequencer, fencebroker.RolePartner, fencebroker.RoleReplica} {
 			if !slices.Contains(got.Roles, fencebroker.Role{Kind: kind, Subject: uid(id)}) {
 				t.Errorf("%x: role %d is missing", id, kind)
+			}
+		}
+	}
+}
+
+// An all-origin volume is in no cluster file. Every node of it has it, it can have a takeover, and the plan has to name it
+// whole. That a member has not got it is a contradiction, which names the guest.
+func TestAnAllOriginVolumeCanHaveATakeover(t *testing.T) {
+	t.Parallel()
+	has := func(g string) string {
+		return strings.Replace(g, `"all_origin_volumes":[]`, `"all_origin_volumes":["`+text(uid(0x03))+`"]`, 1)
+	}
+	for name, c := range map[string]struct {
+		second string
+		form   uint8
+		says   string
+	}{
+		"both have it":                 {has(entry(1)), codec.Form1, ""},
+		"form 2":                       {has(entry(1)), codec.Form2, ""},
+		"the other member has not":     {entry(1), codec.Form1, "which was not seen in hfs-test1"},
+		"it is the other member's own": {strings.Replace(has(entry(1)), `"own_volumes":[],"all_origin_volumes"`, `"all_origin_volumes":[],"own_volumes"`, 1), codec.Form1, "and hfs-test0 has it as all-origin volume"},
+	} {
+		r := newRig(t)
+		r.enrol(r.target, enrolled(1))
+		r.put(r.inventory, r.documentOf(has(entry(0)), c.second))
+		if r.req.Form1.Predecessors[0].Volume = uid(0x03); c.form == codec.Form2 {
+			r.req.Form1, r.req.Form2.FencePredecessors = codec.Form1Binding{}, []codec.PredecessorAuthority{{Volume: uid(0x03)}}
+		}
+		got, err := r.look()
+		if c.says != "" {
+			if !errors.Is(err, ErrInventory) || !strings.Contains(err.Error(), c.says) || got.Roles != nil {
+				t.Errorf("%s: %v %v", name, got, err)
+			}
+			continue
+		}
+		if err != nil || len(got.Roles) != len(want())+3 {
+			t.Errorf("%s: %v %v", name, got, err)
+		}
+		for _, role := range wholeVolume(uid(0x03)) {
+			if !slices.Contains(got.Roles, role) {
+				t.Errorf("%s: role %v is missing", name, role)
 			}
 		}
 	}
