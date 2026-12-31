@@ -100,6 +100,7 @@ func (s *Store) fullForTransaction() error {
 // RoomForTransaction says by name why ReserveTransaction would refuse for want of room,
 // or nil. It does not ask about what has the view now: whoever has the Machine's turn
 // finds nothing there, or its own reservation, and nobody uses up the room meanwhile.
+// ErrReceipts is a hint: the transaction may fit, and who expects no retirement goes on.
 func (s *Store) RoomForTransaction() error {
 	if err := s.AdmitsTransactions(); err != nil {
 		return err
@@ -109,7 +110,14 @@ func (s *Store) RoomForTransaction() error {
 	if s.transaction != nil {
 		return nil
 	}
-	return s.fullForTransaction()
+	if err := s.fullForTransaction(); err != nil {
+		return err
+	}
+	if s.receiptsFill() {
+		s.crowded = true
+		return ErrReceipts
+	}
+	return nil
 }
 
 // Images returns owned copies of the visible images the transaction plans
