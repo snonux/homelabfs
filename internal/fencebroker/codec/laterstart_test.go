@@ -114,6 +114,10 @@ func TestAnEndByALaterStartIsWhole(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+}
+
+func TestEachByteOfAnEndByALaterStartCounts(t *testing.T) {
+	t.Parallel()
 	pub := brokerKey.Public().(ed25519.PublicKey)
 	for _, s := range []RecordedStop{fixtureLater(t), atCold(fixtureLater(t))} {
 		whole := mustRecorded(t, s)

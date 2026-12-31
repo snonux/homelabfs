@@ -122,7 +122,7 @@ only tests can open a store without a copy.
 | The [isolated exercise](../lab/Fence-exercise.md) and its helper | works at f3 and needs no store. It can stop a lab guest and see it end; every result says `fence_proof: false` |
 | Codecs, verifiers, file store, record checks, broker, guard, recorded stop, `broker-show`, `broker-end` | of use in tests, and in a VM with two virtual disks. They hold the rules for the takeover's code and its fake broker. At f3 they have no store to work on |
 | `store-check` at f3 | can only say `FAIL` |
-| Installation, the closed configurations of the guests, 5c, `Submit`, a [recorded stop](#recorded-stop) and `host-boot-succession` at f3 | not possible. The last two need the guard's own records |
+| Installation, the closed configurations of the guests, 5c, `Submit`, a [recorded stop](#recorded-stop), `guard-later-start` and `host-boot-succession` at f3 | not possible. The last three need the guard's own records |
 
 **What depends on it** ([slices of the takeover](../design/Takeover-in-the-daemon.md#slices)). A test or a VM can show the code; it says nothing about f3:
 
@@ -179,7 +179,7 @@ before a fence agrees with itself and has locks of its own.
    killed guard left shows only as a process. A `doas` or `ssh` command line with
    the guest's name refuses as well: type a launch in a root shell.
 4. `filestore.Read`, then `RecordStart`: `PermitLaunch`, and the [record of the start](Takeover/04-rc14-rc15-rc04-accept-loss.md#the-host-boot-route-as-built)
-   with the boot of the host. Only its nil permits. The VM UUID comes from the allowlist, so nobody can mistype it.
+   with the boot of the host. A launch [behind which another one was started](Takeover/04-rc14-rc15-rc04-accept-loss.md#a-later-start-of-the-guest) is refused for good. Only its nil permits. The VM UUID comes from the allowlist, so nobody can mistype it.
 5. Make the permit file, `vm start NAME`, and wait until `inspect` reports the PID
    of a bhyve.
 6. Remove the permit file, then let go of both locks.
@@ -504,7 +504,7 @@ asks `FirstCheck`, the same function as `Current` (L1).
 launch is another thing with an incarnation of its own. Without a join record of the two, which
 does not exist yet, **the answer says nothing about any daemon launch**.
 
-**Bytes.** Kind 4, version 1.0, form 0 ([form 1](Takeover/04-rc14-rc15-rc04-accept-loss.md#the-host-boot-route-as-built): also by a restart of the host) of the
+**Bytes.** Kind 4, version 1.0, form 0 (forms [1](Takeover/04-rc14-rc15-rc04-accept-loss.md#the-host-boot-route-as-built) and [2](Takeover/04-rc14-rc15-rc04-accept-loss.md#a-later-start-of-the-guest): also by a restart of the host or a later start) of the
 [envelope](Takeover/09-v1-authority-and-fence.md#pinned-fence-artefact-formats-sn18), then
 `key_id || signature` as for an attestation, by the same key, over
 `HFS native-vm-stop-v1 recorded stop`, NUL and the body. The payload is
@@ -590,7 +590,7 @@ the broker ends that. Who does:
 | a stop still open, no plan, a wrong or old inventory | the operator puts it right, and the attempt asks again |
 | the views differ although the inventory is right | the operator starts an attempt whose inventory names the views of the stop. A view that lives on elsewhere needs its own close |
 | L's stop ended UNKNOWN and L is down | the operator lets the attempt ask for a new stop; the supervisor may still show the exit |
-| a grant before the end was seen; a new allowlist | the operator, by a restart of f3 and `COLD` with [`host-boot-succession`](Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot), off as all of this |
+| a grant before the end was seen; a new allowlist | the start of another launch by the launch guard, which [proves L over](Takeover/04-rc14-rc15-rc04-accept-loss.md#a-later-start-of-the-guest); or the operator, by a restart of f3 and `COLD` with [`host-boot-succession`](Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot). Both off as all of this |
 | an incident after the end, other than an interrupted write; the floor is not in the records | nobody by a proof: that route wants a continuous guard too. The owner gives the volume up, and the lab starts with a new store, key and guests |
 
 The broker refuses a grant while the stop of the launch before is UNKNOWN, unless a person
