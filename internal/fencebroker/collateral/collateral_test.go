@@ -70,7 +70,7 @@ func newRig(t *testing.T) *rig {
 		Authorization: record.Artifact{Kind: 6, ID: uid(0x77), Length: 1, SHA256: record.Hash{1}}}
 	r.put(r.cluster, clusterFile())
 	r.put(r.inventory, r.document())
-	r.source = NewUnprivileged(r.inventory, r.cluster) // the directories above a test's are not root's
+	r.source = NewForTest(r.inventory, r.cluster, filestore.ReadFileUnprivileged) // the directories above a test's are not root's
 	return r
 }
 
