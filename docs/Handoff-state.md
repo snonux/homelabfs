@@ -20,15 +20,18 @@ Leave the 24-hour canary until the end. No production migration or NFS retiremen
 **Since the handoff:** M1 is reached, on one Linux host and in three FreeBSD VMs; what is
 open is in [TODO.md](../TODO.md) under `9d5`. The rest of this page is the state at the handoff.
 
-**Race run of `internal/normalnode` and `internal/daemoncli` only**, 30 December, all on the one
-commit `7c24ddaf1`, main after PR 86 (4 CPUs, `HFS_CL5_LONG=1 HFS_ALL_KILLS=1`): of 3,523 tests 3,469
-passed, 51 were skipped and 3 failed, for faults of the tests or a time limit.
-`TestReviewGoesOnReturnsWithoutB` looked once, between a checkpoint and its proof, and
-`TestAReplicaMendsItsInstalledCheckpoint` had a data race of its own: both repaired by the change with
-this note. `TestTakeoverKeepsEveryWrite` was refused in 6 of 8 cases, since the first look of a takeover
-has a fixed 12 s and starts again from zero; PR 91 (`ad5`) lets it go on, and all 8 pass there. PR 91 also
-ends the data race in `TestReviewT9c2AWordAboutANodeThatLeftIsNoWait`. The run before, on `c3bde9261`, had 12
-red of 3,298, all of the tests themselves and repaired by PRs 72, 76, 80 and 81, but for that one.
+**Race run of `internal/normalnode` and `internal/daemoncli` only**, 31 December, on the one commit
+`858a9545d`, main after PR 107 (4 CPUs, `HFS_CL5_LONG=1 HFS_ALL_KILLS=1`): of 3,801 tests 3,714 passed,
+65 were skipped and 22 were red at least once. No red test showed a lost write. Most of the red ones have a time
+limit that is too short for the race detector on a busy machine.
+- One showed a fault of the product: `TestProofCheckpointsBehindATakeover` ran for an hour without an end,
+  as a node began long work anew at each try of the takeover. PR 122 cures it.
+- Repaired: `TestProofSurveyWithAKill` (PR 117), three of the transactions (PR 118), three of the lab mount
+  and the return of C (PR 121), nine more of takeovers and cold starts (limits, PR 122),
+  `TestReviewT13RollingRestartOfEtcd` (PR 110), and `TestAFloorBesideAnUnreadableJournal` (PR 122 and the change with this note).
+- Open (`hb5`), red only on a busy machine: `TestLabMountResync`, `TestReviewHB5Part6bWritesDuringALongReadbackAtC`
+  (40 s for all writes) and `TestReviewTransferBusyInTheMiddle` (2 s for a chunk of 4 MiB).
+
 The other packages: "Suite runs since the handoff" below.
 
 M1 is incomplete. No three normal programs have served a distributed NFS client yet.
