@@ -57,9 +57,10 @@ const ReportLast = ReportServe
 // reads what a partner kept in memory (PartnerKept), and the eighth one that the frame behind a seal at the end of a copy is among those
 // beginnings. The eighth stands also for an end of a guest launch that its later start proves (the answer of form 2 in C3 and C4).
 // The ninth one is that it says what its disks have room for and what its journals take there (FactsSpace): the facts of a node without it
-// would pass for one with room for all that S2 brings.
+// would pass for one with room for all that S2 brings. The tenth one is that it says the last agreed start for transactions, and begins the
+// survey at the one that it is told (ReportHoldings.Start, ReportSaid.Start): two nodes of which one does not know them would make two.
 // Whoever changes what an ask means, or adds a record that a survey has to read, raises it.
-const AsksLast = ReportLast + 9
+const AsksLast = ReportLast + 10
 
 // ReportAsk is kind 54, controller to node. Ask is as in StepAsk. Promise is the SHA-256 of the promise that the node
 // gave the attempt, and its predecessor is the authority of the header. Digest and Total are of the whole of which Bytes

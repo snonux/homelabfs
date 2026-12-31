@@ -35,6 +35,7 @@ type paper struct {
 	frames map[record.OriginStream][][]byte
 	cuts   []record.SourceCut // of its checkpoint
 	began  []record.BegunFrame
+	start  *record.AgreedStart
 	writes int
 	atS5   record.ReportSaid
 	stores map[record.Hash]record.NormalAuthority // beside the authority that it runs under
@@ -179,7 +180,7 @@ func (p *paper) does(d *desk, q record.ReportAsk) ([]byte, error) {
 				h.Copies = append(h.Copies, d.ref(frames[len(frames)-1]))
 			}
 		}
-		h.Checkpoint, h.Began, h.Most = p.cuts, p.began, cmp.Or(d.most, 1<<30)
+		h.Checkpoint, h.Began, h.Most, h.Start = p.cuts, p.began, cmp.Or(d.most, 1<<30), p.start
 		for s, frames := range p.frames {
 			if n := uint64(len(framed(frames))); n > 0 {
 				h.Work = append(h.Work, record.JournalWork{Stream: s, Bytes: n})

@@ -86,6 +86,17 @@ func (s *Starts) Agreed() (KeptStart, bool) {
 	return s.kept[s.last].named(), true
 }
 
+// AgreedOf is Agreed for one authority. A store that cannot be used is no empty one here.
+func (s *Starts) AgreedOf(authority record.Hash) (KeptStart, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil || s.last < 0 {
+		return KeptStart{}, false, s.err
+	}
+	at := s.kept[s.last].named()
+	return at, at.Authority == authority, nil
+}
+
 // Last is the last start that is kept, agreed or not, and false if there is none.
 func (s *Starts) Last() (KeptStart, bool) {
 	s.mu.Lock()
@@ -94,6 +105,17 @@ func (s *Starts) Last() (KeptStart, bool) {
 		return KeptStart{}, false
 	}
 	return s.kept[len(s.kept)-1].named(), true
+}
+
+// Kept is the start with this digest, whether this node knows that all agree on it or not.
+func (s *Starts) Kept(digest record.Hash) (KeptStart, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := s.at(digest)
+	if i < 0 || s.err != nil {
+		return KeptStart{}, false, s.err
+	}
+	return s.kept[i].named(), true, nil
 }
 
 func (s *Starts) at(digest record.Hash) int {

@@ -25,6 +25,15 @@ type ReportHoldings struct {
 	// Began is of each copy the last frame of which only the beginning came, at its end or set aside since. The seal that comes before a
 	// frame counts as an empty beginning of it.
 	Began []BegunFrame `wire:"max=8192"`
+	// Start is the last start of this authority of which this node noted that all agree on it.
+	Start *AgreedStart
+}
+
+// AgreedStart names a start for transactions on which all nodes of the authority agreed. Each keeps it, and may have trimmed its journals
+// below it.
+type AgreedStart struct {
+	Serial uint64 `wire:"min=1"`
+	Digest Hash
 }
 
 // BegunFrame is a frame of which a power cut left the beginning in a copy. Its creator had it on its disk, or it would not have sent it.
@@ -70,15 +79,36 @@ type ReportSaid struct {
 	// (selection.OwnWrites). Both nodes get the same.
 	GivenUp []Launch `wire:"max=4096"`
 	Own     uint8    `wire:"enum=0:3"`
+	// Start is where the survey begins, at both nodes, nil for the first frame of each journal. It stands behind the rest, and only if
+	// there is one: a node keeps these bytes, and an attempt can go on under a later build.
+	Start *AgreedStart `wire:"-"`
 }
 
 // EncodeReportSaid gives the canonical bytes of s.
-func EncodeReportSaid(s ReportSaid) ([]byte, error) { return marshal(s) }
+func EncodeReportSaid(s ReportSaid) ([]byte, error) {
+	raw, err := marshal(s)
+	if err != nil || s.Start == nil {
+		return raw, err
+	}
+	start, err := marshal(*s.Start)
+	return append(raw, start...), err
+}
+
+// startBytes is what a start takes there.
+const startBytes = 8 + 32
 
 // DecodeReportSaid takes exactly one.
 func DecodeReportSaid(data []byte) (s ReportSaid, err error) {
-	if err = unmarshal(data, &s, false); err != nil {
-		return ReportSaid{}, err
+	if err = unmarshal(data, &s, false); err == nil {
+		return s, nil
 	}
-	return s, nil
+	if n := len(data) - startBytes; n > 0 { // the bytes before are whole by themselves, so none is both
+		var out ReportSaid
+		var start AgreedStart
+		if unmarshal(data[:n], &out, false) == nil && unmarshal(data[n:], &start, false) == nil {
+			out.Start = &start
+			return out, nil
+		}
+	}
+	return ReportSaid{}, err
 }

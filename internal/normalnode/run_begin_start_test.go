@@ -187,6 +187,16 @@ func sameHistory(t *testing.T, what string, first, second *runStart) {
 // power was cut in the last of them, and one of its frames is still there. It returns how many frames are gone.
 func (w *begunWorld) trimmed(role int, stream record.OriginStream, through uint64, copies int, torn bool) uint64 {
 	w.t.Helper()
+	dirs := map[string]*vfs.Simulator{segment.OriginDirectory(stream): w.disks[role]}
+	if copies >= 0 {
+		dirs[copyDirectory(stream)] = w.disks[copies]
+	}
+	return w.trimmedIn(dirs, role, stream, through, torn)
+}
+
+// trimmedIn is trimmed for these directories. The journal on the disk of role says what an instance is.
+func (w *begunWorld) trimmedIn(dirs map[string]*vfs.Simulator, role int, stream record.OriginStream, through uint64, torn bool) uint64 {
+	w.t.Helper()
 	ctx := w.t.Context()
 	src, err := segment.OpenRollingOriginSource(ctx, w.disks[role], stream, segment.OriginLimits{})
 	if err != nil {
@@ -217,10 +227,6 @@ func (w *begunWorld) trimmed(role int, stream record.OriginStream, through uint6
 		PreviousSeal: sha256.Sum256(sealed.Seal), Basis: segment.AnchorRelease, Ref: release, Checkpoint: record.Hash{1}})
 	if err != nil {
 		w.t.Fatal(err)
-	}
-	dirs := map[string]*vfs.Simulator{segment.OriginDirectory(stream): w.disks[role]}
-	if copies >= 0 {
-		dirs[copyDirectory(stream)] = w.disks[copies]
 	}
 	for dir, disk := range dirs {
 		names, err := journalFiles(ctx, disk, dir)

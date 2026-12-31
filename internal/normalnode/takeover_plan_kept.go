@@ -25,6 +25,7 @@ import (
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
@@ -47,14 +48,17 @@ const (
 type planKept struct {
 	authority record.Hash
 	installs  uint64
-	still     stillness           // of the looks at journals that nobody opened
-	looks     segment.OriginLooks // and how far they are verified
-	check     closurestore.Checks // how far the baseline of the checkpoint is
-	began     beganCheck          // and what an authority with transactions began from
-	cuts      []record.TornTail   // each frame was asked about these (planDisk.deniesCuts)
-	streams   map[record.OriginStream]*keptStream
-	now       func() time.Time // nil is time.Now
-	span      uint64           // zero is keptSpan
+	still     stillness            // of the looks at journals that nobody opened
+	looks     segment.OriginLooks  // and how far they are verified
+	check     closurestore.Checks  // how far the baseline of the checkpoint is
+	began     beganCheck           // and what an authority with transactions began from
+	starts    keepstore.PartsCheck // which files of the starts are sound
+	// startsSince is when that began.
+	startsSince time.Time
+	cuts        []record.TornTail // each frame was asked about these (planDisk.deniesCuts)
+	streams     map[record.OriginStream]*keptStream
+	now         func() time.Time // nil is time.Now
+	span        uint64           // zero is keptSpan
 }
 
 // keptStream has spans of frames, the last ones first. No two have a frame in common.

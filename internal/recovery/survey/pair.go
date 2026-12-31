@@ -20,6 +20,9 @@ var ErrPair = errors.New("survey: this disk does not have the survey of both nod
 type Said struct {
 	Statements []selection.Statement
 	Selected   uint64
+	// Start is where the survey begins, nil for the first frame of each journal. Both nodes are told the same one, and each reads the
+	// rest of it from its own disk.
+	Start *Start
 }
 
 // SaidOf is what the other node keeps of it, as its own disk would give it.
@@ -28,7 +31,8 @@ func SaidOf(s record.ReportSaid) Said {
 	for _, c := range s.Checkpoint {
 		out.Statements = append(out.Statements, selection.Statement{Stream: c.Stream, Through: c.Through, Frame: c.Last})
 	}
-	return Said{append(out.Statements, statementsOf(s.Copies)...), out.Selected}
+	out.Statements = append(out.Statements, statementsOf(s.Copies)...)
+	return out
 }
 
 func statementsOf(ends []record.NormalRef) (out []selection.Statement) {
@@ -85,6 +89,11 @@ func Pair(a record.NormalAuthority, d Disk, own, other Set, said Said) (disks []
 	if err != nil {
 		return nil, nil, err
 	}
+	if said.Start != nil {
+		if journals, err = said.Start.behindAll(journals); err != nil {
+			return nil, nil, notPair(d, err)
+		}
+	}
 	var copies []record.NormalRef
 	for _, j := range d.Journals {
 		last, err := j.Last()
@@ -100,7 +109,7 @@ func Pair(a record.NormalAuthority, d Disk, own, other Set, said Said) (disks []
 		set  Set
 		said Said
 		cuts []record.TornTail // of the other disk only its report has them. That one holds itself against its disk
-	}{{own, Said{mine, d.Selected}, d.Cuts}, {other, said, other.Cuts()}}
+	}{{own, Said{Statements: mine, Selected: d.Selected}, d.Cuts}, {other, said, other.Cuts()}}
 	var again []*sealer
 	for _, x := range pair {
 		it := Disk{Reporter: x.set.Reporter(), LostRAM: x.set.lostRAM(), Journals: journals, Statements: x.said.Statements, Selected: x.said.Selected, Cuts: x.cuts}
@@ -115,7 +124,7 @@ func Pair(a record.NormalAuthority, d Disk, own, other Set, said Said) (disks []
 	}
 	readFor(journals, again...)
 	for i, x := range pair {
-		r, err := x.set.same(again[i], disks[i])
+		r, err := x.set.same(again[i], disks[i], said.Start)
 		if err != nil {
 			return nil, nil, notPair(disks[i], err)
 		}
@@ -188,6 +197,7 @@ type Both struct {
 	Disks   []Disk
 	Reports []Report
 	Basis   Basis
+	Start   *Start // Said.Start
 }
 
 // Attempt is what a decision over b is held against, with what S3 and S4 proved: every launch that does not report is over.
@@ -232,6 +242,9 @@ func (b Both) Check(a record.NormalAuthority, p record.TransitionPromise) error 
 // digestName begins what Digest is made of.
 const digestName = "HOMELABFS-SURVEY/2\x00"
 
+// digestBehind is that for a survey that begins at a start.
+const digestBehind = "HOMELABFS-SURVEY/3\x00"
+
 // Digest names all that Pair gave: every frame of each journal in its order, both reports, what each disk says beside
 // its report, and what S4 proved. sets are the two reports. The successor is chosen at two nodes, each from its own disk. They
 // choose the same only if they begin with the same, and no single end of a journal shows that.
@@ -249,7 +262,12 @@ func Digest(a record.NormalAuthority, b Both, sets ...Set) (out record.Hash, err
 			err = errors.Join(err, binary.Write(h, binary.BigEndian, v))
 		}
 	}
-	put([]byte(digestName), hash, uint8(b.Basis.Own), uint64(len(b.Basis.GivenUp)), b.Basis.GivenUp)
+	if s := b.Start; s != nil {
+		put([]byte(digestBehind), s.Serial, s.Digest)
+	} else {
+		put([]byte(digestName))
+	}
+	put(hash, uint8(b.Basis.Own), uint64(len(b.Basis.GivenUp)), b.Basis.GivenUp)
 	for i, d := range b.Disks {
 		put(d.Reporter, d.LostRAM, uint64(len(d.Lifetimes)), d.Lifetimes, d.Selected, uint64(len(d.Statements)))
 		for _, s := range d.Statements {

@@ -118,6 +118,7 @@ func (n *Node) ownFacts(ctx context.Context) (takeover.Facts, error) {
 			out.Members = transition.Discover(f.disk.discovery(f.authority)).Members
 		}
 		out.Launches, out.Work, out.Space = n.factsLaunches(f), f.disk.works(), f.disk.told()
+		out.Starts = f.disk.runs.starts
 		out.Epoch, out.Term = n.factsFloor(&l, f.authority)
 		f.factsOfDisk(&l)
 	}

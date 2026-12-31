@@ -226,6 +226,8 @@ type roleState struct {
 	inherited atomic.Pointer[succession]
 	// keptRuns is the authority with transactions of which this node's store of takeovers has what it began from (takesRuns).
 	keptRuns atomic.Pointer[record.Hash]
+	// evidence is that authority too, once the store has its evidence, and the start that this names. keptRuns waits for that start.
+	evidence atomic.Pointer[namedStart]
 }
 
 // boundOrigin is this node's origin for one installed authority, bound to

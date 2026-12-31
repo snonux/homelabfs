@@ -57,6 +57,9 @@ func TestWhatTheTwoDisksShow(t *testing.T) {
 			gone.Journal = id(77)
 			d.papers[c.Node].began = []record.BegunFrame{{Stream: gone, Sequence: 1, Kind: record.NormalFragmentKind}}
 		}, "QUARANTINED(conflict:" + id(77).String() + ")", "that disk was set back, keep both", true},
+		"two agreed starts at one slot": {func(d *desk) {
+			d.papers[b.Node].start, d.papers[c.Node].start = &record.AgreedStart{Serial: 4, Digest: record.Hash{1}}, &record.AgreedStart{Serial: 4, Digest: record.Hash{2}}
+		}, "QUARANTINED(conflict:starts)", "different agreed starts", true},
 		"more than a report reads": {func(d *desk) { d.most = 100 }, "NEEDS_OPERATOR(report-too-large:" + b.Incarnation.String() + ")", "both nodes together have", false},
 		"another frame of A in the middle": {func(d *desk) {
 			d.papers[c.Node].frames[streamOf(a)] = d.journal(a, 5)
@@ -112,6 +115,24 @@ func TestABeginningThatIsNoConflict(t *testing.T) {
 	s := d.atC()
 	if a := s.start(d.command()); s.run(a) != atI4 {
 		t.Fatal(a.detail)
+	}
+}
+
+// Both nodes are told the later one of the two agreed starts, and one that only one of them knows too.
+func TestBothNodesBeginAtTheLaterStart(t *testing.T) {
+	one, two := &record.AgreedStart{Serial: 4, Digest: record.Hash{1}}, &record.AgreedStart{Serial: 7, Digest: record.Hash{2}}
+	for _, x := range [][3]*record.AgreedStart{{one, two, two}, {two, one, two}, {nil, one, one}, {one, nil, one}, {}} {
+		d := surveyed3(t)
+		d.papers[id(nodeB)].start, d.papers[id(nodeC)].start = x[0], x[1]
+		s := d.atC()
+		if a := s.start(d.command()); s.run(a) != atI4 || len(d.said) < 2 {
+			t.Fatal(a.detail)
+		}
+		for _, said := range d.said {
+			if (said.Start == nil) != (x[2] == nil) || said.Start != nil && *said.Start != *x[2] {
+				t.Fatalf("a node is told %+v, and not %+v", said.Start, x[2])
+			}
+		}
 	}
 }
 

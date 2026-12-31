@@ -61,6 +61,8 @@ type Facts struct {
 	Activated *record.SeenActivation
 	// Space is what its disks have room for, nil if it does not know all of its journals now: then a block of its own says so.
 	Space *record.FactsSpace
+	// Starts are those that it can begin a recovery at, nil without transactions, or if it cannot say it: then so too.
+	Starts *record.FactsStarts
 }
 
 // seen is what a look without a line found.
@@ -124,6 +126,7 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 	}
 	l.together(append([]record.UUID{own}, cmd.Supersedes...), here, there)
 	l.rooms(here, there)
+	l.starts(here, there)
 	l.preferC(cmd, s.authority, c.self().Node, other)
 	for _, f := range []Facts{here, there} {
 		if c.cfg.Close == nil || c.cfg.Close.Survey == nil { // such an attempt ends before there is a successor to serve

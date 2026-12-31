@@ -203,13 +203,26 @@ func TestReportSaidAndHoldings(t *testing.T) {
 	if got, err := DecodeReportSaid(raw); err != nil || !reflect.DeepEqual(got, said) {
 		t.Fatalf("%+v, %v", got, err)
 	}
-	for n := range raw {
-		if _, err := DecodeReportSaid(raw[:n]); err == nil {
-			t.Fatalf("%d of %d bytes are taken", n, len(raw))
+	behind := said
+	behind.Start = &AgreedStart{Serial: 9, Digest: Hash{1}}
+	long, err := EncodeReportSaid(behind)
+	if err != nil || !bytes.Equal(long[:len(raw)], raw) { // so what an older build kept is read
+		t.Fatal(err)
+	}
+	if got, err := DecodeReportSaid(long); err != nil || !reflect.DeepEqual(got, behind) {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	for n := range long {
+		if _, err := DecodeReportSaid(long[:n]); err == nil && n != len(raw) {
+			t.Fatalf("%d of %d bytes are taken", n, len(long))
 		}
 	}
+	behind.Start.Serial = 0
+	if _, err := EncodeReportSaid(behind); err == nil {
+		t.Fatal("a start at no slot")
+	}
 	holds := ReportHoldings{Copies: []NormalRef{last}, Selected: 4, Checkpoint: cuts, Work: []JournalWork{{reportStream(), 7}}, Most: 9, WorkEnds: []NormalRef{last},
-		Began: []BegunFrame{{reportStream(), 5, NormalChoiceKind}, {reportStream(), 6, 0}}}
+		Began: []BegunFrame{{reportStream(), 5, NormalChoiceKind}, {reportStream(), 6, 0}}, Start: &AgreedStart{Serial: 9, Digest: Hash{1}}}
 	if raw, err = EncodeReportHoldings(holds); err != nil {
 		t.Fatal(err)
 	}

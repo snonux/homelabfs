@@ -65,7 +65,7 @@ func (c Courier) Says(ctx context.Context, keeper survey.Set, at record.Launch) 
 	if err != nil {
 		return said, err
 	}
-	return record.ReportSaid{Selected: has.Selected, Checkpoint: has.Checkpoint, Copies: survey.EndsOfCopies(keeper, has.Copies)}, nil
+	return record.ReportSaid{Selected: has.Selected, Checkpoint: has.Checkpoint, Copies: survey.EndsOfCopies(keeper, has.Copies), Start: has.Start}, nil
 }
 
 // more finds what a node has of the reporter's own journals behind the ends in its report s. That node confirmed those frames
@@ -220,6 +220,11 @@ const surveysDiffer = "surveys-differ"
 // Agree is S5 at both nodes: each makes the survey of the two from its own disk, and gives one digest of it. says is what
 // each says beside its report (Says), with what S4 proved; the other one keeps it. There is a digest only if both gave the same.
 func (c Courier) Agree(ctx context.Context, pair [2]record.Launch, says [2]record.ReportSaid) (record.Hash, error) {
+	start, err := survey.Later(says[0].Start, says[1].Start)
+	if err != nil {
+		return record.Hash{}, &surveyEnd{participant.AskQuarantined, "conflict:starts", err}
+	}
+	says[0].Start, says[1].Start = start, start
 	var got [2]record.Hash
 	for i, at := range pair {
 		other := says[1-i]
