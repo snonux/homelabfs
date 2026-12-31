@@ -181,7 +181,9 @@ func guardDigest(t *testing.T) string {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join(root, "internal/fencebroker/launchguard/*.go"))
 	must(t, err)
-	files = append(files, filepath.Join(root, "internal/fencebroker/sshexec/launch.go"))
+	says, err := filepath.Glob(filepath.Join(root, "internal/fencebroker/handin/*.go")) // what the permit tells the guest
+	must(t, err)
+	files = append(append(files, says...), filepath.Join(root, "internal/fencebroker/sshexec/launch.go"))
 	h := sha256.New()
 	n := 0
 	for _, p := range files {
@@ -195,7 +197,7 @@ func guardDigest(t *testing.T) string {
 		_, _ = fmt.Fprintf(h, "%s %d\n%s", name, len(b), b)
 		n++
 	}
-	if n != 9 {
+	if n != 14 {
 		t.Fatalf("%d sources of the guard", n)
 	}
 	b, err := os.ReadFile(filepath.Join(root, "tools/lab/vms.sh"))

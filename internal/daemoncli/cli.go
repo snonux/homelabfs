@@ -94,6 +94,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if args[0] == "fence-statement" {
 		return runFenceStatement(ctx, args[1:], stdout, stderr)
 	}
+	if args[0] == "guest-launch" {
+		return runGuestLaunch(ctx, args[1:], stdout, stderr)
+	}
 	if args[0] == "takeover-journals" {
 		return runTakeoverJournals(ctx, args[1:], stdout, stderr)
 	}

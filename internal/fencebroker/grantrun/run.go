@@ -156,7 +156,7 @@ func typed(name, start string, t codec.Target) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Start it in a root shell of this host:\n  %s -name %s -launch %v -incarnation %v\nand give the guest this launch file before its daemon starts:\n  %s",
+	return fmt.Sprintf("Start it in a root shell of this host:\n  %s -name %s -launch %v -incarnation %v\nThe guest learns its launch from that start, if its service homelabfs_launch is on. Its launch file must then be this, before its daemon starts:\n  %s",
 		start, name, t.Launch.Launch, t.Launch.Incarnation, file[:len(file)-1]), nil
 }
 
