@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -501,6 +502,9 @@ func TestReviewWhatARestartedNodeReadsFromACopy(t *testing.T) {
 		w.tick()
 	}
 	s, a := w.kind(kindCopy), w.w.nodes[roleA].launch
+	// A sends its last checkpoints again on a new session (own_frames.go), and then B need not look into the copy. An A that was
+	// started again, or an older one, does not.
+	w.svc[roleA].journals.frames.drop(w.own(roleA).Stream(), math.MaxUint64)
 	w.relaunch(true)
 	b := w.svc[roleB]
 	setRoom(b, room)
