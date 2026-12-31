@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,6 +58,8 @@ type Plan struct {
 	// Sets are snapshot sets that A or B knows and this disk does not: its own snapshots of them are gone or were never made.
 	Sets  []record.UUID
 	Bytes uint64
+	// Unseen are the last certified frames of the partner that none of these disks has. If the partner runs, it has them.
+	Unseen []record.NormalRef
 	// Begun: an earlier fill of this disk did not end.
 	Begun bool
 	// A and B are the nodes of the volume as it is now.
@@ -106,7 +109,7 @@ func (h *Held) Plan(ctx context.Context) (p Plan, err error) {
 		}
 		p.Bytes += w.missing
 	}
-	if err := w.named(ctx); err != nil {
+	if p.Unseen, err = w.named(ctx); err != nil {
 		return p, err
 	}
 	for _, j := range w.inOrder() {
@@ -404,23 +407,35 @@ func (w *walk) frame(f record.NamedFrame) error {
 // named wants every frame of this node that something names, and every frame that this node itself names: its own work, and what it said that it has. A
 // certificate of A names the last frame of a write, and the others lie before it. What A and B say of each other is no matter of this disk: they write on,
 // and A certifies a write of B before its own copy has it.
-func (w *walk) named(ctx context.Context) error {
+// What the partner's picture lacks of its own frames is only told: the picture can be an old one, and the operator knows whether that node runs.
+func (w *walk) named(ctx context.Context) (unseen []record.NormalRef, err error) {
+	last := map[record.OriginStream]record.NormalRef{}
 	for _, n := range w.names {
 		ref := n.ref
-		if self := w.h.in.Node; !rollback.Wrote(w.h.authority, ref.Stream) || ref.Stream.Origin != self && n.by.Stream.Origin != self {
+		if !rollback.Wrote(w.h.authority, ref.Stream) {
 			continue
 		}
 		j := w.streams[ref.Stream]
-		if j == nil || ref.Sequence > j.Ends {
-			return fmt.Errorf("%w: frame %d of journal %s of node %s. Frame %d of journal %s of node %s says that it was certified or confirmed. If the picture of A or B is from "+
+		missing := j == nil || ref.Sequence > j.Ends
+		if self := w.h.in.Node; ref.Stream.Origin != self && n.by.Stream.Origin != self {
+			if missing && ref.Stream.Origin == w.h.authority.OwnerPartner.Node && ref.Sequence > last[ref.Stream].Sequence {
+				last[ref.Stream] = ref
+			}
+			continue
+		}
+		if missing {
+			return nil, fmt.Errorf("%w: frame %d of journal %s of node %s. Frame %d of journal %s of node %s says that it was certified or confirmed. If the picture of A or B is from "+
 				"before the stop of this node, or is a copy that was made while its daemon ran, make a new one", ErrMissing, ref.Sequence, ref.Stream.Journal, ref.Stream.Origin,
 				n.by.Sequence, n.by.Stream.Journal, n.by.Stream.Origin)
 		}
 		if _, err := j.held[j.best].src.Read(ctx, ref); err != nil {
-			return refused("frame %d of journal %s of node %s is not the one that was certified or confirmed: %w", ref.Sequence, ref.Stream.Journal, ref.Stream.Origin, err)
+			return nil, refused("frame %d of journal %s of node %s is not the one that was certified or confirmed: %w", ref.Sequence, ref.Stream.Journal, ref.Stream.Origin, err)
 		}
 	}
-	return nil
+	for _, j := range slices.SortedFunc(maps.Keys(last), func(x, y record.OriginStream) int { return strings.Compare(x.Journal.String(), y.Journal.String()) }) {
+		unseen = append(unseen, last[j])
+	}
+	return unseen, nil
 }
 
 // joins are the join records under the authority that this disk lacks.

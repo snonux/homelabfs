@@ -195,10 +195,10 @@ Is one frame enough? *For a rollback, yes.* It puts all files of a dataset back 
 before `C1` and at `D5` what the two nodes say, and refuses by `NEEDS_OPERATOR(disk-set-back)` if a node of the pair has not on its own disk:
 
 - **a frame of a journal of its own** that the other node has a copy of, or that a certificate on either disk names as its choice. What a recovery wrote does not count;
-- **a start of its own** that the other node knows by a join record, an answer or a session. That is a node with the right disk back in its place, which ran on the older one meanwhile: at `S4` nobody could report for that launch.
+- **a start of its own** that the other node knows by a join record, an answer or a session. That is a node with the right disk back in its place, which ran on the older one meanwhile: at `S4` nobody could report for that launch. So behind a start on the older disk the last one does not help any more.
 
 *No false refusal of a node that writes:* it has each of them on its disk before another node hears of it, and its look comes behind that of the other node; the node with the controller, which looks first, looks once more if it seems to
-have less. **The node that is given up is asked too,** beside the look, for 2 s behind the answers of the others: if it still runs, it can be the only one that has a write (`setBackByLost`). *Not found:* what only the lost disk had, or a node that does not answer too. The other two nodes go on, as nothing was stopped. **The way back** is the offline command [`disk-fill`](../../design/Fill-an-older-disk.md) at the node that is neither A nor B; keep every disk.
+have less. **The node that is given up is asked too,** beside the look, for 2 s behind the answers of the others: if it still runs, it can be the only one that has a write (`setBackByLost`). *Not found:* what only the lost disk had, or a node that does not answer in these 2 s (the log says so if it hangs; a node that hangs is a reason for a takeover, so nothing waits for it). The other two nodes go on, as nothing was stopped. **The way back** is the offline command [`disk-fill`](../../design/Fill-an-older-disk.md) at the node that is neither A nor B; keep every disk.
 Shown by `TestATakeoverRefusesADiskThatWasSetBack` with real daemons, and `TestADiskThatWasSetBack`, `TestAFrameBetweenTheTwoLooks`.
 
 **Open** ([review](../../reviews/REVIEW-ad5-t3.md), its numbers):

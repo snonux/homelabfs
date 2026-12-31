@@ -167,7 +167,10 @@ func (h *Held) agree(ctx context.Context) error {
 				d.name, d.x.Hash[:6], says, now.Hash[:6])
 		}
 	}
-	if err := normalnode.CanGoOnWith(ctx, h.in.Authority, h.in.Node, now); err != nil {
+	switch err := normalnode.CanGoOnWith(ctx, h.in.Authority, h.in.Node, now); {
+	case errors.Is(err, normalnode.ErrTwoBehind):
+		return refused("take a later disk or snapshot of this node, from under the authority before the present one or under that itself: %w", err)
+	case err != nil:
 		return refused("a takeover came since, and this disk does not have what it needs to go on behind it. Give takeover-base at a node that serves, put the two files that it "+
 			"names beside %s, and give this command again: %w", h.in.Authority, err)
 	}

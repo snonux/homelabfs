@@ -11,7 +11,7 @@ import (
 )
 
 // The disk of C is set back by ZFS while C is down, and C starts on it once by mistake (cb5, S01 step 4). C lost its power under the writes of its
-// client, right behind the last answer. A takeover is refused with nothing stopped: B's client writes on. Then disk-fill brings the disk to where C was,
+// client, right behind the last answer. A takeover is refused with nothing stopped. Then disk-fill brings the disk to where C was,
 // from snapshots of the disks of B and A that run on, and C comes back with every write that a client was told of.
 func TestLabOlderDiskThreeVMs(t *testing.T) {
 	s := &vmSnapshots{}
@@ -49,8 +49,12 @@ func TestLabOlderDiskThreeVMs(t *testing.T) {
 		}
 		return nil
 	})
-	x.goesOn(1, vmFiles)
-	t.Log("the takeover is refused, and the client of B writes on")
+	if held := strings.Contains(x.logs[0].String(), "WAITING(slot-holder)"); held {
+		t.Log("the takeover is refused. C was cut within a write, so no other one is granted before it is back")
+	} else {
+		x.goesOn(1, vmFiles)
+		t.Log("the takeover is refused, and the client of B writes on")
+	}
 	x.gone[2] = true
 	x.term(2)
 

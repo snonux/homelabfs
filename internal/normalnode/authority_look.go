@@ -79,8 +79,11 @@ func (s *SuccessorFiles) lookAtStored(hash record.Hash) (record.NormalAuthority,
 	return a, nil
 }
 
+// ErrTwoBehind: more than one takeover came since that disk. A node can only follow the authority right behind its own (linked).
+var ErrTwoBehind = errors.New("normalnode: this disk is from before more than one takeover, and a node can only go on behind the last one")
+
 // CanGoOnWith says why a start in the control directory of the authority file name could not go on under x, or nil. For a successor it needs that
-// file, one of those before it, and its base, as takeover-base gives them to a node that was away.
+// file, the one right before it, and its base, as takeover-base gives them to a node that was away.
 func CanGoOnWith(ctx context.Context, name string, node record.UUID, x AuthorityOnDisk) error {
 	mine, err := LookAtAuthority(name, node)
 	if err != nil || mine.Hash == x.Hash && len(x.Before) == 0 {
@@ -88,6 +91,9 @@ func CanGoOnWith(ctx context.Context, name string, node record.UUID, x Authority
 	}
 	if !x.Follows(mine) {
 		return fmt.Errorf("%w: this disk has %x, which is not before %x", ErrNotSuccessor, mine.Hash[:6], x.Hash[:6])
+	}
+	if mine.Hash != x.Hash && mine.Hash != x.Before[0] {
+		return fmt.Errorf("%w: it has %x, and %x came between that and %x", ErrTwoBehind, mine.Hash[:6], x.Before[0][:6], x.Hash[:6])
 	}
 	s, err := NewSuccessorFiles(name, node)
 	if err != nil {

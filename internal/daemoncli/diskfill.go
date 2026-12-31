@@ -136,6 +136,9 @@ func printDiskFill(output io.Writer, p diskfill.Plan, self fsapi.UUID) (err erro
 	for _, id := range p.Sets {
 		say("Snapshot set %s is not on this disk any more: restore nothing from this node's part of it.", id)
 	}
+	for _, ref := range p.Unseen {
+		say("Frame %d of the journal %s of B was certified and is on none of these disks. If B runs, it has it. If B is down, make sure that this is its disk since its stop.", ref.Sequence, ref.Stream.Journal)
+	}
 	if p.Bytes > 0 {
 		say("In all %d bytes.", p.Bytes)
 	}

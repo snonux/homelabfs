@@ -136,11 +136,21 @@ func TestAPartnerIsNotFilled(t *testing.T) {
 		return strings.Contains(said, takeover.BlockSetBack)
 	})
 	t.Log(said)
-	// The right disk is there, so it goes back in its place.
+	// Its last disk does not help any more, as the start on the older one is not there. The text says so.
+	if !strings.Contains(said, "does not help any more") {
+		t.Fatal(said)
+	}
 	l.endsHere(2)
 	s.isOn(last)
 	l.rises(2, 53)
 	l.settled2(2)
+	l.p.await("the refusal of its last disk", func() bool {
+		r, _, err := l.give(2, "takeover-start", append(l.named2(), "--cold")...)
+		if said = fmt.Sprintf("%v %+v", err, r); err == nil {
+			t.Fatal("it began: ", said)
+		}
+		return strings.Contains(said, takeover.BlockSetBack)
+	})
 }
 
 // powerNet can take one node off the network at once, as its power cut looks to the others.

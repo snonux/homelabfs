@@ -326,8 +326,9 @@ func TestAWriteOfBBetweenThePictures(t *testing.T) {
 	choice := w.kind(record.NormalChoiceKind)
 	choice.Stream, choice.Sequence, choice.Creator = stream(nodeB), 9, w.authority.OwnerPartner
 	w.has("a", stream(nodeA), w.certifies(6, *choice))
-	if _, err := w.fill(w.input(), nil); err != nil {
-		t.Fatal(err)
+	// An old picture of B looks the same, so the operator is told.
+	if p, err := w.fill(w.input(), nil); err != nil || !slices.Equal(p.Unseen, []record.NormalRef{*choice}) {
+		t.Fatalf("%+v, %v", p.Unseen, err)
 	}
 }
 
@@ -506,17 +507,21 @@ func TestWhatIsNotFilled(t *testing.T) {
 	}
 }
 
-// follows puts a successor on a disk with its activation, as a node keeps it that serves it.
+// follows puts a successor on a disk with its activation, as a node keeps it that serves it. Given again, it is one more takeover.
 func (w *world) follows(name string) record.Hash {
 	w.t.Helper()
-	next := w.authority
-	next.Sequencer, next.OwnerPartner = record.Launch{Node: id(nodeB), Incarnation: id(31)}, record.Launch{Node: id(nodeA), Incarnation: id(32)}
+	next, lineage := w.authority, []record.Hash{w.hash}
+	if x, err := normalnode.LookAtAuthority(filepath.Join(w.dirs[name], "authority"), id(nodeC)); err == nil && x.Hash != w.hash {
+		next, lineage = x.Authority, append([]record.Hash{x.Hash}, x.Before...)
+	}
+	n := byte(len(lineage))
+	next.Sequencer, next.OwnerPartner = record.Launch{Node: id(nodeB), Incarnation: id(29 + 2*n)}, record.Launch{Node: id(nodeA), Incarnation: id(30 + 2*n)}
 	next.Volumes = slices.Clone(next.Volumes)
 	next.Volumes[0].Epoch++
-	next.FenceLineage = append(slices.Clone(next.FenceLineage), record.Hash{2})
+	next.FenceLineage = append(slices.Clone(next.FenceLineage), record.Hash{1 + n})
 	hash := w.must(record.NormalAuthorityHash(next)).(record.Hash)
 	w.put(name, filepath.Base(normalnode.SuccessorName("/authority", hash)), w.must(record.EncodeNormalAuthority(next)).([]byte))
-	raw := w.must(record.EncodeSeenActivation(record.SeenActivation{Attempt: id(50), Authority: hash, Manifest: record.Hash{1}, Lineage: []record.Hash{w.hash}, Revision: 9,
+	raw := w.must(record.EncodeSeenActivation(record.SeenActivation{Attempt: id(49 + n), Authority: hash, Manifest: record.Hash{1}, Lineage: lineage, Revision: 8 + uint64(n),
 		Sequencer: next.Sequencer, Partner: next.OwnerPartner})).([]byte)
 	sum := sha256.Sum256(raw)
 	w.put(name, "authority.activation", append(raw, sum[:]...))
@@ -572,6 +577,52 @@ func TestAgainWithOlderPictures(t *testing.T) {
 			t.Fatalf("stop %d: %v", stop, err)
 		}
 		w.whole(nil, map[byte]uint64{nodeA: 5, nodeB: 4, nodeC: 7})
+	}
+}
+
+// The last disk of C dies while the older one is filled from it. Its frame 8 was never certified, so A and B are enough to go on.
+func TestTheLastDiskDiesInTheFill(t *testing.T) {
+	for stop := 1; stop < 12; stop++ {
+		w := newWorld(t)
+		w.usual()
+		n := 0
+		if _, err := w.fill(w.input("c"), func(string) error {
+			if n++; n >= stop {
+				return errStop
+			}
+			return nil
+		}); !errors.Is(err, errStop) {
+			t.Fatal(err)
+		}
+		p, err := w.fill(w.input(), nil)
+		if err != nil {
+			t.Fatalf("stop %d: %v", stop, err)
+		}
+		i := slices.IndexFunc(p.Journals, func(j Journal) bool { return j.Stream == stream(nodeC) })
+		if i < 0 || p.Journals[i].Ends < 7 {
+			t.Fatalf("stop %d: %+v", stop, p.Journals)
+		}
+		w.whole(nil, map[byte]uint64{nodeA: 5, nodeB: 4, nodeC: p.Journals[i].Ends})
+	}
+}
+
+// Two takeovers came. A node only follows the authority right behind its own, so a disk from before both is refused, also with the files of the last one.
+func TestADiskFromBeforeTwoTakeovers(t *testing.T) {
+	for _, between := range []bool{false, true} {
+		w := newWorld(t)
+		w.usual()
+		for _, name := range []string{"a", "b"} {
+			w.follows(name)
+			w.follows(name)
+		}
+		want := normalnode.ErrTwoBehind
+		if between {
+			w.follows("older") // it needs the files of the last one, and then it can go on
+			want = normalnode.ErrSuccessorAbsent
+		}
+		if _, err := w.fill(w.input(), nil); !errors.Is(err, want) || !errors.Is(err, ErrRefused) {
+			t.Fatalf("%v: %v", between, err)
+		}
 	}
 }
 

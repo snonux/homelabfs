@@ -2,6 +2,7 @@ package takeover
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -123,6 +124,27 @@ func TestTheLostNodeKnowsMore(t *testing.T) {
 				t.Fatalf("%+v, %v", l, err)
 			}
 		})
+	}
+}
+
+// The node that is given up hangs. The look goes on, and whoever asks is told why its question was ended.
+func TestTheLostNodeHangs(t *testing.T) {
+	w := newWorld(t)
+	s := w.atB()
+	was, cause := s.cfg.Facts, make(chan error, 1)
+	s.cfg.Facts = func(ctx context.Context, n record.UUID) (Facts, error) {
+		if n == id(nodeA) {
+			<-ctx.Done()
+			cause <- context.Cause(ctx)
+			return Facts{}, ctx.Err()
+		}
+		return was(ctx, n)
+	}
+	if _, _, err := s.look(t.Context(), w.command(), record.UUID{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-cause; !errors.Is(err, ErrLostSilent) {
+		t.Fatal(err)
 	}
 }
 

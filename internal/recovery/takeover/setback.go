@@ -5,6 +5,7 @@ package takeover
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -12,8 +13,9 @@ import (
 )
 
 const needsOwnDisk = "a person: keep every disk that this node ran on, and remove nothing there. A takeover would stop with the volume closed: a write that a client was told of can be missing on this disk, " +
-	"and behind a start on an older disk the one that the node had last lacks that start. As long as nothing is stopped, the other nodes go on without it. " +
-	"If its last disk is there, put it back in its place. Else, and if it is neither the sequencer nor its partner, stop it, fill this disk by disk-fill (docs/design/Fill-an-older-disk.md), and give takeover-start again"
+	"and the disk that the node had before lacks the start on this one, so to put that one back does not help any more. As long as nothing is stopped, the other nodes go on without it, or only read if it was cut within a write. " +
+	"If it is neither the sequencer nor its partner, stop it, fill the disk that it ran on last by disk-fill, with each other one as --own (docs/design/Fill-an-older-disk.md), and give takeover-start again. " +
+	"For the sequencer or its partner there is no such command yet"
 
 // setBack refuses a node of which others know more than its own disk has: a frame of a journal of its own, a write that A certified, or a
 // start. A node writes each of them to its disk before another one hears of it, so what counts is the order of the looks: that at the other
@@ -33,13 +35,18 @@ func (c *Controller) setBack(ctx context.Context, l *lines, here, there Facts) {
 	l.less(again, here, there)
 }
 
-// lostLimit is how long a look waits for the node that is given up, behind the answers of the other two.
+// lostLimit is how long a look waits for the node that is given up, behind the answers of the other two. A node that hangs is a reason for a takeover,
+// so there has to be an end.
 const lostLimit = 2 * time.Second
+
+// ErrLostSilent is the cause for which Config.Facts is ended at the node that is given up: neither an answer nor an error came in time. The look
+// goes on without its word.
+var ErrLostSilent = errors.New("takeover: the node that is given up did not say in time what it knows")
 
 // asksLost asks the node that is given up what it knows, beside the look at the other two. Often it is gone, and then nil is all that comes.
 // But a daemon that runs has certified writes that perhaps no other disk has, and it is the only one that can say so.
 func (c *Controller) asksLost(ctx context.Context, cmd Command) func() *Facts {
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancelCause(ctx)
 	got := make(chan *Facts, 1)
 	go func() {
 		f, err := c.cfg.Facts(ctx, cmd.LostNode)
@@ -50,11 +57,12 @@ func (c *Controller) asksLost(ctx context.Context, cmd Command) func() *Facts {
 		got <- &f
 	}()
 	return func() *Facts {
-		defer cancel()
+		defer cancel(nil)
 		select {
 		case f := <-got:
 			return f
 		case <-time.After(lostLimit):
+			cancel(ErrLostSilent)
 			return nil
 		}
 	}

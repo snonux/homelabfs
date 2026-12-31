@@ -66,8 +66,9 @@ type floor struct{ origin, journal string }
 
 func floorOf(s record.OriginStream) floor { return floor{s.Origin.String(), s.Journal.String()} }
 
-// earlier says how far each journal goes by the marks of the fills before. One that did not end can have been the only one that knew of a frame, and
-// the disks of now can be older than those of then.
+// earlier says how far each journal of A and B goes by the marks of the fills before. One that did not end can have been the only one that knew of a
+// frame, and the disks of now can be older than those of then. The journals of this node need no such floor: with A's journal all the certificates of
+// then are there again, and they name what has to be there. The rest was never certified, and the only disk that had it can be gone since.
 func (h *Held) earlier(ctx context.Context) (map[floor]uint64, error) {
 	out := map[floor]uint64{}
 	for _, name := range []string{cluster.FillBegunName, cluster.FillDoneName} {
@@ -90,6 +91,9 @@ func (h *Held) earlier(ctx context.Context) (map[floor]uint64, error) {
 		}
 		for _, j := range m.Journals {
 			f := floor{j.Origin, j.Journal}
+			if j.Origin == h.in.Node.String() {
+				continue
+			}
 			out[f] = max(out[f], j.Ends)
 		}
 	}
