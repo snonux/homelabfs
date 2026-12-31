@@ -149,4 +149,4 @@ Independent review of 2026-12-30: commit 9b86f93fa alone. Tests: `TestReviewT15B
 - **Wire.** `ReportHoldings` is in no journal and no log.
 
 **What ran:** these tests, plain, the linter, `go vet` for FreeBSD too, the checks of the docs. **Not checked:** real daemons, two real builds, ZFS or UFS, more than 8,192 beginnings, whole packages.
-**Since:** 15 is cured (`TestReviewT15BegunAFirstFrameDenies`).
+**Since:** 15 is cured (`TestReviewT15BegunAFirstFrameDenies`). 14 is cured in the takeover (`segment.SealedFor`, `segment.SealAside`; its test is `TestReviewT15BegunASealDenies` now); `run_recovery_cut_copy.go` still has the gap.
