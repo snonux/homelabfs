@@ -135,6 +135,10 @@ func TestAPartnerReportsWhatItKept(t *testing.T) {
 			if through, ok := out.Set.Through(k.ownOf()); !ok || through != uint64(len(sealed))+1 || last.LostRAM != (len(sealed) > 0) || last.Continuity == last.LostRAM || out.Set.Unknown() {
 				t.Fatalf("the report has B's journal up to %d of %d, %+v", through, len(sealed)+1, last)
 			}
+			other := &nodeReport{} // also one that had taken the memory for empty has it lost, if there is a frame in the set
+			if err := other.keepsOf(t.Context(), &k.nodes[roleB].r.roles.partners, k.promise.PredecessorAuthority); err != nil || other.kept == nil || other.lostRAM != (len(sealed) > 0) {
+				t.Fatalf("lost %v of %d frames: %v", other.lostRAM, len(sealed), err)
+			}
 			said := map[record.NormalRef]bool{} // the report says of A's journal that these frames were on its disk
 			for _, s := range out.Report.Disk.Statements {
 				if s.Frame != nil && s.Through == s.Frame.Sequence {
