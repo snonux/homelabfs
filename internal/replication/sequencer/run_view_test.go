@@ -302,6 +302,20 @@ func TestAGrowingRunIsProvedOnce(t *testing.T) {
 	if err := d.Descends(t.Context(), x.chain()[0].selected, x.chain()[1].selected); !errors.Is(err, fsapi.Stale) {
 		t.Fatalf("from a cut that the verifier does not trust: %v", err)
 	}
+	// Whoever drops frames below a slot asks for it alone, and the proof that goes further stays (6f2, K1).
+	all, asked := x.chain(), frames.asked
+	last := len(all) - 1
+	for _, to := range []int{0, last - 1, last} {
+		if err := x.verifier.Reaches(t.Context(), nil, all[to].selected); err != nil || frames.asked != asked {
+			t.Fatalf("up to slot %d: %v, %d looked at", to+1, err, frames.asked-asked)
+		}
+	}
+	if err := d.Descends(t.Context(), nil, all[last].selected); err != nil || frames.asked != asked {
+		t.Fatalf("the proof went: %v, %d looked at", err, frames.asked-asked)
+	}
+	if err := x.verifier.Reaches(t.Context(), all[0].selected, all[1].selected); !errors.Is(err, fsapi.Stale) {
+		t.Fatalf("from a cut that the verifier does not trust: %v", err)
+	}
 }
 
 // READ_REPLY names the same generation as PUBLISHED.

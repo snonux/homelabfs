@@ -43,7 +43,7 @@ func TestTxnKindsRoundTripInMinorThree(t *testing.T) {
 }
 
 // TestTxnReservedAndOlderMinorsRejected keeps kind 54 unknown, refuses a txn
-// kind in another minor and keeps the holes 34..39 and 55 unknown in refs.
+// kind in another minor and keeps the holes 35..39 and 55 unknown in refs.
 func TestTxnReservedAndOlderMinorsRejected(t *testing.T) {
 	w := newTxnWorld(t)
 	x := buildTxn(t, w, nil)
@@ -54,7 +54,7 @@ func TestTxnReservedAndOlderMinorsRejected(t *testing.T) {
 	binary.BigEndian.PutUint16(b[12:], 54)
 	binary.BigEndian.PutUint16(b[10:], 3)
 	requireError(t, decodeErr(fixedCRC(b)), Unsupported)
-	for _, kind := range []uint16{34, 39, 54, 55} {
+	for _, kind := range []uint16{35, 39, 54, 55} {
 		ref := x.claim
 		ref.Kind = kind
 		if _, err := marshal(ref); err == nil {

@@ -46,6 +46,8 @@ func (g diskGrants) add(raw []byte) error {
 		ref, err = record.NormalReference(raw)
 	case record.OriginFragment:
 		ref, err = record.NormalReference(p.GrantBytes)
+	case record.PartnerKept: // only the partner of a sequencer with transactions writes one
+		return fmt.Errorf("what the partner kept of transactions, which the first version does not take over: %w", fsapi.Unsupported)
 	default:
 		return nil
 	}

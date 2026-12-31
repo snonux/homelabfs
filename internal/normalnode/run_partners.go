@@ -6,6 +6,7 @@ import (
 	"io"
 	"sync"
 
+	"git.buetow.org/homelabfs/internal/ctxlock"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
@@ -36,6 +37,7 @@ type KeptPartner struct {
 	receipts  receipts           // under lock: of the slots that the ordinary role released
 	sealed    bool               // under lock: Seal ended the ordinary role
 	onDisk    []record.NormalRef // under lock: what release found on B's disk, for the step that forgets
+	set       keptSet            // with a lock of its own: the seal, for the report of a takeover
 
 	mu    sync.Mutex // a leaf lock
 	tell  func()
@@ -122,13 +124,18 @@ func (k *KeptPartners) of(hash record.Hash) *KeptPartner {
 // more behind it, also of a slot that it holds (S1 and C62; part 8 of the transactions, item 4). ErrLost: this process has no such role, or
 // lost what it held, and its launch counts as ended (RecoverInput.Gone).
 func (k *KeptPartners) Seal(hash record.Hash) ([][]byte, error) {
-	k.mu.Lock()
-	p := k.kept[hash]
-	k.mu.Unlock()
+	return k.sealWithin(context.Background(), hash)
+}
+
+// sealWithin is Seal for a caller that waits for a step of B no longer than ctx.
+func (k *KeptPartners) sealWithin(ctx context.Context, hash record.Hash) ([][]byte, error) {
+	p := k.of(hash)
 	if p == nil {
 		return nil, origintxn.ErrLost
 	}
-	p.lock.Lock()
+	if err := ctxlock.Lock(ctx, &p.lock); err != nil {
+		return nil, err
+	}
 	defer p.lock.Unlock()
 	p.sealed = true // before the frames are taken: nothing is accepted behind them
 	frames, err := p.Seal()

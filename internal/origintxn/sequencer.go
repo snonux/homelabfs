@@ -30,6 +30,7 @@ type slot struct {
 	selection decoded
 	outcome   uint8
 	done      func(p protected, committed bool) error
+	refs      []record.NormalRef // its frames that A has
 }
 
 // stepState is what the reservation holder did when asked to advance.
@@ -60,6 +61,7 @@ type Sequencer struct {
 	accepted       map[record.NormalRef]record.NormalRef // grant to its RESULT_ACCEPT
 	before         map[record.NormalRef]bool             // certificates of the slots before its own (Before)
 	cur            *slot
+	ended          []endedSlot // the slots that are over, in their order
 	holder         work
 	sessions       map[fsapi.SessionID]record.NormalRef
 	affinity       map[record.UUID]record.NormalRef
@@ -113,7 +115,7 @@ func (s *Sequencer) Err() error { return s.err }
 // Generation is the closure's visibility generation.
 func (s *Sequencer) Generation() uint64 { return s.generation }
 
-// Issued lists every grant A issued, in serial order.
+// Issued lists every grant that A issued and has, in serial order.
 func (s *Sequencer) Issued() []record.NormalRef { return slices.Clone(s.issued) }
 
 // Outbox drains the messages A emitted.
@@ -123,7 +125,7 @@ func (s *Sequencer) Outbox() []Message {
 	return out
 }
 
-// Graph returns A's RAM copy of every frame of the chain as a recovery graph.
+// Graph returns A's RAM copy of every frame of the chain as a recovery graph. After Forget it is not whole.
 func (s *Sequencer) Graph() (record.NormalRecovery, map[record.NormalRef][]byte, error) {
 	recovery, err := recoveryOf(s.cfg.Authority, s.serial, s.prev, s.frames)
 	return recovery, s.frames, err
@@ -209,12 +211,12 @@ func (s *Sequencer) issue(o record.Launch, volume, operation record.UUID, build 
 		return err
 	}
 	s.serial = place.Serial
-	s.frames[g.ref] = raw
 	s.issued = append(s.issued, g.ref)
 	if p := h.Predecessor; p != nil {
 		s.before[p.Certificate] = true
 	}
 	s.cur = &slot{grant: g, done: done}
+	s.retain(g.ref, raw)
 	self := s.cfg.Authority.Sequencer
 	if g.header.Recipient == s.cfg.Authority.OwnerPartner {
 		s.active.turn.ToPartner()
@@ -274,7 +276,7 @@ func (s *Sequencer) selectSlot(msg Message) error {
 			return err
 		}
 		c.selection, c.outcome = decoded{raw: raw, ref: ref}, outcome
-		s.frames[ref] = raw
+		s.retain(ref, raw)
 	}
 	s.out = append(s.out, Message{Kind: MsgSelection, From: s.cfg.Authority.Sequencer, To: c.grant.header.OriginLaunch, Grant: c.grant.ref, Frames: [][]byte{c.selection.raw}})
 	return nil
@@ -307,7 +309,7 @@ func (s *Sequencer) checkChoice(c *slot, frames [][]byte) (uint8, record.NormalR
 		return 0, none, none, fmt.Errorf("%w: choice acceptance", ErrBinding)
 	}
 	for _, d := range []decoded{prepared, fragment, choice, accept} {
-		s.frames[d.ref] = d.raw
+		s.retain(d.ref, d.raw)
 	}
 	return ch.Choice, choice.ref, accept.ref, nil
 }
@@ -335,7 +337,9 @@ func (s *Sequencer) protect(msg Message) error {
 	if r.Grant != c.grant.ref || r.Selected != selected || a.Phase != 3 || a.Grant != c.grant.ref || a.Target != result.ref || a.DurableThrough < result.ref.Sequence {
 		return fmt.Errorf("%w: result acceptance", ErrBinding)
 	}
-	s.frames[result.ref], s.frames[accept.ref] = result.raw, accept.raw
+	s.retain(result.ref, result.raw)
+	s.retain(accept.ref, accept.raw)
+	s.ended = append(s.ended, endedSlot{serial: h.Slot.Serial, grant: c.grant.ref, refs: c.refs})
 	s.accept(c.grant.ref, accept.ref)
 	s.prev, s.cur, s.finished[c.grant.ref] = &selected, nil, true
 	s.resolved(h.OriginLaunch, selected, result.ref)

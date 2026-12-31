@@ -889,6 +889,25 @@ func (s *TransactionService) Before(certificate record.NormalRef) bool {
 	return s.seq.Before(certificate)
 }
 
+// Forget lets the engine and this origin forget the phase slots before the one with serial below,
+// on which every node of the authority has a start (origintxn.Sequencer.Forget).
+func (s *TransactionService) Forget(below uint64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.down() {
+		return nil
+	}
+	hash, err := record.NormalAuthorityHash(s.config.Authority)
+	if err != nil {
+		return err
+	}
+	if err := s.seq.Forget(below); err != nil {
+		return err
+	}
+	s.origin.Forget(hash, below)
+	return nil
+}
+
 // Advance goes on after the Order moved: a run got its turn or was refused.
 func (s *TransactionService) Advance() {
 	s.mu.Lock()
