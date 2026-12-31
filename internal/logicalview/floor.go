@@ -1,9 +1,11 @@
 package logicalview
 
 import (
+	"context"
 	"fmt"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/storage"
 )
 
 // The receipt floor (task 9d5, slice 6c6; docs/design/Core-client-receipts.md). An image has
@@ -26,6 +28,8 @@ func (s *Store) raiseFloors(v *version) {
 	for volume, image := range v.images {
 		s.raiseFloor(volume, image.Image.Position.Sequence)
 	}
+	s.crowded = false // who finds no room again says so
+	s.pass, s.told = s.pass || s.told, false
 }
 
 func (s *Store) raiseFloor(volume fsapi.UUID, floor uint64) {
@@ -82,3 +86,52 @@ func (l *ledger) coversFloors(versions []*version, limits Limits) error {
 	}
 	return nil
 }
+
+// ErrReceipts is the NoSpace of a change that would fit if a retirement took the receipts out of the files.
+var ErrReceipts = fmt.Errorf("logicalview: the receipts of earlier changes take the room: %w", fsapi.NoSpace)
+
+// fitsWithoutReceipts reports whether the files behind operations have room once no receipt of the changes so far is left.
+func (s *Store) fitsWithoutReceipts(ctx context.Context, operations []storage.Operation) bool {
+	if s.config.Limits.Ledger == 0 {
+		return false // no retirement takes a receipt out
+	}
+	taken, _ := s.receipts()
+	if taken == 0 {
+		return false
+	}
+	floors := map[fsapi.UUID]uint64{}
+	for volume, image := range s.selected.images {
+		floors[volume] = image.Image.Position.Sequence
+	}
+	_, err := s.projectAbove(ctx, operations, floors)
+	return err == nil
+}
+
+// receipts are about the bytes that the receipts of the files take, and of those the ones that the next change leaves out.
+func (s *Store) receipts() (taken, given int64) {
+	for volume, image := range s.selected.images {
+		for _, r := range image.Image.Receipts {
+			if r.Sequence > s.floors[volume] {
+				taken += receiptBytes
+			} else {
+				given += receiptBytes
+			}
+		}
+	}
+	return taken, given
+}
+
+// receiptsFill reports that a transaction has little room now, and more once a retirement took the receipts out. It has its answer for
+// good under its number, so it is better not begun, also where that may still not be enough: without receipts it learns so.
+// It waits for one retirement only: beside a client that writes on there are always some receipts.
+func (s *Store) receiptsFill() bool {
+	if s.config.Limits.Ledger == 0 || s.pass {
+		return false
+	}
+	taken, given := s.receipts()
+	free, wants := s.config.Limits.MaxSnapshotBytes-s.selected.bytes+given, min(transactionBytes, s.config.Limits.MaxSnapshotBytes/8)
+	return free < wants && taken > 0
+}
+
+// transactionBytes is more than the names and receipts of a rename or a link take.
+const transactionBytes int64 = 4 << 10

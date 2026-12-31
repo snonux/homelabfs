@@ -2,6 +2,7 @@ package logicalview
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -126,7 +127,20 @@ func (s *Store) validateStage(ctx context.Context, g Stage) error {
 	}
 	return nil
 }
+
+// project makes the files behind operations. If they have room but for receipts that a retirement can take out, it says ErrReceipts, and
+// HalfFull is true until one does.
 func (s *Store) project(ctx context.Context, operations []storage.Operation) (*version, error) {
+	next, err := s.projectAbove(ctx, operations, s.floors)
+	if errors.Is(err, fsapi.NoSpace) && s.fitsWithoutReceipts(ctx, operations) {
+		s.crowded = true
+		return nil, ErrReceipts
+	}
+	return next, err
+}
+
+// projectAbove is project with these receipt floors.
+func (s *Store) projectAbove(ctx context.Context, operations []storage.Operation, floors map[fsapi.UUID]uint64) (*version, error) {
 	next := &version{images: make(map[fsapi.UUID]storage.Snapshot, len(s.selected.images))}
 	groups := map[fsapi.UUID][]storage.Operation{}
 	for _, op := range operations {
@@ -143,7 +157,7 @@ func (s *Store) project(ctx context.Context, operations []storage.Operation) (*v
 	for volume, before := range s.selected.images {
 		if len(groups[volume]) > 0 {
 			var err error
-			if before.Image, err = storage.RaiseReceiptFloor(before.Image, s.floors[volume]); err != nil {
+			if before.Image, err = storage.RaiseReceiptFloor(before.Image, floors[volume]); err != nil {
 				return nil, err
 			}
 		}
