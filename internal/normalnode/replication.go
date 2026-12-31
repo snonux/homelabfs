@@ -173,6 +173,7 @@ type Replication struct {
 	ended         map[record.Hash]bool // authorities before one whose recovery began to keep (mayKeep)
 	snapshot      *snapshotGate        // the snapshot barrier's gate (SnapshotGate), or nil
 	mesh          bool                 // sessions with every admitted node (joinMesh)
+	pairReady     []record.Hash        // the authorities of this launch that PairWasReady knows of
 	clients       bool                 // the client path runs (startClient)
 	client        *Client              // that path, to ask A how far its view shows (heardPublished), or nil
 	order         orderParts           // of the one order; nothing, as no daemon has runs (run_roles.go)

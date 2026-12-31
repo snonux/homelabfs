@@ -189,6 +189,9 @@ func TestTheControllerStartsAgainInATakeover(t *testing.T) {
 	if c := l.isOver(); c.State != "FINISHED" {
 		t.Fatalf("%+v", c)
 	}
+	if _, hash, _ := l.serves[2].node.Replication().InstalledAuthority(); !l.serves[2].node.Replication().PairWasReady(hash) {
+		t.Fatal("C says FINISHED, and was not READY with B yet")
+	}
 	l.p.await("the pair READY", func() bool {
 		return l.serves[1].node.Replication().Ready() == nil && l.serves[2].node.Replication().Ready() == nil
 	})
