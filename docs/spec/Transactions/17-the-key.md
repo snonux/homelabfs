@@ -41,7 +41,7 @@ Status: 2026-12-31. Built, off by default; three real daemons over real connecti
    *What it costs:* while C is away the journals and B's pin (64 MiB) grow, and at a bound the writing stops ([part 18](18-one-node-away.md), item 5). A network outage heals. **A node that was
    started again does not come back in this authority: only a takeover makes another, and once B's daemon was the one that needs the journals of A, whose daemon has to stop for it ([part 19](19-the-disk-of-the-lost-node.md)). Without `all_origin_takeover` one restart of A or B ends the writing for good**
    (they are named by their launch), **and one of C does so at that bound** (`TestReviewKeyCStartedAgain`). What was answered stays on the disks.
-   Until 2026-12-31 the writing always ended after about 60 changes with C away; it still does if C is cut off within a write of its own (part 18, item 8).
+   Until 2026-12-31 the writing always ended after about 60 changes with C away; it stops at once if C is cut off while A waits for its choice or result (part 18, item 8).
 
 7. **Two faults that only daemons showed**, cured with the key: the look of a node with `runs` took the birth record of a journal for data of an earlier authority;
    and no second start came about once a receiver had noted that its copy ends with an acceptance of a slot of the first

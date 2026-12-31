@@ -59,6 +59,7 @@ type catchUpTransport struct {
 	report  func(op string, peer record.UUID, err error)
 	table   *progressTable
 	kept    keptProgress                   // copy_fill.go
+	passes  func(from record.UUID) bool    // run_gone.go; nil: from no one
 	own     *ownJournals                   // own_frames.go; nil: nothing is told before a DURABLE
 	told    map[record.UUID]*told          // by node; mu guards the map
 	pushed  map[record.UUID]*pushedSession // of push's goroutine
@@ -313,7 +314,7 @@ func (t *catchUpTransport) read(r *bulkReader, from record.UUID) error {
 		if err != nil {
 			return err
 		}
-		if f.Kind != transport.Data || ref.Stream.Origin != from {
+		if f.Kind != transport.Data || ref.Stream.Origin != from && (t.passes == nil || !t.passes(from)) {
 			return fmt.Errorf("normalnode: only the creator's own frames are taken on a bulk connection")
 		}
 		full := t.fullState(r, ref.Stream)

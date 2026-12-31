@@ -1,7 +1,7 @@
 # Cross-volume transactions, part 18: writing goes on while one node is away (r15)
 
 > **What:** what A and B may forget once both keep a start, what waits until every node keeps it, and what a recovery then reads.
-> The gap that is left: a third node that leaves within a write of its own (item 8).
+> Item 8: a third node that leaves within a write of its own, and when that stops all writing.
 > **When:** before changing `normalnode/run_starts_voices.go`, `keepstore/drop.go`, `diskCopies.proven` or a bound of the starts.
 
 Status: 2026-12-31. Built, off by default ([the key](17-the-key.md)). *Decided under the owner's delegation; the owner may override.*
@@ -45,10 +45,14 @@ Status: 2026-12-31. Built, off by default ([the key](17-the-key.md)). *Decided u
 
 7. **What it does not cure.** B away: A's own work has no second copy then, so writing stops until B's network is back. A lost B ends the writing until a takeover, which then needs the disk of A ([part 19](19-the-disk-of-the-lost-node.md)). A node that was started again is no member of this authority any more (part 17, item 6): the volume goes on without it, up to the bound.
 
-8. **Open: a third node that leaves within a write of its own.** A start needs the choice and the result of each of its slots from the origin's journal. If C is cut off before A and B have the last frames of a write that A already gave a slot, A and B
-   agree on no start behind that slot: *then it is as before this part*, about 60 changes and then `NO_SPACE`, with the report `no start for want of frames`, until C is back. Nothing is lost, and all goes on by itself then (`TestANodeThatLeavesWithinItsWrite`).
-   A C that writes all the time will mostly leave so. It does not concern a volume behind a takeover: the lost node wrote nothing in the new authority. *The way to cure it:* A has these frames in memory, so it could write them into its own journal,
-   from where each node has the same ones; a start then has to name them, as C's journal has them too, behind the start's cut. That changes the form of a start, so it is a slice of its own.
+8. **A third node that leaves within a write of its own.** A start needs the choice and the result of each of its slots from the origin's journal, on the disks of A and B. What happens depends on where C is cut off:
+   - *Behind its result:* A has C's last frames in memory, and publishes the slot. C's disk may be the only one that has them. A writes them into its own copy of C's journal once C has no session (`copy_fill.go`, also for checkpoints), and **passes them on to B**
+     (`run_gone.go`): the exact bytes on the bulk connection, which B's receiver takes behind what its copy has. So both can make the next start, and the volume goes on. A start keeps its form, and C sends the same frames once it is back.
+   - *What may be passed on.* Only a node with starts takes frames of another creator there, only as B and only from A. A sends only its verified copy, from the end that B's receiver checkpoint names, and again on a new connection or if B does not confirm it within 5 s. Nothing below an agreed start is ever needed.
+   - *Before its result, with A's grant:* **all writing waits at once**, with or without transactions, since only C knows its choice, and the next slot stands behind this one. Clients hear `UNAVAILABLE`, and A reports `WAITING(slot-holder)`. It ends when this launch of C is back.
+     A C that was started again is no member of the authority with the key (part 17, item 6), so then only a takeover ends it, for which A is stopped. *Not tried yet with a grant that is open.*
+     A write of C passes seven messages between A and C, and a cut at any before the last one leaves the volume so. That is older than this part and stays: to go on without C, somebody has to decide for C, which only a takeover may.
+   Before 2026-12-31 a cut behind the result ended the writing too, about 60 changes later.
 
-Checked with three real daemons: `TestTransactionsWithoutNodeC`, `TestReviewKeyCAwayAndBack` (up to the 48 MiB), `TestATakeoverWithANodeThatIsFarBehind`, `TestASecondTakeoverWithTransactions`. Over simulated
+Checked with three real daemons: `TestTransactionsWithoutNodeC`, `TestTransactionsBehindTheLastWriteOfC`, `TestReviewKeyCAwayAndBack` (up to the 48 MiB), `TestATakeoverWithANodeThatIsFarBehind`, `TestASecondTakeoverWithTransactions`. Over simulated
 disks: `TestTwoNodesGoOnWhileTheThirdIsAway`, `TestAThirdNodeComesAndGoes` (at random, with power cuts), `TestAStopsWhenANodeIsAwayForLong`, `TestAStartIsAgreedOnceAllNotedTheOneBefore`. Attacks: `TestReviewAway…`.
