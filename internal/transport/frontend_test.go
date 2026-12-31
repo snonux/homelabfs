@@ -243,18 +243,49 @@ func TestFrontendEnvelope(t *testing.T) {
 
 func TestFrontendManifest(t *testing.T) {
 	on := NormalCapability{3, 3, 3, 3, FrontendFeatures}
-	for _, offer := range []NormalCapability{runtimeCapability, on} {
+	order := NormalCapability{3, 3, 3, 3, OrderFrontendFeatures}
+	for _, offer := range []NormalCapability{runtimeCapability, on, order} {
 		descriptor, err := EncodeNormalCapability(offer)
 		if err != nil {
 			t.Fatal(err)
 		}
 		m := record.SessionManifest{Capability: [24]byte(descriptor), Roles: 1, CreditMessages: 1, CreditBytes: 1024, CreditOperations: 1}
 		f, _ := controlFrame(t, NormalControl, Control, m)
-		for _, session := range []NormalCapability{runtimeCapability, on} {
+		for _, session := range []NormalCapability{runtimeCapability, on, order} {
 			if _, err := EncodeNormalFrame(f, MaxMessage, session); (err == nil) != (offer == session) {
 				t.Fatalf("manifest %d on %d: %v", offer.Features, session.Features, err)
 			}
 		}
+	}
+}
+
+// Beside the one order a session has its messages, those of transactions and the frontend's, and nothing of a takeover.
+func TestFrontendBesideTheOneOrder(t *testing.T) {
+	capability := NormalCapability{3, 3, 3, 3, OrderFrontendFeatures}
+	raw, err := EncodeFrontend(frontendExample())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := frontendExample().Header
+	f := Frame{Kind: Frontend, Class: Control, Session: h.Session, Connection: uid(8), Source: h.Sender.Node, SourceIncarnation: h.Sender.Incarnation,
+		Destination: h.Receiver.Node, DestinationIncarnation: h.Receiver.Incarnation, Correlation: frontendExample().ID, Binding: h.Closure, Body: raw}
+	for _, c := range []NormalCapability{capability, {3, 3, 3, 3, 15}} {
+		if _, err := EncodeNormalFrame(f, MaxMessage, c); (err == nil) != (c == capability) {
+			t.Errorf("a call with features %d: %v", c.Features, err)
+		}
+	}
+	for _, v := range append(transactionPayloads(), record.OrderKnown{Order: uid(7)}) {
+		m, _ := controlFrame(t, NormalControl, Live, v)
+		wire, err := EncodeNormalFrame(m, MaxMessage, capability)
+		if err == nil {
+			_, err = DecodeNormalFrame(wire, MaxMessage, capability)
+		}
+		if err != nil {
+			t.Errorf("%T: %v", v, err)
+		}
+	}
+	if _, err := EncodeNormalCapability(NormalCapability{3, 3, 3, 3, OrderFrontendFeatures | 16}); err == nil {
+		t.Error("with a takeover")
 	}
 }
 

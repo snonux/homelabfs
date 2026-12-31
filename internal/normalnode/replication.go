@@ -137,7 +137,8 @@ type Replication struct {
 	local   record.Launch
 	deps    Dependencies
 	auth    *authz.Authorizer
-	ordered bool // immutable, track the worker while excluding a replica
+	ordered bool          // immutable, track the worker while excluding a replica
+	asked   chan struct{} // somebody asked the service of transactions here (askedTransactions); one place
 
 	// pinned is B's pin of its copy of A's stream as the catch-up last noted it, and pinRefused
 	// the size of the new frame of that stream that the receiver refused last for it, 0 if it
@@ -206,7 +207,7 @@ func NewReplication(local record.Launch, deps Dependencies) (*Replication, error
 	if err != nil {
 		return nil, err
 	}
-	return &Replication{local: local, deps: deps, auth: auth, sessions: map[fsapi.UUID]*session{}}, nil
+	return &Replication{local: local, deps: deps, auth: auth, sessions: map[fsapi.UUID]*session{}, asked: make(chan struct{}, 1)}, nil
 }
 
 // Authorizer is the normal-role transport authorizer of this lifetime.

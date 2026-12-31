@@ -7,7 +7,7 @@ import "time"
 // whole run (normalnode, LabEndpoint), so there silence must not end it: an
 // idle client, or one that reads only at C, sends nothing between A and C.
 //
-// Only a session with FrontendFeatures therefore has PING, on each of its
+// Only a session with the frontend feature therefore has PING, on each of its
 // connections. The writer sends one whenever it wrote nothing for a third of
 // Config.Timeout. The receiver checks its identities as for every frame and
 // drops it: it reaches no Authorizer and no owner, and there is no PONG. It says
@@ -16,7 +16,7 @@ import "time"
 
 // keepalives reports whether this connection's session has PING.
 func (n *NormalCapability) keepalives() bool {
-	return n != nil && n.Features == FrontendFeatures
+	return n != nil && n.frontend()
 }
 
 // keepaliveFrame reports an acceptable PING of such a session.

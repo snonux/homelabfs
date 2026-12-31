@@ -2,9 +2,9 @@ package daemoncli
 
 // Transactions through the distributed core (r15; key all_origin_transactions, off by default;
 // docs/spec/Transactions/17-the-key.md). With the key A orders transactions beside the writes of
-// all nodes, B keeps what A does in one, and every node keeps the starts that they agree on. No
-// command and no mount asks for a transaction yet: normalnode.Node.Transactions is for a caller
-// in this process.
+// all nodes, B keeps what A does in one, and every node keeps the starts that they agree on. The
+// command homelabfs transaction asks for one at A. A mount (all_origin_nfs_lab_mount) goes beside
+// them: its changes are ordinary writes, and it sees what a transaction did.
 
 import (
 	"cmp"
@@ -24,8 +24,10 @@ func checkTransactions(c Config) error {
 		return nil
 	case !c.AllOriginClientIO || !c.AllOriginRetention:
 		return errors.New("all_origin_transactions requires all_origin_client_io and all_origin_retention")
-	case c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotCheckpoints || hasLabNFSKey(c):
-		return errors.New("all_origin_transactions excludes all_origin_checkpoints, _retirement, _snapshot_holder, _snapshot_checkpoints and the all_origin_nfs_lab keys: no checkpoint can hold a transaction yet, and no mount goes beside one")
+	case c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotCheckpoints || c.AllOriginNFSLabRestart:
+		return errors.New("all_origin_transactions excludes all_origin_checkpoints, _retirement, _snapshot_holder, _snapshot_checkpoints and _nfs_lab_restart: no checkpoint can hold a transaction yet")
+	case hasLabNFSKey(c) && !c.AllOriginNFSLabMount || c.AllOriginNFSLabTakeover || c.AllOriginNFSLabLarge:
+		return errors.New("all_origin_transactions takes the all_origin_nfs_lab keys only with all_origin_nfs_lab_mount and without _takeover and _large: numbered requests exclude transactions, a mount behind a takeover is not told yet what became of its calls, and the starts of a larger volume were not tried")
 	case c.AllOriginTransition || c.AllOriginAcceptLoss || c.AllOriginEmergency || c.AllOriginPlacement || c.AllOriginReplicaInspect || c.AllOriginRestored || c.Trim:
 		return errors.New("all_origin_transactions excludes all_origin_transition, _accept_loss, _emergency, _placement, _replica_inspect, _restored and trim: nobody has shown yet that they go with transactions")
 	}

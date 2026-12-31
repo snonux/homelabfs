@@ -44,6 +44,9 @@ func (s *SessionCarrier) capability() transport.NormalCapability {
 	cap := runtimeCapability
 	if s.lab != nil {
 		cap.Features = transport.FrontendFeatures
+		if s.repl.roles != nil && s.repl.roles.cfg.runs != nil {
+			cap.Features = transport.OrderFrontendFeatures
+		}
 	}
 	return cap
 }
@@ -185,7 +188,7 @@ func (r *labRoute) handle(m labMessage, last *labAnswer) error {
 		return ErrNotReady
 	}
 	if x, ok := m.body.(transport.FrontendRecord); ok && r.c.mount != nil {
-		answer, err := transport.NewFrontendAnswer(x, r.c.mount.answer(x.Body))
+		answer, err := transport.NewFrontendAnswer(x, r.c.mount.answer(m.link.header.Session, x.Body))
 		if err != nil {
 			return err
 		}

@@ -16,7 +16,7 @@ import (
 // T6; docs/spec/Takeover/12-participant-messages.md): CONTROL with kinds 49 to 51
 // and nothing else, no records; only an Endpoint with Config.Takeover has it.
 // Only an Endpoint with Config.Normal set (off by default) negotiates 3, 7, 15
-// or 67 (frontend calls), or the isolated restart descriptor 34. Emergency 2.0 is separate.
+// or 67 or 79 (frontend calls), or the isolated restart descriptor 34. Emergency 2.0 is separate.
 // support for normal 3.0 does not imply emergency or mixed-version service.
 type NormalCapability struct {
 	Journal, Protocol, Control, Recovery uint16
@@ -30,6 +30,7 @@ func (c NormalCapability) controls() bool     { return c.Features&2 != 0 }
 func (c NormalCapability) transactions() bool { return c.Features&4 != 0 }
 func (c NormalCapability) order() bool        { return c.Features&8 != 0 }
 func (c NormalCapability) takeover() bool     { return c.Features&16 != 0 }
+func (c NormalCapability) frontend() bool     { return c.Features&64 != 0 }
 
 // takeoverFeatures is the one value of a takeover session: control and bit 4.
 const takeoverFeatures = 2 | 16
@@ -184,11 +185,11 @@ func DecodeNormalFrame(b []byte, limit uint32, c NormalCapability) (Frame, error
 // validateNormalCapability accepts the representation-only descriptor
 // (features 1) and the runtime descriptors (features 3, records and control;
 // features 7, the transaction kinds too; features 15, the one order too) and that
-// of a takeover (18), ordered restart (34) or M1 frontend (67) session.
+// of a takeover (18), ordered restart (34) or M1 frontend (67, or 79 with the one order) session.
 func validateNormalCapability(c NormalCapability) error {
 	if c.Journal == 3 && c.Protocol == 3 && c.Control == 3 && c.Recovery == 3 {
 		switch c.Features {
-		case 1, 3, 7, 15, takeoverFeatures, RestartFeatures, FrontendFeatures:
+		case 1, 3, 7, 15, takeoverFeatures, RestartFeatures, FrontendFeatures, OrderFrontendFeatures:
 			return nil
 		}
 	}
@@ -215,7 +216,7 @@ func validateNormalMessage(f Frame, c NormalCapability) error {
 		}
 		return validateControlBody(f, c)
 	case Frontend:
-		if c.Features != FrontendFeatures {
+		if !c.frontend() {
 			return fmt.Errorf("frontend without negotiated feature")
 		}
 		_, err := DecodeFrontendFrame(f)
@@ -248,7 +249,7 @@ func validateControlBody(f Frame, n NormalCapability) error {
 	}
 	if m, ok := c.Payload.(record.SessionManifest); ok {
 		capability, err := DecodeNormalCapability(m.Capability[:])
-		if err != nil || (capability.Features == FrontendFeatures) != (n.Features == FrontendFeatures) {
+		if err != nil || (capability.frontend() || n.frontend()) && capability != n {
 			return fmt.Errorf("frontend feature differs from session manifest")
 		}
 	}

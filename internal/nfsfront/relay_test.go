@@ -29,7 +29,7 @@ func (r *relayTo) Relay(_ context.Context, record []byte) ([]byte, error) {
 	if r.mute.Load() {
 		return nil, nil
 	}
-	return r.server.Relayed(record), nil
+	return r.server.Relayed(context.Background(), record), nil
 }
 
 func (r *relayTo) FinalRefusal() (fsapi.Errno, bool) { return fsapi.IO, r.broken.Load() }
@@ -224,15 +224,15 @@ func TestRelayWithoutAnAnswer(t *testing.T) {
 func TestRelayedNeedsAServingFrontEnd(t *testing.T) {
 	r, _, dial := newRelayRig(t)
 	_ = dial().mnt("/")
-	if got := r.srv.Relayed([]byte("not a call")); got != nil {
+	if got := r.srv.Relayed(context.Background(), []byte("not a call")); got != nil {
 		t.Fatalf("garbage: %x", got)
 	}
 	s := r.srv
-	if got := s.Relayed(nullCall()); got == nil {
+	if got := s.Relayed(context.Background(), nullCall()); got == nil {
 		t.Fatal("no answer while it serves")
 	}
 	r.stop()
-	if got := s.Relayed(nullCall()); got != nil {
+	if got := s.Relayed(context.Background(), nullCall()); got != nil {
 		t.Fatalf("after Close: %x", got)
 	}
 }
