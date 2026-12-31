@@ -3,6 +3,7 @@ package normalnode
 import (
 	"context"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -31,6 +32,7 @@ type syncRoute struct {
 	issued  bool
 	since   time.Time
 	late    bool
+	holds   *atomic.Pointer[record.Launch] // slotHold.sync
 	frame   []byte
 	durable *record.Durable
 }
@@ -71,7 +73,8 @@ func (s *syncRoute) BarrierDone(ctx context.Context, to record.Launch, d sequenc
 }
 
 func (s *syncRoute) clear() {
-	*s = syncRoute{Network: s.Network, link: s.link, count: s.count}
+	s.holds.Store(nil)
+	*s = syncRoute{Network: s.Network, link: s.link, count: s.count, holds: s.holds}
 }
 
 // endSync ends the barrier that its origin cancels on the session after the one it was
@@ -95,6 +98,9 @@ func (c *closure) checkSyncHolder(ctx context.Context, now time.Time, limit time
 	}
 	if now.Sub(s.since) >= limit {
 		s.late = true
+		if s.issued { // else it waits itself, and the status names what it waits for
+			s.holds.Store(&s.header.Sender)
+		}
 		return c.machine.DenyQueued(ctx, fsapi.Unavailable)
 	}
 	return nil

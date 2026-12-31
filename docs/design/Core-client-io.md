@@ -158,7 +158,7 @@ later write of the same client.
 
 **Blocked on purpose (fail closed).** The killed holder: its journal may hold a COMMIT.
 A reports `WAITING(slot-holder)` with the node and the slot, in the daemon's log, from
-`slotHolderWait` until the slot ends. It is the condition for which a transition has
+`slotHolderWait` until the slot ends, and with the node for a sync that is open so long. It is the condition for which a transition has
 `WAITING(origin-close)`, seen without a transition. The way out is the transition of `ad5`
 (6a refuses a new authority over this data). The ordered restart of C below
 requires a known predecessor and cannot resolve this outstanding grant.

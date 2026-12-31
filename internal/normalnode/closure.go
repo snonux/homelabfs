@@ -303,7 +303,7 @@ func (s *roleState) syncsOver(c *closure, n sequencer.Network) (sequencer.Networ
 	if !ok {
 		return nil, fmt.Errorf("client Sync needs the session carrier")
 	}
-	c.syncRoute = &syncRoute{Network: n, link: link}
+	c.syncRoute = &syncRoute{Network: n, link: link, holds: &c.hold.sync}
 	return c.syncRoute, nil
 }
 

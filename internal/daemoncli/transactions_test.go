@@ -366,7 +366,7 @@ func TestTheKeyOfTransactions(t *testing.T) {
 	if err := checkW1Keys(mount, true); err != nil {
 		t.Fatal(err)
 	}
-	if r := serveReplication(mount, nil, nil); r.Transactions == nil || !r.Client.Barriers || !r.Client.LabMount || r.Client.Numbered || r.Client.LabTakeover {
+	if r := serveReplication(mount, nil, nil); r.Transactions == nil || !r.Client.Barriers || !r.Client.LabMount || r.Client.Numbered || !r.Client.LabTakeover {
 		t.Fatalf("%+v", r.Client)
 	}
 }

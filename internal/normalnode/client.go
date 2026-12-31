@@ -64,7 +64,7 @@ type ClientOptions struct {
 	// the A and B that run on (restart_published.go). All three peers must have it.
 	LabRestart bool
 	// LabTakeover lets a LabMount go on over a takeover (lab_mount_takeover.go). All three peers must have it. It needs Retirement and
-	// excludes LabRestart.
+	// excludes LabRestart. Transactions have it without a takeover too: the volume outlives a session with C, and so does C's mount.
 	LabTakeover bool
 	// LabAgain says that this node ran before. With LabTakeover its export then opens only under a successor that names this launch.
 	LabAgain bool

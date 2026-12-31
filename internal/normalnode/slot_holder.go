@@ -35,6 +35,7 @@ type slotHold struct {
 	serial        uint64 // of the slot seen last, 0: none was open
 	since         time.Time
 	late          atomic.Pointer[sequencer.Holder] // set once it was open for too long
+	sync          atomic.Pointer[record.Launch]    // whose sync has its cut and was open for too long: it holds the order like a slot
 	open          atomic.Pointer[sequencer.Holder] // the slot of a write that was open at the last look, for ownWait
 	seen          atomic.Pointer[slotSeen]         // since when the looks see that slot open, for PartnerWait
 }
@@ -308,7 +309,7 @@ func (w *holderWatch) Close() error {
 
 // SlotWait reports on A that a takeover stopped it, or that a move stopped its new grants, or
 // that one node has held the closure's slot for longer than slotHolderWait, so that writes are
-// refused, or that a decided transaction of an earlier authority is not finished yet, or nil.
+// refused, or that its sync is, or that a decided transaction of an earlier authority is not finished yet, or nil.
 // It takes no lock that a step of A holds for longer than a moment.
 func (r *Replication) SlotWait() error {
 	cl := r.clientClosure()
@@ -330,6 +331,9 @@ func (r *Replication) SlotWait() error {
 		return err
 	}
 	if h == nil {
+		if of := cl.hold.sync.Load(); of != nil {
+			return fmt.Errorf("WAITING(slot-holder): node %v has not ended a sync; every other write is refused until it does, or until a new authority", of.Node)
+		}
 		return nil
 	}
 	return fmt.Errorf("WAITING(slot-holder): node %v has not ended slot %d; every other write is refused until it does, or until a new authority", h.Launch.Node, h.Slot.Serial)

@@ -1,8 +1,6 @@
 package daemoncli
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -10,7 +8,6 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
-	"git.buetow.org/homelabfs/internal/transport"
 )
 
 func withLabTransactions(c *Config) { c.AllOriginTransactions, c.AllOriginRetention = true, true }
@@ -60,10 +57,12 @@ func changesOver(n int) int {
 
 const nfsNoSpace = 28
 
+const labOutlived = "lab NFS: this node's export is over" // the volume goes on
+
 func (x *labMounts) neverOver() {
 	x.t.Helper()
 	for _, m := range []int{0, 2} {
-		if strings.Contains(x.logs[m].String(), labOver) {
+		if log := x.logs[m].String(); strings.Contains(log, labOver) || strings.Contains(log, labOutlived) {
 			x.t.Errorf("daemon %d calls a good run over", m)
 		}
 	}
@@ -161,36 +160,4 @@ func TestASyncMeetsTransactions(t *testing.T) {
 	}
 	x.neverOver()
 	t.Logf("%d and %d writes", wrote[0], wrote[2])
-}
-
-// C is cut off right behind a sync, whose frame is the last of its journal. That ends the mounts, as without transactions, but not the volume: A and B
-// have all of C's frames, so transactions go on over their starts. (B takes no client beside a mount, so nobody reads here.)
-func TestTransactionsBehindTheLastSyncOfC(t *testing.T) {
-	mark := filepath.Join(t.TempDir(), "cut")
-	o := txnServeOptions()
-	next := 0
-	o.network = func(_ Config, below transport.Network) transport.Network {
-		if next++; next == 3 { // they start in order
-			return cutNet{below, mark}
-		}
-		return below
-	}
-	x, s := mountTransactions(t, o)
-	file := x.create(2, "file")
-	for n := range 10 {
-		if st := x.write(2, file, "turn "+itoa(n)); st != 0 {
-			t.Fatalf("WRITE: %d", st)
-		}
-	}
-	if err := os.WriteFile(mark, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	name := "file"
-	for n := range changesOver(2) {
-		to := "to" + itoa(n)
-		if out := s.rename(name, to); out.State != fsapi.Committed {
-			t.Fatalf("transaction %d without C: %+v", n, out)
-		}
-		name = to
-	}
 }

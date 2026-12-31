@@ -44,6 +44,8 @@ type labNFSSettings struct {
 	bytes  int64
 	// retires: node A forgets what its checkpoints prove, so the volume goes on.
 	retires bool
+	// outlived: with transactions the volume goes on where this node's export has ended.
+	outlived bool
 }
 
 func hasLabNFSKey(c Config) bool {
@@ -100,7 +102,7 @@ func labNFSSettingsOf(c Config) (*labNFSSettings, error) {
 			return nil, errors.New("all_origin_nfs_lab_second_client must differ from all_origin_nfs_lab_client")
 		}
 	}
-	return &labNFSSettings{listen, client, second, c.AllOriginNFSLabMount, c.AllOriginNFSLabRestart, c.AllOriginNFSLabTakeover, labLogicalBytes(c), c.AllOriginRetirement}, nil
+	return &labNFSSettings{listen, client, second, c.AllOriginNFSLabMount, c.AllOriginNFSLabRestart, c.AllOriginNFSLabTakeover, labLogicalBytes(c), c.AllOriginRetirement, c.AllOriginTransactions}, nil
 }
 
 // labClient is one address that an export at listen may admit.
@@ -258,7 +260,7 @@ func (l *labNFS) run(ctx context.Context, s *replicationServe) {
 					continue
 				}
 			}
-			if l.over {
+			if l.over || l.outlived {
 				s.log.Error("lab NFS: this node's export is over: it relayed to node C and that session ended, or this node leads now, or its own disk failed; every call gets an error from now on. The clients mount at the node that serves: C, or behind a takeover the partner")
 				continue
 			}
