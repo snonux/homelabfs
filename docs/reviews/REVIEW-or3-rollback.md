@@ -24,4 +24,4 @@ what was found; each test says what it holds.
 (`TestRv2ANamedTakeoverThatActivates`).
 
 **Limits that stay:** 31 predecessors, 48 ended generations, 32 superseded names; two nodes lost behind `L2`; what only a lost disk knew is not in the
-count of lost writes. **Not checked:** real ZFS, a kernel client and a power cut (R7); a set with transactions, which is refused.
+count of lost writes. Real ZFS and a kernel client came with [R7](../design/Rollback-in-the-daemon.md#seen-in-vms). **Not checked:** a power cut in the middle of a rollback; a set with transactions, which is refused.
