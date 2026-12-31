@@ -465,7 +465,7 @@ func TestAFrameOfALostSyncIsKept(t *testing.T) {
 	c.away(roleB, first)
 	c.net.settle()
 	c.net.lose.set(nil)
-	c.code(q)
+	_ = c.code(q)
 	ref, err := record.NormalReference(raw)
 	if err != nil {
 		t.Fatal(err)

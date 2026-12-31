@@ -227,7 +227,7 @@ func TestReviewStop2FindingALostSyncLeavesAGap(t *testing.T) {
 				c.net.settle()
 				c.net.lose.set(nil)
 				c.net.open(roleA, roleB)
-				c.code(q)
+				_ = c.code(q)
 				c.until("A holds nothing", c.quiescent)
 				c.writes(roleB, "own again")
 				c.net.settle()
