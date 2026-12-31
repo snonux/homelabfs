@@ -16,7 +16,7 @@ type Attempt struct {
 	Base      uint64 // the last slot that the predecessor's manifest installed
 	Excluded  []record.Launch
 	// Equivalents replace the reports of nodes that have none. Whoever hands them in has
-	// verified their proof (S4). Those of LostSequencer are held against the reports again.
+	// verified their proof (S4). Those of LostSequencer and of LostPartner are held against the reports again.
 	Equivalents []selection.Equivalent
 	// NoOwnWrites: it is proven that the sequencer never had a client of its own nor ran a transaction under this authority: the
 	// phase slots of one have the sequencer as their origin too. No disk but its own can show that. Without it only a partner that kept its RAM can stand for a lost sequencer.
@@ -75,10 +75,13 @@ func InputOf(a Attempt, reports []Report) (selection.Input, error) {
 	for _, g := range in.Grants {
 		in.Frontier.Through = max(in.Frontier.Through, g.Serial)
 	}
-	if reported[a.Authority.Sequencer.Node] && reported[a.Authority.OwnerPartner.Node] {
-		in.Frontier.Basis = selection.FrontierSurvey
-	} else {
+	switch {
+	case !reported[a.Authority.Sequencer.Node]:
 		a.withoutSequencer(&in, counted)
+	case !reported[a.Authority.OwnerPartner.Node]:
+		a.withoutPartner(&in, counted)
+	default:
+		in.Frontier.Basis = selection.FrontierSurvey
 	}
 	return in, nil
 }

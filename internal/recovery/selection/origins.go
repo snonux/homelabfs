@@ -64,6 +64,8 @@ func (s *state) acceptEquivalent(o record.Launch) {
 			why = "equivalent without frontier proof"
 		case e.Proof == FrontierLostSequencer && !s.ofLost(o):
 			why = "only the sequencer can be given up"
+		case e.Proof == FrontierLostPartner && !s.ofLostPartner(o):
+			why = "only the owner partner can be given up beside the sequencer"
 		case e.IssuedThrough < last:
 			why = "equivalent frontier ends before the lifetime's last grant"
 		default:

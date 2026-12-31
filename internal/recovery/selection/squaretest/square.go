@@ -53,6 +53,7 @@ func Select(in selection.Input) selection.Decision {
 	s.checkOrigins()
 	s.checkDisks()
 	s.checkLost()
+	s.checkLostPartner()
 	s.checkPositions()
 	var cut []selection.Slot
 	if frontier {
@@ -466,6 +467,46 @@ func (s *state) declinedByNext(g selection.Grant, c selection.Choice) bool {
 	return !slices.ContainsFunc(s.in.Adoptions, sealed) // else the seal is there, and it decides
 }
 
+// checkLostPartner requires what the proof stands on: no disk of the partner, that of everybody else, and each grant from a
+// sequencer that reported itself.
+func (s *state) checkLostPartner() {
+	if s.in.Frontier.Basis != selection.FrontierLostPartner {
+		return
+	}
+	if s.in.LostPartner == nil {
+		s.block(selection.ReasonUnknownFrontier, 0, record.Launch{}, "nothing says which partner is lost")
+		return
+	}
+	lost := *s.in.LostPartner
+	if _, read := s.disks[lost]; read {
+		s.block(selection.ReasonContradiction, 0, record.Launch{Node: lost}, "the disk of the lost partner is in the survey")
+	}
+	for _, n := range s.in.Admitted {
+		if _, read := s.disks[n]; !read && n != lost {
+			s.block(selection.ReasonMissingReport, 0, record.Launch{Node: n}, "no sealed disk, and that of the owner partner is lost")
+		}
+	}
+	for _, g := range s.grants {
+		by := g.Ref.Creator
+		if by.Node == lost {
+			s.block(selection.ReasonContradiction, g.Serial, by, "a grant by the lost partner")
+		} else if !s.closures[by].direct {
+			s.block(selection.ReasonUnknownFrontier, g.Serial, by, "the sequencer of the grant did not report")
+		}
+	}
+}
+
+func (s *state) ofLostPartner(o record.Launch) bool {
+	return s.in.Frontier.Basis == selection.FrontierLostPartner && s.in.LostPartner != nil && *s.in.LostPartner == o.Node
+}
+
+// neverSelected reports whether g is above all that is selected, and no frame says more of it.
+func (s *state) neverSelected(g selection.Grant) bool {
+	return g.Serial > s.selected && !slices.ContainsFunc(s.in.Choices, func(c selection.Choice) bool { return c.Grant == g.Ref }) &&
+		!slices.ContainsFunc(s.in.Selections, func(c selection.Selection) bool { return c.Grant == g.Ref }) &&
+		!slices.ContainsFunc(s.in.Results, func(r selection.Result) bool { return r.Grant == g.Ref })
+}
+
 // checkOrigins requires a sealed report or an accepted equivalent for every
 // listed origin lifetime and every origin of a grant in range, and collects
 // the durable prefixes the accepted evidence names.
@@ -528,6 +569,8 @@ func (s *state) acceptEquivalent(o record.Launch) {
 			why = "equivalent without frontier proof"
 		case e.Proof == selection.FrontierLostSequencer && !s.ofLost(o):
 			why = "only the sequencer can be given up"
+		case e.Proof == selection.FrontierLostPartner && !s.ofLostPartner(o):
+			why = "only the owner partner can be given up beside the sequencer"
 		case e.IssuedThrough < last:
 			why = "equivalent frontier ends before the lifetime's last grant"
 		default:
@@ -575,7 +618,7 @@ func (s *state) checkDisks() {
 		switch {
 		case !read && s.replaced(n):
 			// What else its disk said is unknown. Of a lost sequencer it could only deny an end that the origin's own disk lost.
-			s.absence = s.absence && s.ofLost(record.Launch{Node: n})
+			s.absence = s.absence && (s.ofLost(record.Launch{Node: n}) || s.ofLostPartner(record.Launch{Node: n}))
 		case !read:
 			s.block(selection.ReasonMissingReport, 0, record.Launch{Node: n}, "no sealed disk")
 		}
@@ -604,10 +647,10 @@ func (s *state) replaced(node record.UUID) bool {
 	found := false
 	for l, c := range s.closures {
 		if l.Node == node {
-			if c.direct {
+			if c.direct && !s.ofLostPartner(l) { // of that one the sequencer can have sealed an earlier launch
 				return false
 			}
-			found = true
+			found = found || !c.direct
 		}
 	}
 	return found
@@ -651,6 +694,10 @@ func (s *state) checkStatement(st selection.Statement) {
 func (s *state) absent(g selection.Grant) bool {
 	if s.ofLost(g.Origin) {
 		return s.absence && s.closures[g.Origin].equivalent && s.mayBeOpen(g)
+	}
+	if s.ofLostPartner(g.Origin) {
+		c := s.closures[g.Origin]
+		return s.absence && (c.direct || c.equivalent) && s.neverSelected(g)
 	}
 	d, read := s.disks[g.Origin.Node]
 	return s.closures[g.Origin].direct && s.absence && read && d.Unread == "" && d.Mark == ""

@@ -181,10 +181,18 @@ type Basis struct {
 	Own     selection.OwnWrites
 }
 
-// BasisOf is that of proven. Another proof than that of LostSequencer is not in it, and no node can decide by it.
+// proof is what stands for the launches that are given up: those of the owner partner, or of the sequencer.
+func (b Basis) proof(a record.NormalAuthority) selection.FrontierBasis {
+	if len(b.GivenUp) > 0 && b.GivenUp[0].Node == a.OwnerPartner.Node {
+		return selection.FrontierLostPartner
+	}
+	return selection.FrontierLostSequencer
+}
+
+// BasisOf is that of proven. Another proof than that of LostSequencer or of LostPartner is not in it, and no node can decide by it.
 func BasisOf(proven []selection.Equivalent) (out Basis) {
 	for _, e := range proven {
-		if e.Proof == selection.FrontierLostSequencer {
+		if e.Proof == selection.FrontierLostSequencer || e.Proof == selection.FrontierLostPartner {
 			out.GivenUp, out.Own = append(out.GivenUp, e.Missing), e.Own
 		}
 	}
@@ -211,7 +219,7 @@ func (b Both) Attempt(a record.NormalAuthority, p record.TransitionPromise) Atte
 		}
 	}
 	for _, l := range b.Basis.GivenUp {
-		out.Equivalents = append(out.Equivalents, selection.Equivalent{Missing: l, Proof: selection.FrontierLostSequencer, Own: b.Basis.Own})
+		out.Equivalents = append(out.Equivalents, selection.Equivalent{Missing: l, Proof: b.Basis.proof(a), Own: b.Basis.Own})
 	}
 	return out
 }
@@ -226,6 +234,16 @@ func (b Both) Check(a record.NormalAuthority, p record.TransitionPromise) error 
 		said = append(said, r.Records...)
 	}
 	attempt := b.Attempt(a, p)
+	if b.Basis.proof(a) == selection.FrontierLostPartner {
+		err := attempt.lostPartner(said)
+		if b.Basis.Own != selection.OwnUnknown {
+			err = errors.Join(err, fmt.Errorf("%w: a word about clients of a sequencer that is not lost", ErrNotProven))
+		}
+		if err != nil {
+			return fmt.Errorf("%w: what is said to be proven of the lost owner partner is not so by the reports: %w", ErrPair, err)
+		}
+		return nil
+	}
 	attempt.Kept = KeptWord{}
 	if len(b.Disks) > 0 { // both have the same journals; without any there is no set, whatever is said
 		var err error
