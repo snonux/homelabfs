@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -152,20 +153,46 @@ func (c *CatchUp) filler() *copyFiller {
 // of its last write from its own disk and A's memory. If that disk is lost now, or comes back as
 // an older one, A's memory is the only place that has it, and it ends with A's process. So A
 // does not leave it to the next checkpoint, which an idle volume may not make.
+//
+// A session of every node does not say that nothing is left to do: a node can be back in another
+// launch before A looked. So only the same launches as in the last step that found all of it here
+// spare A the look.
 func (c *CatchUp) fillGone(ctx context.Context, a record.NormalAuthority, generation uint64) {
 	cl := c.repl.clientClosure()
-	if cl == nil || len(c.transport.carrier.readyLinks()) >= len(a.Admitted)-1 {
+	if cl == nil {
+		return
+	}
+	here := map[record.Launch]bool{}
+	for _, l := range c.transport.carrier.readyLinks() {
+		here[l.launch] = true
+	}
+	if c.gone.spares(here, len(a.Admitted)-1) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, goneLimit)
 	defer cancel()
-	err := c.filler().fillGone(ctx, cl, c.self.Node, generation, time.Now().Add(goneLimit))
+	whole, err := c.filler().fillGone(ctx, cl, c.self.Node, generation, time.Now().Add(goneLimit))
+	c.gone.looked(here, whole)
 	c.o.Report("copy of a node that is gone", record.UUID{}, err)
 }
 
+// goneLooks remembers with which launches A had a session when nothing was left to do.
+type goneLooks struct{ whole map[record.Launch]bool }
+
+func (g *goneLooks) spares(here map[record.Launch]bool, others int) bool {
+	return len(here) >= others && maps.Equal(here, g.whole)
+}
+
+func (g *goneLooks) looked(here map[record.Launch]bool, whole bool) {
+	if g.whole = nil; whole {
+		g.whole = here
+	}
+}
+
 // fillGone fills the copies of the nodes without a session, up to what they called durable. A
-// copy that took something in this call is no error: the next one goes on.
-func (f *copyFiller) fillGone(ctx context.Context, cl *closure, self record.UUID, generation uint64, end time.Time) error {
+// copy that took something in this call is no error: the next one goes on. whole says that nothing
+// is left to do for it.
+func (f *copyFiller) fillGone(ctx context.Context, cl *closure, self record.UUID, generation uint64, end time.Time) (whole bool, _ error) {
 	var covered []record.SourceCoverage
 	if err := cl.serial.Sequence(ctx, func(context.Context) error {
 		// The write under way too, once A certified it: the certificate names a frame of C then, and
@@ -173,9 +200,10 @@ func (f *copyFiller) fillGone(ctx context.Context, cl *closure, self record.UUID
 		covered = append(cl.machine.Coverage(), cl.machine.Chosen()...)
 		return nil
 	}); err != nil {
-		return nil // A's right is stopped, or its stream is busy: the next step asks again
+		return false, nil // A's right is stopped, or its stream is busy: the next step asks again
 	}
 	var errs error
+	whole = true
 	for _, s := range covered {
 		from := f.through(s.Stream)
 		if s.Stream.Origin == self || from >= s.Through || f.connected(s.Holder) {
@@ -184,8 +212,9 @@ func (f *copyFiller) fillGone(ctx context.Context, cl *closure, self record.UUID
 		if err := f.fill(ctx, cl, generation, s, end); err != nil && f.through(s.Stream) == from {
 			errs = errors.Join(errs, err)
 		}
+		whole = whole && f.through(s.Stream) >= s.Through
 	}
-	return errs
+	return whole, errs
 }
 
 func (t *catchUpTransport) connected(l record.Launch) bool {

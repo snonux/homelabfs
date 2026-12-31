@@ -101,7 +101,8 @@ func Hold(ctx context.Context, in Input) (_ *Held, retErr error) {
 	}
 	if in.Node == a.Sequencer.Node || in.Node == a.OwnerPartner.Node {
 		return nil, refused("this node is A or B of the volume now: the sequencer is node %s and its partner node %s. Only the disk of the third node can be filled: "+
-			"what that lacks was certified by A, and A's own journal says so", a.Sequencer.Node, a.OwnerPartner.Node)
+			"what that lacks was certified by A, and A's own journal says so. A takeover without this node makes it the third one, and then it needs no fill. "+
+			"Read the steps in docs/design/Fill-an-older-disk.md before that takeover: a disk from before the last one needs the files of takeover-base and a start with them first. Do not restart A meanwhile", a.Sequencer.Node, a.OwnerPartner.Node)
 	}
 	if err := h.open(ctx, ownName(0), in.Control, in.Node); err != nil {
 		return nil, err
