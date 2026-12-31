@@ -115,7 +115,7 @@ func TestEquivalentsOfAColdStart(t *testing.T) {
 		d.papers[id(nodeB)].noRAM = true
 		d.close.Survey.Equivalents = func(ctx context.Context, s Survey) ([]selection.Equivalent, error) {
 			s.Cold = r.cold
-			return Equivalents(r.word)(ctx, s)
+			return Equivalents(r.word, nil)(ctx, s)
 		}
 		s := d.sit(self, newDisk(t, 1, vfs.Lose, vfs.Lose))
 		a := s.start(cmd)

@@ -15,7 +15,7 @@ import (
 // and knows better ends the attempt. Without that, and without a partner
 // that kept its RAM, the attempt waits by the name of these clients. kept, if there is one, reads the set of a partner that kept
 // its RAM in the journals of this node, which has those of both since S2 (survey.KeptWordOf); nil: nobody wrote one.
-func WithoutSequencer(noOwnWrites bool, kept func(context.Context, record.NormalAuthority) (survey.KeptWord, error)) func(context.Context, Survey) ([]selection.Equivalent, error) {
+func WithoutSequencer(noOwnWrites bool, kept func(context.Context, Survey) (survey.KeptWord, error)) func(context.Context, Survey) ([]selection.Equivalent, error) {
 	return func(ctx context.Context, s Survey) ([]selection.Equivalent, error) {
 		var said []record.OriginCloseReport
 		for _, set := range s.Sets {
@@ -23,7 +23,7 @@ func WithoutSequencer(noOwnWrites bool, kept func(context.Context, record.Normal
 		}
 		a := survey.Attempt{Authority: s.Authority, Promise: s.Promise, Excluded: s.Excluded, NoOwnWrites: noOwnWrites}
 		if kept != nil {
-			word, err := kept(ctx, s.Authority)
+			word, err := kept(ctx, s)
 			if err != nil {
 				return nil, err
 			}

@@ -22,6 +22,7 @@ type KeptPartners struct {
 	mu   sync.Mutex
 	made origintxn.Partners
 	kept map[record.Hash]*KeptPartner
+	none map[record.Hash]*keptSet // see never
 }
 
 // KeptPartner is B of one authority. Nothing in it belongs to an install, which ends before
@@ -81,6 +82,9 @@ func (k *KeptPartners) For(cfg memory.Config, random io.Reader, tell func()) (*K
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if k.none[hash] != nil {
+		return nil, fmt.Errorf("normalnode: this launch wrote for a takeover that it never had B's roles for this authority: %w", origintxn.ErrRole)
+	}
 	if p := k.kept[hash]; p != nil {
 		if p.baseline != cfg.Baseline {
 			return nil, fmt.Errorf("normalnode: B's roles for this authority began with another baseline: %w", origintxn.ErrRole)

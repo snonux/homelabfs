@@ -14,6 +14,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 )
 
 // What B kept in memory goes into its own journal before its report for a takeover
@@ -52,6 +53,43 @@ func (k *KeptPartners) forReport(ctx context.Context, hash record.Hash) (s *kept
 		return nil, false, err
 	}
 	return &p.set, true, p.set.take(hash, frames)
+}
+
+// never is the set of a launch that B's authority names and that had no roles under the one with hash: it accepted nothing, and only
+// a whole set says so. The roles cannot begin any more behind it.
+func (k *KeptPartners) never(hash record.Hash) (*keptSet, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.kept[hash] != nil {
+		return nil, fmt.Errorf("normalnode: this launch has roles for this authority: %w", origintxn.ErrRole)
+	}
+	if s := k.none[hash]; s != nil {
+		return s, nil
+	}
+	s := new(keptSet)
+	if err := s.take(hash, nil); err != nil {
+		return nil, err
+	}
+	if k.none == nil {
+		k.none = map[record.Hash]*keptSet{}
+	}
+	k.none[hash] = s
+	return s, nil
+}
+
+// TakeoverKept is what S4 rests on under an authority with transactions: the word about the set that B wrote, from the disk of this
+// node, which has the journals of both since S2. Each node reads it again at S5.
+func (n *Node) TakeoverKept(ctx context.Context, s takeover.Survey) (none survey.KeptWord, err error) {
+	r, done, err := n.reportFor(ctx, s.Promise)
+	if err != nil {
+		return none, err
+	}
+	defer done()
+	d, _, err := r.standing(ctx)
+	if err != nil {
+		return none, err
+	}
+	return survey.KeptWordOf(r.authority, d.disk.Journals)
 }
 
 // take puts the frames in the order of their digests: the roles give them in none.

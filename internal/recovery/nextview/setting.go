@@ -17,6 +17,9 @@ var (
 	ErrSettingDiffers = fmt.Errorf("nextview: all_origin_nameless_end is not what the authority was made with: %w", logicalview.ErrNamelessEnd)
 	// ErrSettingContradicts: the authority says one setting and its checkpoint the other.
 	ErrSettingContradicts = errors.New("nextview: the old authority and its checkpoint say different settings of all_origin_nameless_end")
+	// ErrTransactions: whether the nodes run transactions is not what the authority says, or a view of ordinary writes alone is
+	// asked for under one that has them.
+	ErrTransactions = errors.New("nextview: what the authority says of transactions is not what this node does")
 )
 
 // Setting returns the setting of all_origin_nameless_end that old wrote with. checkpoint is
@@ -36,12 +39,21 @@ func Setting(old record.NormalAuthority, checkpoint *bool) (bool, error) {
 	return *checkpoint, nil
 }
 
-// CheckStated refuses a node whose key is not what a itself says of its history. A checks it
+// CheckStated refuses a node whose key is not what a itself says of its history, or whose runs, whether it is set for
+// transactions, is not. A checks it
 // before it makes its first view, so that what the authority says is what A does. One that says
 // nothing passes: it was made before an authority could say it.
-func CheckStated(a record.NormalAuthority, key bool) error {
+func CheckStated(a record.NormalAuthority, key, runs bool) error {
 	if on, known := a.NamelessEnd(); known && on != key {
 		return fmt.Errorf("%w: it says %t, and this node has %t", ErrSettingDiffers, on, key)
+	}
+	return CheckRuns(a, runs)
+}
+
+// CheckRuns is the second half of CheckStated, which holds at every node: B keeps what A does in a transaction, and C has its frames.
+func CheckRuns(a record.NormalAuthority, runs bool) error {
+	if on, known := a.Runs(); known && on != runs {
+		return fmt.Errorf("%w: it says %t, and this node has %t", ErrTransactions, on, runs)
 	}
 	return nil
 }

@@ -155,6 +155,11 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 	r.room = func(size int, frame receiver.CopyFrame) bool {
 		return c.roles.room.with(c.hold()).sparesCopy(context.Background(), size, frame)
 	}
+	if on, _ := a.Runs(); on && partner && !served {
+		if r.kept, err = n.repl.roles.partners.never(hash); err != nil {
+			return nil, err
+		}
+	}
 	if served && !r.lostRAM {
 		_, ram, err := n.ledgerFor(a, self).Preserve(ctx)
 		if err != nil {

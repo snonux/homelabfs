@@ -119,8 +119,8 @@ func (k *keeping) surveyedAt7b() (out [2]bothDisks, err error) {
 	}
 	// asked behind S2, as the controller does: both have all by then
 	merged := longest(k.t, disks[0].Journals, disks[1].Journals)
-	word := func(_ context.Context, a record.NormalAuthority) (survey.KeptWord, error) {
-		return survey.KeptWordOf(a, merged)
+	word := func(_ context.Context, s takeover.Survey) (survey.KeptWord, error) {
+		return survey.KeptWordOf(s.Authority, merged)
 	}
 	s := takeover.Survey{Authority: k.old, Promise: k.promise, Sets: sets[:], Excluded: []record.Launch{k.old.Sequencer}, Missing: []record.Launch{k.old.Sequencer}}
 	for _, role := range []int{roleB, roleC} {

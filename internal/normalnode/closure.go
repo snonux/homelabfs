@@ -165,7 +165,7 @@ func (s *roleState) captured(ctx context.Context, a record.NormalAuthority) (sna
 
 // view builds the committed view over A's captured baseline and its planner.
 func (s *roleState) view(ctx context.Context, a record.NormalAuthority, c *closure) (record.Hash, error) {
-	if err := nextview.CheckStated(a, s.cfg.NamelessEnd); err != nil {
+	if err := nextview.CheckStated(a, s.cfg.NamelessEnd, s.cfg.runs != nil); err != nil {
 		return record.Hash{}, err
 	}
 	after, begins := s.succeeds(c.hash), s.baseline

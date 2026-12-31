@@ -123,6 +123,9 @@ func (b *builder) start(ctx context.Context) error {
 	if starts != 1 || in.Verifier == nil || in.Grants == nil || len(in.Old.Volumes) != 1 {
 		return fmt.Errorf("nextview: %w: one volume, one start, its verifier and the grants are needed", fsapi.Invalid)
 	}
+	if on, _ := in.Old.Runs(); on { // only origintxn repeats those
+		return fmt.Errorf("%w: the old authority has them", ErrTransactions)
+	}
 	var says *bool
 	switch {
 	case in.Checkpoint != nil:
