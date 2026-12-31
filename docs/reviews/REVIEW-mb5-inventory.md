@@ -180,3 +180,19 @@ Ran: the six new tests, once each, on Linux without `-race`. Not run: the author
 - **2:** cured as proposed, also for a loopback address and a name.
 - **4, 6:** the text of the steps.
 - **5:** `Encode` refuses what is in a list twice; the steps ask for a trial on the host at once, as only that finds two persons or one view in two guests.
+
+## Second look at the commands (the reviewer)
+
+2026-12-31, only `02e6390a2`, by reading; no test ran. **Verdict: PASS.** All seven findings are cured, nothing is due before the merge.
+
+- **The lock is released on every path.** `at` calls `release` also if `LoadSum` fails; `lockJournalDir` closes what it opened if it refuses; a command that is killed loses it with its process. It is held for one read of
+  a small file, not while etcd is asked. A daemon that hangs at its end keeps its lock, so it is not off.
+- **No daemon is refused for good.** One that starts in that moment fails before it writes a journal, and an empty `normal-journal` that it made still counts as new. Its error speaks of "a start with trim"
+  (`openServedJournal`, or of the socket in `clearServeSocket`), which sends the operator the wrong way. *Nit, no date:* name `fence-statement` there too.
+- **The gap stays, as said before:** a daemon that has read the cluster file and has no lock yet counts as off, and goes on with what it read. So "whatever starts loads the files that are there now, or later
+  ones" in the comment of `daemon` is not true for it. The last line of the help covers it. *Nit, words.*
+- **`etcdHere`** fails closed for a name that nobody resolves and an endpoint that is no URL. It misses `0.0.0.0` and a proxy or forwarded address: these stay the person's word. One `--etcd-member` ends the
+  question, whatever its UUID is.
+- **The volume** of an older build is empty, so its answer refuses. The value is the one that the daemon started with, not that of the file.
+- **Twice in a list** is refused by `Encode` and `DecodeStatement`. A volume that is own and all-origin cannot come from the command, and the host refuses it.
+- **The text** says what the code does. The tests of 1, 3 and 5 that were turned round expect the refusal for its reason.
