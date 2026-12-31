@@ -78,7 +78,7 @@ func StartChecked(ctx context.Context, controlDir string, cluster, node fsapi.UU
 	if !cluster.Valid() || !node.Valid() || cluster == node {
 		return nil, fmt.Errorf("invalid cluster/node identity")
 	}
-	if err := checkControl(controlDir); err != nil {
+	if err := errors.Join(checkControl(controlDir), CheckNotShut(controlDir)); err != nil {
 		return nil, err
 	}
 	nodePath := filepath.Join(controlDir, "node.json")
@@ -95,7 +95,7 @@ func StartChecked(ctx context.Context, controlDir string, cluster, node fsapi.UU
 	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return nil, fmt.Errorf("exclusive node lifecycle: %w", err)
 	}
-	if err := checkIdentity(lock, node); err != nil {
+	if err := checkLocked(lock, controlDir, node); err != nil {
 		return nil, err
 	}
 	if check != nil {
@@ -110,7 +110,7 @@ func StartChecked(ctx context.Context, controlDir string, cluster, node fsapi.UU
 // nothing: no launch comes from it. It is for an offline command that changes what the next
 // start reads. It refuses at once while a daemon, or another such command, has the lock.
 func HoldNode(controlDir string, node fsapi.UUID) (_ io.Closer, retErr error) {
-	if err := checkControl(controlDir); err != nil {
+	if err := errors.Join(checkControl(controlDir), CheckNotShut(controlDir)); err != nil {
 		return nil, err
 	}
 	nodePath := filepath.Join(controlDir, "node.json")
@@ -126,7 +126,7 @@ func HoldNode(controlDir string, node fsapi.UUID) (_ io.Closer, retErr error) {
 	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return nil, fmt.Errorf("exclusive node lifecycle: a daemon of this node runs, or another command: %w", err)
 	}
-	if err := checkIdentity(lock, node); err != nil {
+	if err := checkLocked(lock, controlDir, node); err != nil {
 		return nil, err
 	}
 	return lock, nil
@@ -136,7 +136,7 @@ func HoldNode(controlDir string, node fsapi.UUID) (_ io.Closer, retErr error) {
 // takes no lock and changes nothing, so a start asks it before it makes anything there: the
 // directory can be the empty place of a disk that is not mounted (SEC09).
 func CheckNode(controlDir string, node fsapi.UUID) (retErr error) {
-	if err := checkControl(controlDir); err != nil {
+	if err := errors.Join(checkControl(controlDir), CheckNotShut(controlDir)); err != nil {
 		return err
 	}
 	nodePath := filepath.Join(controlDir, "node.json")
@@ -167,21 +167,34 @@ func (l *Lifetime) persist(ctx context.Context, controlDir string, cluster, node
 	return l, nil
 }
 
+// checkLocked looks again behind the lock: a rollback can have shut the directory while the file was open here and not locked yet.
+func checkLocked(lock *os.File, dir string, node fsapi.UUID) error {
+	if err := CheckNotShut(dir); err != nil {
+		return err
+	}
+	return checkIdentity(lock, node)
+}
+
 // checkIdentity checks that the locked node.json names node.
 func checkIdentity(lock *os.File, node fsapi.UUID) error {
 	data, err := io.ReadAll(io.LimitReader(lock, 4097))
 	if err != nil {
 		return err
 	}
+	return identifies(data, lock.Name(), node)
+}
+
+// identifies checks that data, the text of the node.json at path, names node.
+func identifies(data []byte, path string, node fsapi.UUID) error {
 	if len(data) > 4096 {
-		return fmt.Errorf("node identity %s is oversized", lock.Name())
+		return fmt.Errorf("node identity %s is oversized", path)
 	}
 	var n nodeManifest
 	if err := decodeStrict(data, &n); err != nil {
-		return nodeError(lock.Name(), err)
+		return nodeError(path, err)
 	}
 	if n.FormatVersion != 1 || n.Node != node.String() {
-		return fmt.Errorf("node identity mismatch: %s names %s", lock.Name(), n.Node)
+		return fmt.Errorf("node identity mismatch: %s names %s", path, n.Node)
 	}
 	return nil
 }

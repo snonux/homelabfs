@@ -187,12 +187,13 @@ func TestReaddirListsLargeDirectoryInPages(t *testing.T) {
 }
 
 func TestReaddirCookies(t *testing.T) {
-	c := newRig(t, nil).dial()
+	r := newRig(t, nil)
+	c := r.dial()
 	root := c.mnt("/")
 	for _, n := range []string{"a", "b", "c", "d"} {
 		c.create(root, n, createGuarded, 0o644)
 	}
-	p := c.readdir(false, root, 0, [8]byte{}, uint32(4+4+fattrSize+8+8+2*entrySize("a", false)))
+	p := c.readdir(false, root, 0, [8]byte{}, uint32(4+4+fattrSize+8+8+2*r.srv.entrySize("a", false)))
 	if p.status != nfs3OK || len(p.entries) != 2 || p.eof {
 		t.Fatal("first page", p.status, len(p.entries), p.eof)
 	}

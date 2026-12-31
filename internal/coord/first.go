@@ -48,7 +48,7 @@ func RegisterFirst(ctx context.Context, operator, controller *Client, p Policy, 
 	if err := errors.Join(operator.check(), controller.check()); err != nil {
 		return Observation{}, err
 	}
-	if operator.capability != Operator || controller.capability != Controller || operator.cluster != controller.cluster || p.Mode != Normal {
+	if operator.capability != Operator || controller.capability != Controller || operator.cluster != controller.cluster || p.Mode != Normal || p.LossHold != nil {
 		return Observation{}, ErrDenied
 	}
 	g, a, err := controller.firstRecords(p, f)
@@ -94,6 +94,11 @@ func covering(s Snapshot, err error, p Policy) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	have, want := s.Policy.Registry, p.Registry
+	for _, v := range want.Volumes { // one with a hold has an authority, so this is only for an etcd that somebody edited
+		if err := s.Policy.held(v.ID); err != nil {
+			return Snapshot{}, err
+		}
+	}
 	if s.Policy.Mode != Normal {
 		return Snapshot{}, fmt.Errorf("%w: its mode is %q", ErrOtherPolicy, s.Policy.Mode)
 	}

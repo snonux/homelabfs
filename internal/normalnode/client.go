@@ -355,6 +355,20 @@ func (c *Client) Root() (fsapi.ObjectID, error) {
 	return c.repl.roles.rootOf(a, hash), nil
 }
 
+// RecoveryGeneration is that of the installed authority. It holds as long as the
+// daemon runs: a takeover keeps it, the promise store of a node with takeovers
+// takes no other, and a rollback starts new daemons.
+func (c *Client) RecoveryGeneration() (fsapi.UUID, error) {
+	a, _, err := c.repl.clientAuthority()
+	if err != nil {
+		return fsapi.UUID{}, fmt.Errorf("%w: %w", fsapi.Unavailable, err)
+	}
+	if !a.RecoveryGeneration.Valid() {
+		return fsapi.UUID{}, fmt.Errorf("%w: an authority without a recovery generation", fsapi.Invalid)
+	}
+	return a.RecoveryGeneration, nil
+}
+
 // authorityID is an ID that every node derives from the installed authority.
 func authorityID(hash record.Hash, purpose string) (id fsapi.UUID) {
 	h := sha256.New()

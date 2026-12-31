@@ -189,6 +189,10 @@ func (c *Client) GetAttempt(ctx context.Context, attempt fsapi.UUID) (AttemptRec
 	if err != nil {
 		return AttemptRecord{}, err
 	}
+	return c.attempt(v, attempt)
+}
+
+func (c *Client) attempt(v value, attempt fsapi.UUID) (AttemptRecord, error) {
 	var a Attempt
 	if err := decodeBounded(v, maxAttemptBytes, &a); err != nil {
 		return AttemptRecord{}, err
@@ -275,6 +279,11 @@ func (c *Client) Reserve(ctx context.Context, req ReserveRequest) (AttemptRecord
 	snapshot, err := c.GetPolicy(ctx)
 	if err != nil {
 		return AttemptRecord{}, err
+	}
+	for _, m := range req.Members {
+		if err := snapshot.Policy.held(m.Volume); err != nil {
+			return AttemptRecord{}, err
+		}
 	}
 	if snapshot.Revision != req.PolicyRevision {
 		return AttemptRecord{}, ErrConflict
@@ -490,6 +499,9 @@ func (c *Client) Activate(ctx context.Context, req ActivateRequest) (ActivatedCl
 	if err != nil {
 		return ActivatedClosure{}, err
 	}
+	if err := snapshot.Policy.held(record.Attempt.Members...); err != nil {
+		return ActivatedClosure{}, err
+	}
 	if snapshot.Revision != record.Attempt.PolicyRevision {
 		return ActivatedClosure{}, ErrConflict
 	}
@@ -546,7 +558,7 @@ func (c *Client) activateTxn(s Snapshot, record AttemptRecord, req ActivateReque
 }
 
 func (a Attempt) validate() error {
-	if a.Format != 1 || !a.Attempt.Valid() || !a.Controller.Node.Valid() || !a.Controller.Incarnation.Valid() || a.Trigger < TriggerSequencer || a.Trigger > TriggerAdmit || a.PolicyRevision <= 0 {
+	if a.Format != 1 || !a.Attempt.Valid() || !a.Controller.Node.Valid() || !a.Controller.Incarnation.Valid() || a.Trigger < TriggerSequencer || a.Trigger > TriggerRollback || a.PolicyRevision <= 0 {
 		return fmt.Errorf("invalid closure attempt header")
 	}
 	if err := validVolumes(a.Members); err != nil {

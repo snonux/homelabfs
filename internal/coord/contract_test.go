@@ -16,6 +16,7 @@ import (
 type fixture struct {
 	operator, controller, daemon *Client
 	compact                      func(int64) error
+	both                         *Client // an operator's, of a user who has the controller's rights too
 }
 type factory func(*testing.T) fixture
 
@@ -25,8 +26,8 @@ func TestMemoryContract(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		clients := make([]*Client, 0, 3)
-		for _, role := range []Capability{Operator, Controller, Daemon} {
+		clients := make([]*Client, 0, 4)
+		for _, role := range []Capability{Operator, Controller, Daemon, Operator} {
 			c, err := memory.Connect(role)
 			if err != nil {
 				t.Fatal(err)
@@ -34,7 +35,7 @@ func TestMemoryContract(t *testing.T) {
 			t.Cleanup(func() { _ = c.Close() })
 			clients = append(clients, c.Client)
 		}
-		return fixture{clients[0], clients[1], clients[2], memory.Compact}
+		return fixture{clients[0], clients[1], clients[2], memory.Compact, clients[3]}
 	})
 }
 
@@ -45,6 +46,7 @@ func runContract(t *testing.T, newFixture factory) {
 	runClosureContract(t, newFixture)
 	runFirstContract(t, newFixture)
 	runWithdrawalContract(t, newFixture)
+	runRollbackContract(t, newFixture)
 	t.Run("AllocationCASAndAdmission", func(t *testing.T) {
 		f := newFixture(t)
 		ctx := t.Context()
@@ -369,11 +371,12 @@ func runExtendedContract(t *testing.T, newFixture factory) {
 		}
 		p.Registry.Revision++
 		p.Registry.Volumes[0].History.Generation = id(14)
-		s, err = f.operator.PutPolicy(ctx, s.Revision, p)
-		if err != nil {
-			t.Fatal(err)
+		if _, err = f.operator.PutPolicy(ctx, s.Revision, p); !errors.Is(err, ErrOtherGeneration) {
+			t.Fatal("a policy of another generation: ", err)
 		}
-		req.PolicyRevision = s.Revision
+		// Something else than this package wrote it.
+		data := must[[]byte](t)(encode(p))
+		req.PolicyRevision = must[int64](t)(f.operator.store.commit(ctx, nil, []update{{f.operator.prefix + "policy", data}}))
 		req.ExpectedGrant = a.Revision
 		if _, err := f.controller.Allocate(ctx, req); err == nil {
 			t.Fatal("automatic generation transition allowed")

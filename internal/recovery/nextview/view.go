@@ -24,6 +24,7 @@ type View struct {
 	answers    map[record.UUID]Answer // of the slots after the checkpoint
 	last       Answer                 // of slot through
 	history    record.Hash            // the name of the slots and the files, without the ledger
+	rolledBack bool                   // it, or one before it, came of a rollback (RolledBack)
 }
 
 // Answer is the outcome of an earlier call. Slot counts in the authority of Grant. A repeated ID gets Value and is not executed. That
@@ -63,6 +64,9 @@ func (b *builder) finish(ctx context.Context) (*View, error) {
 // Through is the last slot of the old authority, and Cut its certificate. Cut is nil if A
 // ended before it made one, or if nothing was ever written.
 func (v *View) Through() (uint64, *record.SelectedRef) { return v.through, v.cut }
+
+// Old is the authority that left the view. It must not be changed.
+func (v *View) Old() record.NormalAuthority { return v.old }
 
 // Began says whether any authority up to the old one had a slot. A takeover wants one of the authority that it ends, or that this is true of
 // what that began with (D1), so behind the first one it always is.
@@ -128,8 +132,12 @@ func (v *View) sum(old record.Hash) (record.Hash, error) {
 	return record.Hash(h.Sum(nil)), nil
 }
 
+// RolledBack says that this view, or one that it goes on from, began with a snapshot set. The set has the answers of one authority only, so an ID
+// without an answer may be of a call that was done. This is not in the digest.
+func (v *View) RolledBack() bool { return v.rolledBack }
+
 // Answer returns what the call with this ID was told or would have been told. False means that
-// no slot ever had the ID. Of a slot up to the checkpoint it is read from the claims.
+// no slot ever had the ID, if the view is not RolledBack. Of a slot up to the checkpoint it is read from the claims.
 func (v *View) Answer(ctx context.Context, id record.UUID) (Answer, bool, error) {
 	a, ok := v.answers[id]
 	switch {

@@ -1,7 +1,6 @@
 package daemoncli
 
 import (
-	"bytes"
 	"context"
 	"runtime"
 	"strings"
@@ -66,7 +65,7 @@ func TestLabMountRetires(t *testing.T) {
 			args := append(opaque(opaque(nil, x.root), []byte("temporary")), make([]byte, 4+6*4)...)
 			st, body := x.nfs(m, 8, args)
 			if st == 0 {
-				temporary = bytes.Clone(body[8:44])
+				temporary = handleAt(t, "CREATE", body)
 			}
 			return st
 		})

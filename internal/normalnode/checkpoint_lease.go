@@ -297,7 +297,7 @@ func plainFrame(payload any) bool {
 	grant := record.NormalRef{Kind: record.NormalGrantKind}
 	switch p := payload.(type) {
 	case record.OriginOpen, record.OriginSeal, record.NormalGrant, record.NormalFrontier, record.NormalBarrier,
-		record.SourceRelease, record.ReplicaPolicy, record.SnapshotBarrier, record.SnapshotHoldAck, record.BackupRelease:
+		record.SourceRelease, record.ReplicaPolicy, record.SnapshotBarrier, record.SnapshotHoldAck, record.BackupRelease, record.NormalLossRecovery:
 	case record.OriginChoice:
 		grant = p.Grant
 	case record.MemoryAcceptance:

@@ -5,6 +5,7 @@ package daemoncli
 // A mounted volume over a whole takeover (key all_origin_nfs_lab_takeover, task ad5; docs/design/Lab-mount.md, "Over a takeover").
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -169,11 +170,11 @@ func (c *mountClient) changes(stop <-chan struct{}) {
 			return
 		}
 		body := c.ask("CREATE", 8, append(be32(dirop(c.root, file), 1), none...))
-		if len(body) < 44 {
+		if len(body) < 60 {
 			return
 		}
 		data := fmt.Sprintf("round %d of %s", n, c.name)
-		args := be32(be32(be32(be32(opaque(nil, body[8:44]), 0), 0), uint32(len(data))), 2)
+		args := be32(be32(be32(be32(opaque(nil, body[8:60]), 0), 0), uint32(len(data))), 2)
 		if c.ask("WRITE", 7, opaque(args, []byte(data))) == nil || c.ask("RENAME", 14, append(dirop(c.root, file), dirop(c.root, last)...)) == nil ||
 			c.ask("RMDIR", 13, dirop(c.root, dir)) == nil {
 			return
@@ -182,6 +183,31 @@ func (c *mountClient) changes(stop <-chan struct{}) {
 		c.done++
 		c.files[last] = data
 		c.mu.Unlock()
+	}
+}
+
+// makes makes a file and returns its handle.
+func (c *mountClient) makes(name, data string) []byte {
+	c.t.Helper()
+	fh := handleAt(c.t, "CREATE", c.ask("CREATE", 8, append(be32(dirop(c.root, name), 1), make([]byte, 6*4)...)))
+	c.ask("WRITE", 7, opaque(be32(be32(be32(be32(opaque(nil, fh), 0), 0), uint32(len(data))), 2), []byte(data)))
+	return fh
+}
+
+// inGeneration is fh as another generation gives it, or, for nil, as a volume without one.
+func inGeneration(fh, generation []byte) []byte {
+	if generation == nil {
+		return append([]byte("HFS\x01"), fh[4:36]...)
+	}
+	return append(bytes.Clone(fh[:36]), generation...)
+}
+
+// isStale: a WRITE to fh is NFS3ERR_STALE.
+func (c *mountClient) isStale(what string, fh []byte) {
+	c.t.Helper()
+	body, err := c.rpc.call(100003, 3, 7, opaque(be32(be32(be32(be32(opaque(nil, fh), 0), 0), 3), 2), []byte("old")))
+	if err != nil || len(body) < 4 || binary.BigEndian.Uint32(body) != 70 {
+		c.t.Errorf("a WRITE to a handle of %s: %v %x", what, err, body)
 	}
 }
 
@@ -243,6 +269,13 @@ func TestAMountGoesOnOverATakeover(t *testing.T) {
 			var mute, deaf atomic.Bool
 			l := newMountLab(t, way == "deaf", &mute, &deaf)
 			ofA, one, two := l.mountAt(0, "a"), l.mountAt(2, "one"), l.mountAt(2, "two")
+			kept := l.mountAt(2, "kept")
+			file := kept.makes("kept", "of before")
+			for what, fh := range map[string][]byte{"the root at A": ofA.root, "the root at C": kept.root, "a file": file} {
+				if !bytes.HasPrefix(fh, []byte("HFS\x02")) || !bytes.HasSuffix(fh, l.auth.RecoveryGeneration[:]) {
+					t.Errorf("%s has the handle %x, without the generation", what, fh)
+				}
+			}
 			stop, stopA := make(chan struct{}), make(chan struct{})
 			var clients, clientA sync.WaitGroup
 			clients.Go(func() { one.changes(stop) })
@@ -259,6 +292,7 @@ func TestAMountGoesOnOverATakeover(t *testing.T) {
 			l.p.await("C sees that A is gone", func() bool { return strings.Contains(l.logs[2].String(), "no session with a leading node") })
 			mute.Store(true)
 			deaf.Store(true)
+			kept.isStale("another generation while all calls wait", inGeneration(file, bytes.Repeat([]byte{0xee}, 16)))
 			before := one.count() + two.count()
 			l.stopOne(0)
 			attempt := l.begins(2)
@@ -273,6 +307,10 @@ func TestAMountGoesOnOverATakeover(t *testing.T) {
 			for _, c := range []*mountClient{ofA, one, two} {
 				two.has(c.files)
 			}
+			if got := string(kept.rpc.read(t, file, 0, 4096)); got != "of before" {
+				t.Errorf("the handle of before the takeover reads %q", got)
+			}
+			kept.isStale("no generation", inGeneration(file, nil))
 			if way == "mute" { // the other one is with all_origin_nameless_end
 				l.p.sameAt(1, 1, 2)
 			}

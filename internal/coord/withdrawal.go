@@ -72,7 +72,9 @@ func (c *Client) GateLook(ctx context.Context, volume, node fsapi.UUID) (GateLoo
 
 // RecordWithdrawal records w if the store still holds exactly what look found: an attempt that was
 // reserved or activated since is an ErrConflict, and nothing is written. To record w again changes
-// nothing. After a lost answer the caller looks again: w is there or it is not.
+// nothing. After a lost answer the caller looks again: w is there or it is not. Under a loss_hold
+// it is refused as beside every other attempt that runs: the reservation is then that of the
+// rollback, which the activation names only from its L7 on.
 func (c *Client) RecordWithdrawal(ctx context.Context, look GateLook, w Withdrawal) error {
 	if err := c.check(); err != nil {
 		return err
@@ -82,6 +84,9 @@ func (c *Client) RecordWithdrawal(ctx context.Context, look GateLook, w Withdraw
 	}
 	if look.Grant == nil || look.Activation == nil || look.Activation.Activation.Volume != w.Volume || look.Activation.Activation.Authority != w.Authority {
 		return fmt.Errorf("%w: etcd does not name the authority of this withdrawal", ErrConflict)
+	}
+	if r := look.Reservation; r != nil && r.Reservation.Attempt != look.Activation.Activation.Attempt {
+		return fmt.Errorf("%w: attempt %s has reserved volume %s", ErrConflict, r.Reservation.Attempt, w.Volume)
 	}
 	var reserved, before int64
 	if look.Reservation != nil {

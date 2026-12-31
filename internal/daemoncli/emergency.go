@@ -153,8 +153,8 @@ func lossCommand(c Config, audit *admin.AuditLog, policy *admin.Policy, installe
 // opens nothing and returns nil.
 //
 // Default recorded under Paul's standing rule: the daemon passes no
-// coordination policy reader, because internal/coord stores no loss_hold
-// and registry.CoordPolicy fails closed without a hold source (Takeover
+// coordination policy reader, because internal/coord stores only the loss_hold of
+// a rollback, and registry.CoordPolicy fails closed without a hold source (Takeover
 // rule 9). Every preview therefore refuses in the daemon until a hold
 // source exists.
 func installEmergencyControl(ctx context.Context, c Config) (*hostreg.Installed, error) {

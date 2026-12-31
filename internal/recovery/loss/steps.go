@@ -58,7 +58,8 @@ func (m *Machine) preserve(ctx context.Context, f *Facts) error {
 // fence is L4: re-verify positive exclusion of every former launch, close
 // every former domain through the RC08 close machine with those
 // attestations, then persist the new promise at the prospective A and B
-// before any acknowledgement. Missing exclusion holds here.
+// before any acknowledgement. Missing exclusion holds here. The promises of a
+// rollback stay in memory.
 func (m *Machine) fence(ctx context.Context, f *Facts) (Hold, error) {
 	res := *f.Reservation
 	proofs := map[record.Launch]record.Hash{}
@@ -80,8 +81,10 @@ func (m *Machine) fence(ctx context.Context, f *Facts) (Hold, error) {
 	if hold, err := m.close(ctx, promises, proofs); hold != HoldNone || err != nil {
 		return hold, err
 	}
-	if err := m.persistPromises(ctx, promises); err != nil {
-		return HoldNone, err
+	if !m.plan.Rollback() {
+		if err := m.persistPromises(ctx, promises); err != nil {
+			return HoldNone, err
+		}
 	}
 	f.Attestations = nil
 	for _, l := range m.plan.formerLaunches() {
@@ -201,8 +204,9 @@ func (m *Machine) recordLoss(ctx context.Context, f *Facts) error {
 	return nil
 }
 
-// install is L7: new authority, namespace set and rejection mapping, then
-// the loss_hold leaves the policy by CAS.
+// install is L7: a rollback first has the old promises retired; then new
+// authority, namespace set and rejection mapping; then the loss_hold leaves the
+// policy by CAS.
 func (m *Machine) install(ctx context.Context) error {
 	_, loss, err := m.lossFrames(m.facts)
 	if err != nil {
@@ -212,6 +216,11 @@ func (m *Machine) install(ctx context.Context) error {
 		return errors.New("loss: rebuilt kind-19 record differs from the recorded one")
 	}
 	res := *m.facts.Reservation
+	if m.plan.Rollback() {
+		if err := m.fx.Retirer.Retire(ctx, loss); err != nil {
+			return err
+		}
+	}
 	in := Install{Authority: m.fx.Lineage.Successor(res), Namespaces: AfterLoss(m.plan.Cluster, res.Namespace),
 		Rejected: slices.Clone(m.plan.Suffixes), Loss: loss}
 	if err := m.fx.Installer.Install(ctx, in); err != nil {
@@ -249,6 +258,25 @@ func (m *Machine) lossFrames(f Facts) (open, loss []byte, err error) {
 		return nil, nil, err
 	}
 	return open, loss, nil
+}
+
+// TryRecord makes the two frames of L6 for a plan that is not begun. Values that only L1 to L4 bring are others here, of the same size and number, so
+// what it refuses L6 would refuse behind L2.
+func TryRecord(p Plan, digest record.Hash, l Lineage) (open, frame []byte, err error) {
+	res := Reservation{Revision: 1, Digest: record.Hash{1}}
+	next := l.Successor(res)
+	res.Generation = next.RecoveryGeneration
+	res.Namespace = record.NormalNamespace{Registry: next.Registry, Generation: res.Generation, Serial: 1}
+	f := Facts{Reservation: &res, Approval: record.Hash{1}, Manifests: make([]record.Hash, len(p.Preserve))}
+	for i := range f.Manifests {
+		f.Manifests[i] = record.Hash{1}
+	}
+	for _, x := range p.Former {
+		f.Attestations = append(f.Attestations, x.Attestation)
+	}
+	slices.SortFunc(f.Attestations, func(a, b record.Hash) int { return slices.Compare(a[:], b[:]) })
+	f.Attestations = slices.Compact(f.Attestations)
+	return (&Machine{plan: p, digest: digest, fx: Effects{Lineage: l}}).lossFrames(f)
 }
 
 // derive is a deterministic nonzero UUID for one transition-scoped label.

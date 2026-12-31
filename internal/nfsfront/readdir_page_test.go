@@ -71,7 +71,8 @@ func TestReaddirFullServicePageIsNotEOF(t *testing.T) {
 // fresh opendir sends, must still list the whole directory.
 func TestReaddirCookieEvictedByAnotherListing(t *testing.T) {
 	setVar(t, &maxCookies, 4)
-	c := newRig(t, nil).dial()
+	r := newRig(t, nil)
+	c := r.dial()
 	root := c.mnt("/")
 	_, a := c.mkdir(root, "a", 0o755)
 	_, b := c.mkdir(root, "b", 0o755)
@@ -81,7 +82,7 @@ func TestReaddirCookieEvictedByAnotherListing(t *testing.T) {
 	for _, n := range []string{"b1", "b2", "b3", "b4"} {
 		c.create(b, n, createGuarded, 0o644)
 	}
-	one := uint32(4 + 4 + fattrSize + 8 + 8 + entrySize("a1", false))
+	one := uint32(4 + 4 + fattrSize + 8 + 8 + r.srv.entrySize("a1", false))
 	pa := c.readdir(false, a, 0, [8]byte{}, one)
 	if pa.status != nfs3OK || len(pa.entries) != 1 || pa.eof {
 		t.Fatal("first page of a", pa.status, len(pa.entries), pa.eof)

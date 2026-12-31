@@ -218,37 +218,54 @@ func lineageDir(l Lineage) string {
 // load does. It is for a reader that has to know that nothing in it is hidden by damage. A
 // temporary file passes: it was never acknowledged.
 func CheckFile(name string, raw []byte) error {
+	_, err := DecodeFile(name, raw)
+	return err
+}
+
+// Entry is one file of a store: a promise, the epoch of a counter, a retirement, or none of them for a temporary file.
+type Entry struct {
+	Lineage
+	Promise *record.TransitionPromise
+	Epoch   uint64 // of the promise or the counter
+	Retired *Retirement
+}
+
+// DecodeFile is CheckFile, and says what the file has.
+func DecodeFile(name string, raw []byte) (Entry, error) {
+	var e Entry
 	parts := strings.Split(name, "/")
 	if len(parts) != 5 || parts[0] != storeRoot {
-		return codecError("a file outside of a volume's directory")
+		return e, codecError("a file outside of a volume's directory")
 	}
-	var l Lineage
-	for i, id := range []*record.UUID{&l.Cluster, &l.Generation, &l.Volume} {
+	for i, id := range []*record.UUID{&e.Cluster, &e.Generation, &e.Volume} {
 		got, err := fsapi.ParseUUID(parts[i+1])
 		if err != nil {
-			return err
+			return e, err
 		}
 		*id = got
 	}
 	base := parts[4]
 	if isTemporary(vfs.Entry{Name: base}) {
-		return nil
+		return e, nil
 	}
 	if base == retiredName {
 		r, err := decodeRetirementFile(raw)
-		if err == nil && r.Lineage != l {
+		if err == nil && r.Lineage != e.Lineage {
 			err = codecError("retirement does not match its directory")
 		}
-		return err
+		e.Retired = &r
+		return e, err
 	}
-	kind, e, t, ok := parseName(base)
+	kind, epoch, t, ok := parseName(base)
+	e.Epoch = epoch
 	switch {
 	case !ok:
-		return codecError("unexpected entry")
+		return e, codecError("unexpected entry")
 	case kind == counterEntry:
-		_, err := matchCounter(raw, l, e, t)
-		return err
+		_, err := matchCounter(raw, e.Lineage, epoch, t)
+		return e, err
 	}
-	_, _, err := matchPromise(raw, l, e, t)
-	return err
+	p, _, err := matchPromise(raw, e.Lineage, epoch, t)
+	e.Promise = &p
+	return e, err
 }

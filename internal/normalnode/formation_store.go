@@ -2,13 +2,17 @@ package normalnode
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"golang.org/x/sys/unix"
 )
 
@@ -194,4 +198,56 @@ func (f *formationStore) readIn(ctx context.Context, dir, name string) ([]byte, 
 		return nil, fmt.Errorf("%w: %s is not a private, singly linked, bounded regular file", ErrNotFormable, name)
 	}
 	return io.ReadAll(io.LimitReader(file, maxFormationBytes+1))
+}
+
+// CommittedAuthorities gives the authorities under which this member may have served after a formation: the one of each committed.json in
+// control, also in a directory that was abandoned. That record names a manifest, and the prepared.json beside it has it. It is for a reader
+// of a control directory in which no daemon runs. No formation at all is no error; a record that cannot be read or understood is one.
+func CommittedAuthorities(ctx context.Context, control string, cluster fsapi.UUID) (out []record.Hash, err error) {
+	f := newFormationStore(control, cluster)
+	root := filepath.Dir(f.dir)
+	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	dirs, err := f.names(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range dirs {
+		if name != cluster.String() && !strings.HasPrefix(name, cluster.String()+abandonedInfix) {
+			return nil, fmt.Errorf("%w: %s is no formation of this cluster", ErrNotFormable, filepath.Join(root, name))
+		}
+		names, err := f.names(ctx, filepath.Join(root, name))
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(names, committedName) {
+			continue
+		}
+		a, err := f.committedIn(ctx, filepath.Join(root, name))
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", filepath.Join(root, name), err)
+		}
+		out = append(out, a)
+	}
+	return out, nil
+}
+
+func (f *formationStore) committedIn(ctx context.Context, dir string) (record.Hash, error) {
+	var c committedRecord
+	var p preparedRecord
+	for name, v := range map[string]any{committedName: &c, preparedName: &p} {
+		raw, err := f.readIn(ctx, dir, name)
+		if err == nil {
+			err = json.Unmarshal(raw, v)
+		}
+		if err != nil {
+			return record.Hash{}, fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	h, err := p.Manifest.Hash()
+	if err != nil || h != c.Manifest || p.Manifest.Formation != c.Formation || p.Manifest.Authority == (record.Hash{}) {
+		return record.Hash{}, errors.Join(fmt.Errorf("%w: %s is not of the manifest in %s", ErrNotFormable, committedName, preparedName), err)
+	}
+	return p.Manifest.Authority, nil
 }

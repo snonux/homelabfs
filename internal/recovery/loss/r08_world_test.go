@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -102,6 +103,7 @@ type r08 struct {
 	store     *MemStore
 	promises  map[record.UUID]*fakePromises
 	installed []Install
+	retired   int // calls of Retire, before the install
 	fences    fenceLog
 	audit     [][]byte
 	original  map[string][]byte // pool-relative path -> bytes before the loss
@@ -321,7 +323,7 @@ func (w *r08) noEffectsAfterL2() {
 func (w *r08) effects() Effects {
 	return Effects{Registry: w.registry, Emergency: w.emergency, Fences: &w.fences,
 		Preserver: DirPreserver{Root: func(l record.Launch) string { return w.pool(int(l.Node[15]) - 1) }, Rel: func(Preserve) string { return "streams/a" }},
-		Excluder:  excluder{w}, Promises: w.promiseStores(), Materialize: materializer{w}, Recorder: recorder{w}, Installer: installer{w}, Lineage: lineage{},
+		Excluder:  excluder{w}, Promises: w.promiseStores(), Materialize: materializer{w}, Recorder: recorder{w}, Installer: installer{w}, Retirer: retirer{w}, Lineage: lineage{},
 		Evidence: func(context.Context) ([32]byte, error) { return admin.RecoveryEvidenceDigest(w.report), nil }}
 }
 
@@ -424,6 +426,19 @@ func (r recorder) Read(_ context.Context, l record.Launch) ([]byte, []byte, erro
 }
 
 type installer struct{ w *r08 }
+
+type retirer struct{ w *r08 }
+
+func (r retirer) Retire(_ context.Context, frame []byte) error {
+	if len(r.w.installed) > 0 {
+		return errors.New("retired behind the install")
+	}
+	if x, err := record.DecodeNormal(frame); err != nil || x.Payload.(record.NormalLossRecovery).Closure != closureID {
+		return fmt.Errorf("retired with another record: %w", err)
+	}
+	r.w.retired++
+	return nil
+}
 
 func (i installer) Install(_ context.Context, in Install) error {
 	i.w.installed = append(i.w.installed, in)

@@ -20,9 +20,13 @@ import (
 
 // mountFront is labNFS.front for a kernel client.
 func mountFront(ctx context.Context, client *normalnode.Client) (nfsfront.Config, labEnd, error) {
+	generation, err := client.RecoveryGeneration()
+	if err != nil {
+		return nfsfront.Config{}, nil, err
+	}
 	relay, err := client.LabRelay()
 	if err == nil {
-		return nfsfront.Config{Relay: relay, FinalRefusal: labRefusal{relay}}, relay, nil
+		return nfsfront.Config{Generation: generation, Relay: relay, FinalRefusal: labRefusal{relay}}, relay, nil
 	}
 	if !errors.Is(err, fsapi.Unsupported) {
 		return nfsfront.Config{}, nil, err
@@ -33,7 +37,7 @@ func mountFront(ctx context.Context, client *normalnode.Client) (nfsfront.Config
 	}
 	// A's planner checks the permission of every READ and WRITE, so a cached
 	// open handle would save nothing.
-	return nfsfront.Config{Service: mount, FinalRefusal: labRefusal{mount}, OpenHandles: -1, Shared: true}, mount, nil
+	return nfsfront.Config{Generation: generation, Service: mount, FinalRefusal: labRefusal{mount}, OpenHandles: -1, Shared: true}, mount, nil
 }
 
 // labRefusal is final once the end has ended: a client that is told to wait

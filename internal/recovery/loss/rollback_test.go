@@ -2,6 +2,7 @@ package loss
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -15,11 +16,14 @@ import (
 // The SN10 rollback entry point over the R08 pools: the closure is stopped
 // (every old launch positively excluded), the report is RECOVERING, not
 // BLOCKED, and offers RESTORE_BASELINE for one validated set whose cut is
-// K2 and whose suffix (K3) is excluded. L1-L7 then run unchanged.
+// K2 and whose suffix (K3) is excluded. L1-L7 then run without a promise in L4
+// and with the retirement before the install.
 
 var setCheckpoint = record.Hash{0x5e, 0x0c}
 
 const setDigest = "s01-set-digest"
+
+var setTerms = record.Hash{0x7e, 0x4a}
 
 func (w *r08) rollbackReport(validated bool) {
 	w.t.Helper()
@@ -41,7 +45,7 @@ func (w *r08) rollbackReport(validated bool) {
 func (w *r08) rollbackInput(transition byte) RollbackInput {
 	rev, _ := w.registry.Revisions(context.Background(), closureID)
 	em, _ := w.emergency.Observe(context.Background(), closureID)
-	return RollbackInput{Artifact: setDigest, Suffixes: []record.LossSuffix{w.suffix()}, PreviewInput: PreviewInput{Evidence: w.report,
+	return RollbackInput{Artifact: setDigest, Suffixes: []record.LossSuffix{w.suffix()}, Terms: setTerms, PreviewInput: PreviewInput{Evidence: w.report,
 		Transition: record.UUID{0: 0x7B, 15: transition}, RegistryRevision: rev.Registry, PolicyRevision: rev.Policy, EmergencyRevision: em.Revision,
 		Cuts: []record.NormalCut{w.cut()}, Baselines: []record.Hash{setCheckpoint}, Preserve: w.preserveList(), A: newLaunch(n0), B: newLaunch(n1)}}
 }
@@ -63,6 +67,7 @@ func TestRollbackPreviewRefusals(t *testing.T) {
 		"no baseline":       func(in *RollbackInput) { in.Baselines = nil },
 		"two baselines":     func(in *RollbackInput) { in.Baselines = append(in.Baselines, record.Hash{0x01}) },
 		"bad report":        func(in *RollbackInput) { in.Evidence = []byte("{}") },
+		"no terms":          func(in *RollbackInput) { in.Terms = record.Hash{} },
 		"no suffix or cuts": func(in *RollbackInput) { in.Cuts = nil },
 	}
 	for name, mutate := range cases {
@@ -105,7 +110,14 @@ func TestRollbackApproveAndRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	q = p
+	q.Terms = record.Hash{}
+	bare, _, err := EncodePlan(q)
+	if err != nil {
+		t.Fatal(err)
+	}
 	refused := map[string]admin.LossRequest{
+		"a plan without terms":    withAction(w.request(admin.OpLossApprove, bare, nil, rollbackConfirm(bare)), admin.ActionRestoreBaseline),
 		"accept-loss action":      w.request(admin.OpLossApprove, plan, nil, confirmFor(plan)),
 		"accept-loss text":        withAction(w.request(admin.OpLossApprove, plan, nil, confirmFor(plan)), admin.ActionRestoreBaseline),
 		"baseline is not offered": withAction(w.request(admin.OpLossApprove, other, nil, rollbackConfirm(other)), admin.ActionRestoreBaseline),
@@ -136,6 +148,14 @@ func (w *r08) runRollback(t *testing.T, p Plan, plan, approval []byte) {
 	if run.Error != "" || run.Result == nil || !run.Result.Serving {
 		t.Fatalf("run: %s %+v", run.Error, run.Result)
 	}
+	for n := range nodeCount {
+		if len(w.promises[nodeID(n)].seen) > 0 {
+			t.Fatalf("a rollback stored a promise at N%d", n)
+		}
+	}
+	if w.retired != 1 {
+		t.Fatalf("retired %d times", w.retired)
+	}
 	if len(w.installed) != 1 || w.registry.Generations != 1 {
 		t.Fatalf("installed %d, generations %d", len(w.installed), w.registry.Generations)
 	}
@@ -150,6 +170,47 @@ func (w *r08) runRollback(t *testing.T, p Plan, plan, approval []byte) {
 	if !strings.Contains(strings.Join(w.events(), ","), "accept-loss:applied:L7") {
 		t.Fatalf("events %v", w.events())
 	}
+}
+
+// The approval of one action is none of the other, whatever the token says, and a machine without a retirement runs no rollback.
+func TestAnApprovalOfTheOtherAction(t *testing.T) {
+	w := newR08(t)
+	w.rollbackReport(true)
+	p, err := PreviewRollback(w.rollbackInput(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, _, err := EncodePlan(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back, err := DecodePlan(plan); err != nil || back.Terms != setTerms || !back.Rollback() {
+		t.Fatalf("%+v, %v", back, err)
+	}
+	if _, err := Approve(plan, confirmFor(plan), operator, [32]byte{1}, 1); !errors.Is(err, ErrRefused) {
+		t.Fatalf("accept-loss of a rollback: %v", err)
+	}
+	token, err := ApproveAction(admin.ActionRestoreBaseline, plan, rollbackConfirm(plan), operator, [32]byte{1}, 1)
+	if err != nil || CheckApproval(plan, token) != nil {
+		t.Fatalf("%v, %v", err, CheckApproval(plan, token))
+	}
+	a, err := admin.DecodeLossApproval(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Action = admin.OpAcceptLoss
+	if token, err = admin.EncodeLossApproval(a); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckApproval(plan, token); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a token of the other action: %v", err)
+	}
+	fx := w.effects()
+	fx.Retirer = nil
+	if _, err := New(t.Context(), plan, token, w.store, fx); !errors.Is(err, ErrRefused) {
+		t.Fatalf("without a retirement: %v", err)
+	}
+	w.untouched()
 }
 
 func withAction(r admin.LossRequest, action string) admin.LossRequest {

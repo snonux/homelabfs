@@ -54,7 +54,7 @@ func hasW1Key(c Config) bool {
 		c.AllOriginAdminPolicy != "" || c.AllOriginAdminRecoveryDir != "" || c.AllOriginEmergency || c.AllOriginEmergencyControl != "" ||
 		c.AllOriginEmergencyBootGate || c.AllOriginEmergencyLaunchID != "" || c.AllOriginEmergencyApply ||
 		c.AllOriginPlacement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotSigner != "" || c.AllOriginSnapshotCheckpoints || c.AllOriginRetention || c.AllOriginClientIO || hasLabNFSKey(c) || c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginNamelessEnd || c.AllOriginEtcdWatch || c.AllOriginReplicaInspect || c.AllOriginReplicaResync || c.AllOriginReplicationInterface != "" || c.AllOriginSecurityLog || c.AllOriginTakeover ||
-		c.AllOriginTakeoverEtcdCert != "" || c.AllOriginTakeoverEtcdKey != "" || c.AllOriginEtcdGate || hasFenceKey(c)
+		c.AllOriginTakeoverEtcdCert != "" || c.AllOriginTakeoverEtcdKey != "" || c.AllOriginEtcdGate || c.AllOriginRestored || hasFenceKey(c)
 }
 
 // checkW1Keys validates the W1 keys. It runs after checkAllOrigin's own
@@ -213,6 +213,9 @@ func serveReplication(c Config, roles *normalnode.RoleConfig, grants promise.Gra
 		attempts, _ := grants.(participant.Attempts)                                                                                                           // the client of the grants
 		r.Takeover = &normalnode.TakeoverOptions{Attempts: attempts, IsEmergency: isEmergency, EmergencyChanged: emergencyChanged, FrontEnd: frontEndStays(c)} // T6, T9
 		r.EtcdGate = c.AllOriginEtcdGate                                                                                                                       // T13
+		if c.AllOriginRestored {
+			r.Restored, _ = grants.(normalnode.ActivationReader)
+		}
 	}
 	if c.AllOriginPlacement {
 		r.Placement = &normalnode.PlacementOptions{} // W6 (task q15)
