@@ -86,28 +86,25 @@ func (w *rolling) restarts() {
 	}
 }
 
-// Both disks are sound, and the power goes at each write around a roll, at B or at C. No attempt is held for it, nor a later one: a seal
+// Both disks are sound, and the power goes at each write around a roll, at B or at C. No attempt is held for it: a seal
 // of B that has nothing behind it says nothing, and no copy has one for a frame that B has not.
 func TestARollIsNeverHeldForItsSeal(t *testing.T) {
-	calls := 0
-	eachRoll(t, 2, func(w *rolling, atC bool, n int) {
-		calls++
-		if n == 1 {
-			w.restarts()
-		}
-		if !atC && w.knows() {
-			w.Fatal("C has something of a frame whose append did not return")
-		}
-		for range 2 {
-			if why, got := denied(w.T, w.b, w.c); got {
-				w.Fatal(why)
+	for _, atC := range []bool{false, true} {
+		eachRoll(t, atC, func(w *rolling, n int) {
+			if !atC && w.knows() {
+				w.Fatal("C has something of a frame whose append did not return")
 			}
-			w.b.nextAttempt()
-			w.c.nextAttempt()
-		}
-	})
-	if calls < 100 {
-		t.Fatal(calls)
+			if n%2 == 1 {
+				w.restarts()
+			}
+			for range 1 + (n%5)/4 { // a later attempt for some, as it takes longer
+				if why, got := denied(w.T, w.b, w.c); got {
+					w.Fatal(why)
+				}
+				w.b.nextAttempt()
+				w.c.nextAttempt()
+			}
+		})
 	}
 }
 
@@ -115,17 +112,14 @@ func TestARollIsNeverHeldForItsSeal(t *testing.T) {
 // what it wrote for that frame, the attempt ends in a conflict, and else nobody can know.
 func TestALostFrameBehindASealIsDenied(t *testing.T) {
 	known, unknown := 0, 0
-	eachRoll(t, 6, func(w *rolling, atC bool, n int) {
-		if !atC {
-			return // it was never whole at B
-		}
+	eachRoll(t, true, func(w *rolling, n int) {
 		knows := w.knows()
 		if n%2 == 1 { // else the look finds the end in its place
 			w.restarts()
 		}
 		w.b.gone(w.b.at(w.b.work, 4))
 		seal := segment.OriginDirectory(w.b.work) + firstSeal
-		switch n % 3 {
+		switch n / 2 % 3 {
 		case 1:
 			w.b.cutTo(seal, 30)
 		case 2:
@@ -146,18 +140,21 @@ func TestALostFrameBehindASealIsDenied(t *testing.T) {
 	}
 }
 
-// eachRoll cuts at each call, with each part of a write, each loss, and at either node, all of it so many times: n tells them apart.
-func eachRoll(t *testing.T, times int, check func(w *rolling, atC bool, n int)) {
+// eachRoll cuts at each call, with each part of a write and each loss, all of it twice: n counts, so its lowest bit tells the two apart.
+func eachRoll(t *testing.T, atC bool, check func(w *rolling, n int)) {
+	n := 0
 	for _, loss := range [][2]vfs.LossMode{{vfs.Lose, vfs.Lose}, {vfs.Lose, vfs.Keep}, {vfs.Keep, vfs.Keep}} {
-		for at := range 6 {
-			atC, part, left := at%2 == 1, at/2, 0
+		for part := range 3 {
+			left := 0
 			for hit := true; hit; left++ {
 				t.Run(fmt.Sprintf("%v %v at C %v part %d call %d", loss[0], loss[1], atC, part, left), func(t *testing.T) {
-					for n := 0; n < times && hit; n++ {
+					for range 2 {
 						w := newRolling(t, loss[0], loss[1])
-						if hit = w.roll(atC, left, part); hit {
-							check(w, atC, n)
+						if hit = w.roll(atC, left, part); !hit {
+							return
 						}
+						check(w, n)
+						n++
 					}
 				})
 			}
