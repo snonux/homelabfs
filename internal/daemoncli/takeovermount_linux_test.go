@@ -241,7 +241,7 @@ func newMountLabWith(t *testing.T, nameless bool, mute, deaf *atomic.Bool, do la
 	t.Cleanup(func() { testNFSLoopback, testNFSUnreservedPorts = false, false })
 	return newWholeLabBetween(t, func(m int, c *Config) {
 		withLabMount(c, "127.0.0.1:"+itoa(testport.Reserve(t)))
-		c.AllOriginNFSLabTakeover, c.AllOriginNamelessEnd = true, nameless
+		c.AllOriginNFSLabTakeover, c.AllOriginNamelessEnd = true, nameless && !labTransactions
 		if err := os.RemoveAll(filepath.Join(c.ControlDir, "normal-journal")); err != nil { // of the fixture (born)
 			t.Fatal(err)
 		}
@@ -312,7 +312,9 @@ func TestAMountGoesOnOverATakeover(t *testing.T) {
 			}
 			kept.isStale("no generation", inGeneration(file, nil))
 			if way == "mute" { // the other one is with all_origin_nameless_end
-				l.p.sameAt(1, 1, 2)
+				if !labTransactions { // replica-inspect is not beside them
+					l.p.sameAt(1, 1, 2)
+				}
 			}
 			if one.waits+two.waits+one.held+two.held == 0 {
 				t.Error("no call met the takeover")

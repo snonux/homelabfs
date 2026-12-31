@@ -507,8 +507,8 @@ func (c *Client) run() {
 			}
 			c.until = job.until
 			result := c.executeJob(job)
-			c.forget()
 			c.finishGated(call, result, false)
+			c.forget() // behind it: a change that this node may not answer for any more is in doubt from there on (doubts), and is kept
 		case <-c.halted.Done():
 		}
 	}

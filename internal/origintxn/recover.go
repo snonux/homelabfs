@@ -620,6 +620,9 @@ func (r *Recovered) ownWrites(c *lineage) {
 		if i := slices.IndexFunc(c.results, func(x selection.Result) bool { return x.Grant == slot.Grant }); i >= 0 {
 			w.Result = &c.results[i].Ref
 		}
+		if w.Value = p.Result; !w.Commit {
+			w.Value = p.NoEffectResult
+		}
 		if own {
 			r.own = append(r.own, w)
 		} else {

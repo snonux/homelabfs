@@ -17,6 +17,8 @@ type OwnWrite struct {
 	Operation record.UUID
 	Commit    bool
 	Result    *record.NormalRef
+	// Value is what the grant says that the caller is told: of its result, or of a DECLINE.
+	Value record.GrantResult
 	// Volume and Mutation are the grant's: the redo of a COMMIT, as A's view applied it.
 	Volume   record.UUID
 	Mutation record.Mutation

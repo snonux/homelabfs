@@ -53,7 +53,7 @@ func TestABaseSaysThatItCameOfARollback(t *testing.T) {
 		t.Errorf("an ID without an answer: %v, %v", ok, err)
 	}
 	m := &LabMount{client: &Client{ctx: t.Context(), repl: r}}
-	if r, known := m.becameOf(fsapi.Cred{}, fsapi.Command{Operation: fsapi.Mkdir}, doubt{operation: id(99), hash: record.Hash{8}}); !known || r.Code != fsapi.Unavailable {
+	if r, known := m.becameOf(fsapi.Cred{}, fsapi.Command{Operation: fsapi.Mkdir}, &doubt{operation: id(99), hash: record.Hash{8}}); !known || r.Code != fsapi.Unavailable {
 		t.Errorf("a change of this mount: %v, known %v", r.Code, known)
 	}
 	k.view = plain
