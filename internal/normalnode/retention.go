@@ -684,7 +684,7 @@ func (t *gcTrim) config(src *segment.OriginSource, backend segment.Backend, d gc
 		Discharge: retention.DischargeFunc(func(_ context.Context, release record.NormalRef) ([]record.Launch, error) {
 			// The last check before anything is unlinked. lag predates this
 			// pass's release frame, so only a reused one is ever discharged.
-			if _, _, generation, ok := t.g.repl.installedAt(); !ok || generation != t.generation {
+			if !t.g.repl.stillInstalled(t.generation) {
 				return nil, errRetentionReinstalled
 			}
 			if err := t.g.floorOpen(t.authority); err != nil {

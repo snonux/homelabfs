@@ -1,7 +1,9 @@
 package normalnode
 
 import (
+	"context"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -51,6 +53,43 @@ func TestTheTrimOfADaemonBelowItsStarts(t *testing.T) {
 	stopped, gone := w.passes(6)
 	for m := range w.nodes {
 		if stopped[m] != nil || gone[m][roleA] == 0 || gone[m][roleC] == 0 { // B wrote nothing
+			t.Errorf("node %d trimmed %v: %v", m, gone[m], stopped[m])
+		}
+	}
+}
+
+// A trim holds the lock of the own journal. An install and each hello hold the lock of the node while they ask the origin, which waits for that
+// journal in its turn. So nothing that a trim does there may ask for the lock of the node: three daemons stood still for good (r15).
+func TestATrimWaitsForNoInstall(t *testing.T) {
+	w := newCutWorld(t, 7952, vfs.Lose)
+	w.options = func(_ int, o *CatchUpOptions) { o.BelowStarts = time.Hour }
+	w.serve()
+	if !w.work(1) {
+		t.Fatal("dark")
+	}
+	w.known(4)
+	for m, n := range w.nodes {
+		r := w.svc[m].current()
+		r.trims.o.Exclusive = func(ctx context.Context, fn func() error) error {
+			return r.own.Exclusive(ctx, func() error {
+				if t.Failed() {
+					return fn()
+				}
+				n.r.mu.Lock() // as of an install that goes on
+				unlock := sync.OnceFunc(n.r.mu.Unlock)
+				defer unlock()
+				stuck := time.AfterFunc(10*time.Second, func() {
+					t.Errorf("node %d: a trim waits for the lock of the node", m)
+					unlock()
+				})
+				defer stuck.Stop()
+				return fn()
+			})
+		}
+	}
+	stopped, gone := w.passes(6)
+	for m := range w.nodes {
+		if stopped[m] != nil || gone[m][roleA] == 0 || gone[m][roleC] == 0 {
 			t.Errorf("node %d trimmed %v: %v", m, gone[m], stopped[m])
 		}
 	}

@@ -24,8 +24,9 @@ Status: 2026-12-31. Built, on with `all_origin_transactions` and without a key o
    So a node with transactions leaves an instance at 16 MiB: at most 96 MiB stay. That is well above the largest frame (8 MiB).
    - *It is a wish and no limit.* What an instance may have stays 64 MiB, for every reader and every build. So journals of before open as they are, and nothing on the disk has a new form: an instance was always left early for a frame that did not fit.
    - *A write of a seal that was cut off* is no damage. A short seal counts as cut only if one was due there. That was so behind an instance that takes no further frame of 8 MiB; now also behind one
-     that a writer with these 16 MiB can have left (`sealDue`). Each reader and command goes by that constant, and not by its own setting. So no daemon may leave an instance earlier than at 16 MiB.
-     *What it costs:* a seal that a fault of the disk shortened to less than its first 40 bytes can pass for a cut one, if the frames behind it fit the same instance. No frame suffers, and the instance gets another seal.
+     that a writer with these 16 MiB can have left (`sealDue`): one of more than 8 and at most 16 MiB. An open instance that has more already, as of a build before this, goes on until it is full, so the size tells the two apart. Each reader and command goes by that constant, and not by its own setting. So no daemon may leave an instance at another size.
+     A seal that was whole, with frames behind it, and that a fault of the disk shortened is refused as damage, as before.
+     *Left:* the install of a checkpoint (a volume without transactions) seals at any size. If a kill cuts that seal in an instance of 8 to 16 MiB, and the frames then come one by one and not by a second install, the copy says of its origin that it had one frame more than anybody wrote. A takeover that needs that disk is then refused.
    - *It takes no room that is held back.* An early end uses up one of the 1,024 instances. So it happens only while more than half of them are left and while all that is held back (open slots, releases, receiver checkpoints, a run) fits behind it (`rollsEarly`).
    - *It helps B's pin too.* That counts whole instances. With 64 MiB as its bound and 64 MiB in an instance it was full each time that one was, though all nodes agreed on a start near its end (`TestThePinOfBIsNotFullWithSmallInstances`).
 
@@ -44,6 +45,7 @@ Status: 2026-12-31. Built, on with `all_origin_transactions` and without a key o
    What waits grows with the speed: it is what is written in about 15 s. A disk that takes more than some 10 MiB of journals a second can have more than a report takes at the moment in which `A` is lost. No daemon here is that fast.
    - A pass that takes something holds A's stream while it unlinks an instance and reads back what is left: writes wait for that.
    - *A trim that fails* (a start that cannot be read, an earlier journal that does not open) stops no write. `replication-lag` names it at each stream (`retention`), and the plan refuses at 256 MiB, as before.
+   - A trim holds the lock of the own journal, so nothing in it may ask for the lock of the node: an install and each hello hold that one while they wait for the journal (`TestATrimWaitsForNoInstall`).
 
 7. **What changes for an operator.**
    - `journal-repair-tail` refuses a disk from its first trim on (part 13, item 4). A node with a torn journal is replaced by a takeover.

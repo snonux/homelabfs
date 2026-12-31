@@ -28,8 +28,8 @@ var originSealMagic = [8]byte{'H', 'F', 'S', 'N', 'S', 'E', 'A', 'L'}
 // anchor files (zero selects 4096, also the hard maximum). Roll, if not zero, has a
 // source seal its open instance before a frame that takes it above so many bytes, so
 // that a trim, which takes whole instances, leaves less. It is a wish of the writer and no
-// bound: every reader takes what was written without it or with another one (rollsEarly). A writer has none
-// below EarlyInstance, or a reader without it takes a seal that was cut off for damage (sealDue).
+// bound: every reader takes what was written without it or with another one (rollsEarly). A daemon has
+// EarlyInstance and no other, or a reader without it takes a seal that was cut off for damage (sealDue).
 type OriginLimits struct {
 	Instance  Limits
 	Instances int

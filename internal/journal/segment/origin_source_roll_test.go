@@ -49,22 +49,22 @@ func TestRollIsAWishAndNoBound(t *testing.T) {
 	}
 
 	appendOrigin(t, open(plain), 1, 4)
-	s := open(early) // an instance that is longer than Roll already
+	s := open(early) // an instance that is longer than Roll already goes on until it is full
 	lengths(s, 4)
-	appendOrigin(t, s, 5, 7)
-	lengths(s, 4, 2, 1)
+	appendOrigin(t, s, 5, 9)
+	lengths(s, 6, 2, 1)
 	sim.Crash()
 	s = open(plain) // Roll is of the writer alone
-	lengths(s, 4, 2, 1)
+	lengths(s, 6, 2, 1)
 	s = open(early)
-	appendOrigin(t, s, 8, 9)
-	lengths(s, 4, 2, 2, 1) // three seals of six: from here on only a full one is left
+	appendOrigin(t, s, 10, 11)
+	lengths(s, 6, 2, 2, 1) // three seals of six: from here on only a full one is left
 	if err := s.Reopen(ctx); err != nil {
 		t.Fatal(err)
 	}
-	appendOrigin(t, s, 10, 26)
-	lengths(s, 4, 2, 2, 6, 6, 6)
-	if _, err := s.Append(ctx, originFrame(t, 27)); !errors.Is(err, ErrNoRoom) {
+	appendOrigin(t, s, 12, 28)
+	lengths(s, 6, 2, 2, 6, 6, 6)
+	if _, err := s.Append(ctx, originFrame(t, 29)); !errors.Is(err, ErrNoRoom) {
 		t.Fatal(err)
 	}
 }
@@ -73,7 +73,7 @@ func TestRollIsAWishAndNoBound(t *testing.T) {
 func TestRollTakesNothingOfTheRoomHeldBack(t *testing.T) {
 	f := newAnchorFixture(t)
 	f.limit.Instances = 10
-	f.limit.Roll = 1 // each frame its own instance, where there is room
+	f.limit.Roll = 400 // each frame its own instance, where there is room
 	s := f.mustOpen(t)
 	f.append(t, s, 1, 1)
 	s.reserve, s.peers = true, map[record.UUID]bool{}
@@ -105,8 +105,8 @@ func TestASealIsDueForAReaderWithoutRoll(t *testing.T) {
 		roll, bytes int64
 		due         bool
 	}{
-		{0, 0, false}, {0, 100, false}, {0, EarlyInstance - record.MaxFrame, false}, {0, EarlyInstance - record.MaxFrame + 1, true}, {0, 60 * mib, true},
-		{EarlyInstance, 100, false}, {EarlyInstance, 9 * mib, true}, {4 * EarlyInstance, 9 * mib, true}, {1000, 100, true}, {1000, 0, false},
+		{0, 0, false}, {0, 100, false}, {0, EarlyInstance - record.MaxFrame, false}, {0, EarlyInstance - record.MaxFrame + 1, true}, {0, EarlyInstance, true}, {0, EarlyInstance + 1, false}, {0, 55 * mib, false}, {0, 60 * mib, true},
+		{EarlyInstance, 100, false}, {EarlyInstance, 9 * mib, true}, {4 * EarlyInstance, 9 * mib, true}, {1000, 100, true}, {1000, 1000, true}, {1000, 1001, false}, {1000, 0, false},
 	} {
 		s := &OriginSource{roll: c.roll, limit: Limits{Segments: 4096, Bytes: 64 * mib}, openFirst: 1, next: 1, openBytes: c.bytes}
 		if c.bytes > 0 {
