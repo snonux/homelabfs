@@ -386,9 +386,15 @@ func (d *planDisk) factsOf(s *planStream, raw []byte, n record.NamedFrame, hash 
 	for _, dep := range transition.TransactionDependencies([]any{n.Payload}) {
 		f.then(frameFacts{dependencies: []factDependency{{at: ref.Sequence, Dependency: dep}}})
 	}
-	slot, named := phaseSlot(n.Payload) // of a transaction, which the copies of A's journal have as fragments
+	payload := n.Payload
+	if n.Grant != nil {
+		payload = n.Grant.Payload // it is decoded, and a fragment has the slot of its grant
+	}
+	slot, named := phaseSlot(payload) // of a transaction, which the copies of A's journal have as fragments
 	if named {
 		f.transaction = ref.Sequence
+	} else if g, ok := payload.(record.NormalGrant); ok {
+		slot, named = g.Slot, true
 	} else if slot, named, err = slotOf(n.Payload); err != nil {
 		return f, err
 	}

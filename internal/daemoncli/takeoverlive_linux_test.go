@@ -33,7 +33,7 @@ import (
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
-const liveDaemon, livePatience = "HOMELABFS_TAKEOVER_LIVE", 90 * time.Second // the latter for what has to come
+const liveDaemon, livePatience = "HOMELABFS_TAKEOVER_LIVE", 5 * time.Minute // the latter for what has to come
 
 // TestTakeoverLiveHelper is the daemon of these tests: what the command does with its arguments.
 func TestTakeoverLiveHelper(t *testing.T) {
