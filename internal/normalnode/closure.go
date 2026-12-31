@@ -264,6 +264,7 @@ func (s *roleState) sequencer(a record.NormalAuthority, c *closure, baseline rec
 		if c.runs != nil {
 			view.later = func() bool { return s.order.repl.roomBelowStarts(c.hash) }
 			c.runs.later = view.later
+			c.runs.stopAt = func() uint64 { return s.order.repl.lastSlot(c.hash) }
 		}
 	}
 	config := sequencer.Config{Authority: a, Closure: hex.EncodeToString(a.Closure[:]), Stream: c.serial.Stream(), Baseline: baseline,

@@ -118,6 +118,61 @@ func (s *Starts) Kept(digest record.Hash) (KeptStart, bool, error) {
 	return s.kept[i].named(), true, nil
 }
 
+// KeptIn are the starts inside authority that are kept, agreed or not, oldest first. A store that cannot be used is no empty one here.
+func (s *Starts) KeptIn(authority record.Hash) ([]KeptStart, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return nil, s.err
+	}
+	var out []KeptStart
+	for _, k := range s.kept {
+		if k.line[len(k.line)-1] == authority {
+			out = append(out, k.named())
+		}
+	}
+	return out, nil
+}
+
+// HalfFull is whether the starts of authority behind the last agreed one take half of what the others leave free, in number or in
+// bytes, or the store cannot be used. The others can be those of an authority that is over: they go only once all nodes
+// agree in this one. So whatever they take, this one has room for some.
+func (s *Starts) HalfFull(authority record.Hash) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return true
+	}
+	records, others := 0, map[string]bool{}
+	mine := func(i int) bool {
+		line := s.kept[i].line
+		return i > s.last && line[len(line)-1] == authority
+	}
+	for i, k := range s.kept {
+		if mine(i) {
+			records++
+			continue
+		}
+		for name := range k.parts {
+			others[name] = true
+		}
+	}
+	bytes := int64(0)
+	for i, k := range s.kept {
+		if !mine(i) {
+			continue
+		}
+		bytes += s.sizes[i]
+		for name, size := range k.parts {
+			if !others[name] {
+				others[name] = true
+				bytes += size
+			}
+		}
+	}
+	return records > 0 && (records >= (s.limits.Records-len(s.names)+records+1)/2 || bytes >= (s.limits.Bytes-s.bytes+bytes)/2)
+}
+
 func (s *Starts) at(digest record.Hash) int {
 	return slices.IndexFunc(s.kept, func(k keptStart) bool { return k.digest == digest })
 }

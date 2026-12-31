@@ -390,13 +390,13 @@ func TestAPlaceIsNotCompletedFromBsDisk(t *testing.T) {
 	zero := uint64(0)
 	place := origintxn.Equivalent{Authority: hash, Holder: a.OwnerPartner, Missing: a.Sequencer.Node, EndsAt: &zero}
 	onB := diskCopies{a.OwnerPartner.Node: {record.OriginStream{Origin: a.Sequencer.Node}: {{0xff}}}}
-	got, err := onB.released([]record.NormalAuthority{a}, []origintxn.Equivalent{place})
+	got, err := onB.released([]record.NormalAuthority{a}, []origintxn.Equivalent{place}, nil)
 	if err != nil || len(got) != 1 || len(got[0].Frames) != 0 || got[0].EndsAt == nil {
 		t.Fatalf("a place: %+v, %v", got, err)
 	}
 	copied := place
 	copied.EndsAt = nil
-	if _, err := onB.released([]record.NormalAuthority{a}, []origintxn.Equivalent{copied}); err == nil {
+	if _, err := onB.released([]record.NormalAuthority{a}, []origintxn.Equivalent{copied}, nil); err == nil {
 		t.Fatal("a copy is not completed from B's disk")
 	}
 }

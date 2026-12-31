@@ -230,6 +230,27 @@ func TestTransactionsWithoutNodeC(t *testing.T) {
 		t.Fatalf("without C: %+v", out)
 	}
 	s.shows(1, "two", "1")
+	// Far more changes than A's view has room for: A and B alone agree on what it gives up.
+	name := "two"
+	file := s.must(1, fsapi.Command{Operation: fsapi.Lookup, Unreferenced: true, Parent: s.root(1), Name: name}).Attr.Object
+	for n := range 3 * serveViewLimits.Claims {
+		if n%8 == 0 {
+			to := "n" + strconv.Itoa(n)
+			if out := s.rename(name, to); out.State != fsapi.Committed {
+				t.Fatalf("change %d without C: %+v", n, out)
+			}
+			name = to
+			continue
+		}
+		s.await("room", func() bool {
+			_, err := s.call(1, clientRoot, fsapi.Command{Operation: fsapi.Write, Object: file, Data: []byte(strconv.Itoa(n))})
+			if err != nil && !errors.Is(err, fsapi.Unavailable) {
+				t.Fatalf("change %d without C: %v", n, err)
+			}
+			return err == nil
+		})
+	}
+	s.shows(1, name, strconv.Itoa(int(3*serveViewLimits.Claims)-1))
 	s.stop()
 }
 

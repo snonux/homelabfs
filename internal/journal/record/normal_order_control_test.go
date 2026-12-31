@@ -50,6 +50,8 @@ func TestOrderControlRoundTrip(t *testing.T) {
 		{f.ao, OrderCertificates{Certificates: row}},
 		{f.ao, OrderStart{Serial: 1, Digest: Hash{7}}},
 		{f.ao, OrderStart{Serial: 9, Base: &Hash{7}, Digest: Hash{8}}},
+		{f.ao, OrderStart{Serial: 9, Base: &Hash{7}, Digest: Hash{8}, Agreed: &Hash{6}}},
+		{f.oa, OrderStartProven{Serial: 9, Digest: Hash{8}, Below: 9, Agreed: &Hash{6}}},
 		{f.oa, OrderStartProven{Serial: 9, Digest: Hash{8}, Below: 9}},
 	} {
 		b, err := EncodeControl(c)
@@ -108,6 +110,7 @@ func TestOrderControlVectors(t *testing.T) {
 	slot := bytes.Join([][]byte{bytes.Repeat([]byte{0xa1}, 32), u(9), u(10), {0, 0, 0, 0, 0, 0, 0, 3}}, nil)
 	certificate := bytes.Join([][]byte{u(1), u(2), u(3), u(4), {0, 0, 0, 0, 0, 0, 0, 7}, u(9), u(6), {0, 0, 0, 0, 0, 0, 0, 5}, u(9), u(10), {0, byte(NormalSelectionKind)}, bytes.Repeat([]byte{0xf1}, 32)}, nil)
 	serial, digest, base := []byte{0, 0, 0, 0, 0, 0, 0, 3}, bytes.Repeat([]byte{0xd1}, 32), Hash(bytes.Repeat([]byte{0xb1}, 32))
+	agreed := Hash(bytes.Repeat([]byte{0xc1}, 32))
 	f := newControlFixture(t)
 	row, _ := f.orderRow(t, 7, 2)
 	length := func(b []byte) []byte { return binary.BigEndian.AppendUint32(nil, uint32(len(b))) }
@@ -121,9 +124,11 @@ func TestOrderControlVectors(t *testing.T) {
 		{"answer", NormalControl{h, OrderKnown{Order: fixtureUUID(0xe7), Last: &last}}, orderEnvelope(47, h, u(0xe7), []byte{1}, slot, certificate, []byte{0}), "0b61366afd1bf943b32a743f86cdf04caf49e73971beef5fa0af9677cdb84ba9"},
 		{"lost", NormalControl{h, OrderKnown{Order: fixtureUUID(0xe7), Lost: true}}, orderEnvelope(47, h, u(0xe7), []byte{0, 1}), "63f40a9ffbd49145f48c05f551bbeea77b607b093b5ddf27fcf5f0b478ac0590"},
 		{"certificates", NormalControl{f.ao, OrderCertificates{Certificates: row}}, orderEnvelope(48, f.ao, []byte{0, 0, 0, 2}, length(row[0]), row[0], length(row[1]), row[1]), "fc4a8cb7b1553376bb4758885aa838bbabaa97785e5d714d5a17a1264eaa9307"},
-		{"first start", NormalControl{h, OrderStart{Serial: 3, Digest: Hash(digest)}}, orderEnvelope(58, h, serial, []byte{0}, digest), "003864340a933ca5eadb156ef0d745f8629c42a0f0e7564112ba52bb5d0c4026"},
-		{"next start", NormalControl{h, OrderStart{Serial: 3, Base: &base, Digest: Hash(digest)}}, orderEnvelope(58, h, serial, []byte{1}, base[:], digest), "7066bddebaa4e092fd7895abeb55df37a7d4cad5c1c6b7a2584373d95cda8a3f"},
-		{"proven", NormalControl{h, OrderStartProven{Serial: 3, Digest: Hash(digest), Below: 2}}, orderEnvelope(59, h, serial, digest, []byte{0, 0, 0, 0, 0, 0, 0, 2}), "4a7b3e6b9e6241bee65fa7450bcd0e09acd4246fb3dede7c9267e65c64eaa7fb"},
+		{"first start", NormalControl{h, OrderStart{Serial: 3, Digest: Hash(digest)}}, orderEnvelope(58, h, serial, []byte{0}, digest, []byte{0}), "cd24d7864d299b5d6048bb29775c3e7691de42f07f98d2cc19836363be43f2c3"},
+		{"next start", NormalControl{h, OrderStart{Serial: 3, Base: &base, Digest: Hash(digest)}}, orderEnvelope(58, h, serial, []byte{1}, base[:], digest, []byte{0}), "192f4e8848ef1aacaf08fa4f33a9de56058fd4fd78bfac797412488baa6ca9f5"},
+		{"proven", NormalControl{h, OrderStartProven{Serial: 3, Digest: Hash(digest), Below: 2}}, orderEnvelope(59, h, serial, digest, []byte{0, 0, 0, 0, 0, 0, 0, 2}, []byte{0}), "ade7d3e82feb63e3e7f00fc9a795889c6229dcf03529ce7273b07df7e1ec47b4"},
+		{"next start, all agree on another", NormalControl{h, OrderStart{Serial: 3, Base: &base, Digest: Hash(digest), Agreed: &agreed}}, orderEnvelope(58, h, serial, []byte{1}, base[:], digest, []byte{1}, agreed[:]), "35f3be0a88e86d65e0fef93b2ece0af98d18c7430fc25e3690faafadad325fb0"},
+		{"proven, all agree on another", NormalControl{h, OrderStartProven{Serial: 3, Digest: Hash(digest), Below: 2, Agreed: &agreed}}, orderEnvelope(59, h, serial, digest, []byte{0, 0, 0, 0, 0, 0, 0, 2}, []byte{1}, agreed[:]), "63570312ded01c952959e47b378b3cd96d0597096a551e1807e98957e1c0c339"},
 	} {
 		sum := sha256.Sum256(c.wire)
 		if got := hex.EncodeToString(sum[:]); got != c.sum {

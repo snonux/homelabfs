@@ -218,7 +218,7 @@ func (c *closure) giveUpBelow(ctx context.Context, b *belowStart) error {
 
 // roomBelowStarts reports whether a full view of A may expect room from the next start. The Machine
 // asks it under A's stream lock. It is false where no start is made or the last step to one failed,
-// as with a node that does not answer.
+// as with a B that does not answer.
 func (r *Replication) roomBelowStarts(hash record.Hash) bool {
 	starts := r.roles.cfg.runs.starts
 	if starts == nil {
@@ -226,6 +226,19 @@ func (r *Replication) roomBelowStarts(hash record.Hash) bool {
 	}
 	s := starts.round.Load()
 	return s != nil && s.hash == hash && !s.stuck.Load()
+}
+
+// lastSlot is RunGateConfig.StopAt, asked under the same lock.
+func (r *Replication) lastSlot(hash record.Hash) uint64 {
+	starts := r.roles.cfg.runs.starts
+	if starts == nil {
+		return 0
+	}
+	s := starts.round.Load()
+	if s == nil || s.hash != hash {
+		return 0
+	}
+	return s.stopAt.Load()
 }
 
 // beyondStart are those of frames, all of one stream, that a memory role may not forget by the start which
