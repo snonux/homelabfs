@@ -131,6 +131,7 @@ type Courier struct {
 	Ask   func(context.Context, ReportCall) (record.ReportPart, error)
 	NewID func() (record.UUID, error)
 	Wait  func(context.Context, time.Duration) error
+	Now   func() time.Time // for the age of Looks, or nil
 	// Busy hears it once if a node is busy with one ask for some seconds, as the wait that the step would come to, and with nil each time
 	// that a node gives another answer. It may be nil.
 	Busy  func(node record.UUID, err error)

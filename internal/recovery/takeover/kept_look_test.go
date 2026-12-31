@@ -208,7 +208,7 @@ func TestANameIsOfOneStep(t *testing.T) {
 			if _, ok := a.looks[planted]; ok {
 				t.Errorf("a name of another step at %s", a.now)
 			}
-			a.looks[planted] = id(1)
+			a.looks[planted] = keptLook{id(1), time.Now()}
 		}
 		return nil
 	}
@@ -217,7 +217,7 @@ func TestANameIsOfOneStep(t *testing.T) {
 	if got := s.run(a); got != atI4 || steps["S5"] == 0 || steps["L1"] == 0 || steps["I2"] == 0 {
 		t.Fatal(got, steps)
 	}
-	a.looks, a.steps = Looks{planted: id(1)}, nil
+	a.looks, a.steps = Looks{planted: {id(1), time.Now()}}, nil
 	if err := a.reopen(t.Context()); err != nil || len(a.looks) != 0 {
 		t.Fatalf("%v, %v", err, a.looks)
 	}

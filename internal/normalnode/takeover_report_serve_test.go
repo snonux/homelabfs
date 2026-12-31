@@ -30,6 +30,7 @@ type pairOf struct {
 	sets    [2]survey.Set  // of S1
 	basis   survey.Basis   // of S4
 	looks   takeover.Looks // of the one step that a test plays
+	now     func() time.Time
 	// before may change or lose an ask, and after an answer. Nil changes nothing.
 	before func(*record.ReportAsk) error
 	after  func(record.ReportAsk, *record.ReportPart) error
@@ -48,7 +49,7 @@ func (p *pairOf) courier() takeover.Courier {
 	if err != nil {
 		p.t.Fatal(err)
 	}
-	c := takeover.Courier{Ask: p.ask, Looks: p.looks, Wait: func(ctx context.Context, _ time.Duration) error { return ctx.Err() },
+	c := takeover.Courier{Ask: p.ask, Looks: p.looks, Now: p.now, Wait: func(ctx context.Context, _ time.Duration) error { return ctx.Err() },
 		NewID: func() (record.UUID, error) { p.sent++; return sim.UUID(77, string(rune(p.sent))), nil }}
 	c.Call.Authority, c.Call.Closure = p.promise.PredecessorAuthority, id(3)
 	c.Call.Ask.Attempt, c.Call.Ask.Promise = p.promise.Transition, sha(raw)

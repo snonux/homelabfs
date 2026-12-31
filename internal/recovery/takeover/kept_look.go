@@ -6,6 +6,7 @@ package takeover
 import (
 	"context"
 	"crypto/sha256"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
@@ -19,7 +20,18 @@ import (
 // first ask by the name; only the word that a node serves is of now each time. Meanwhile nobody but that launch writes to its disk, and
 // only at an ask of this attempt, while each ask, also one that is answered from what was left, is held against the launch, the promise and
 // an emergency first.
-type Looks map[oneQuestion]record.UUID
+//
+// A name that no answer came to for staleLook ends too: behind an hour without a session nobody would hear at I4, before the commit, of a
+// frame that the disk of the old A's partner took late.
+type Looks map[oneQuestion]keptLook
+
+type keptLook struct {
+	name record.UUID
+	last time.Time // when BUSY came last, or when it was asked first
+}
+
+// staleLook is longer than the work of a node between two answers and the pauses of the controller together.
+const staleLook = 5 * time.Minute
 
 // oneQuestion is what is asked of a launch, without the name.
 type oneQuestion struct {
@@ -35,13 +47,18 @@ func (c Courier) question(ctx context.Context, what uint8, at record.Launch, enc
 		return nil, err
 	}
 	q := oneQuestion{what, at, sha256.Sum256(plain)}
+	now := c.Now
+	if now == nil {
+		now = time.Now
+	}
 	look, kept := c.Looks[q]
-	if !kept {
-		if look, err = c.NewID(); err != nil {
+	if !kept || now().Sub(look.last) > staleLook {
+		look.last = now()
+		if look.name, err = c.NewID(); err != nil {
 			return nil, err
 		}
 	}
-	raw, err := encode(look)
+	raw, err := encode(look.name)
 	if err != nil {
 		return nil, err
 	}
@@ -49,6 +66,9 @@ func (c Courier) question(ctx context.Context, what uint8, at record.Launch, enc
 	c.Ask = func(ctx context.Context, q ReportCall) (record.ReportPart, error) {
 		part, err := ask(ctx, q)
 		heard = heard || err == nil && (part.By != at || part.State != record.ReportBusy && part.State != record.ReportMore) // MORE is of the way there
+		if err == nil {
+			look.last = now()
+		}
 		return part, err
 	}
 	left, err := c.push(ctx, at, record.ReportAsk{What: what}, raw)

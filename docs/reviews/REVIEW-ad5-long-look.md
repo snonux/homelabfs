@@ -117,8 +117,10 @@ later failure, and the first is in the log. A failure of a whole in many parts w
 
 | # | Severity | Finding | Due | Cure |
 | --- | --- | --- | --- | --- |
-| 11 | Low | **The last look of `I4` can be of any age.** A node looks, the session ends, and nobody reaches it for an hour. The next try takes that look by the kept name, and commits. Before, any ask without an answer ended the name, so only a node that said BUSY for whole tries had this. If a frame of the old A landed there since (one with a right from before `C4`, at a very slow disk), `I5` finds another survey, behind the commit, at each command: that node never serves this successor. No write is lost and nothing serves, but the volume stays closed until another takeover. Part 13 names only `S5` and `L1` as the ends of such a frame. `TestReviewThirdLookShowsI4TakesAnOldLook` | before a real use | at `I4` keep a name only behind BUSY, as before, or end it some minutes after its first ask; name `I5` in part 13 |
+| 11 | Low | **The last look of `I4` can be of any age.** A node looks, the session ends, and nobody reaches it for an hour. The next try takes that look by the kept name, and commits. Before, any ask without an answer ended the name, so only a node that said BUSY for whole tries had this. If a frame of the old A landed there since (one with a right from before `C4`, at a very slow disk), `I5` finds another survey, behind the commit, at each command: that node never serves this successor. No write is lost and nothing serves, but the volume stays closed until another takeover. Part 13 names only `S5` and `L1` as the ends of such a frame. `TestReviewThirdLookI4TakesNoOldLook` | before a real use | at `I4` keep a name only behind BUSY, as before, or end it some minutes after its first ask; name `I5` in part 13 |
 | 12 | Info | **A plan that waits comes before a takeover.** It takes the place the moment that a look ends. A step does not wait there: it hears `other-look` and asks again after a pause. Plans in a loop can so hold up each look of an attempt, with the volume closed. One plan costs one look, and part 15 says that. By reading | with the next change | the runbook: no plan in a loop while an attempt runs |
+
+**Cured, 2026-12-31:** 11. A name ends five minutes after the last answer (`staleLook`); the test is turned round. 12: a line in part 15.
 
 **By question:**
 

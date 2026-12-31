@@ -118,10 +118,9 @@ func TestReviewThirdAPowerCutAtTheRefusal(t *testing.T) {
 	}
 }
 
-// Shows: a guard from before the records in turn started a launch again behind another one. That launch runs, and the broker refuses to stop it as one that is over.
-// No question gets a proof of that, so nothing is called dead that lives. But C3 waits until the guest is started in another launch, and broker-show says
-// that the last run can be stopped.
-func TestReviewThirdShowsOverOfALaunchThatRuns(t *testing.T) {
+// A guard from before the records in turn started a launch again behind another one. That launch runs, so the broker takes a stop of it, as broker-show says. The one
+// between the two is over, and the guard of today still starts neither.
+func TestReviewThirdALaunchThatCameAgainCanBeStopped(t *testing.T) {
 	t.Parallel()
 	r := newRestarter(t)
 	first, second := r.Old(0), r.Fresh(1)
@@ -129,17 +128,18 @@ func TestReviewThirdShowsOverOfALaunchThatRuns(t *testing.T) {
 		r.put(fencebroker.PutStart(r.store, r.VM(0), l, machine(1, 1)))
 	}
 	r.denies("the one that runs", first, first, fencebroker.ErrNotFound, "no later start")
-	_, err := r.b.Submit(t.Context(), r.RequestOn(0, first, 1))
-	if err == nil || !strings.Contains(err.Error(), isOver) {
-		t.Fatal("cured:", err)
-	}
 	if out := r.shows(in(machine(1, 1))); !strings.Contains(out, "only the last run of it can be stopped") && !strings.Contains(out, "is not proven") {
 		t.Error(out)
 	} else {
 		t.Log(out)
 	}
-	r.starts(r.Fresh(2)) // the way out that the refusal names
-	if _, err := r.ended(first, r.Fresh(2)); err != nil {
-		t.Error(err)
+	if _, err := r.b.Submit(t.Context(), r.RequestOn(0, second, 1)); err == nil || !strings.Contains(err.Error(), isOver) {
+		t.Error("the one between:", err)
+	}
+	if err := fencebroker.PermitLaunch(r.store, r.VM(0), first); !errors.Is(err, fencebroker.ErrInhibited) {
+		t.Error("the guard would start it once more:", err)
+	}
+	if res, err := r.b.Submit(t.Context(), r.RequestOn(0, first, 1)); err != nil {
+		t.Error("the stop of the one that runs:", res, err)
 	}
 }

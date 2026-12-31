@@ -272,10 +272,12 @@ var errOver = errors.New("no stop of a launch that is over")
 
 // over refuses a stop of a launch that is over by a later start: it would prove nothing, and its tombstone would revoke the permission of the launch that runs.
 func (v vmRecords) over(t codec.Target) error {
-	err := v.overtaken(t.VM, t.Launch)
-	if err == nil {
+	mine, by := v.overBy(t.VM, t.Launch)
+	if by == nil {
 		return nil
 	}
+	err := fmt.Errorf("%w: launch %v was started before (audit %d), and another one of the guest since (audit %d): draw new identities, and have them granted if the guest was fenced",
+		ErrInhibited, t.Launch.Launch, mine, by.Sequence)
 	hint := ""
 	if !v.endedByStart(t) { // the later start is of an older guard
 		hint = "; if no stop is recorded, only the next start of the guest in another launch, by the present launch guard, proves the end"

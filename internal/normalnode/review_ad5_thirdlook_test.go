@@ -41,10 +41,10 @@ func (z *activating) nextFrameAt(i int) {
 	z.t.Fatal("it lacks nothing")
 }
 
-// Shows: the last look of I4 at a node, right before there is no way back, can be of any age. The node looked, the session ended, and nobody could reach it for as long
-// as you like. The next try hears that look, by the name that stayed. What came to that disk since is met behind the commit only: I5 ends there, at each
-// command. No write is lost and nobody serves two histories. Before the change only a node that said BUSY for a whole try had such a name.
-func TestReviewThirdLookShowsI4TakesAnOldLook(t *testing.T) {
+// The last look of I4 at a node, right before there is no way back, is not of any age. The node looked, the session ended, and nobody reached it for minutes. The
+// next try looks anew, and meets what came to that disk since before the commit. Before the cure I5 met it, behind the commit and at each command. The
+// reviewer showed that no write was lost by it.
+func TestReviewThirdLookI4TakesNoOldLook(t *testing.T) {
 	z := behindI4(t, 950)
 	z.looks = takeover.Looks{}
 	look := func() error {
@@ -56,12 +56,10 @@ func TestReviewThirdLookShowsI4TakesAnOldLook(t *testing.T) {
 		t.Fatal(err)
 	}
 	z.after = nil
+	z.now = func() time.Time { return time.Now().Add(6 * time.Minute) }
 	z.nextFrameAt(1)
-	if err := look(); err != nil {
-		t.Fatalf("cured: %v", err)
-	}
 	if err := look(); takeover.EndName(err) == "" && takeover.WaitReason(err) == "" {
-		t.Fatalf("a look of now: %v", err)
+		t.Fatalf("it took the old look: %v", err)
 	} else {
 		t.Log("a look of now:", err)
 	}

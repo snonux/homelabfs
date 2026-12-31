@@ -83,6 +83,21 @@ func (v vmRecords) overtaken(vm record.UUID, l codec.NodeLaunch) error {
 	return nil
 }
 
+// overBy gives the first start of another launch of vm behind the last start of l, nil if there is none. An older guard could start l again
+// behind another launch, and then l runs, though the guard of today refuses it (overtaken).
+func (v vmRecords) overBy(vm record.UUID, l codec.NodeLaunch) (mine uint64, by *AuditRecord) {
+	for i, a := range v.audits {
+		switch {
+		case !a.Event.isStart() || a.VM != vm:
+		case a.shares(l):
+			mine, by = a.Sequence, nil
+		case mine != 0 && by == nil:
+			by = &v.audits[i]
+		}
+	}
+	return mine, by
+}
+
 // kernel asks the running kernel. A broker that was given another boot is not on the machine that it was made for.
 func (b *Broker) kernel() (Kernel, error) {
 	if b.cfg.Kernel == nil {
