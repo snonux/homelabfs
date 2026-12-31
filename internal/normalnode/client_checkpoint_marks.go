@@ -243,6 +243,9 @@ func (s *streamSeen) readAgain(ctx context.Context, src CheckpointSource, m stre
 		frames = againFrames
 	}
 	frames, most, until := max(frames, 2*s.took), max(againBytes, 2*s.tookBytes), m.last.Sequence
+	if s.differs {
+		s.at = record.NormalRef{}
+	}
 	var after *record.NormalRef
 	if s.at.Sequence == 0 {
 		s.began, s.sums = time.Now(), sha256.New()
