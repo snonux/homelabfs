@@ -16,11 +16,14 @@ func machine(host, n byte) fencebroker.Kernel {
 }
 
 // rebooter is an asker whose broker runs on a machine that can start again. No guest is fenced at first.
-type rebooter struct{ *asker }
+type rebooter struct {
+	*asker
+	cold, later bool // what its questions take
+}
 
 func newRebooter(t *testing.T) *rebooter {
 	t.Helper()
-	r := &rebooter{newAsker(t)}
+	r := &rebooter{asker: newAsker(t), cold: true}
 	r.boots(machine(1, 1))
 	return r
 }
@@ -46,7 +49,7 @@ func (r *rebooter) ended(l, seen codec.NodeLaunch) (codec.RecordedStop, error) {
 		r.Present(seen, r.Views()...)
 	}
 	q := r.question(l)
-	q.HostBoot = true
+	q.HostBoot, q.LaterStart = r.cold, r.later
 	answer, err := r.b.RecordedStop(r.t.Context(), q)
 	if err != nil {
 		if answer != nil {

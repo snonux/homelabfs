@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,6 +55,7 @@ type world struct {
 	said             []string
 	slept            int
 	onExclude        func() // just before the store's lock is taken
+	onPermitted      func() // when the guard says that it permitted a launch, right behind its record
 	kernel           fencebroker.Kernel
 	noKernel         error
 	onDisk           error // why the place of the permits is not emptied by a boot
@@ -106,7 +108,11 @@ func (w *world) read(name string) []byte {
 
 func (w *world) guard() Guard {
 	return Guard{Store: w.store, Copy: w.copy, Host: w.host, uid: os.Getuid(),
-		Say: func(f string, a ...any) { w.said = append(w.said, fmt.Sprintf(f, a...)) },
+		Say: func(f string, a ...any) {
+			if w.said = append(w.said, fmt.Sprintf(f, a...)); w.onPermitted != nil && strings.Contains(f, "permitted") {
+				w.onPermitted()
+			}
+		},
 		exclude: func(dir, copyDir string) (*filestore.Exclusion, error) {
 			if w.onExclude != nil {
 				w.onExclude()

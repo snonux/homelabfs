@@ -13,7 +13,7 @@ import (
 // nothing else, is the permission; every error refuses. It refuses a VM
 // outside the store's allowlist and a launch of another node. A VM with a
 // tombstone may start only its explicitly authorized recovery launch; revoked
-// launches never start again. With an open operation no launch starts, and
+// launches never start again, nor does one from before another start of the VM. With an open operation no launch starts, and
 // with contradictory records none does until the incident is resolved by hand.
 //
 // The answer holds only while the broker cannot write. A process other than
@@ -39,10 +39,10 @@ func PermitLaunch(s Reader, vm record.UUID, l codec.NodeLaunch) error {
 	if op, ok := v.open(vm); ok {
 		return fmt.Errorf("%w: VM %v has open operation %x", ErrInhibited, vm, op.digest[:8])
 	}
-	if !v.exists || v.granted(vm, l) {
-		return nil
+	if v.exists && !v.granted(vm, l) {
+		return fmt.Errorf("%w: VM %v launch %v", ErrInhibited, vm, l.Launch)
 	}
-	return fmt.Errorf("%w: VM %v launch %v", ErrInhibited, vm, l.Launch)
+	return v.overtaken(vm, l)
 }
 
 // CheckLaunch is PermitLaunch for a caller inside the broker process. It writes at most
@@ -57,7 +57,7 @@ func (b *Broker) CheckLaunch(vm record.UUID, l codec.NodeLaunch) error {
 // a fenced VM: a new incarnation and launch identity that boots RECOVERING.
 // It is refused while an operation on the VM is open, and for any launch
 // that reuses a revoked incarnation or launch identity. A launch is granted once: one that
-// shares an identity with an earlier grant is refused too, also after an error. Without a COMPLETED stop of the
+// shares an identity with an earlier grant is refused too, also after an error, and one from before the last start. Without a COMPLETED stop of the
 // launch before it is refused too, unless GiveUpProof was called. It bumps the guard
 // revision, so an attestation bound to the earlier revision is not accepted for the
 // first time any more; whoever recorded it before asks for a recorded stop.
@@ -86,6 +86,9 @@ func (b *Broker) AuthorizeRecoveryLaunch(_ context.Context, vm record.UUID, l co
 		return fmt.Errorf("%w: recovery launch reuses a revoked identity", ErrInhibited)
 	}
 	if err := v.grantedBefore(vm, l); err != nil {
+		return err
+	}
+	if err := v.overtaken(vm, l); err != nil { // no guard would take it
 		return err
 	}
 	if err := v.checkProof(); err != nil {

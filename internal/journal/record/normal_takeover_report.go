@@ -54,7 +54,8 @@ const ReportLast = ReportServe
 // takes the trigger of a cold start in a manifest: a build before that has every ask of one, and refuses its I2 with the volume closed. The
 // fourth one is that it reads a report with cut ends (OriginCloseReport.Cuts), the fifth one that it says of which frames its copies have
 // only the beginning (ReportHoldings.Began), the sixth one that I3 also prepares what the next takeover reads, and the seventh one that
-// the frame behind a seal at the end of a copy is among those beginnings.
+// the frame behind a seal at the end of a copy is among those beginnings. The seventh stands also for an end of a guest launch that its
+// later start proves (the answer of form 2 in C3 and C4), which came in the same build.
 // Whoever changes what an ask means, or adds a record that a survey has to read, raises it.
 const AsksLast = ReportLast + 7
 

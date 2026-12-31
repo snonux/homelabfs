@@ -426,8 +426,8 @@ ended. The way depends on the reason in the result:
    started again since, no request can bring the proof any more.
    *the clock of the host went back*: nothing is wrong with the guest. See that the clock is right, then the same.
 3. Only if no proof can come, or nobody needs one: the owner gives it up by name, and the audit keeps
-   that name. **A takeover that waits for this proof then waits for good**, so look for open attempts first.
-   Then authorize the recovery launch.
+   that name. **A takeover that waits for this proof then waits** until the guard has started another launch, so look for open attempts first.
+   Then authorize the recovery launch. Its start [proves the launch before over](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md#a-later-start-of-the-guest).
 
 **A launch is granted once.** After an error, or after another launch, draw new identities, a new launch UUID **and** a new
 incarnation, and authorize those. If the broker says that the launch *has the standing grant already and may start*, the first
@@ -479,8 +479,8 @@ damaged and it is no incident. The proof is about an older launch L, but when L'
 later launch M was already allowed, and may have run. That happens when the proof about L was given up, or when a
 build from before that rule granted M, and somebody asked about L again.
 
-**There is no way to a proof about L any more**: no new request and no recorded stop brings one. The grant of M
-stands. A takeover that needs L's end waits. What is left is a restart of f3 and `COLD` with
+**No new request and no recorded stop brings a proof about L any more.** The grant of M stands. What proves L over is the
+[start of M by the launch guard](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md#a-later-start-of-the-guest), if the guard recorded the starts of both in this boot of f3. Else a takeover that needs L's end waits, and what is left is a restart of f3 and `COLD` with
 [`host-boot-succession`](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md#exclusion-after-a-cold-reboot), which is
 built and off; at f3 the owner decides about the volume.
 

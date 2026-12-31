@@ -17,6 +17,7 @@ import (
 const (
 	recordedForm   uint8 = 0
 	hostBootForm   uint8 = 1   // the answer to a question with HostBoot
+	laterStartForm uint8 = 2   // the answer to a question with LaterStart, with or without HostBoot
 	maxAnswerNames int   = 256 // bytes of RecordedStop.Evidence
 )
 
@@ -55,7 +56,7 @@ func (h History) zeroOrWhole() bool { return (h.Length == 0) == (h.SHA256 == rec
 // its guard and history, or the first check of an attestation, with its guard and no history. Only
 // their Floor methods make one, because the guard of one with the history of the other
 // would hide that the attested stop was lost. It is zero only if no node ever accepted either. The guard alone is zero after
-// an answer by a restart of the host about a guest that was never fenced: it has no tombstone.
+// an answer by a Succession about a guest that was never fenced: it has no tombstone.
 type Floor struct {
 	guard   GuardBinding
 	history History
@@ -84,7 +85,7 @@ func (g GuardBinding) whole() bool {
 // StopQuestion is what one attempt asks. Promise is SHA-256 of the attempt's promise.
 // Nonce is new and random for each question. Views are all views that the node means to
 // close with this launch, sorted. HostBoot says that a restart of the host since the launch is taken for its end too, if no stop
-// is recorded: only a cold start may say so.
+// is recorded: only a cold start may say so. LaterStart says the same of a later start of the guest in another launch.
 type StopQuestion struct {
 	Run, Attempt record.UUID
 	Promise      record.Hash
@@ -93,6 +94,30 @@ type StopQuestion struct {
 	Views        []record.UUID
 	Floor        Floor
 	HostBoot     bool
+	LaterStart   bool
+}
+
+// What a question takes for an end beside a recorded stop, as one byte of its forms since HFSFSQ3.
+const (
+	takesHostBoot   uint8 = 1
+	takesLaterStart uint8 = 2
+)
+
+// Takes is what q takes beside a recorded stop: bit 0 is HostBoot, bit 1 is LaterStart.
+func (q StopQuestion) Takes() (b uint8) {
+	if q.HostBoot {
+		b |= takesHostBoot
+	}
+	if q.LaterStart {
+		b |= takesLaterStart
+	}
+	return b
+}
+
+// take sets what b says. A question without LaterStart has a form of its own, so it is not written in this way.
+func (q *StopQuestion) take(b uint8) bool {
+	q.HostBoot, q.LaterStart = b&takesHostBoot != 0, b&takesLaterStart != 0
+	return q.LaterStart && q.Takes() == b
 }
 
 // Valid reports whether no part of the question is missing.
@@ -103,9 +128,12 @@ func (q StopQuestion) Valid() bool {
 		validLaunch(q.Target.Launch) && sortedUUIDs(q.Views, 0, maxSet) && q.Floor.valid()
 }
 
-// form is that of the answer to q. It holds HostBoot, which write leaves out.
+// form is that of the answer to q. It holds what q takes, which write leaves out.
 func (q StopQuestion) form() uint8 {
-	if q.HostBoot {
+	switch {
+	case q.LaterStart:
+		return laterStartForm
+	case q.HostBoot:
 		return hostBootForm
 	}
 	return recordedForm
@@ -132,7 +160,7 @@ func (q StopQuestion) equal(o StopQuestion) bool {
 	a, b := &writer{}, &writer{}
 	q.write(a)
 	o.write(b)
-	return q.HostBoot == o.HostBoot && bytes.Equal(a.b, b.b)
+	return q.Takes() == o.Takes() && bytes.Equal(a.b, b.b)
 }
 
 func writeGuard(w *writer, g GuardBinding) {
@@ -168,12 +196,16 @@ type RecordedStop struct {
 	Succession      Succession
 }
 
-// Succession is the proof by host-boot-succession: the launch guard recorded, in the audit record Started, that it starts
-// the launch in the boot Ran of the machine Host, and that machine is in the boot Now, so that the launch is over.
+// Succession is the proof by what came after the launch. The launch guard recorded, in the audit record Started, that it starts
+// the launch in the boot Ran of the machine Host, and that machine is in the boot Now. If that is another boot, the launch is over
+// (host-boot-succession). In the same one it is over because the guard recorded later, in the audit record Next, that it starts the guest in
+// the launch By (guard-later-start): it does so only once the guest is down, and never starts the one before again.
 type Succession struct {
 	Host     record.Hash
 	Ran, Now record.UUID
 	Started  uint64
+	Next     uint64
+	By       NodeLaunch
 }
 
 func (s RecordedStop) validEnd() bool {
@@ -181,8 +213,22 @@ func (s RecordedStop) validEnd() bool {
 	if c == (Succession{}) {
 		return s.Guard.whole() && s.Proof != record.Hash{}
 	}
-	return s.Question.HostBoot && s.Proof == record.Hash{} && len(s.Requested) == 0 && (s.Guard == GuardBinding{} || s.Guard.whole()) &&
-		c.Host != record.Hash{} && c.Ran.Valid() && c.Now.Valid() && c.Ran != c.Now && c.Started >= 1 && c.Started <= s.History.Length
+	if s.Proof != (record.Hash{}) || len(s.Requested) != 0 || s.Guard != (GuardBinding{}) && !s.Guard.whole() ||
+		c.Host == (record.Hash{}) || !c.Ran.Valid() || !c.Now.Valid() || c.Started < 1 || c.Started > s.History.Length {
+		return false
+	}
+	if c.Next == 0 {
+		return s.Question.HostBoot && c.Ran != c.Now && c.By == NodeLaunch{}
+	}
+	return s.Question.LaterStart && c.Ran == c.Now && s.validNext()
+}
+
+// validNext: the later start is behind the launch and of another one, and nobody looked at the guest in the launch that is over.
+func (s RecordedStop) validNext() bool {
+	c, t := s.Succession, s.Question.Target
+	return c.Next > c.Started && c.Next <= s.History.Length && validLaunch(c.By) && c.By.Node == t.Launch.Node &&
+		c.By.Launch != t.Launch.Launch && c.By.Incarnation != t.Launch.Incarnation &&
+		!slices.ContainsFunc(s.Present, func(g GuestViews) bool { return g.Target == t })
 }
 
 func (s RecordedStop) valid() bool {
@@ -199,7 +245,7 @@ func (s RecordedStop) valid() bool {
 // CheckViews compares the views that the node means to close with those of the stop's
 // request and with the present inventory, and names the first one that differs. A view that
 // is in another guest now, or in a later launch of this one, has not ended. An inventory
-// that still describes the launch has to describe the same views. A restart of the host had no request.
+// that still describes the launch has to describe the same views. A later start, of the host or the guest, had no request.
 func (s RecordedStop) CheckViews() error {
 	mine := s.Question.Views
 	if s.Succession == (Succession{}) {
@@ -259,16 +305,37 @@ func SignRecordedStop(s RecordedStop, key ed25519.PrivateKey) ([]byte, error) {
 	}
 	w.blob([]byte(s.Evidence))
 	form := s.Question.form()
-	if form == hostBootForm {
-		w.hash(s.Succession.Host)
-		w.uuid(s.Succession.Ran)
-		w.uuid(s.Succession.Now)
-		w.u64(s.Succession.Started)
+	if form == laterStartForm {
+		w.u8(s.Question.Takes())
+	}
+	if form != recordedForm {
+		s.Succession.write(w, form)
 	}
 	body := appendEnvelope(nil, KindRecordedStop, form, w.b)
 	id := sha256.Sum256(key.Public().(ed25519.PublicKey))
 	sig := ed25519.Sign(key, recordedMessage(body))
 	return append(append(body, id[:]...), sig...), nil
+}
+
+func (c Succession) write(w *writer, form uint8) {
+	w.hash(c.Host)
+	w.uuid(c.Ran)
+	w.uuid(c.Now)
+	w.u64(c.Started)
+	if form == laterStartForm {
+		w.u64(c.Next)
+		w.uuid(c.By.Node)
+		w.uuid(c.By.Incarnation)
+		w.uuid(c.By.Launch)
+	}
+}
+
+func readSuccession(r *reader, form uint8) Succession {
+	c := Succession{Host: r.hash(), Ran: r.uuid(), Now: r.uuid(), Started: r.u64()}
+	if form == laterStartForm {
+		c.Next, c.By = r.u64(), NodeLaunch{Node: r.uuid(), Incarnation: r.uuid(), Launch: r.uuid()}
+	}
+	return c
 }
 
 func recordedMessage(body []byte) []byte {
@@ -281,8 +348,8 @@ func OpenRecordedStop(data []byte, pub ed25519.PublicKey) (RecordedStop, error) 
 		return RecordedStop{}, ErrWrongKey
 	}
 	form := recordedForm
-	if len(data) > 13 && data[13] == hostBootForm {
-		form = hostBootForm
+	if len(data) > 13 && data[13] <= laterStartForm {
+		form = data[13]
 	}
 	payload, n, err := parseEnvelope(data, KindRecordedStop, form)
 	if err != nil {
@@ -304,9 +371,14 @@ func OpenRecordedStop(data []byte, pub ed25519.PublicKey) (RecordedStop, error) 
 		s.Present = append(s.Present, GuestViews{Target: readTarget(r), Views: r.uuids(maxSet)})
 	}
 	s.Evidence = string(r.blob(maxAnswerNames))
-	if form == hostBootForm {
+	switch form {
+	case hostBootForm:
 		s.Question.HostBoot = true
-		s.Succession = Succession{Host: r.hash(), Ran: r.uuid(), Now: r.uuid(), Started: r.u64()}
+	case laterStartForm:
+		r.bad = !s.Question.take(r.u8()) || r.bad
+	}
+	if form != recordedForm {
+		s.Succession = readSuccession(r, form)
 	}
 	if !r.done() || !s.valid() {
 		return RecordedStop{}, fmt.Errorf("%w: recorded stop payload", ErrMalformed)
