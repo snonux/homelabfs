@@ -186,7 +186,7 @@ func (r *nodeReport) storeFrames(ctx context.Context, stream record.OriginStream
 	if err != nil {
 		return err
 	}
-	r.memory().parts.holds = nil
+	r.memory().parts.holds, r.memory().kept = nil, nil // a word from before the other's set was here says too little
 	for _, raw := range frames {
 		got, err := ingest(ctx, stream.Origin, raw)
 		if errors.Is(err, receiver.ErrReleased) {

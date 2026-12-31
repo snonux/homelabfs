@@ -49,8 +49,8 @@ func (k *keeping) both() (survey.Both, error) {
 	said.Statements, said.Selected = append(slices.Clone(ends.Statements), said.Statements...), ends.Selected
 	b := disks[0]
 	b.Journals = longest(k.t, disks[0].Journals, disks[1].Journals)
-	word := func(_ context.Context, a record.NormalAuthority) (survey.KeptWord, error) {
-		return survey.KeptWordOf(a, b.Journals)
+	word := func(_ context.Context, s takeover.Survey) (survey.KeptWord, error) {
+		return survey.KeptWordOf(s.Authority, b.Journals)
 	}
 	s := takeover.Survey{Authority: k.old, Promise: k.promise, Sets: sets[:], Excluded: []record.Launch{k.old.Sequencer}, Missing: []record.Launch{k.old.Sequencer}}
 	for _, role := range []int{roleB, roleC} {

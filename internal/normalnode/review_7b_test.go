@@ -92,6 +92,13 @@ func splitPath7b(p string) (out []string) {
 // bothAt7b is the survey as each of B and C makes it: [0] at B, [1] at C.
 func (k *keeping) bothAt7b() (out [2]survey.Both, err error) {
 	k.t.Helper()
+	at, err := k.surveyedAt7b()
+	return [2]survey.Both{at[0].Both, at[1].Both}, err
+}
+
+// surveyedAt7b is bothAt7b with the two reports.
+func (k *keeping) surveyedAt7b() (out [2]bothDisks, err error) {
+	k.t.Helper()
 	ctx := k.t.Context()
 	var sets [2]survey.Set
 	var disks [2]survey.Disk
@@ -112,8 +119,8 @@ func (k *keeping) bothAt7b() (out [2]survey.Both, err error) {
 	}
 	// asked behind S2, as the controller does: both have all by then
 	merged := longest(k.t, disks[0].Journals, disks[1].Journals)
-	word := func(_ context.Context, a record.NormalAuthority) (survey.KeptWord, error) {
-		return survey.KeptWordOf(a, merged)
+	word := func(_ context.Context, s takeover.Survey) (survey.KeptWord, error) {
+		return survey.KeptWordOf(s.Authority, merged)
 	}
 	s := takeover.Survey{Authority: k.old, Promise: k.promise, Sets: sets[:], Excluded: []record.Launch{k.old.Sequencer}, Missing: []record.Launch{k.old.Sequencer}}
 	for _, role := range []int{roleB, roleC} {
@@ -129,7 +136,7 @@ func (k *keeping) bothAt7b() (out [2]survey.Both, err error) {
 		d := disks[i]
 		d.Journals = slices.Clone(merged)
 		slices.Reverse(d.Journals)
-		out[i] = survey.Both{Basis: survey.BasisOf(proven)}
+		out[i].Basis, out[i].sets = survey.BasisOf(proven), [2]survey.Set{sets[i], sets[o]}
 		if out[i].Disks, out[i].Reports, err = survey.Pair(k.old, d, sets[i], sets[o], said); err != nil {
 			return out, err
 		}

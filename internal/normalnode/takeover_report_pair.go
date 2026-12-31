@@ -38,7 +38,15 @@ var (
 //
 // It keeps no result, as that is all frames of both disks. So if its work lasts longer than one ask, each call is an ErrDoorBusy, for good.
 // Whoever wants to call it in a daemon with long journals has to change that first.
-func (n *Node) SurveyedPair(ctx context.Context, from record.Launch, p record.TransitionPromise, agreed record.Hash) (none survey.Both, err error) {
+func (n *Node) SurveyedPair(ctx context.Context, from record.Launch, p record.TransitionPromise, agreed record.Hash) (survey.Both, error) {
+	return throughDoor(ctx, n, from, p, record.ReportSelect, func(ctx context.Context, r *nodeReport) (survey.Both, error) {
+		b, err := r.pair(ctx, agreed)
+		return b.Both, err
+	})
+}
+
+// throughDoor gives what work makes of this node's disk, as the door lets an ask of what through that from sends.
+func throughDoor[T any](ctx context.Context, n *Node, from record.Launch, p record.TransitionPromise, what uint8, work func(context.Context, *nodeReport) (T, error)) (none T, err error) {
 	raw, err := record.EncodeTransitionPromise(p)
 	if err != nil {
 		return none, err
@@ -48,15 +56,15 @@ func (n *Node) SurveyedPair(ctx context.Context, from record.Launch, p record.Tr
 	}
 	id := n.lifetime.Identity()
 	self := record.Launch{Node: id.Node, Incarnation: id.Incarnation}
-	came, failed := make(chan survey.Both, 1), make(chan error, 1)
-	q := participant.ReportRequest{From: from, Authority: p.PredecessorAuthority, Ask: record.ReportAsk{Attempt: p.Transition, Promise: sha256.Sum256(raw), To: self, What: record.ReportSelect}}
+	came, failed := make(chan T, 1), make(chan error, 1)
+	q := participant.ReportRequest{From: from, Authority: p.PredecessorAuthority, Ask: record.ReportAsk{Attempt: p.Transition, Promise: sha256.Sum256(raw), To: self, What: what}}
 	said := n.takeover.door.Report(ctx, self, q, func(ctx context.Context, _ participant.ReportRequest) record.ReportPart {
 		r, done, err := n.reportFor(ctx, p)
 		if err == nil {
 			defer done()
-			var b bothDisks
-			if b, err = r.pair(ctx, agreed); err == nil {
-				came <- b.Both
+			var out T
+			if out, err = work(ctx, r); err == nil {
+				came <- out
 				return record.ReportPart{State: record.ReportTold}
 			}
 		}

@@ -15,6 +15,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/recovery/tornwitness"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -203,7 +204,7 @@ func TestReview6e3AMoveThatWasNotSynced(t *testing.T) {
 }
 
 // Random writes, starts and trims of random nodes over three authorities, each cut anywhere between them. After each, a recovery
-// from every part of the stores of starts either has the history of the full replay or waits for a start by name.
+// from every part of the stores of starts either has the history of the full replay or waits: for a start by name, or for what B gave up below one.
 func TestReview6e3RandomRemovals(t *testing.T) {
 	for i := range review6e3Worlds() {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
@@ -257,7 +258,8 @@ func TestReview6e3RandomRemovals(t *testing.T) {
 							}
 						}
 					})
-					if errors.Is(err, errNoStart) {
+					// Since 6f2 B gives up in memory what lies below the start that it knows, so without any store the evidence can lack that.
+					if errors.Is(err, errNoStart) || errors.Is(err, origintxn.ErrWaiting) && part == 0 {
 						waited++
 						continue
 					}

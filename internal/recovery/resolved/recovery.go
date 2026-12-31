@@ -31,6 +31,9 @@ type Survey struct {
 	Sets      [2]survey.Set // the two reports, in the order of Both.Disks
 	Input     selection.Input
 	Grants    nextview.Grants
+	// Within are frames that both disks have inside of others: what B kept in memory of A's own work, under an authority with
+	// transactions (record.PartnerKept).
+	Within [][]byte
 }
 
 // cutName begins what CutDigest is made of.
@@ -108,8 +111,8 @@ func (b *builder) name(refs ...record.NormalRef) {
 	}
 }
 
-// frames are the names of all frames on this disk, each made from the bytes: those of the journals, those of both reports, and the
-// grants inside of fragments.
+// frames are the names of all frames on this disk, each made from the bytes: those of the journals, those of both reports, and those
+// inside of others.
 func (s Survey) frames() map[record.NormalRef]bool {
 	out := map[record.NormalRef]bool{}
 	add := func(raw []byte) {
@@ -129,6 +132,9 @@ func (s Survey) frames() map[record.NormalRef]bool {
 		for _, raw := range set.Frames {
 			add(raw)
 		}
+	}
+	for _, raw := range s.Within {
+		add(raw)
 	}
 	return out
 }

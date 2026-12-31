@@ -242,6 +242,7 @@ type Recovered struct {
 	alive             []record.MixedAlive      // the nodes with a trace under each predecessor
 	below             *record.MixedChain       // what RecoverInput.Start says
 	start             *Start                   // RecoverInput.Start
+	last              decision                 // see LastDecided
 }
 
 // Transactions lists every claimed transaction in the closure's order.
@@ -364,6 +365,7 @@ type lineage struct {
 	ledger           []grant          // on the disk of its sequencer
 	cut              []selection.Slot
 	verdicts         []selection.TxnVerdict
+	decided          decision
 	lost             bool       // see RecoverInput.Lost
 	later            []*lineage // the authorities after it
 	all              []*lineage
@@ -497,6 +499,7 @@ func (r *Recovered) pass(c *lineage) {
 	r.predecessors = append(r.predecessors, c.hash)
 	r.highest = append(r.highest, record.AuthoritySerial{Authority: c.hash, Serial: c.highest()})
 	r.alive = append(r.alive, c.traces())
+	r.last = c.decided
 }
 
 func (c *lineage) cover(ref record.NormalRef) {
@@ -505,15 +508,15 @@ func (c *lineage) cover(ref record.NormalRef) {
 	}
 }
 
-// succeeds checks that b may follow a: the same closure, a later installation
+// succeeds checks that b may follow a: the same closure, no older installation
 // and a new epoch on every member, so that no stream position or slot of a can
-// come back in b. The sequencer may stay the same launch (a new partner).
+// come back in b. A takeover changes no membership, so it keeps the registry revision. The sequencer may stay the same launch (a new partner).
 func succeeds(a, b record.NormalAuthority) error {
 	valid := a.Cluster == b.Cluster && a.Registry == b.Registry && a.Closure == b.Closure && len(a.Volumes) == len(b.Volumes)
 	if !valid {
 		return fmt.Errorf("%w: the authorities are not of one closure", ErrContradiction)
 	}
-	valid = a.RegistryRevision < b.RegistryRevision && a.ManifestVersion <= b.ManifestVersion
+	valid = a.RegistryRevision <= b.RegistryRevision && a.ManifestVersion <= b.ManifestVersion
 	for i := range a.Volumes {
 		valid = valid && a.Volumes[i].Volume == b.Volumes[i].Volume && a.Volumes[i].Epoch < b.Volumes[i].Epoch
 	}
@@ -573,11 +576,14 @@ func (c *lineage) choose(evidence RecoverInput, baseline record.Hash, without *r
 	if err := blocked(d.Blocks, d.Quarantined()); err != nil {
 		return err
 	}
+	all := slices.Clone(d.Cut)
 	d.Cut = slices.DeleteFunc(d.Cut, func(s selection.Slot) bool { return s.Basis == selection.BasisClosedAbsence })
 	t := selection.SelectTransactions(selection.TxnInput{Base: c.base(), Cut: d.Cut, Phases: phases})
 	if err := blocked(t.Blocks, t.Quarantined()); err != nil {
 		return err
 	}
+	in.Authority = c.hash
+	c.decided = decision{in, all}
 	c.cut, c.verdicts = d.Cut, t.Transactions
 	return nil
 }

@@ -249,16 +249,16 @@ func TestLabEndpointWrongAnswer(t *testing.T) {
 				}
 				wire, err := transport.EncodeNormalFrame(f, transport.MaxMessage, w.net.carriers[roleC].capability())
 				if err == nil {
+					forged.Store(true) // before A can answer it
 					err = w.net.carriers[roleA].Deliver(f.Class, wire)
 				}
 				if err != nil {
 					t.Errorf("deliver: %v", err)
 				}
-				forged.Store(true)
 				return true
 			})
-			if _, err := labRPC(t, a, 1, numberedCreate(w, "file")); err == nil || !forged.Load() {
-				t.Fatalf("accepted; forged: %v", forged.Load())
+			if r, err := labRPC(t, a, 1, numberedCreate(w, "file")); err == nil || !forged.Load() {
+				t.Fatalf("create %v, then %v; forged: %v", r.Code, err, forged.Load())
 			}
 			labEnded(t, w, a, c, name)
 		})

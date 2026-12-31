@@ -168,7 +168,7 @@ func (c *CatchUp) newViewRun(ctx context.Context) (*viewRun, error) {
 	case c.repl.roles == nil || c.repl.roles.cfg.runs != nil:
 		return nil, fmt.Errorf("%w: transactions and phase slots may be among the writes", errViewStart)
 	}
-	if err := nextview.CheckStated(a, c.repl.roles.cfg.NamelessEnd); err != nil {
+	if err := nextview.CheckStated(a, c.repl.roles.cfg.NamelessEnd, false); err != nil {
 		return nil, fmt.Errorf("%w: %w", errViewStart, err)
 	}
 	r := &viewRun{c: c, round: round, cfg: &c.repl.roles.cfg, a: a, hash: hash}

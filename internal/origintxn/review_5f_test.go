@@ -1,6 +1,7 @@
 package origintxn
 
 import (
+	"cmp"
 	"fmt"
 	"reflect"
 	"slices"
@@ -58,6 +59,10 @@ func review5fAt(t *testing.T, steps int) (record.MixedClosureCheckpoint, *Recove
 	return c, r
 }
 
+func sorted[T any](s []T) {
+	slices.SortFunc(s, func(a, b T) int { return cmp.Compare(fmt.Sprintf("%+v", a), fmt.Sprintf("%+v", b)) })
+}
+
 // A floor and the end of the session come behind K: they are not in the facts at K, facts that
 // have them are refused, and the state of the recovery is, field by field, that of one without a
 // checkpoint, also in what only a later start reads.
@@ -77,6 +82,15 @@ func TestReview5fFloorsAndTheEndOfASessionBehindTheCheckpoint(t *testing.T) {
 			t.Fatalf("behind step %d: %d effects", n, k)
 		}
 		got.checkpointEffects, got.checkpointAt = 0, 0
+		for _, r := range []*Recovered{got, whole} { // the evidence of the last authority is a set: it has no order
+			sorted(r.last.in.Origins)
+			sorted(r.last.in.Choices)
+			sorted(r.last.in.Adoptions)
+			sorted(r.last.in.Grants)
+			sorted(r.last.in.Selections)
+			sorted(r.last.in.Sources)
+			sorted(r.last.in.Reports)
+		}
 		if !reflect.DeepEqual(got, whole) {
 			t.Fatalf("behind step %d: the recovery is another one", n)
 		}
