@@ -105,7 +105,7 @@ func (s *roleState) begin(ctx context.Context, a record.NormalAuthority, mayKeep
 		}
 	}
 	if k := s.succeeds(hash); k != nil && k.runs != nil && k.runs.start != nil {
-		return k.runs.start, nil // made of this disk behind the end of all work on it (nodeReport.inheritsRuns)
+		return k.runs.start, nil // made of this disk behind the end of all work on it (nodeReport.runsUnder)
 	}
 	first := &runStart{hash: hash}
 	if s.order.repl.onlyCopies(hash) {
