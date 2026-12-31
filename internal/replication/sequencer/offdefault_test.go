@@ -36,9 +36,12 @@ func TestR10FirstCutIsLinkedOnlyBehindOffByDefaultConfig(t *testing.T) {
 	allowed := map[string][]string{
 		module + "replication/sequencer": {module + "normalnode", module + "replication/allorigin"},
 		module + "replication/authz":     {module + "normalnode"},
-		module + "normalnode":            {module + "daemoncli", module + "nativesuite"},
+		module + "normalnode":            {module + "daemoncli", module + "nativesuite", module + "recovery/rollback/olddir", module + "recovery/diskfill"},
 		module + "replication/origin":    {module + "normalnode", module + "replication/allorigin"},
 		module + "replication/allorigin": {module + "normalnode"},
+		// Two offline commands read the files of a stopped node with it (rollback-state, disk-fill). They build no node, and only daemoncli has them.
+		module + "recovery/rollback/olddir": {module + "daemoncli"},
+		module + "recovery/diskfill":        {module + "daemoncli"},
 		// The test tool of the native suite writes journals with normalnode; no daemon links it.
 		module + "nativesuite": {strings.TrimSuffix(module, "internal/") + "cmd/hfs-native"},
 	}
