@@ -30,6 +30,8 @@ const (
 	// labIdleTimeout: the export takes one connection ever, so a client that
 	// says nothing for a while at one end must not lose it.
 	labIdleTimeout = 24 * time.Hour
+	// labStopWait is how long an export that ends waits for the calls that run, while a node leads.
+	labStopWait = 2 * time.Second
 )
 
 type labNFSSettings struct {
@@ -386,7 +388,11 @@ func (l *labNFS) close() error {
 		return nil
 	}
 	if mount != nil { // a call that waits for a takeover would hold the front end
-		mount.Quit()
+		if mount.Away() {
+			mount.Quit()
+		} else { // the calls that run get their true answers, so that no client has to repeat one at the next launch
+			defer time.AfterFunc(labStopWait, mount.Quit).Stop()
+		}
 	}
 	err := errors.Join(server.Close(), l.auth.Revoke(context.Background()), <-l.served)
 	if err != nil {

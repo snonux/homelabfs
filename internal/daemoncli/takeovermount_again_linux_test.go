@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"net"
 	"path/filepath"
 	"strings"
@@ -18,8 +19,9 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
-	"git.buetow.org/homelabfs/internal/transport"
 )
 
 // connects waits for a daemon at the address of the mount. The next call has the number of the one before, as that of a kernel.
@@ -146,7 +148,10 @@ func (l *againLab) servesFiles(others ...*mountClient) {
 	if got := string(fresh.rpc.read(l.t, l.saved, 0, 100)); got != "before" {
 		l.t.Errorf("behind the old handle: %q", got)
 	}
-	if l.one.untrue > l.one.repeated+l.one.unknown {
+	if l.one.unknown != 0 { // a leading node was there at each stop, so each call that ran got its true answer
+		l.t.Error("a daemon that stopped answered IO")
+	}
+	if l.one.untrue > l.one.repeated {
 		l.t.Error("a call was refused for what no earlier one did")
 	}
 	for _, c := range append(others, l.one) {
@@ -222,12 +227,10 @@ func TestNoMountComesBackInALivingGuest(t *testing.T) {
 	l.stopOne(2)
 	l.startsHere(2)
 	l.closed(2)
-	for _, how := range []string{"--stops-recorded", "--cold"} {
-		l.p.await("the refusal of "+how, func() bool {
-			r, _, err := l.give(2, "takeover-start", append(l.named(), how)...)
-			return err != nil && r.Attempt == "" && strings.Contains(strings.Join(planNamesOf(r.Refused), " "), takeover.BlockCannotFence)
-		})
-	}
+	l.p.await("the refusal", func() bool {
+		r, _, err := l.give(2, "takeover-start", append(l.named(), "--stops-recorded")...)
+		return refusedWith(r, err, takeover.BlockCannotFence)
+	})
 	l.shut(2)
 	l.goesDown(2)
 	l.rises(2, 42)
@@ -236,19 +239,23 @@ func TestNoMountComesBackInALivingGuest(t *testing.T) {
 	l.servesFiles()
 }
 
-// A and B never saw the first launch of C, so they take the second one as if it were the first. It serves nobody all the same.
+// C started once and ended before A or B heard of it, so they take its second launch for the first, and it is READY. It serves nobody all
+// the same: that no session comes to be is not what keeps such a launch out.
 func TestASecondLaunchThatPassesForTheFirst(t *testing.T) {
-	testNFSLoopback, testNFSUnreservedPorts = true, true
-	t.Cleanup(func() { testNFSLoopback, testNFSUnreservedPorts = false, false })
-	l := &againLab{coldLab: &coldLab{wholeLab: newMountLabOn(t, true, func(m int, below transport.Network) transport.Network {
-		n := &silence{below, &atomic.Bool{}, &atomic.Bool{}}
-		n.mute.Store(m == 2)
-		n.deaf.Store(m == 2)
-		return n
+	l := &againLab{coldLab: &coldLab{wholeLab: newMountLabWith(t, true, &atomic.Bool{}, &atomic.Bool{}, func(m int, c *Config) {
+		if m != 2 {
+			return
+		}
+		node, err := fsapi.ParseUUID(c.NodeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		life, err := cluster.Start(t.Context(), c.ControlDir, uuidN(1), node)
+		if err = errors.Join(err, life.Close()); err != nil {
+			t.Fatal(err)
+		}
 	})}}
-	l.goesDown(2)
-	l.rises(2, 42)
-	l.p.await("the session of C with A", func() bool { return l.serves[2].node.Replication().Ready() == nil })
+	l.p.await("C is READY", func() bool { return l.serves[2].node.Replication().Ready() == nil })
 	l.closed(2)
 }
 

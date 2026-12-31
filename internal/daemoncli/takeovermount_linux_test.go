@@ -205,30 +205,29 @@ func (c *mountClient) has(files map[string]string) {
 // give their space back.
 func newMountLab(t *testing.T, nameless bool, mute, deaf *atomic.Bool) *wholeLab {
 	t.Helper()
-	return newMountLabOn(t, nameless, func(m int, below transport.Network) transport.Network {
-		if m == 0 {
-			return &silence{below, mute, deaf}
-		}
-		return below
-	})
+	return newMountLabWith(t, nameless, mute, deaf, func(int, *Config) {})
 }
 
-// newMountLabOn is newMountLab with a network of its own for each daemon.
-func newMountLabOn(t *testing.T, nameless bool, network func(m int, below transport.Network) transport.Network) *wholeLab {
+// newMountLabWith is newMountLab with a last look at each config before the first start.
+func newMountLabWith(t *testing.T, nameless bool, mute, deaf *atomic.Bool, last func(m int, c *Config)) *wholeLab {
 	t.Helper()
 	testNFSLoopback, testNFSUnreservedPorts = true, true // reserved ports need root
 	t.Cleanup(func() { testNFSLoopback, testNFSUnreservedPorts = false, false })
-	return newWholeLabWith(t, func(_ int, c *Config) {
+	return newWholeLabWith(t, func(m int, c *Config) {
 		withLabMount(c, "127.0.0.1:"+itoa(testport.Reserve(t)))
 		c.AllOriginNFSLabTakeover, c.AllOriginNamelessEnd = true, nameless
 		if err := os.RemoveAll(filepath.Join(c.ControlDir, "normal-journal")); err != nil { // of the fixture (born)
 			t.Fatal(err)
 		}
+		last(m, c)
 	}, func(o *serveOptions) {
-		starts := 0 // A, B, C
+		first := true // A starts first
 		o.network = func(_ Config, below transport.Network) transport.Network {
-			starts++
-			return network(starts-1, below)
+			n := &silence{below, &atomic.Bool{}, &atomic.Bool{}}
+			if first {
+				first, n.mute, n.deaf = false, mute, deaf
+			}
+			return n
 		}
 	})
 }
