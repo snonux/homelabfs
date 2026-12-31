@@ -309,44 +309,60 @@ func (x *takeoverVMs) plan(m int) (names []string, _ error) {
 	return planNamesOf(p.Blocks), nil
 }
 
-// holdsAll reads all files of the clients at the node that serves: each has the last confirmed write of its client, or a later one that was sent.
-func (x *takeoverVMs) holdsAll() {
+// reads is what the files with these names hold at the node that serves.
+func (x *takeoverVMs) reads(names []string) (tree map[string]string) {
 	x.t.Helper()
-	var names []string
-	last := map[string]int{}
-	for name := 'a'; name <= 'i'; name++ {
-		for _, n := range x.writesOf(int(name), "done") {
-			last[vmFile(string(name), n)] = n
-		}
-	}
-	for name := range last {
-		names = append(names, name)
-	}
-	slices.Sort(names)
 	raw, err := json.Marshal(names)
 	if err != nil {
 		x.t.Fatal(err)
 	}
 	dir := x.client(x.at)
 	x.on(x.at, bytes.NewReader(raw), "rm -f "+dir+"/tree; cat >"+dir+"/read.part && mv "+dir+"/read.part "+dir+"/read")
-	var tree map[string]string
 	if err := json.Unmarshal(x.on(x.at, nil, "for i in $(jot 120); do test -s "+dir+"/tree && exec cat "+dir+"/tree; sleep 1; done; exit 1"), &tree); err != nil {
 		x.t.Fatal(err)
 	}
+	return tree
+}
+
+// holdsAll reads all files of the clients at the node that serves: each has the last confirmed write of its client, or a later one that was sent.
+func (x *takeoverVMs) holdsAll() {
+	x.t.Helper()
+	var names []string
+	last := x.last()
+	for name := range last {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	tree := x.reads(names)
 	// The first clients of B and C, whose daemons may have been started again since, and the one that goes on here.
-	for _, client := range []string{"b", "c", filepath.Base(dir)} {
+	for _, client := range []string{"b", "c", filepath.Base(x.client(x.at))} {
 		if n := len(slices.DeleteFunc(slices.Clone(names), func(name string) bool { return name[:1] != client })); n != vmFiles {
 			x.t.Errorf("client %s has %d of its %d files in the comparison", client, n, vmFiles)
 		}
 	}
 	for _, name := range names {
-		good := func(n int) bool {
-			return n >= last[name] && vmFile(name[:1], n) == name && tree[name] == vmWrite(name[:1], n)
-		}
-		if !slices.ContainsFunc(x.writesOf(int(name[0]), "sent"), good) {
+		if !x.wrote(name, last[name], tree[name]) {
 			x.t.Errorf("%s: the last confirmed write is %d, and %q is there", name, last[name], tree[name])
 		}
 	}
+}
+
+// last is the last confirmed write of each file.
+func (x *takeoverVMs) last() map[string]int {
+	last := map[string]int{}
+	for name := 'a'; name <= 'i'; name++ {
+		for _, n := range x.writesOf(int(name), "done") {
+			last[vmFile(string(name), n)] = n
+		}
+	}
+	return last
+}
+
+// wrote reports whether text is a write to the file name that its client sent, from number from on.
+func (x *takeoverVMs) wrote(name string, from int, text string) bool {
+	return slices.ContainsFunc(x.writesOf(int(name[0]), "sent"), func(n int) bool {
+		return n >= from && vmFile(name[:1], n) == name && text == vmWrite(name[:1], n)
+	})
 }
 
 // Node A dies under clients of B and C, and C takes the volume over with B.

@@ -133,7 +133,8 @@ without colliding:
 | 28–29 | in use | `nr3` joint placement transition (EM20: `PlacementTransition`, `PlacementReadiness`) | 3 | [Placement transition kinds](03-placement-and-transaction-kinds.md#placement-transition-kinds-28-and-29-em20-addendum) |
 | 30–31 | unassigned | — | — | — |
 | 32–33 | in use | RC05/RC18 (`SourceRelease`, `ReplicaPolicy`) | 2 | [Release, anchor, policy](02-control-async-release-transition.md#release-anchor-policy-and-staging-rc05-addendum) |
-| 34–39 | unassigned | — | — | — |
+| 34 | in use | `r15` (`PartnerKept`: what a partner had in memory, before its report for a takeover) | 8 | [Transactions, part 16](../Transactions/16-the-takeover-of-a-daemon.md) |
+| 35–39 | unassigned | — | — | — |
 | 40–53 | in use | `8w3` cross-volume transactions (SN20; codec SN21) | 3 | [Transaction kinds](03-placement-and-transaction-kinds.md#transaction-kinds-40-to-54-sn20-addendum) |
 | 54 | reserved | `8w3` anchor retirement (SN20), no layout yet | — | [Transaction kinds](03-placement-and-transaction-kinds.md#transaction-kinds-40-to-54-sn20-addendum) |
 | 55 | reserved | `8w3` cross-volume transactions, spare | — | — |

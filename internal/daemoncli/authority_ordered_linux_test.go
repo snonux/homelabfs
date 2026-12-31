@@ -259,13 +259,20 @@ func TestOrderedFirstFollowsTheDaemonsRule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := checkFirstMode(c, true); err != nil {
-		t.Fatal(err)
+	for _, holder := range []string{"", "tool"} { // also with a snapshot barrier (cb5)
+		c := c
+		c.AllOriginSnapshotHolder = holder
+		if err := checkFirstMode(c, true); err != nil {
+			t.Fatal(err)
+		}
+		o := serveOptions{formationDir: freshFormationDir(t)}
+		if err := o.checkStart(c); err != nil {
+			t.Fatalf("the start with the holder %q: %v", holder, err)
+		}
 	}
 	for name, set := range map[string]func(*Config){
 		"transition": func(c *Config) { c.AllOriginTransition = true },
 		"loss":       func(c *Config) { c.AllOriginAcceptLoss = true },
-		"snapshots":  func(c *Config) { c.AllOriginSnapshotHolder = "tool" },
 		"emergency":  func(c *Config) { c.AllOriginEmergency = true },
 		"no promise": func(c *Config) { c.AllOriginPromises = false },
 	} {

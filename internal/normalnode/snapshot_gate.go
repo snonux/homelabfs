@@ -328,7 +328,7 @@ func (r *Replication) snapshotClosure(generation uint64, id record.UUID) (*closu
 // SnapshotConflict reports why no barrier may start under the installed
 // authority (barrier.Config.Conflict): this node is not a ready A with a READY
 // session to B, a transition over the closure has not reached SERVING, or this
-// node's producer has nothing to capture. The last would otherwise show only
+// node's producer has nothing to capture or has stopped for good. The last two would otherwise show only
 // behind the closed gate, which then stays closed until the time for the cut ends.
 func (n *Node) SnapshotConflict() error {
 	if err := n.repl.OwnerOriginReady(); err != nil {
@@ -348,7 +348,9 @@ func (n *Node) SnapshotConflict() error {
 	if _, ok := cl.published.Newest(); !ok {
 		return errNothingPublished
 	}
-	return nil
+	n.checkpoints.mu.Lock()
+	defer n.checkpoints.mu.Unlock()
+	return n.checkpoints.contradiction // this producer publishes nothing any more
 }
 
 var errNothingPublished = errors.New("normalnode: nothing is published, so there is no cut to capture")

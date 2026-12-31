@@ -33,12 +33,13 @@ import (
 // of them, and then the volume must also go on (Takeover part 20): the three keys for that
 // come together. An inspection rebuilds from the copies and takes no journal of an earlier
 // launch, and a resync gives a node copies, which C may not have.
+// The ordered restart knows no snapshot barrier (checkRestartPort).
 func checkLabRestart(c Config) error {
 	if !c.AllOriginNFSLabRestart {
 		return nil
 	}
-	if !c.AllOriginNFSLabMount || !c.AllOriginReadiness || !c.AllOriginPromises || c.AllOriginRetention != c.AllOriginRetirement || c.AllOriginReplicaInspect || c.AllOriginReplicaResync {
-		return errors.New("all_origin_nfs_lab_restart needs all_origin_nfs_lab_mount, all_origin_readiness and all_origin_promises, takes all_origin_retention, all_origin_checkpoints and all_origin_retirement only together, and excludes all_origin_replica_inspect and all_origin_replica_resync")
+	if !c.AllOriginNFSLabMount || !c.AllOriginReadiness || !c.AllOriginPromises || c.AllOriginRetention != c.AllOriginRetirement || c.AllOriginReplicaInspect || c.AllOriginReplicaResync || c.AllOriginSnapshotHolder != "" {
+		return errors.New("all_origin_nfs_lab_restart needs all_origin_nfs_lab_mount, all_origin_readiness and all_origin_promises, takes all_origin_retention, all_origin_checkpoints and all_origin_retirement only together, and excludes all_origin_replica_inspect, all_origin_replica_resync and all_origin_snapshot_holder")
 	}
 	return nil
 }

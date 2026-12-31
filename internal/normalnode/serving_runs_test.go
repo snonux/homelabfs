@@ -677,8 +677,10 @@ func TestWhoRunsTheService(t *testing.T) {
 			"replica_history.go Replication.receiptsGiven: partners.of",
 		},
 		"B's roles, ended or asked what they hold": {
-			"run_partners.go KeptPartners.Seal: p.Seal", // S1: both roles
+			"run_partner_journal.go nodeReport.keepsOf: partners.forReport", // S1, once every right of this launch has stopped
+			"run_partners.go KeptPartners.sealWithin: p.Seal",               // S1: both roles
 			"takeover_ledger.go Node.ledgerFor: roles.partners",
+			"takeover_report.go Node.newReport: roles.partners",
 		},
 	})
 }

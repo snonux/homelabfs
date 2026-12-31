@@ -517,7 +517,7 @@ func (s *evidenceSet) ack(x admin.SnapshotAllowlistEntry) error {
 	s.e.t.Helper()
 	raw := s.take(x)
 	_, err := retried(s.e.t, func() (admin.SnapshotReply, error) {
-		return s.e.call(0, admin.SnapshotRequest{Operation: admin.OpSnapshotHoldAck, Ack: raw})
+		return s.e.call(s.e.leads, admin.SnapshotRequest{Operation: admin.OpSnapshotHoldAck, Ack: raw})
 	})
 	return err
 }
