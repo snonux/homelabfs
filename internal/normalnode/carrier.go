@@ -127,7 +127,7 @@ type CarrierConfig struct {
 	Planner     Planner
 	Observe     func(record.NormalControl)
 	// Order returns this node's end under the installed authority, or nil. Node sets it with
-	// RoleConfig.runs, which no daemon has.
+	// RoleConfig.runs.
 	Order func() *orderwire.End
 }
 

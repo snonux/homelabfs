@@ -167,8 +167,8 @@ func (a *Authorizer) AdmitTransactionRequests() {
 }
 
 // AdmitOneOrder offers and requires, beside the transaction kinds, the two by
-// which A and B keep one order, and phase grants (r15 4d-2). As with
-// AdmitTransactionRequests no daemon calls it, and it cannot be undone.
+// which A and B keep one order, and phase grants (r15 4d-2). A node with
+// transactions calls it (normalnode, run_key.go). It cannot be undone.
 func (a *Authorizer) AdmitOneOrder() {
 	a.mu.Lock()
 	defer a.mu.Unlock()

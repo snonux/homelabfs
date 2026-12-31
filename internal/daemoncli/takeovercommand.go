@@ -71,6 +71,8 @@ a later attempt finishes. The next takeover-start has to name it (--supersede).
 const takeoverWarning = `takeover-start: before it begins, know this:
   - Do not stop or restart the daemons of B and of C before the takeover is finished. Only the present
     launch of B has the RAM of the old authority. Without it only a cold start (--cold) can finish.
+    With all_origin_transactions not even that can: if B is started again before step S1 is over, which
+    comes behind the wait for a person, the volume stays closed for good.
 ` + takeoverPair + takeoverWarns
 
 // takeoverPair is about both nodes of the pair (docs/spec/Takeover/21-a-node-that-comes-back.md, "Before the commit").

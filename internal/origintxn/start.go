@@ -133,12 +133,15 @@ func (r *Recovered) StartFacts(place record.SelectedRef, images []record.MixedIm
 }
 
 // used are the operations that nobody may use again: those of the transactions and of the writes
-// that took effect. A declined write leaves no entry in the ledger of a successor (part 9 of the
+// that took effect. A transaction that was refused or aborted is not among them: the view of the sequencer has no
+// entry for it, and a successor whose ledger took them could be full where that one is not. A declined write leaves no entry in the ledger of a successor (part 9 of the
 // transactions, slice 3b), so a client that asks again there gets a grant for the same operation,
 // and a start that named it would refuse every checkpoint behind it for good.
 func (r *Recovered) used() (out []record.MixedIdentity) {
 	for _, t := range r.transactions {
-		out = append(out, record.MixedIdentity{Operation: t.Operation, Origin: t.Origin})
+		if t.Outcome != nil && t.Outcome.Outcome == record.TxnCommitted {
+			out = append(out, record.MixedIdentity{Operation: t.Operation, Origin: t.Origin})
+		}
 	}
 	for _, w := range slices.Concat(r.own, r.others) {
 		if w.Commit {

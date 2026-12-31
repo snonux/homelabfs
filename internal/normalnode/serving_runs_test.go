@@ -597,6 +597,9 @@ func TestWhoRunsTheService(t *testing.T) {
 			"run_roles.go roleState.machineWithRuns: service.Recheck",
 			"serving_runs.go closureRuns.watchRights: service.Recheck",
 		},
+		"gives it to a caller in this process, whose calls ask for the rights with the lock": {
+			"run_key.go Node.transactions: runs.service",
+		},
 		"ends it, or tells": {
 			"run_retire.go CatchUp.takeBelow: service.Before",    // reads its memory
 			"run_retire.go closure.forgetPhases: service.Forget", // its memory below an agreed start, under its own lock

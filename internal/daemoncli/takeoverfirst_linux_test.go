@@ -15,6 +15,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery"
 	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
@@ -174,6 +175,47 @@ func TestTakeoverFirstSaysTheNamelessEnd(t *testing.T) {
 		if x.auth().ManifestSHA256 != record.SettingsManifest(true) {
 			t.Fatal("the authority does not say it")
 		}
+	}
+}
+
+// The same with all_origin_transactions, which each node's own identity file says. The three form, decide a transaction, and lose A.
+func TestThreeTakeoverDaemonsWithTransactionsForm(t *testing.T) {
+	for _, on := range []int{1, 3} {
+		x := newTakeoverFirst(t, func(m int, c *Config, _ *serveOptions) {
+			if m < on {
+				withTransactionsInstead(m, c)
+			}
+		})
+		if on == 1 {
+			for m, c := range x.configs {
+				x.must(ordered(identify(configName(c), x.files[m])))
+			}
+			x.refused(ordered(fromIdentities(x.files, x.dst)), "on every node or on none")
+			continue
+		}
+		x.saysAll("no authority is installed", 0, 1, 2)
+		x.build()
+		if x.auth().ManifestSHA256 != record.RunsManifest() {
+			t.Fatal("the authority does not say it")
+		}
+		x.registers()
+		installFirst(t, x.serveCluster, x.dst)
+		x.saysAll(".attestation.json", 0, 1, 2)
+		carryOrderedRecords(t, x.serveCluster, "attestation")
+		x.saysAll(".receipt.json", 0, 1, 2)
+		carryOrderedRecords(t, x.serveCluster, "receipt")
+		x.await("the ordered formation", func() bool { return x.allReady() && len(x.serving()) == 3 })
+		for m := range x.serves {
+			x.await("the etcd gate", func() bool { return x.serves[m].etcdGate.keeper.Status().State == etcdgate.Open })
+		}
+		x.await("the first write", func() bool { return x.serves[0].node.Replication().FirstWriteWait() == nil })
+		txn := &txnCluster{catchUpCluster: &catchUpCluster{serveCluster: x.serveCluster, auth: x.auth()}, session: txnSession}
+		txn.register()
+		txn.file(1, "one", "1")
+		if out := txn.rename("one", "two"); out.State != fsapi.Committed {
+			t.Fatalf("%+v", out)
+		}
+		txn.shows(2, "two", "1")
 	}
 }
 

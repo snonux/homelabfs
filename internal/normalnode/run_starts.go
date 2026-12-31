@@ -23,15 +23,15 @@ import (
 )
 
 // What joins the nodes for the starts of a recovery inside the authority that runs
-// (docs/spec/Transactions/12-a-checkpoint-while-a-runs.md, item 15). Only runsConfig.starts turns it on, and no
-// daemon sets that. It is a part of the catch-up, whose copies it reads.
+// (docs/spec/Transactions/12-a-checkpoint-while-a-runs.md, item 15). Only runsConfig.starts turns it on
+// (run_key.go). It is a part of the catch-up, whose copies it reads.
 //
 // A makes one start at a time, from the last one that all nodes keep, and asks every other node of the authority for
 // it. Each makes the same start from its own disk and answers with its digest. Once all have said
 // A's digest, A notes that durably, and only then does it make the next one. That one names it as its base, and so the
 // other nodes learn of it. If one node says another digest, A makes no more under this authority.
 //
-// A trim below the agreed starts is in retention_start.go. No daemon turns either on.
+// A trim below the agreed starts is in retention_start.go. No daemon turns that on.
 
 const (
 	// startFrames is how many frames A's own stream has to grow behind a start before A makes the next.
@@ -449,7 +449,7 @@ func (c *CatchUp) startProver(ctx context.Context, r *catchUpRound, a record.Nor
 		return nil, err
 	}
 	p.first = fsservice.TransactionRecovery{Evidence: origintxn.RecoverInput{Baseline: baseline, OwnWrites: runs.ownWrites, OthersWrites: runs.othersWrites},
-		Images: []storage.Snapshot{image}, Limits: limits, MaxBytes: c.roles.Limits.WithDefaults().MaxSnapshotBytes}
+		Images: []storage.Snapshot{image}, Limits: limits, MaxBytes: c.roles.Limits.WithDefaults().MaxSnapshotBytes, WithoutReceipts: c.roles.Limits.Ledger > 0}
 	p.frames = func(ctx context.Context, a record.NormalAuthority, start *origintxn.Start) (streamFrames, error) {
 		return r.framesOf(ctx, a, r.starts.hash, start, cmp.Or(runs.starts.bytes, startBytes))
 	}

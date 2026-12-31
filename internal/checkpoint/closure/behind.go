@@ -2,6 +2,7 @@ package closure
 
 import (
 	"maps"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
@@ -67,14 +68,16 @@ func goesOn(m record.ClosureCheckpoint, cuts sourceIndex, start *record.MixedClo
 }
 
 // behind takes the frame at each cut of the start out of the index: it is of a slot of the start.
-// So is what a memory holder accepted later of such a slot. The rest is a typed graph, whether it
-// has a phase grant or not.
+// So is what a memory holder accepted later of such a slot, and with it each word of a receiver
+// (NormalFrontier) that its copy goes up to there: no slot rests on that. The rest is a typed graph,
+// whether it has a phase grant or not.
 func (ix *index) behind(start record.MixedClosureCheckpoint) error {
 	cuts := map[record.OriginStream]record.SourceCut{}
 	for _, s := range start.Manifest.Sources {
 		cuts[s.Stream] = s
 	}
 	below := func(ref record.NormalRef) bool { return ref.Sequence <= cuts[ref.Stream].Through }
+	late, frontiers := map[record.NormalRef]bool{}, map[record.NormalRef][]record.NormalRef{}
 	for ref, raw := range ix.frames {
 		s := cuts[ref.Stream]
 		if below(ref) && (s.Last == nil || ref != *s.Last) {
@@ -86,6 +89,19 @@ func (ix *index) behind(start record.MixedClosureCheckpoint) error {
 		}
 		if a, ok := r.Payload.(record.MemoryAcceptance); below(ref) || ok && below(a.Grant) {
 			ix.drop(ref)
+			late[ref] = !below(ref)
+		} else if _, ok := r.Payload.(record.NormalFrontier); ok {
+			frontiers[ref] = typedDeps(r.Payload)
+		}
+	}
+	for more := true; more; { // a copy can end with the word of another receiver
+		more = false
+		for ref, names := range frontiers {
+			if slices.ContainsFunc(names, func(r record.NormalRef) bool { return late[r] }) {
+				ix.drop(ref)
+				delete(frontiers, ref)
+				late[ref], more = true, true
+			}
 		}
 	}
 	ix.mixed, ix.start = true, &start

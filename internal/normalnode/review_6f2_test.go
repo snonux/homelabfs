@@ -70,6 +70,14 @@ func (w *mix6f1) asked() (serial uint64) {
 
 func (w *mix6f1) head() uint64 { return w.closure().machine.Head().Slot.Serial }
 
+// forgot is the slot of the start below which A's view gave up what it had, 0 while a run that may change it is under way.
+func (w *startsWorld) forgot() uint64 {
+	if s := w.svc[roleA].current().starts; s.run == nil || s.run.over() {
+		return s.retired
+	}
+	return 0
+}
+
 // A start at a phase slot is agreed while a write is on its way, which was granted behind later phase slots. The
 // verifier's proof for the write must outlast what A proves before it forgets.
 func TestReview6f2AWriteInFlightWhileAForgets(t *testing.T) {
@@ -83,7 +91,7 @@ func TestReview6f2AWriteInFlightWhileAForgets(t *testing.T) {
 					w.tries(0, "nothing", "at all")
 				}
 				at := w.agreed(w.closure().view.Frontiers().Visible.Slot.Serial)
-				w.until("forgotten", func() bool { return w.svc[roleA].current().starts.retired >= at.Serial })
+				w.until("forgotten", func() bool { return w.forgot() >= at.Serial })
 			}
 			hears := w.deaf()
 			at := w.asked()
@@ -101,9 +109,9 @@ func TestReview6f2AWriteInFlightWhileAForgets(t *testing.T) {
 				defer hears()
 				w.until("start below which A forgets", func() bool {
 					n++
-					return w.svc[roleA].current().starts.retired >= at || n > 1500
+					return w.forgot() >= at || n > 1500
 				})
-				t.Logf("retired %d, stuck %v", w.svc[roleA].current().starts.retired, w.svc[roleA].current().starts.stuck.Load())
+				t.Logf("retired %d, stuck %v", w.forgot(), w.svc[roleA].current().starts.stuck.Load())
 				w.a.handsOver.Store(true)
 			}
 			x, granted := w.own("in flight")

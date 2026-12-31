@@ -65,6 +65,10 @@ var wholeBegan = time.Now()
 // labHolder gives every daemon of a wholeLab the snapshot barrier. With HFS_TAKEOVER_HOLDER each test of a takeover runs beside it.
 var labHolder = os.Getenv("HFS_TAKEOVER_HOLDER")
 
+// labTransactions gives every daemon of a wholeLab all_origin_transactions. With HFS_TAKEOVER_TRANSACTIONS=1 each test of a takeover runs with
+// it, but those of a cold start, which such a volume refuses, and of what the key excludes.
+var labTransactions = os.Getenv("HFS_TAKEOVER_TRANSACTIONS") == "1"
+
 func besideTheBarrier(t *testing.T) {
 	t.Helper()
 	holder, limits := labHolder, evidenceLimits
@@ -106,11 +110,17 @@ func newWholeLabBetween(t *testing.T, set func(m int, c *Config), do labSteps, m
 		if set != nil {
 			l.set(m, func(c *Config) { set(m, c) })
 		}
+		if labTransactions {
+			l.set(m, func(c *Config) { withTransactionsInstead(m, c) })
+		}
 		l.set(m, func(c *Config) {
-			c.AllOriginReplicaInspect = !c.AllOriginNamelessEnd && c.AllOriginSnapshotHolder == ""
+			c.AllOriginReplicaInspect = !c.AllOriginNamelessEnd && c.AllOriginSnapshotHolder == "" && !c.AllOriginTransactions
 		}) // it excludes both
 	}
 	l.settings = record.SettingsManifest(l.configs[0].AllOriginNamelessEnd)
+	if l.configs[0].AllOriginTransactions {
+		l.settings = record.RunsManifest()
+	}
 	l.p = &proof{catchUpCluster: l.catchUpCluster, e: l.e, stop: make(chan struct{})}
 	l.p.revision = livePolicy(t, l.e.client(coord.Operator), l.serveCluster)
 	opts := l.opts()
