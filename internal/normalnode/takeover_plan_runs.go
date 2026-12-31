@@ -71,7 +71,7 @@ func (n *Node) planRuns(ctx context.Context, a record.NormalAuthority, hash reco
 		p.err = err
 	}
 	// A launch that the authority names and that never had B's roles accepted nothing, and says so (KeptPartners.never).
-	p.lost = err == nil && !has && !d.keptWhole && (n.repl.local != a.OwnerPartner || roles.partners.of(hash) != nil)
+	p.lost = err == nil && !has && !d.keptWhole && !d.hasJournals() && (n.repl.local != a.OwnerPartner || roles.partners.of(hash) != nil)
 	return p
 }
 
@@ -288,6 +288,7 @@ func (f planFacts) transactionBlock(l *planLines) {
 		}
 	}
 	if d.runs.lost && d.readsOwn(f.authority.OwnerPartner.Node) {
-		l.add(BlockTransaction, "no command helps yet: nobody else has what the lost node did itself last. Keep the disks of all three nodes as they are", "this node is B, and what the launch that the authority names kept in memory of the sequencer's own work is gone: a takeover would wait for it behind C1, with the volume closed")
+		l.add(BlockTransaction, fmt.Sprintf("what node %s did last, from its disk: there, with its daemon stopped, takeover-journals writes a file. Copy that beside the authority file of this node, which takes it within a minute. Without that disk no command helps", f.authority.Sequencer.Node),
+			"this node was started again and does not know what the lost node did last. Bring the file of takeover-journals from there: without it a takeover would wait behind C1, with the volume closed")
 	}
 }

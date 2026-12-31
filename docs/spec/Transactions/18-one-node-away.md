@@ -43,7 +43,7 @@ Status: 2026-12-31. Built, off by default ([the key](17-the-key.md)). *Decided u
    Now it counts from the later one of the two nodes' agreed starts that is whole here (`planDisk.base`).
    *Still open:* no daemon trims its journals, so a volume with more than 256 MiB of them on one node is refused a takeover (`REPORT`). That ends with the trim.
 
-7. **What it does not cure.** B away: A's own work has no second copy then, so writing stops until B's network is back. A lost B ends the volume (part 17, item 6). A node that was started again is no member of this authority any more (part 17, item 6): the volume goes on without it, up to the bound.
+7. **What it does not cure.** B away: A's own work has no second copy then, so writing stops until B's network is back. A lost B ends the writing until a takeover, which then needs the disk of A ([part 19](19-the-disk-of-the-lost-node.md)). A node that was started again is no member of this authority any more (part 17, item 6): the volume goes on without it, up to the bound.
 
 8. **Open: a third node that leaves within a write of its own.** A start needs the choice and the result of each of its slots from the origin's journal. If C is cut off before A and B have the last frames of a write that A already gave a slot, A and B
    agree on no start behind that slot: *then it is as before this part*, about 60 changes and then `NO_SPACE`, with the report `no start for want of frames`, until C is back. Nothing is lost, and all goes on by itself then (`TestANodeThatLeavesWithinItsWrite`).

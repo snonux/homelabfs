@@ -137,19 +137,28 @@ func (s *SuccessorFiles) BasePath(successor record.Hash) string {
 
 // openBase opens a base for reading, nil if there is none. The caller closes it.
 func openBase(path string) (_ *os.File, st unix.Stat_t, err error) {
+	f, st, err := openPrivate(path, maxBaseBytes)
+	if err != nil {
+		err = fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err)
+	}
+	return f, st, err
+}
+
+// openPrivate opens a private file of at most most bytes, nil if there is none.
+func openPrivate(path string, most int64) (_ *os.File, st unix.Stat_t, err error) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if errors.Is(err, unix.ENOENT) {
 		return nil, st, nil
 	}
 	if err != nil {
-		return nil, st, fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err)
+		return nil, st, err
 	}
 	f := os.NewFile(uintptr(fd), path)
 	if err = unix.Fstat(fd, &st); err == nil {
-		err = checkPrivateUpTo(st, maxBaseBytes)
+		err = checkPrivateUpTo(st, most)
 	}
 	if err != nil {
-		return nil, st, errors.Join(fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err), f.Close())
+		return nil, st, errors.Join(err, f.Close())
 	}
 	return f, st, nil
 }
