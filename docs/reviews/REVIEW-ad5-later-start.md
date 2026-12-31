@@ -2,7 +2,7 @@
 
 > **What:** the independent review of `dc5a5a51e..4d5767f2a`, read and tested as it is joined with the other parts in `6426b9c5e`: audit kind 12, question `HFSFSQ3`, answer form 2, the refusal of the earlier launch, `C3` asking at every takeover, and `C3` asking behind a refusal (K3).
 > **When to read:** before the fence is used for real, before two builds run beside each other, or before `succession.go`, `launchguard` or `exclusion` change.
-> **Sections:** Verdict; Findings; What was attacked; What was not checked. This summary is not normative.
+> **Sections:** Verdict; Findings; What was attacked; What was not checked; Second look: the cures and `broker-show`. This summary is not normative.
 
 ## Verdict
 
@@ -40,3 +40,30 @@
 - The inventory of a real broker, the way of the launch into the guest, and `fencehost` with real VMs: read only.
 - The fuzz target of the answers did 6 runs in 40 s on the busy machine, which says nothing. The program above stands for it.
 - The whole takeovers in `internal/daemoncli`: the tests of the author, not repeated. The other parts of the joined tree were not reviewed.
+
+## Second look: the cures and `broker-show`
+
+2026-12-31, of `ad5-all...ad5-next-c` (`326583ec7` to `9f0afc0d5`), read and tested in the joined tree `319fa8c82`.
+
+**PASS with conditions.** The three findings are cured. I found no way in which the older form makes a proof out of a wait, a later start of kind 12 lets a guest start that must not, or `Submit` refuses the stop of a launch that runs, on the ground
+that the spec names (nobody goes round the guard). The broker decides as before. Nothing is due before the merge.
+
+| # | Severity | What | Due | Cure |
+| --- | --- | --- | --- | --- |
+| 6 | Medium | **`broker-show` says "`--stops-recorded` is true" where `C3` gets no proof.** The headline counts only launches that are in the records. If a guard that recorded no start made the first launch, as on a host whose guard was upgraded, it says *true for the 0 (or 1) before the last*, and the broker answers *not found* for that launch. With the flag the look before `D3` passes, so the volume is closed and `C3` waits. Only the last line of the report says that a launch outside the list is not proven. It says *true* too beside an open operation, and for a launch that was started twice (there the look finds the pair by itself). `TestReviewShowsTheFlagCalledTrueWithoutAProof` | before a real use | let the headline say no more than the list knows: "the N listed before the last are over; the flag is true only if no other one ever ran". With none before the last, say "no earlier launch is recorded". Neither *true* with an open operation, nor for a launch with two starts |
+| 7 | Low | **The text of an incident comes to the terminal as it is.** `launches` prints the stored text of an audit record, the first place in this command that does. A line end and control bytes in it stay, so a damaged or foreign store can write a line that calls the flag true. Only root writes there, and I found no way for a node to choose that text. `TestReviewShowsTheTextOfAnIncidentUnquoted` | before a real use | quote it (`%q`), best in `report.line` for every value |
+| 8 | Low | **A refused request is sent again at each try, each time with one more audit record.** Before, such a request ended `UNKNOWN` once. Now it stays open, and where the later start is no proof (the host started again since, and no `--cold`; by reading also behind an incident) nothing ends it: 20 tries, 20 records. The pause between two tries is 30 s at most, so that is about 2,900 records a day if the broker answers at once, and it reads all of them at each call. Other refusals did this before. `TestReviewShowsARefusedRequestIsSentAtEachTry` | before a real use | pause a request behind a refusal as the question is paused, or record the same refusal once, as `met` does for an incident |
+| 9 | Low | **A grant costs the proof about the guest that still runs.** The new text of the runbook asks for new identities and a grant, and then for the guest to be shut down. A stop between that grant and the next start proves nothing, neither by its attestation nor as a recorded one: `C3` stops A and waits until the guest starts as granted. The rule is older. But a grant that rests on a later start now needs no person who gives a proof up, and `checkProof` looks at the launch revoked last, not at the one that runs. `TestReviewShowsAStopBehindAGrantProvesNothingBeforeTheStart`, `TestReviewAGrantOverALaterStart` | before a real use | the runbook: first shut the guest down, with no takeover open, then grant, then start it at once |
+| 10 | Info | The refusal of `Submit` says "ask for the recorded one" also where the next start is one of an older guard (kind 11), and then the question says *not found*. No stop proved that launch before either; the next start through the present guard does | with the next change | name that way in the text |
+
+**The older form.** The text that leads to it is the one of both older builds (`17eef1ada`, `6ff1b4630`), read there with their `Serve`; the answer is bound to the digest of the ask, so no answer to another ask counts. Whoever forges it can say *not stopped* directly, and both lead at worst to a stop that a person approved.
+The power was cut at each write around both questions, with three kinds of loss: every question that left is on the disk, no nonce went twice, A was stopped once, also if the broker was a new one behind the cut (`TestReviewAPowerCutBetweenTheTwoForms`). 60 storms with a broker that changes its age at random, forged words, lost and replayed answers and guests that
+come and go: nothing that `C4` closes runs, and one command is enough behind it (`TestReviewAStormOfBothForms`). The 1024 questions are used up after 512 tries, and then a person is named (`TestReviewTheBoundOfTheQuestionsWithAnOlderBroker`).
+
+**Grants and refusals.** 400 walks over starts, ends, restarts of the host, stops, grants, and requests of an older build that revoke a launch which is over: no launch ran behind its proof, and none that ran was refused its stop as overtaken (`TestReviewRequestsOfAnOlderBuildInAnyOrder`). `endedByStart` asks for less than the proof does (no boot, no incident). That is right for a grant: the
+guard still wants the guest down, and the launch revoked last stays refused for good.
+
+**The moved logic,** by reading: `completedStop` and `attested` have the same key and allowlist digest, `succession` asks for a missing `Kernel` first as before, and `met` and the order in `endBy` are the same. `Launches` leaves out what only a broker has, and says so. `broker-show` works on the snapshot of `filestore.Read`: no lock, no write. A lost ordinal hides the launches, as it should
+(`TestReviewALostOrdinalHidesTheLaunches`).
+
+**Ran:** the new tests, once and once with `-race`; `go vet`, also for FreeBSD; the linter. **Not checked:** FreeBSD, a real f3 or a real older broker process; the tests of the author were not repeated; whole takeovers; the rest of the joined tree.
