@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -339,21 +340,25 @@ func (x *activated) waitsAfterARestart(m int) {
 	x.byTheFile(m)
 }
 
-// kept: the files are there with the last write that their client was told of, or a later one that it was not told of.
+// kept: the files are there with the last write that their client was told of, or a later one that it was not told of. The clients may go
+// on meanwhile, so what a file must have at least is taken before it is read.
 func (x *activated) kept() {
 	x.t.Helper()
 	p := x.p
-	for _, m := range []int{1, 2} {
-		got, last, least := p.reads(2, "of"+itoa(m)), -1, -1
-		for i, c := range p.calls {
-			if c.node == m && c.done {
-				least = i
-			}
-			if c.node == m && c.data == got {
-				last = i
+	newest := func(m int, is func(*proofCall) bool) int {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		for i, c := range slices.Backward(p.calls) {
+			if c.node == m && is(c) {
+				return i
 			}
 		}
-		if last < 0 || last < least {
+		return -1
+	}
+	for _, m := range []int{1, 2} {
+		least := newest(m, func(c *proofCall) bool { return c.done })
+		got := p.reads(2, "of"+itoa(m))
+		if last := newest(m, func(c *proofCall) bool { return c.data == got }); last < 0 || last < least {
 			x.t.Errorf("the file of daemon %d has %q, and write %d was acknowledged", m, got, least)
 		}
 	}
