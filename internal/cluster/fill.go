@@ -1,0 +1,74 @@
+package cluster
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/vfs"
+)
+
+// The marks of disk-fill in a control directory (docs/design/Fill-an-older-disk.md). FillBegunName is there from before the first write until
+// everything is there: such a disk is neither the older one nor a whole one. FillDoneName says what the last one that ended brought.
+const (
+	FillBegunName = "disk-fill-begun-v1"
+	FillDoneName  = "disk-fill-v1"
+)
+
+// ErrFilling refuses a directory in which a disk-fill did not end.
+var ErrFilling = errors.New("a disk-fill began here and did not end")
+
+func checkNotFilling(dir string) error {
+	name := filepath.Join(dir, FillBegunName)
+	if _, err := os.Lstat(name); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: %s is there, so this disk may lack frames that this node wrote. Give the same disk-fill again; never remove the mark", ErrFilling, name)
+}
+
+// CheckPicture reads node.json in dir, which may be a picture of a directory, and wants it to be of node. It takes no lock.
+func CheckPicture(dir string, node fsapi.UUID) (retErr error) {
+	name := filepath.Join(dir, "node.json")
+	f, err := openPrivate(name)
+	if err != nil {
+		return nodeError(name, err)
+	}
+	defer func() { retErr = errors.Join(retErr, f.Close()) }()
+	raw, err := io.ReadAll(io.LimitReader(f, 4097))
+	if err != nil {
+		return err
+	}
+	return identifies(raw, name, node)
+}
+
+// LaunchFile gives the name and the bytes of the record of a start, as the start itself makes them.
+func LaunchFile(l Identity) (name string, raw []byte, err error) {
+	raw, err = json.Marshal(incarnationManifest{FormatVersion: 1, Cluster: l.Cluster.String(), Node: l.Node.String(), Incarnation: l.Incarnation.String()})
+	return incarnationsDir + "/" + l.Incarnation.String() + ".json", append(raw, '\n'), err
+}
+
+// AddLaunch records a start of the node that its disk does not know, for disk-fill. The caller holds the directory (HoldStopped).
+func AddLaunch(ctx context.Context, disk vfs.FS, l Identity) error {
+	name, raw, err := LaunchFile(l)
+	if err != nil {
+		return err
+	}
+	return vfs.PublishFile(ctx, disk, name+".tmp", name, raw, nil)
+}
+
+// OrdersLaunches says whether the starts in disk are a chain, to which none can be added in the middle.
+func OrdersLaunches(ctx context.Context, disk vfs.Discovery) (bool, error) {
+	_, err := disk.Stat(ctx, orderDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}

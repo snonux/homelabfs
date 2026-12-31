@@ -105,7 +105,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/mb5.md)
 
 - State: G1 and G2 merged; the guard is off. The variant `mb5-5c-on` is parked for good (needs a second disk, which f3 does not get).
-- Next: The broker process (slices 6 to 9) with a command that writes its inventory, which takes all-origin volumes since 2026-12-31. Not on f3.
+- Next: The broker process (slices 6 to 9), first an Authorizer and `broker-run`. Its inventory has its commands since 2026-12-31. Not on f3.
 
 ### 205: Native suite: failures, recovery and durability with three real nodes
 
@@ -289,7 +289,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/cb5.md)
 
 - State: Started. Steps 1 to 3, 5 and 7 of S01 and all of S02 pass in VMs with real ZFS, the first three with a real Linux client ([result](docs/lab/results/20261229-snapshot-s01-vm/README.md)), the end of a set after a crash of A by a [takeover beside the barrier](docs/spec/Checkpoints-W3-producer.md#a-set-beside-clients) ([notes](docs/todo-notes/cb5.md)).
-- Next: Waits. Step 4 of S01 needs a way back for a C with an older disk (`hb5`, `8r3`; the snapshot keys go with neither its restart nor `replica-resync`). Then S01 is whole in VMs.
+- Also: step 4, a C with an older disk. A takeover refuses it before anything is stopped, and [`disk-fill`](docs/design/Fill-an-older-disk.md) brings it to where C was ([review](docs/reviews/REVIEW-cb5-disk-fill.md)), in VMs with `zfs rollback` too.
+- Next: Nothing for S01 and S02 but step 6 in VMs, which is shown in one process. Open: a disk of the partner that was set back.
 
 ### sr3: Emergency, membership, snapshot, security and operations
 

@@ -342,6 +342,65 @@ func TestAStopHandsTheLastFramesOver(t *testing.T) {
 	}
 }
 
+// A node is gone and the volume is idle: A fills its copy without a checkpoint, and only then.
+func TestTheCopyOfANodeThatIsGone(t *testing.T) {
+	w := newGapWorld(t, 20540)
+	gone := func() error {
+		return w.filler().fillGone(t.Context(), w.closureOfA(), w.nodes[roleA].launch.Node, w.generation(), time.Now().Add(time.Minute))
+	}
+	w.hears(w.beside...)
+	w.connected = true
+	if err := gone(); err != nil || w.end() != w.from {
+		t.Fatalf("beside a session: %v, %d of %d", err, w.end(), w.from)
+	}
+	w.connected = false
+	late := w.filler().fillGone(t.Context(), w.closureOfA(), w.nodes[roleA].launch.Node, w.generation(), time.Now())
+	w.stays(late, "so far")
+	if err := gone(); err != nil || w.end() != w.covered().Through {
+		t.Fatalf("%v, %d of %d", err, w.end(), w.covered().Through)
+	}
+	w.mustPass(w.p)
+	w.keeps("the pass")
+}
+
+// B is gone in the middle of a write: A certified the choice, and the result never came. The certificate on A's disk names B's choice then, so A
+// writes down that one too (finding H2 of the review of disk-fill).
+func TestTheCopyOfANodeThatIsGoneInAWrite(t *testing.T) {
+	w := newGapWorld(t, 20541)
+	w.hears(w.beside...)
+	named := make(chan record.NormalRef, 1)
+	w.net.lose.set(func(f transport.Frame) bool {
+		r, err := record.DecodeNormal(f.Body)
+		if err != nil {
+			return false
+		}
+		if s, ok := r.Payload.(record.SlotSelection); ok {
+			select {
+			case named <- s.Choice:
+			default:
+			}
+		}
+		_, result := r.Payload.(record.NormalResult)
+		return result && f.Source == w.nodes[roleB].launch.Node
+	})
+	if _, err := w.create(roleB, "under way"); err != nil {
+		t.Fatal(err)
+	}
+	var choice record.NormalRef
+	select {
+	case choice = <-named:
+	case <-time.After(time.Minute):
+		t.Fatal("A certified nothing")
+	}
+	w.net.settle()
+	if choice.Stream != w.streamOf(roleB) || choice.Sequence <= w.covered().Through {
+		t.Fatalf("%+v is no write under way", choice)
+	}
+	if err := w.filler().fillGone(t.Context(), w.closureOfA(), w.nodes[roleA].launch.Node, w.generation(), time.Now().Add(time.Minute)); err != nil || w.end() != choice.Sequence {
+		t.Fatalf("%v, %d of %d", err, w.end(), choice.Sequence)
+	}
+}
+
 // newWorld is a gapWorld in which A has no copy of B at all. B's journal begins as a takeover
 // leaves it if opened.
 func newWorld(t *testing.T, seed uint64, opened bool) *gapWorld {

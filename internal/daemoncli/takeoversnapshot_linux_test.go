@@ -3,6 +3,7 @@ package daemoncli
 import (
 	"fmt"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -104,7 +105,7 @@ func (l *snapshotLab) takes(id byte) {
 		}
 	}
 	if len(got) != len(l.want) {
-		l.t.Fatalf("set %x restores %d names, %d were made", id, len(got), len(l.want))
+		l.t.Fatalf("set %x restores %d names, %d were made: %v", id, len(got), len(l.want), slices.Sorted(maps.Keys(got)))
 	}
 }
 

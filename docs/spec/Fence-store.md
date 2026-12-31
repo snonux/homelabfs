@@ -341,7 +341,7 @@ so the key, is replicated to another host; the runbook has that step.
 
 ## Collateral inventory
 
-Task mb5, slice 6, first half, 2026-12-24, all-origin volumes 2026-12-31; code only, no command uses it.
+Task mb5, slice 6, first half, 2026-12-24, all-origin volumes 2026-12-31; written by [two commands](Takeover/11-broker-process.md#who-writes-the-inventory).
 A stop interrupts everything in the guest, so the broker refuses a plan that does not
 name every role there. `internal/fencebroker/collateral` tells it which roles these are.
 
@@ -365,9 +365,9 @@ broker refuses:
 
 - `loaded_cluster_sha256`: the digest of the cluster file that every daemon of the guest
   loaded. A daemon reads it once, at its start, so the file in the guest
-  (`cluster_sha256`) may be another by now. Whoever looks compares the start of the
-  daemon with the last change of the file. No daemon reports the digest yet; if one does,
-  its answer can replace the statement.
+  (`cluster_sha256`) may be another by now. A daemon with `all_origin_takeover` says it
+  since 2026-12-31 (`takeover.loaded`), and `fence-statement` compares. For any other daemon
+  whoever looks compares its start with the last change of the file.
 - `own_volumes`: every volume that a daemon serves by its own configuration (`volume_id`, as `nfs-serve` does), whether the cluster file names it or
   not. It counts as sequencer, partner and replica too. A takeover of one that is not in the cluster file is refused.
 - `all_origin_volumes`: the volume of **every configuration** of `replication-serve` there (`volume_id`), also if its daemon is down or was never let in
@@ -405,8 +405,8 @@ Whatever starts in the same launch after the look is not seen, so the run starts
 in between. If an inventory is refused after a first stop was sent, no other is sent, but
 the guest may go down by the first.
 Neither the quorum nor whether the guest holds the only copy of unsynced history is
-computed: that stays with the plan. **Open:** the command that looks into the guest and
-writes the document, and where the two files lie on f3, come with the broker process.
+computed: that stays with the plan. **Open:** where the two files lie on the host comes with the
+broker process.
 
 ## Looks and ends
 

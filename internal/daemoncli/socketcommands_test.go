@@ -37,6 +37,7 @@ var socketCommands = map[string]struct{ does, args string }{
 	"volume-repair-tail":  {sockReads, "--config FILE --disposable-validation"},
 	"journal-repair-tail": {sockReads, "--config FILE --disposable-validation"},
 	"journal-witness":     {sockReads, "--config FILE --disposable-validation --stream STREAM --sequence 1 --end MARK --origin-starts MARK"},
+	"disk-fill":           {sockReads, "--config FILE --a DIR --b DIR"},
 	"authority-install":   {sockReads, "--config FILE --authority FILE --cluster 33333333-3333-4333-8333-333333333333"},
 	// It asks etcd and no daemon.
 	"authority-register": {sockReads, "--config FILE --authority FILE --cluster 33333333-3333-4333-8333-333333333333 --etcd-cert FILE --etcd-key FILE"},

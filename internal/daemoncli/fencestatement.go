@@ -1,7 +1,7 @@
 package daemoncli
 
-// What the fence broker has to know of a guest, said inside it while it runs (task mb5; docs/spec/Fence-store.md, "Who
-// writes the inventory"). The command only reads. hfs-fence inventory makes the document of a run from the statements of all guests.
+// What the fence broker has to know of a guest, said inside it while it runs (task mb5; docs/spec/Takeover/11-broker-process.md,
+// "Who writes the inventory"). The command only reads. hfs-fence inventory makes the document of a run from the statements of all guests.
 
 import (
 	"context"

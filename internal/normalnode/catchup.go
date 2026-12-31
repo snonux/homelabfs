@@ -347,6 +347,7 @@ func (c *CatchUp) step(ctx context.Context) {
 	if r.receiver == nil {
 		return
 	}
+	c.fillGone(ctx, a, generation)
 	c.transport.kept.drop(r.volume.Epoch, func(s record.OriginStream) uint64 { return r.receiver.Status(s).Through })
 	c.journals.frames.drop(r.own.Stream(), c.transport.confirmed(r.replicas, r.own.Stream()))
 	err := r.flush(ctx)

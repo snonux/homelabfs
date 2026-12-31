@@ -532,22 +532,23 @@ No other cleanup/GC is implicit.
 
 Startup refuses corrupt or torn source history and preserves the original
 bytes; no repair, source reset, checkpoint selection or automatic truncation is
-configured. For half a frame at the very end there is an offline command:
+configured. For half a frame at the very end:
 `homelabfs volume-repair-tail --config FILE --disposable-validation` says what it
 would cut and changes nothing, and with `--confirm DIGEST` it makes that cut. It
-takes the volume's lock, refuses replication, and starts nothing. If
+takes the volume's lock, refuses replication, starts nothing. If
 `workspaces/REUSE` names a kept store, it reads that store and never changes it
 ([operator page](../NFS-guest-path.md#half-a-frame-at-the-end-of-the-journal)). For half a
 frame at the end of a *replication* journal of an earlier start there are
 `journal-repair-tail` and `journal-witness`, which need `all_origin_retention`
 and a `control_dir` without foreign names
-([steps](Checkpoints-W3-daemon-retention.md#a-torn-earlier-journal)).
+([steps](Checkpoints-W3-daemon-retention.md#a-torn-earlier-journal)). An older disk of a third node:
+[`disk-fill`](../design/Fill-an-older-disk.md).
 The [checkpoint package](Checkpoints.md) is not integrated into this
 startup path. **Never trim the CLI volume's genesis source stream by hand**; only
 [`trim`](#trim) drops from it, and it changes the workspace rule above. Aggregate
-disk capacity must account for all retained workspaces, source and reservations;
+capacity must hold all workspaces, source and reservations;
 the 4 MiB logical limit is not a total disk-space limit. Node/volume identity is
-local admission metadata, not cryptographic cluster authentication or a fence.
+local admission metadata, not authentication or a fence.
 
 ## Evidence and open gates
 
