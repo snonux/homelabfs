@@ -5,6 +5,9 @@ package daemoncli
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -19,6 +22,9 @@ import (
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
+	"git.buetow.org/homelabfs/internal/recovery/rollback"
+	"git.buetow.org/homelabfs/internal/snapshot"
+	"git.buetow.org/homelabfs/internal/snapshot/restore"
 )
 
 // vmRollback is the operator, whose files are on A's VM.
@@ -216,6 +222,9 @@ func (r *vmRollback) rolls(name, more string) (transition string, plan map[strin
 	r.states()
 	statements := " " + strings.Join(each("--statement", r.statements), " ")
 	dir := r.op + "/" + name
+	if more == "" {
+		r.refusesAll(statements)
+	}
 	checked := r.says(0, "rollback-check --set-dir "+r.op+"/set --signer "+r.signer+" --view-out "+dir+"-view --report-out "+dir+"-report"+statements)
 	if checked["whole"] != true {
 		t.Fatalf("%v", checked)
@@ -250,6 +259,114 @@ func (r *vmRollback) rolls(name, more string) (transition string, plan map[strin
 	}
 	t.Fatal("no end")
 	return "", nil
+}
+
+// refusesAll is step 6 of S01: what is wrong with the set or its target is refused by its reason, with no file made and no snapshot or hold changed.
+// What only the seal would find is sealed again under a key of the test, which stands for a signer that signs anything.
+func (r *vmRollback) refusesAll(statements string) {
+	t := r.t
+	t.Helper()
+	pins := func() (all string) {
+		for m := range r.configs {
+			all += string(r.on(m, nil, "zfs list -H -p -t snapshot -o name,guid,userrefs,defer_destroy && zfs list -H -t snapshot -o name | xargs zfs holds -H"))
+		}
+		return all
+	}
+	before := pins()
+	set := r.op + "/set/"
+	sum := func() string {
+		return string(r.on(0, nil, "cd "+set+" && find . | sort | sha256 && cat *.json | sha256"))
+	}
+	whole := sum()
+	manifest, components := r.on(0, nil, "cat "+set+rollback.SetManifest), string(r.on(0, nil, "cat "+set+rollback.SetComponents))
+	allow, seal := string(r.on(0, nil, "cat "+set+rollback.SetAllowlist)), r.on(0, nil, "cat "+set+rollback.SetSeal)
+	m, err := snapshot.DecodeRecoverySet(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writes := func(name string, raw []byte) { r.on(0, bytes.NewReader(raw), "cat >"+set+name) }
+	refused := func(what string, reason restore.Reason, signer, more string) {
+		t.Helper()
+		out, err := r.try(0, nil, r.program()+"rollback-check --set-dir "+r.op+"/set --signer "+signer+" --view-out "+r.op+"/no-view --report-out "+r.op+"/no-report"+statements+more+" 2>&1")
+		if err == nil || !strings.Contains(string(out), "restore: refused ("+string(reason)+")") {
+			t.Fatalf("%s: %v: %s", what, err, out)
+		}
+		r.on(0, nil, "! test -e "+r.op+"/no-view && ! test -e "+r.op+"/no-report")
+		t.Logf("%s: %s", what, bytes.TrimSpace(out))
+	}
+	sealed := func(what string, reason restore.Reason, change func(*snapshot.RecoverySet)) {
+		t.Helper()
+		of := m
+		of.Storage = slices.Clone(m.Storage)
+		change(&of)
+		raw, err := snapshot.EncodeRecoverySet(of)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := sha256.Sum256(raw)
+		again, err := snapshot.EncodeSeal(snapshot.Seal{Schema: snapshot.SealSchema, SetSHA256: hex.EncodeToString(d[:]), Signer: snapshot.SignerFingerprint(public), Algorithm: "ed25519", Signature: hex.EncodeToString(ed25519.Sign(key, d[:]))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		writes(rollback.SetManifest, raw)
+		writes(rollback.SetSeal, again)
+		refused(what, reason, hex.EncodeToString(public), "")
+		writes(rollback.SetManifest, manifest)
+		writes(rollback.SetSeal, seal)
+	}
+	changed := func(text, from, to string) []byte {
+		t.Helper()
+		is := strings.Replace(text, from, to, 1)
+		if is == text {
+			t.Fatalf("%s is not there", from)
+		}
+		return []byte(is)
+	}
+
+	sealed("a set without one storage entry", restore.ReasonMissing, func(m *snapshot.RecoverySet) { m.Storage = m.Storage[1:] })
+	for what, change := range map[string]func(*rollback.SetComponent){"dataset": func(c *rollback.SetComponent) { c.DatasetGUID ^= 1 }, "snapshot": func(c *rollback.SetComponent) { c.SnapshotGUID ^= 1 }} {
+		var all []rollback.SetComponent
+		if err := json.Unmarshal([]byte(components), &all); err != nil {
+			t.Fatal(err)
+		}
+		change(&all[0])
+		raw, err := json.Marshal(all)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writes(rollback.SetComponents, raw)
+		refused("another GUID of a "+what, restore.ReasonGUID, r.signer, "")
+	}
+	writes(rollback.SetComponents, []byte(components))
+	var run struct {
+		Run string `json:"run"`
+	}
+	if err := json.Unmarshal([]byte(allow), &run); err != nil {
+		t.Fatal(err)
+	}
+	other := changed(allow, run.Run, uuidN(0xee).String())
+	writes(rollback.SetAllowlist, other)
+	sealed("a set of another run", restore.ReasonBinding, func(m *snapshot.RecoverySet) {
+		d := sha256.Sum256(other)
+		m.AllowlistSHA256 = hex.EncodeToString(d[:])
+	})
+	writes(rollback.SetAllowlist, []byte(allow))
+	sealed("a manifest with another checkpoint than the CUT record", restore.ReasonBinding, func(m *snapshot.RecoverySet) { m.CheckpointSHA256 = strings.Repeat("ab", 32) })
+	writes(rollback.SetManifest, changed(string(manifest), m.CheckpointSHA256, strings.Repeat("ab", 32)))
+	refused("a broken seal", restore.ReasonSeal, r.signer, "")
+	writes(rollback.SetManifest, manifest)
+	refused("another signer", restore.ReasonSeal, hex.EncodeToString(public), "")
+	refused("a target in the directory of a daemon", restore.ReasonLiveTarget, r.signer, " --live "+r.op+"/set")
+	if got := sum(); got != whole {
+		t.Fatal("the test left another set")
+	}
+	if after := pins(); after != before {
+		t.Errorf("snapshots and holds were\n%s\nand are\n%s", before, after)
+	}
 }
 
 // does the command of an order on its VM, and gives the file with the answer, on A's VM.

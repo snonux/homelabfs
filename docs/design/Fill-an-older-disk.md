@@ -2,7 +2,7 @@
 
 > **What:** how a node whose disk was set back (a snapshot, a clone, the restore of one replica) gets its later frames again before it starts,
 > by the offline command `disk-fill`. **When:** before you use it, and before work on step 4 of `S01`, `BlockSetBack` or `internal/recovery/diskfill`.
-> **Sections:** The problem; For the operator; The rule; Which authority; The three disks of a mistake; The pictures; A run; What it refuses; What it leaves; Tests; Open. The text decides.
+> **Sections:** The problem; For the operator; The rule; Which authority; The disk of the partner or of the sequencer; The three disks of a mistake; The pictures; A run; What it refuses; What it leaves; Tests; Open. The text decides.
 
 Task `cb5`, 2026-12-31. **Built, off by default:** nobody but the operator calls it, and it needs `all_origin_takeover`. *Decided under the owner's
 delegation, the safest default each time; the owner may override.* Roles **as they are now**: **A** sequencer, **B** its partner, **C** the third node, whose disk is older. A takeover changes them.
@@ -59,9 +59,28 @@ installed authority if there is none. Each node keeps it before it serves, so no
   right behind its own ([limit](../spec/Takeover/21-a-node-that-comes-back.md)): take a later snapshot of C;
 - only the journals under that authority are filled and compared. The ones before it are in the base.
 
-**The disk of the partner cannot be filled,** nor that of the sequencer. Behind a first takeover those are the two nodes that were left, and the third node is the old A. If the partner's disk is set back and
-it did not start there yet, put its last disk in its place again. Behind one start on the older disk neither of the two has everything, and a takeover with that node is refused: the sequencer goes on
-with the third node, but no command gives the partner a disk yet.
+**The disk of the partner cannot be filled,** nor that of the sequencer. Behind a first takeover those are the two nodes that were left, and the third node is the old A. They come back [another way](#the-disk-of-the-partner-or-of-the-sequencer).
+
+## The disk of the partner or of the sequencer
+
+**It needs no fill. The volume is taken over without that node, and it comes back on the older disk as the third one.** What the disk lacks of the old authority is in the base, which the other two made without it, and it never wrote under the new one.
+Each start on it, also one by mistake, is over with the old authority. Here **X** is that node.
+
+1. **Do not restart A** if X is the partner. The daemon that the authority names is the only one that can stay the owner. If it ended, X is needed for the next takeover, and its older disk is refused.
+2. Stop the daemon of X and leave it down. Keep every disk of X until step 7 is through. If X did not start on the older disk yet, put its last disk back in its place. Then this is no more than a node that was stopped: go on [as for that](../spec/Takeover/21-a-node-that-comes-back.md), for A with the takeover at C.
+3. Look at the older disk. Both datasets have to be of one moment, from a snapshot and not from a copy of a disk in use. If it has `normal-journal/replica-lost-v3`, take another one: **nothing clears that trace, and a node with it is never one of the two nodes of a takeover again.**
+   A start on a disk of which only the journal was set back writes it too.
+4. **Which authority has the disk?** It has to be the one of now, as a node only follows the authority right behind its own. **If the disk is from before the last takeover,** bring it the two files of `takeover-base` now, start X, and wait until `replication-lag` there says `SAME` as `authority` under
+   `etcd`: it keeps the authority only when it runs. Then stop it again, and look for the trace of step 3 once more. (`disk-fill` without `--confirm`, given before those files are there, says if the disk is from before the last takeover, and changes nothing.) *Behind step 5 it is too late for that:* etcd names the new authority alone, and X could never come back on this disk. One from before two takeovers cannot be used.
+5. The takeover without X. Where the broker has a stop of each earlier start of X's guest, add `--stops-recorded`.
+   - *X is the partner B:* at A, [`takeover-start --owner-stays`](../spec/Takeover/23-a-new-partner.md#for-the-operator).
+     If it is refused by `frame N … is not in A's memory`, its advice needs B's *last* disk. A and C go on; there is no way to a new partner then.
+   - *X is the sequencer A:* at C, `takeover-start` with A as the lost node.
+6. When it says `FINISHED`: the two files of the new `takeover-base` to X, then start its daemon ([how](../spec/Takeover/21-a-node-that-comes-back.md#the-return)). Never start X on one of its other disks again.
+7. With all three up, `takeover-plan` at X. **Only if nothing stands there against its disk does the volume bear the next loss.** Else X only keeps copies: keep every disk of it.
+
+If X is the partner and A ended before the takeover of step 5 is through, **no command opens the volume again** unless X's last disk is still there and X never started on the older one. What is left is
+[accepted loss](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md). That case is [open](#open). A snapshot set of after the older disk's moment has lost X's part by `zfs rollback -r`; nothing prints that here.
 
 ## The three disks of a mistake
 
@@ -111,7 +130,7 @@ Each with nothing written:
 - a frame that is named and on none of the disks (`ErrMissing`), or a grant to a start whose journal is nowhere;
 - a takeover against this authority that A or B answered and this disk does not know: C may have answered it too, on the disk that is gone;
 - transactions (`all_origin_transactions`, or a frame of one), `all_origin_nfs_lab_restart`, `all_origin_restored`, starts kept as a chain (`--ordered`) of which one is missing;
-- A or B as the node to fill;
+- A or B as the node to fill ([their way](#the-disk-of-the-partner-or-of-the-sequencer));
 - too little room: what is missing and 64 MiB.
 
 ## What it leaves
@@ -119,7 +138,7 @@ Each with nothing written:
 - The birth record does not name the filled frames, and the two marks are names that `journal-repair-tail` and `journal-witness` do not know. So both refuse this disk, as before the fill.
 - The snapshot book, the audit log, promises and answers are not touched. **A snapshot set that the book of A or B has and C's does not is printed:** C's part of it may be gone, so nothing is restored from there.
   New sets count C as ever.
-- The floors of the guests (`fence-floor-v1`) and what the etcd gate saw (`gate-v1`) stay as old as the disk. That matters only if etcd was set back as well.
+- The floors of the guests (`fence-floor-v1`) and what the etcd gate saw (`gate-v1`) stay as old as the disk. The gate's word matters only if etcd was set back as well, and a floor only if the store of the broker was.
 - Checkpoints are not copied. C makes its next one itself.
 
 ## Tests
@@ -131,8 +150,13 @@ Each with nothing written:
 - In three VMs with ZFS (`TestLabOlderDiskThreeVMs`, 30 min, 2026-12-31, passed): C lost its power under writes, went back by `zfs rollback`, started there and was refused. It was filled in 78 s from received read-only snapshots of B
   and A, which ran on, and led the takeover, `FINISHED` 14.5 minutes behind the command. Every confirmed write was read there.
 
+- The partner and the sequencer: `TestAPartnerOnAnOlderDiskComesBack` (its daemon down, or still running on the older disk; with a fill behind the takeover and without one) and `TestASequencerOnAnOlderDiskComesBack`. Each node then leads a takeover from that disk, with every answered write.
+  A partner's disk from before the last takeover, with step 4: `TestAPartnerOnADiskFromBeforeTheLastTakeover`.
+- The partner in three VMs with ZFS (`TestLabOlderPartnerDiskThreeVMs` in `tools/cloud/takeover.sh`, 50 min, 2026-12-31, passed): B lost its power under writes, went back by `zfs rollback` and started there; the takeover at C was refused. `--owner-stays` was `FINISHED` 14 minutes
+  behind the command. B came back on that disk without a fill, A lost its power, and B led the next takeover in 21 minutes, with every confirmed write.
+
 ## Open
 
 - Transactions: `disk-fill` does not know what their frames name.
-- A new or filled disk for the partner. *Not tried:* `takeover-start --owner-stays` at A ([part 23](../spec/Takeover/23-a-new-partner.md)) makes C the partner, and then the old one is the third node, which this command can fill. The first step could be a partner whose missing starts are all on its own other disks.
+- A partner that started on an older disk, and an A that ended since. The first step could be a partner whose missing starts are all on its own other disks.
 - C's daemon could ask A and B itself. That is the online way, some 3,000 lines (`hb5`).

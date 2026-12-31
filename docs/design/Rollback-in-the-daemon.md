@@ -329,6 +329,7 @@ Openly, with the slice that builds it (M7):
 
 `TestLabRollbackThreeVMs` (`tools/cloud/takeover.sh`; 18 min, 2026-12-31, on `eb5a9b05b`, its first run; 19 min on `b52c416ed`, with a set that `snapshot pack`, `key` and `seal` made of the held snapshots). Daemons on ZFS datasets of their own, a real etcd, the stock Linux client, and only the commands above.
 
+- **A wrong set** (step 6 of S01, 2026-12-31): eight kinds are refused by `rollback-check`, each by its reason, with no file, snapshot or hold changed ([list](../todo-notes/cb5.md)).
 - **Back to the set.** Two files were written after the set; the new volume has exactly the files of the set and takes writes at A and at C. From the first statement to the commit: 1 min 49 s.
 - **The old side.** `zfs diff` against a snapshot of the stopped volume: nothing changed in the journals and the data, and in the control directory only what shuts it. A daemon on it does not start.
 - **The client** kept its mounts and one open file: each gets `ESTALE`. It has to mount anew.
