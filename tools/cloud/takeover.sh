@@ -12,6 +12,10 @@
 # the VMs itself, as a proof of a stop needs the process from its start: the VMs must be off before,
 # and are off afterwards. Each test leaves its folder /hfsdata0/m1-TIME on every VM.
 #
+# TestLabRecoveryBundleVMs (docs/spec/Backup-policy/07-recovery-bundle.md) is not among them, as it needs a fifth VM for the restore, made once and off:
+#   tools/cloud/vm.sh make freebsd n3 2403; tools/cloud/vm.sh start n3; tools/cloud/vm.sh stop n3; tools/cloud/vm.sh start r0
+#   cd internal; MEM=1536 TB=256 HFS_BUNDLE_VM=n3 HFS_M1_VMS="n0 n1 n2 r0" go test -count=1 -timeout 180m -v -run TestLabRecoveryBundleVMs ./daemoncli
+#
 # Files as in vm.sh: HFS_VMS. MEM and TB as in vm.sh, here 2048 and 256: about 9 GB of memory.
 # Exit 0 only if all passed; a skip is no pass.
 set -euo pipefail

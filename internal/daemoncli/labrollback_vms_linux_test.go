@@ -48,14 +48,24 @@ type vmOldPlace struct {
 // newVMRollback is a formed volume with a set in a folder of A's VM, files that the set has, and files that it does not have.
 func newVMRollback(t *testing.T) (r *vmRollback, inSet map[string]string) {
 	t.Helper()
+	return newVMRollbackWith(t, func(*Config) {}, func(*vmRollback, int) {}, func(*vmRollback) {})
+}
+
+// newVMRollbackWith is newVMRollback with more keys, more on VM m before its daemon starts, and more that a client does before the set.
+func newVMRollbackWith(t *testing.T, keys func(*Config), more func(r *vmRollback, m int), before func(*vmRollback)) (r *vmRollback, inSet map[string]string) {
+	t.Helper()
 	s := &vmSnapshots{files: map[string]string{}}
 	x := newTakeoverVMsWith(t, func(c *Config, listen string) {
 		withVMTakeover(c, listen)
 		withLabMount(c, listen)
 		c.AllOriginNFSLabTakeover, c.AllOriginNamelessEnd, c.AllOriginSnapshotHolder = true, true, "lab-hold-tool"
+		keys(c)
 	}, false, func(x *takeoverVMs) {
 		s.labVMs = x.labVMs
-		x.prepared = s.datasets
+		x.prepared = func(m int) {
+			s.datasets(m)
+			more(&vmRollback{vmSnapshots: s, x: x}, m)
+		}
 	})
 	s.e = &evidenceCluster{snapshotCluster: &snapshotCluster{serveCluster: x.serveCluster, auth: x.auth}}
 	r = &vmRollback{vmSnapshots: s, x: x, op: x.dir + "/operator"}
@@ -70,6 +80,7 @@ func newVMRollback(t *testing.T) (r *vmRollback, inSet map[string]string) {
 	r.mounts()
 	s.write(s.a, "k1", "a1", "a2")
 	s.write(s.c, "k2", "c1", "c2")
+	before(r)
 
 	set := s.set(0xc1)
 	s.started(set.id, vmDeadlines)

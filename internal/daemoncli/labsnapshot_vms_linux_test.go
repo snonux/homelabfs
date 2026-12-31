@@ -324,12 +324,12 @@ func (s *vmSnapshots) write(dir string, names ...string) {
 	}
 }
 
-// same compares both mounts with files.
+// same compares both mounts with files. The directory "tree" is of another test (labbundle_vms_linux_test.go).
 func (s *vmSnapshots) same() {
 	s.t.Helper()
 	for _, dir := range []string{s.a, s.c} {
 		got := map[string]string{}
-		if err := json.Unmarshal(s.on(3, nil, "cd "+dir+" && python3 -c 'import json, os; print(json.dumps({n: open(n).read() for n in os.listdir()}))'"), &got); err != nil {
+		if err := json.Unmarshal(s.on(3, nil, "cd "+dir+" && python3 -c 'import json, os; print(json.dumps({n: open(n).read() for n in os.listdir() if n != \"tree\"}))'"), &got); err != nil {
 			s.t.Fatal(err)
 		}
 		if !maps.Equal(got, s.files) {

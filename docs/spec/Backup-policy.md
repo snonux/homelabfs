@@ -4,7 +4,7 @@
 > manifests, keys, retention, restore authority and the SN08 barrier, hold and
 > release protocol with its SN09/SN10 implementation decisions. **When:**
 > before touching internal/snapshot, a backup or restore step or the snapshot
-> barrier; load only the part you need. **Parts:** 6, in the table below;
+> barrier; load only the part you need. **Parts:** 7, in the table below;
 > every old section link lands in the section map at the end. This summary is
 > not normative; the text below decides.
 
@@ -34,6 +34,7 @@ column.
 | [04-how-a-set-ends.md](Backup-policy/04-how-a-set-ends.md) | How a set ends (bb5) | new, not from the old file |
 | [05-hold-tool.md](Backup-policy/05-hold-tool.md) | The hold tool (9b5) | new, not from the old file |
 | [06-pack-and-seal.md](Backup-policy/06-pack-and-seal.md) | Pack and seal a set (or3) | new, not from the old file |
+| [07-recovery-bundle.md](Backup-policy/07-recovery-bundle.md) | The recovery bundle, the files without a volume, and how the daemon forgets a kept set (nv3) | new, not from the old file |
 
 ## Section map
 

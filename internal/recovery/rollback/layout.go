@@ -9,9 +9,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"time"
 
@@ -301,6 +303,72 @@ func (s *sealing) sign(ctx context.Context, name string, key ed25519.PrivateKey)
 		return err
 	}
 	return WriteNew(ctx, name, raw)
+}
+
+// KeptWhole reads every byte of the components of a set that SealSet made, and compares each with its archive as the inventory has it. CheckSet reads only
+// what a rollback needs, so it does not see that the rest is damaged. The inventory is not signed: this finds damage, not a person. Call it behind CheckSet.
+func KeptWhole(ctx context.Context, dir string) error {
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
+	r := &receivedSet{SetInput: SetInput{Dir: dir}}
+	var components []SetComponent
+	raw, err := r.file(SetComponents)
+	if err == nil {
+		err = json.Unmarshal(raw, &components)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", SetComponents, err)
+	}
+	if raw, err = r.file(SetManifest); err != nil {
+		return err
+	}
+	m, err := snapshot.DecodeRecoverySet(raw)
+	if err != nil {
+		return fmt.Errorf("%s: %w", SetManifest, err)
+	}
+	chain, err := r.all(SetInventory)
+	if err != nil {
+		return err
+	}
+	arrived := map[string]snapshot.InventoryRecord{}
+	for _, raw := range chain {
+		var x snapshot.InventoryRecord // CheckSet looked at the chain
+		if err := json.Unmarshal(raw, &x); err != nil {
+			return fmt.Errorf("%s: %w", SetInventory, err)
+		}
+		arrived[x.Component] = x
+	}
+	known := []string{SetComponents, SetAllowlist, SetManifest, SetSeal, SetInventory, SetCoordination, SetRecords, SetAuthority}
+	for _, e := range m.Storage {
+		i := slices.IndexFunc(components, func(c SetComponent) bool { return c.Node == e.Node && c.Dataset == e.Dataset })
+		if i < 0 || !filepath.IsLocal(components[i].Target) {
+			return fmt.Errorf("%w: %s has no place for %s of node %s", fsapi.NotFound, SetComponents, e.Dataset, e.Node)
+		}
+		known = append(known, components[i].Target)
+		d, err := snapshot.StorageEntryDigest(e)
+		if err != nil {
+			return err
+		}
+		sum, err := setpack.PackTree(ctx, filepath.Join(dir, components[i].Target), io.Discard)
+		if err != nil {
+			return err
+		}
+		if x := arrived[hex.EncodeToString(d[:])]; x.State != "RECEIVED_VERIFIED" || sum.SHA256 != x.StreamSHA256 || strconv.FormatInt(sum.Length, 10) != x.Length {
+			return fmt.Errorf("%w: %s in %s is not what arrived: something in it is damaged, missing or new", fsapi.Stale, components[i].Target, dir)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if !slices.Contains(known, e.Name()) {
+			return fmt.Errorf("%w: %s is no part of the set in %s", fsapi.Exists, e.Name(), dir)
+		}
+	}
+	return nil
 }
 
 func hexSum(raw []byte) string {

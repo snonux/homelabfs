@@ -238,8 +238,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/nv3.md) · needs `or3`, `tr3`
 
-- State: Not started.
-- Next: After `or3` and `tr3`.
+- State: Built, off the daemon: a kept set gets a signed [recovery bundle](docs/spec/Backup-policy/07-recovery-bundle.md), its files come out of it without a host, a daemon or etcd, and the daemon forgets it by a written request. Shown in five VMs: three nodes and a Linux client, then all of them off, and a FreeBSD VM that never knew the volume had every file back with contents, owners, modes and times (`TestLabRecoveryBundleVMs`).
+- Next: Nothing in VMs. On real hosts by [runbook 07](docs/lab/Runbooks/07-backup-and-restore.md), which needs three nodes and a store apart from them.
 
 ### lv3: Fencing, for test targets only
 
