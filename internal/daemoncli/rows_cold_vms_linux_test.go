@@ -139,7 +139,7 @@ func TestLabRowAllRestartThreeVMs(t *testing.T) {
 	for _, m := range []int{2, 1, 0} {
 		x.comesUp(m)
 	}
-	for m := range x.names {
+	for m := range x.configs {
 		x.until("the status of "+x.names[m], func() error { _, err := x.lag(m); return err })
 	}
 	if atA, atB, atC := x.oldBytes(0, "origin-v3"), x.oldBytes(1, "replica-v3"), x.oldBytes(2, "replica-v3"); atC >= min(atA, atB) {
@@ -149,7 +149,7 @@ func TestLabRowAllRestartThreeVMs(t *testing.T) {
 	}
 	x.blocked(normalnode.BlockOtherLaunch, normalnode.BlockPartner)
 	x.quiet("all three are there again", 1, 2)
-	for m := range x.names {
+	for m := range x.configs {
 		x.notReady(m)
 		x.saysNothing(m)
 	}
