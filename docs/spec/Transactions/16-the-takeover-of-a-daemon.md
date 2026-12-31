@@ -53,11 +53,11 @@ Status: 2026-12-31. Design; the steps in item 9 say what is built. No daemon run
    An authority behind a takeover finds what it began with itself in the store. A node without that ends the attempt by name (`no-base`).
 
    <a id="behind-a-start"></a>**Behind a start** (`survey.Start`, `takeover_starts.go`). Each node trims below the start that it noted itself, and B forgets below its own. So above the later one both have everything, and never less: whoever notes a start knows that every node keeps it.
-   - *The word.* At `S5` each node says its last agreed start of this authority (`ReportHoldings.Start`). The controller tells both the later one (`ReportSaid.Start`), and each keeps it on its disk with the rest of `S5`, so it stays for the attempt, also if a node notes a later one. The digest of the survey names it. Two starts at one slot are a history that parted: `QUARANTINED(conflict:starts)`.
+   - *The word.* At `S5` each node says its last agreed start of this authority (`ReportHoldings.Start`). The controller tells both the later one (`ReportSaid.Start`), and each keeps it on its disk with the rest of `S5`, so from there on it stays for the attempt, also if a node notes a later one. A repeat of `S5` itself behind a later one is another survey, and ends by name. The digest of the survey names it. Two starts at one slot are a history that parted: `QUARANTINED(conflict:starts)`.
    - *The cut.* Each node takes the source cuts from its own store of starts, and leaves out every frame before the one at the cut, whether it still has it or not. That one stays at each trim: a journal without it, or with another one there, ends the attempt. So nodes that trimmed at different places make one survey.
    - *The reports* were sealed when more was there. What one says of slots and grants below the start stands as it is; all else has to be what the disk gives now, byte for byte.
    - *The evidence* has the digest of the start, the whole line of authorities, and the journals of this authority alone: what it began from itself is in the start. Without a start of this authority it is as before, and goes on with the start of an authority before, if there was one.
-   - A certificate that `D1` found can lie below the start. The recovery record names it, and it need not be on a disk any more.
+   - A certificate that `D1` found can lie below the start. The recovery record names it, and it need not be on a disk any more. At the cut only that very frame is taken.
 
 7. **What the plan asks before anything is closed** (`takeover_plan_runs.go`), at `D1` and `D5`. Behind `C1` each of these would keep the volume closed.
    - *The size.* A successor's evidence is held against the limit of a report (256 MiB, and what is left of the margin): the work on both disks, what the authority itself began from, and each frame in B's memory twice (in B's journal, and for the journal of A).
@@ -66,13 +66,15 @@ Status: 2026-12-31. Design; the steps in item 9 say what is built. No daemon run
    - *The room.* 640 MiB in the control directory: the evidence has at most 320, beside the seals and in the store of takeovers, and no node knows alone how much the other one brings. What given-up attempts left there is no free space any more. B's set counts in the directory of the journals, at both.
    - *`TRANSACTION`* refuses: a node with the other setting; a journal of this authority that begins behind its first frame, if no agreed start in this node's store covers what is gone; a node without a journal up to the frame where its last agreed start cuts it (a new disk, part 14, item 5);
      and the node of B, if no launch has B's memory any more and its journal does not have the end of the set. That is so behind most cold starts. Only the lost node with its disk helps then.
+   - *That both nodes have the start.* Each says its last agreed start and every later one that it has whole (`TakeoverFacts.Starts`): all their files are read, for an hour as above. The controller, and a plan with the answer of the other node, take the later agreed one and refuse (`TRANSACTION`) if one of the two lacks it.
+     A node without an agreed start of this authority also needs the one that the evidence of the authority names.
    - A store of takeovers that is full is no refusal: the pair serves, and can be of no next pair until there is room.
 
 8. **The third node** gets the evidence and one start as a file (`keepstore.Give`, part 14), with the name, the place and the command of [the base](../Takeover/21-a-node-that-comes-back.md#the-base) without transactions:
    `takeover-base` at A or B writes it beside the authority file from the stores of the running daemon, a person copies it, and the node takes it into its own stores, at its start or up to a minute after the file came (`successor_runs_base.go`).
    - Until then the node keeps copies, and a plan there says `NO_BASE`. A file that is cut, damaged, of another authority or not private is refused by name and stays, and nothing of it is kept.
    - Behind that the node needs the file no more, and can be of the next pair. If it began from other evidence, `L1` of the next takeover finds another digest than at the other node.
-   - A node that has the evidence and no start at all looks for the file too, as its store of starts alone can be gone: until it knows the authority, so once in each process. Without a file it goes on.
+   - A node that has the evidence, but neither the start that it names nor an agreed one of the authority, as its store of starts alone is gone, lacks its base too: the plan says `NO_BASE`, and the node looks for the file. With the start it never reads the file, so a damaged one costs it nothing.
 
 9. **Steps.** Each is off, reviewed by itself, and refuses what the later ones bring.
 

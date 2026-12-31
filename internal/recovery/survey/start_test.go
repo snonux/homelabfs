@@ -200,3 +200,23 @@ func TestTheLaterStart(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// Below the start a disk may have nothing any more, so a name there cannot be checked. At the cut each disk has the frame.
+func TestAStartCoversWhatLiesBelowIt(t *testing.T) {
+	stream := record.OriginStream{Origin: record.UUID{1}, Journal: record.UUID{2}, Epoch: 1}
+	ref := func(n uint64, sum byte) record.NormalRef {
+		return record.NormalRef{Stream: stream, Sequence: n, SHA256: record.Hash{sum}}
+	}
+	last, other := ref(5, 5), ref(3, 3)
+	other.Stream.Journal = record.UUID{3}
+	s := &Start{Serial: 2, Sources: []record.SourceCut{{Stream: stream, Through: 5, Last: &last}}}
+	for name, x := range map[string]struct {
+		s    *Start
+		ref  record.NormalRef
+		want bool
+	}{"below": {s, ref(4, 4), true}, "the cut": {s, last, true}, "another one at the cut": {s, ref(5, 6), false}, "behind": {s, ref(6, 6), false}, "another journal": {s, other, false}, "no start": {nil, ref(1, 1), false}} {
+		if got := x.s.Covers(x.ref); got != x.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}

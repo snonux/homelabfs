@@ -106,7 +106,10 @@ func (n *Node) follows(ctx context.Context, etcd ActivationReader, c AuthorityCh
 // keeps copies too, but can be of no pair (ErrNoBase).
 func (n *Node) takesBase(ctx context.Context, a record.NormalAuthority, hash record.Hash) error {
 	roles := n.repl.roles
-	if roles == nil || roles.succeeds(hash) != nil {
+	if roles == nil {
+		return nil
+	}
+	if k := roles.succeeds(hash); k != nil && (k.runs == nil || k.runs.start != nil) { // else the start that its evidence names can still be missing
 		return nil
 	}
 	if on, _ := a.Runs(); on {

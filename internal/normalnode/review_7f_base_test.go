@@ -277,6 +277,7 @@ func TestReview7fAPairNodeWithABaseFile(t *testing.T) {
 		s := store7f(t, disk7f(t), limits)
 		b.repl.roles.cfg.runs.takeovers = s
 		b.repl.roles.keptRuns.Store(nil)
+		b.repl.roles.evidence.Store(nil)
 		return s
 	}
 	writeRaw(t, b.takeover.successors.BasePath(hash), string(raw), 0o600)

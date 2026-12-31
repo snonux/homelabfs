@@ -30,10 +30,11 @@ func (s *Start) at(stream record.OriginStream) *record.NormalRef {
 	return nil
 }
 
-// Covers is whether ref lies below s, where a disk may have nothing any more. No start covers nothing.
+// Covers is whether ref lies below s, where a disk may have nothing any more, or is the frame at its cut, which each disk still has. Another
+// frame at the cut is not covered. No start covers nothing.
 func (s *Start) Covers(ref record.NormalRef) bool {
 	last := s.at(ref.Stream)
-	return last != nil && ref.Sequence <= last.Sequence
+	return last != nil && (ref.Sequence < last.Sequence || ref == *last)
 }
 
 // behindAll is behind for all journals of the authority. A node without one of those that s cuts has a new disk: whoever proved s had them.

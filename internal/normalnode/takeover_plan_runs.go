@@ -24,7 +24,9 @@ type planRuns struct {
 	lost  bool     // this node is B's, no launch has B's memory any more, and it never came into the journal whole
 	kept  ramBytes // what this node has as B and no disk has
 	began int64    // the bytes of what the authority began from
-	err   error    // why one of them is not known
+	// starts are what a recovery could begin at, nil if they are not known. other are those of the other node of the pair; only a plan asks it.
+	starts, other *record.FactsStarts
+	err           error // why one of them is not known
 }
 
 // ramBytes is what frames in B's memory take in its journal (keptSet.write).
@@ -54,8 +56,10 @@ func (n *Node) planRuns(ctx context.Context, a record.NormalAuthority, hash reco
 	if !takeover.First(a) {
 		p.began, p.err = n.takeover.looks.kept.beganBytes(ctx, roles, hash)
 	}
-	if _, _, err := roles.agreedOf(hash); err != nil {
-		p.err = errors.Join(p.err, err)
+	if starts, err := n.takeover.looks.kept.startsOf(ctx, roles, hash); err == nil {
+		p.starts = starts
+	} else if p.err == nil || errors.Is(p.err, errPlanTime) {
+		p.err = err
 	}
 	if n.repl.local.Node != a.OwnerPartner.Node {
 		return p
@@ -101,6 +105,62 @@ func (k *planKept) beganBytes(ctx context.Context, roles *roleState, hash record
 		return 0, fmt.Errorf("%w: it was there, and is no more", errStoreUnread)
 	}
 	return size, nil
+}
+
+// startsOf are the starts at which a takeover of the authority hash could begin here. It reads each one whole, as L1 will. The one that this
+// node itself would begin at has to be sound. A later one that is not is left out: only the other node knows whether it is asked for.
+func (k *planKept) startsOf(ctx context.Context, roles *roleState, hash record.Hash) (*record.FactsStarts, error) {
+	out := &record.FactsStarts{}
+	named := roles.evidence.Load()
+	if named != nil && (named.authority != hash || named.start == (record.Hash{})) {
+		named = nil
+	}
+	c := roles.cfg.runs.starts
+	if c == nil {
+		if named != nil {
+			return nil, fmt.Errorf("what this authority began from names start %x, and this node keeps no starts", named.start[:4])
+		}
+		return out, nil
+	}
+	if now := k.clock(); now.Sub(k.startsSince) >= keptFor {
+		k.starts, k.startsSince = keepstore.PartsCheck{}, now
+	}
+	sound := func(digest record.Hash) (bool, error) {
+		ok, err := c.store.Verify(ctx, digest, &k.starts)
+		if err != nil && ctx.Err() != nil {
+			err = errPlanTime
+		}
+		return ok, err
+	}
+	kept, agreed, err := c.store.From(hash)
+	if err != nil {
+		return nil, fmt.Errorf("the starts at this node: %w", err)
+	}
+	if !agreed && named != nil {
+		if ok, err := sound(named.start); err != nil {
+			return nil, fmt.Errorf("the start that this authority began from: %w", err)
+		} else if !ok {
+			return nil, fmt.Errorf("the start %x that this authority began from is not at this node any more", named.start[:4])
+		}
+	}
+	for i, x := range kept[:min(len(kept), record.MaxFactsStarts)] {
+		at := record.AgreedStart{Serial: x.Serial, Digest: x.Digest}
+		ok, err := sound(x.Digest)
+		if i == 0 && agreed {
+			if out.Agreed = &at; err == nil && !ok {
+				err = errors.New("it is not at this node any more")
+			}
+			if err != nil {
+				return nil, fmt.Errorf("the last agreed start: %w", err)
+			}
+		} else if errors.Is(err, errPlanTime) {
+			return nil, err
+		}
+		if ok && err == nil {
+			out.Kept = append(out.Kept, at)
+		}
+	}
+	return out, nil
 }
 
 // keeps is what B's memory under the authority with hash would bring into B's journal. It ends nothing. has is false if this launch has
@@ -180,6 +240,11 @@ func (f planFacts) transactionBlock(l *planLines) {
 		l.add(BlockDiscovery, needsMoreTime, "what this authority began from, or what this node has in memory, was not read in the time")
 	} else if d.runs.err != nil {
 		l.add(BlockDiscovery, "see to what cannot be read; what was not read is never taken for nothing", "%v", d.runs.err)
+	}
+	if other, ok := f.other(); ok {
+		for _, why := range takeover.StartReasons([2]record.UUID{f.self.Node, other}, d.runs.starts, d.runs.other) {
+			l.add(BlockTransaction, takeover.NeedsStart, "%s: behind C1 the takeover would end there, with the volume closed", why)
+		}
 	}
 	for _, s := range d.streams {
 		if s.first > 1 && under(f.authority, s.stream) && !sourcesReach(d.start, s.stream, s.first-1) {

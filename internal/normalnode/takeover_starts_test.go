@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -435,6 +436,98 @@ func TestThePlanKnowsWhatWasTrimmed(t *testing.T) {
 		if err := had.store.Close(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// A plan reads each start that a takeover could ask for. One that is damaged and that this node does not begin at itself is left out of what
+// it says: the other node alone knows whether it is asked for. The facts for a controller have the same.
+func TestThePlanSaysWhichStartsAreWhole(t *testing.T) {
+	rng := rand.New(rand.NewPCG(11403, 1))
+	x := newStarted(t, 11403, [2]int{2, 1}, 6, false, rng)
+	x.stands(rng)
+	later := x.agreed[0]
+	if later.Serial <= x.agreed[1].Serial {
+		t.Fatal("B does not know a later start")
+	}
+	disk := disk7f(t)
+	store, err := keepstore.OpenStarts(t.Context(), disk, "starts", keepstore.StartLimits{Images: x.s.p[roleC].first.Limits})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shared []string
+	for _, at := range []madeStart{x.agreed[1], later} {
+		s, images, ok, err := x.s.p[roleC].starts.LoadDigest(t.Context(), at.Digest)
+		if err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		if err := store.Keep(t.Context(), *s, images); err != nil {
+			t.Fatal(err)
+		}
+		if at != later {
+			shared, err = namesIn(t.Context(), disk, "starts/parts")
+			if err := errors.Join(err, store.Agree(t.Context(), at.Digest)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	cfg := x.nodes[roleC].r.roles.cfg.runs
+	cfg.starts = &startsConfig{store: store, takeovers: x.s.d}
+	own := record.AgreedStart{Serial: x.agreed[1].Serial, Digest: x.agreed[1].Digest}
+	says := func(want ...record.AgreedStart) {
+		t.Helper()
+		r := x.looksAt(roleC, x.old).runs
+		if r.err != nil || r.starts.Agreed == nil || *r.starts.Agreed != own || !slices.Equal(r.starts.Kept, want) {
+			t.Fatalf("%+v, %v", r.starts, r.err)
+		}
+	}
+	says(own, record.AgreedStart{Serial: later.Serial, Digest: later.Digest})
+	if l := x.lines7h(roleC); len(l) != 0 {
+		t.Fatalf("%+v", l)
+	}
+	names, err := namesIn(t.Context(), disk, "starts/parts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(names, func(name string) bool { return !slices.Contains(shared, name) })
+	f, err := disk.Open(t.Context(), "starts/parts/"+names[i], os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteAt(t.Context(), []byte("other"), 0)
+	if err := errors.Join(err, f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	says(own)
+	for _, role := range []int{roleB, roleC} { // both plans know, as each has what the other one says
+		if l := x.lines7h(role); len(l) != 1 || l[0].Name != BlockTransaction || !strings.Contains(l[0].Reason, "node "+x.nodes[roleC].launch.Node.String()+" does not have the agreed start") {
+			t.Errorf("node %d: %+v", role, l)
+		}
+	}
+}
+
+// What the authority began from can name a start of the one before. A node that has none of its own as agreed needs that one.
+func TestThePlanReadsTheStartOfTheEvidence(t *testing.T) {
+	rng := rand.New(rand.NewPCG(11404, 1))
+	x := newStarted(t, 11404, [2]int{0, 1}, 6, false, rng)
+	x.stands(rng)
+	kept, _ := x.s.p[roleB].starts.Last()
+	hash := ptHash(t, x.old)
+	for _, c := range []struct {
+		role  int
+		named namedStart
+		want  string
+	}{{roleB, namedStart{hash, kept.Digest}, ""}, {roleB, namedStart{hash, record.Hash{7}}, "not at this node any more"}, {roleB, namedStart{record.Hash{1}, record.Hash{7}}, ""}, {roleB, namedStart{hash, record.Hash{}}, ""}, {roleC, namedStart{hash, record.Hash{7}}, ""}} {
+		roles := x.nodes[c.role].r.roles
+		roles.evidence.Store(&c.named)
+		if err := x.looksAt(c.role, x.old).runs.err; (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
+			t.Errorf("node %d, start %x of %x: %v", c.role, c.named.start[:4], c.named.authority[:4], err)
+		}
+	}
+	roles := x.nodes[roleB].r.roles
+	roles.evidence.Store(&namedStart{hash, kept.Digest})
+	roles.cfg.runs.starts = nil
+	if err := x.looksAt(roleB, x.old).runs.err; err == nil || !strings.Contains(err.Error(), "keeps no starts") {
+		t.Errorf("without a store of starts: %v", err)
 	}
 }
 

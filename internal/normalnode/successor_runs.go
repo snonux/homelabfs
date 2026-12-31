@@ -142,7 +142,8 @@ func (r *nodeReport) evidenceThere(ctx context.Context) error {
 
 // takesRuns puts what the authority hash began with into the store of takeovers, if it is not there yet and this node has it beside the
 // seals of the attempt, which only the two nodes of the pair ever have, or if a person brought it beside the authority file (successor_runs_base.go).
-// Without it a node keeps copies all the same.
+// Without it a node keeps copies all the same. If it names a start that this node does not have, because its store of starts alone is gone,
+// the base of a person has it. Until then this node lacks what the authority began with.
 func (n *Node) takesRuns(ctx context.Context, hash record.Hash) error {
 	roles := n.repl.roles
 	if roles.cfg.runs == nil || roles.cfg.runs.takeovers == nil {
@@ -151,10 +152,60 @@ func (n *Node) takesRuns(ctx context.Context, hash record.Hash) error {
 	if k := roles.keptRuns.Load(); k != nil && *k == hash {
 		return nil
 	}
+	named := roles.evidence.Load()
+	if named == nil || named.authority != hash {
+		var err error
+		if named, err = n.takesEvidence(ctx, hash); err != nil || named == nil {
+			return err
+		}
+		roles.evidence.Store(named)
+	}
+	has, err := roles.beginsAt(*named)
+	if err == nil && !has {
+		var ok bool
+		if _, ok, err = n.brought(ctx, hash); err == nil && !ok {
+			return nil // it is looked for again
+		}
+		if err == nil {
+			has, err = roles.beginsAt(*named)
+		}
+		if err == nil && !has {
+			err = fmt.Errorf("%w: it does not bring start %x, which the authority began from", ErrBaseFile, named.start[:4])
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("normalnode: the start that authority %x began from: %w", hash[:6], err)
+	}
+	roles.keptRuns.Store(&hash)
+	return nil
+}
+
+// namedStart is the start that the evidence of an authority names, zero for none.
+type namedStart struct{ authority, start record.Hash }
+
+// beginsAt is whether this node has the start that a recovery of the authority would begin at: a later one that is agreed is as good.
+func (s *roleState) beginsAt(named namedStart) (bool, error) {
+	if named.start == (record.Hash{}) {
+		return true, nil
+	}
+	if _, ok, err := s.agreedOf(named.authority); ok || err != nil {
+		return ok, err
+	}
+	c := s.cfg.runs.starts
+	if c == nil {
+		return false, nil
+	}
+	_, ok, err := c.store.Kept(named.start)
+	return ok, err
+}
+
+// takesEvidence is takesRuns without the start, nil if this node has no evidence.
+func (n *Node) takesEvidence(ctx context.Context, hash record.Hash) (*namedStart, error) {
+	roles := n.repl.roles
 	kept := roles.cfg.runs.takeovers
 	t, ok, err := kept.Load(ctx, hash)
 	if err != nil {
-		return fmt.Errorf("%w: %w", errStoreUnread, err)
+		return nil, fmt.Errorf("%w: %w", errStoreUnread, err)
 	}
 	if !ok {
 		switch t, ok, err = n.besideSeals(ctx, hash); {
@@ -164,31 +215,23 @@ func (n *Node) takesRuns(ctx context.Context, hash record.Hash) error {
 				err = errors.Join(damaged, err)
 			}
 		case err != nil:
-			return err
+			return nil, err
 		case ok:
 			err = kept.Keep(ctx, t)
 		default:
 			t, ok, err = n.brought(ctx, hash)
 		}
 		if err != nil {
-			return fmt.Errorf("normalnode: keep what authority %x began from: %w", hash[:6], err)
+			return nil, fmt.Errorf("normalnode: keep what authority %x began from: %w", hash[:6], err)
 		}
 		if !ok {
-			return nil
-		}
-	}
-	if c := roles.cfg.runs.starts; c != nil {
-		if _, any := c.store.Last(); !any { // its store of starts alone may be gone, and a base that a person brought has one. Looked for until this node knows the authority
-			if _, _, err := n.brought(ctx, hash); err != nil {
-				return fmt.Errorf("normalnode: this node keeps no start, and authority %x: %w", hash[:6], err)
-			}
+			return nil, nil
 		}
 	}
 	if roles.succeeds(hash) == nil {
 		roles.inherited.Store(&succession{hash: hash, runs: &inheritedRuns{begun: begunBefore(t)}, limits: settingsOf(roles.cfg).limits})
 	}
-	roles.keptRuns.Store(&hash)
-	return nil
+	return &namedStart{hash, t.Start}, nil
 }
 
 // hasBaseOf is whether the next takeover finds here what the authority a began with.

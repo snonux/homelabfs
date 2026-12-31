@@ -15,6 +15,7 @@ const (
 	MaxFactsAnswered  = 1024
 	MaxFactsLaunches  = 1024
 	MaxFactsJournals  = 1024
+	MaxFactsStarts    = 4096 // what a store of starts has room for
 )
 
 // TakeoverQuestion is kind 52, controller to node. Ask is as in StepAsk. The authority and the closure of
@@ -47,6 +48,25 @@ type TakeoverFacts struct {
 	Activated *SeenActivation `wire:"tail"`
 	// Space is what its disks have room for, nil if it does not know all of its journals. A node that says it has Asks.
 	Space *FactsSpace `wire:"tail"`
+	// Starts are the starts for transactions that it can begin a recovery at, nil if it has no transactions or cannot say it. A node that
+	// says them has Asks.
+	Starts *FactsStarts `wire:"tail"`
+}
+
+// FactsStarts is what a controller needs to know whether both nodes have the start that a survey would begin at. A start is only in it if
+// all of its files were read and are sound.
+type FactsStarts struct {
+	Agreed *AgreedStart  // the last one of the authority of which it noted that all nodes agree, nil for none
+	Kept   []AgreedStart `wire:"max=4096"` // those of the authority from Agreed on, in the order of their slots
+}
+
+func (s *FactsStarts) check() error {
+	for i, x := range s.Kept {
+		if i > 0 && x.Serial <= s.Kept[i-1].Serial {
+			return failure("FactsStarts.Kept: not in the order of the slots")
+		}
+	}
+	return nil
 }
 
 // FactsSpace is what a controller needs to know whether S2 finds room at the other node of the pair, and at this one. It counts blocks
@@ -111,7 +131,7 @@ const (
 
 func validateFacts(v TakeoverFacts) error {
 	if v.State != FactsTold {
-		if len(v.Authority)+len(v.Members)+len(v.Blocks)+len(v.Answered)+len(v.Launches)+len(v.Work) > 0 || v.Room || v.Gate || v.Etcd|v.Registry|v.Epoch|v.Term != 0 || v.Asks != 0 || v.Activated != nil || v.Space != nil {
+		if len(v.Authority)+len(v.Members)+len(v.Blocks)+len(v.Answered)+len(v.Launches)+len(v.Work) > 0 || v.Room || v.Gate || v.Etcd|v.Registry|v.Epoch|v.Term != 0 || v.Asks != 0 || v.Activated != nil || v.Space != nil || v.Starts != nil {
 			return failure("TakeoverFacts.State: facts of a node that told none")
 		}
 		if v.State == FactsRefused && v.Detail != "" {
@@ -134,6 +154,10 @@ func validateFacts(v TakeoverFacts) error {
 		return failure("TakeoverFacts.Space: of a node that knows no ask")
 	case v.Space != nil && v.Space.check() != nil:
 		return v.Space.check()
+	case v.Starts != nil && v.Asks == 0:
+		return failure("TakeoverFacts.Starts: of a node that knows no ask")
+	case v.Starts != nil && v.Starts.check() != nil:
+		return v.Starts.check()
 	case len(v.Authority) == 0:
 		return nil
 	}
