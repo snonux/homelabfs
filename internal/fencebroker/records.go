@@ -251,9 +251,16 @@ const (
 	EventProofGivenUp
 	// EventStarted: the launch guard is about to start a guest. Builds before it answer ErrNewer.
 	EventStarted
+	// EventStartedInTurn is EventStarted by a guard that starts no launch again once another one of its guest was started. So it says too that
+	// every launch before it is over for good. An EventStarted does not: the guard that wrote it could start the one before
+	// again. Builds before it answer ErrNewer, so no such guard comes behind it.
+	EventStartedInTurn
 )
 
-const newestEvent = EventStarted
+const newestEvent = EventStartedInTurn
+
+// isStart: the record has a Start.
+func (e AuditEvent) isStart() bool { return e == EventStarted || e == EventStartedInTurn }
 
 // Kernel is what the kernel of a machine says of itself: which machine it is, and in which boot. Both come from the running
 // kernel, neither from a configuration or a clock.
@@ -270,7 +277,7 @@ type Start struct {
 	Kernel Kernel
 }
 
-// AuditRecord is one audit/<sequence> record. Time is diagnostic. Start is only in an EventStarted, which has no time: the
+// AuditRecord is one audit/<sequence> record. Time is diagnostic. Start is only in a record of a start, which has no time: the
 // guard asks nobody whether the clock is right, and a time in the future would keep broker-end from its work for good.
 type AuditRecord struct {
 	Sequence uint64
@@ -284,7 +291,7 @@ type AuditRecord struct {
 }
 
 func (a AuditRecord) validStart() bool {
-	if a.Event != EventStarted {
+	if !a.Event.isStart() {
 		return a.Start == Start{}
 	}
 	return validLaunch(a.Start.Launch) && a.Start.Kernel.valid() && a.VM.Valid() &&
@@ -308,7 +315,7 @@ func encodeAudit(a AuditRecord) ([]byte, error) {
 	w.u8(a.Attempts)
 	w.time(a.Time)
 	w.blob([]byte(a.Detail))
-	if a.Event == EventStarted {
+	if a.Event.isStart() {
 		w.launch(a.Start.Launch)
 		w.hash(a.Start.Kernel.Host)
 		w.uuid(a.Start.Kernel.Boot)
@@ -327,7 +334,7 @@ func decodeAudit(b []byte) (AuditRecord, error) {
 		return AuditRecord{}, fmt.Errorf("%w: audit record %d is of kind %d", ErrNewer, a.Sequence, a.Event)
 	}
 	a.Detail = string(r.blob(maxReason))
-	if a.Event == EventStarted {
+	if a.Event.isStart() {
 		a.Start = Start{Launch: r.launch(), Kernel: Kernel{Host: r.hash(), Boot: r.uuid()}}
 	}
 	if !r.done() || !a.valid() {

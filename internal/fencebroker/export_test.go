@@ -168,7 +168,7 @@ func (s *StoreRig) Mute() { s.cfg.Executor = struct{ Executor }{s.r.exec} }
 // Slow lets each answer about a guest take d.
 func (s *StoreRig) Slow(d time.Duration) { s.r.exec.observeDelay = d }
 
-// PutStart appends a start as a guard would that asks nobody.
+// PutStart appends a start as a guard would that asks nobody, and as every guard did before EventStartedInTurn.
 func PutStart(s Store, vm record.UUID, l codec.NodeLaunch, k Kernel) error {
 	return appendAudit(s, AuditRecord{Event: EventStarted, VM: vm, Start: Start{Launch: l, Kernel: k}})
 }

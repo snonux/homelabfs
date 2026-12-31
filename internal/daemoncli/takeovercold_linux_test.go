@@ -215,8 +215,8 @@ func TestAColdStartInEveryOrder(t *testing.T) {
 	}
 }
 
-// The guest of B was started again without a stop that the broker recorded, as after a power cut that nobody saw. Nothing proves its end:
-// the attempt waits by the name of B, orders no stop of the pair, and nobody serves.
+// The guest of B was started again without a stop that the broker recorded, and by an older launch guard, which records no start. Nothing
+// proves its end: the attempt waits by the name of B, orders no stop of the pair, and nobody serves.
 func TestAColdStartWaitsForARecordedStop(t *testing.T) {
 	l := newColdLab(t)
 	for _, m := range []int{0, 1, 2} {
@@ -226,7 +226,9 @@ func TestAColdStartWaitsForARecordedStop(t *testing.T) {
 		}
 	}
 	l.p.ends()
+	l.rig.OldGuard = true // no daemon runs that could look at it
 	l.runsAgain(1, 41, false)
+	l.rig.OldGuard = false
 	l.rises(2, 42)
 	l.settled(1, 2)
 	attempt := l.cold(2)

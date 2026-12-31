@@ -339,6 +339,7 @@ func (r *nodeReport) own() record.OriginStream {
 
 // write appends the frames, each synced. One that is there already is taken again.
 func (r *nodeReport) write(ctx context.Context, frames [][]byte) error {
+	r.memory().parts.holds = nil
 	j, err := r.journals.Journal(ctx, r.own())
 	if err != nil {
 		return err

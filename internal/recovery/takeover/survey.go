@@ -205,7 +205,12 @@ func (a *Attempt) courier() (c Courier, p record.TransitionPromise, err error) {
 	call := ReportCall{Authority: a.cmd.Authority, Closure: a.seen.authority.Closure}
 	call.Ask.Attempt, call.Ask.Promise = a.id, sha256.Sum256(stored[0].Promise)
 	p, err = record.DecodeTransitionPromise(stored[0].Promise)
-	return Courier{Ask: a.c.cfg.Close.Survey.Ask, NewID: a.c.cfg.NewID, Wait: a.c.wait, Call: call}, p, err
+	return Courier{Ask: a.c.cfg.Close.Survey.Ask, NewID: a.c.cfg.NewID, Wait: a.c.wait, Busy: a.busy, Call: call}, p, err
+}
+
+// busy tells what a step waits for while it still asks, which can take minutes: a node reads all of a long journal.
+func (a *Attempt) busy(_ record.UUID, err error) {
+	a.tell(Stand{Attempt: a.id, Step: a.now, Hold: transition.Waiting, Reason: WaitReason(err), Detail: reasonText(err.Error())})
 }
 
 // pairAt gives the launch of the pair at node, and the other one.

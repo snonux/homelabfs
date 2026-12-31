@@ -29,8 +29,8 @@ type Command struct {
 	OnB bool
 	// Cold: B is over too, and the operator says that the fence broker can prove the end of every launch before the present ones.
 	Cold bool
-	// StopsRecorded: the operator says that the fence broker recorded the stop of each earlier launch of a guest. The look cannot see
-	// that, and C3 asks the broker, whose word alone counts. If it has none, the attempt waits there with the volume closed.
+	// StopsRecorded: the operator says that the fence broker recorded the stop of each earlier launch of a guest, or the later start behind it
+	// in the same boot of the host. The look cannot see that, and C3 asks the broker, whose word alone counts. If it has none, the attempt waits there with the volume closed.
 	StopsRecorded bool
 }
 

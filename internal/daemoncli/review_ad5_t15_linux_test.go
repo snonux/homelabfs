@@ -326,7 +326,9 @@ func TestReviewT15AIsBack(t *testing.T) {
 			l.comesTo(2, "C3", func(c *admin.TakeoverController) bool { return c.Approval != nil })
 			l.returns(0)
 			l.theRun(attempt)
-			c := l.comesTo(2, "the stop of that guest", func(c *admin.TakeoverController) bool { return c.Approval != nil && c.Approval.Stop })
+			c := l.comesTo(2, "the stop of that guest", func(c *admin.TakeoverController) bool {
+				return c.Approval != nil && c.Approval.Stop && c.Detail != "" // while a step is tried again the status has the approval and no reason
+			})
 			if c.Approval.Launch != l.rig.Guest(l.node(0)).Target.Launch.Launch.String() || !strings.Contains(c.Detail, "which no join record names") {
 				t.Fatalf("%+v %+v", c, c.Approval)
 			}

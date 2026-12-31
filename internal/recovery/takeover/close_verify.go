@@ -32,7 +32,7 @@ const NewCommand = "new-command:"
 // FloorUnknown is a wait of C3 for a node that does not say its floor now.
 const FloorUnknown = "floor-unknown:"
 
-// NoRecordedStop is what the look of C3 says of a node with a launch that only a recorded stop can close, and nobody here knows of one.
+// NoRecordedStop is what the look of C3 says of a node with a launch that only the records of the broker can close, and nobody here knows them.
 const NoRecordedStop = "no-recorded-stop:"
 
 // WaitsForApproval is a wait of C3 for a person who lets the broker stop a guest of the node.

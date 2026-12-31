@@ -164,6 +164,6 @@ a real broker, guest, etcd or join record. Not judged: findings 2, 3, 4, 6, 8 an
 ### Cured (author, 2026-12-30)
 
 - **K1**, `e3b39a05c`: `needs` names `takeover-start` with `--supersede` for `open-after-C3:` and for the new name `new-command:`, which the waits of `C3` have that only a new command ends; row in part 08. The test was turned round: `TestReviewCuresSomebodyIsToldToGiveTheNewCommand`; `TestTheLastQuestionNeedsANewCommand`.
-- **K2, K3**: open, with their due dates in the table of part 11.
+- **K2**: cured since, rule 8 of part 11. **K3**, 2026-12-31: `C3` asks for the recorded stop behind a refusal too (`exclusion.ErrRefused`); the test was turned round: `TestReviewCuresARefusedRequestHidesNoRecordedStop`.
 - **K4**, `609a3b8ee`: both texts, in the list, in part 14 and in Checkpoints-W3-noted-disks.md.
 - **K5**, `609a3b8ee`: the note is made before the file. No test: only a config that changes between the two reads shows it.

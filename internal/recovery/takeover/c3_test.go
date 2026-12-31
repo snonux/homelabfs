@@ -275,7 +275,8 @@ func TestC3WithAWriteThatFails(t *testing.T) {
 }
 
 // The power of C goes at each of these writes. C comes back in a new launch of its guest, and the launch before had rights.
-// Only a stop of it that the broker recorded closes it, and A is not touched before that is there. A is stopped once.
+// Only a stop of it that the broker recorded closes it, or the start of the new one if the launch guard recorded that. An older guard did
+// not, and then A is not touched. A is stopped once.
 func TestC3AfterAPowerCut(t *testing.T) {
 	late := 0
 	for at := 60; ; at++ {
@@ -299,10 +300,11 @@ func TestC3AfterAPowerCut(t *testing.T) {
 		s.Close()
 		w.shut()
 		disk.Crash()
-		fenced := at%2 == 0
+		fenced, proven := at%2 == 0, at%4 != 1
 		if fenced {
 			w.rig.Fence(IDOf(NodeC), oldAuthority(w.Authority))
 		}
+		w.rig.OldGuard = !proven
 		w.rig.Boot(IDOf(NodeC), 41, fenced)
 		w.runs = append(w.runs, exclusion.Run{Daemon: second, Guest: w.rig.Guest(IDOf(NodeC)).Target})
 		next := w.Sit(second, disk)
@@ -310,12 +312,12 @@ func TestC3AfterAPowerCut(t *testing.T) {
 		if err != nil {
 			t.Fatal(at, err)
 		}
-		if !fenced {
+		if !proven {
 			if got := next.Waits(b); got != "WAITING(close:"+IDOf(NodeC).String()+")" || w.rig.Stops(IDOf(NodeA)) != stopped {
 				t.Fatalf("write %d: %s, %d stops", at, got, w.rig.Stops(IDOf(NodeA)))
 			}
 		} else {
-			w.closesBoth(next, b, first, second)
+			w.closesBoth(next, b, first, second, fenced)
 		}
 		next.Close()
 		w.shut()
@@ -326,12 +328,16 @@ func TestC3AfterAPowerCut(t *testing.T) {
 }
 
 // closesBoth: the attempt of C's second launch closes A and C's first launch by proofs, and itself by its answers.
-func (w *whole) closesBoth(s Seat, a *Attempt, first, second record.Launch) {
+func (w *whole) closesBoth(s Seat, a *Attempt, first, second record.Launch, fenced bool) {
 	w.t.Helper()
 	if got := s.Run(a); got != AtC4 {
 		w.t.Fatal(got)
 	}
-	w.stops(1, 0, 1)
+	ofC := 0
+	if fenced {
+		ofC = 1
+	}
+	w.stops(1, 0, ofC)
 	if f := s.Fenced(w.t, a); len(f) != 4 || !f[first] || f[second] {
 		w.t.Fatal(f)
 	}

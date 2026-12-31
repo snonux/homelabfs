@@ -464,6 +464,7 @@ type Attempt struct {
 	sends    bool                 // its log has a promise, and an INTENT may name it
 	over     *Stand
 	detail   string                     // of the wait that the last step came to
+	now      string                     // the step that is made, for what runs within it: the lock of steps is taken then
 	told     string                     // the step of the last wait that Progress heard of, empty after any other word
 	asked    []participant.AskedAttempt // as the log had it last, for a Stand while it cannot be read
 }
@@ -572,7 +573,11 @@ func (a *Attempt) once(ctx context.Context) (s Stand, moved bool, err error) {
 	if s, err := a.stand(); err != nil || s.Over {
 		return s, false, err
 	}
-	if now := a.steps.Status().Transition; now != nil && now.Step != a.told { // a wait stays as it is until the step is done
+	now := a.steps.Status().Transition
+	if a.now = ""; now != nil {
+		a.now = now.Step
+	}
+	if now != nil && now.Step != a.told { // a wait stays as it is until the step is done
 		a.tell(Stand{Attempt: a.id, Step: now.Step})
 	}
 	a.detail = ""

@@ -3,6 +3,7 @@ package receiver
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -322,5 +323,44 @@ func TestKeptAsideIsNamedAtEachStart(t *testing.T) {
 	put(t, l.sim, copyFile(f.stream, 3), f.frames[2][:90], true)
 	if l.open(); len(l.rcv.SetAside()) != 1 || len(l.rcv.KeptAside()) != 1 || l.rcv.KeptAside()[0] != want {
 		t.Fatalf("a second cut: kept %+v", l.rcv.KeptAside())
+	}
+}
+
+// What was set aside of a seal names the frame behind it, as long as the copy has not got that one. Once the copy was begun anew its
+// instances count from 0 again, and only a seal that says its last frame says anything. A file with other bytes is an error.
+func TestCutSealAsideIsAWordOfTheNextFrame(t *testing.T) {
+	seal := sealOf(t, twoEach, 0)
+	for _, x := range []struct {
+		size      int
+		came, new bool
+		want      uint64
+	}{{size: 20, want: 3}, {size: 70, want: 3}, {size: 20, came: true}, {size: 70, came: true}, {size: 20, new: true}, {size: 70, new: true, want: 3}} {
+		l, f := cutLab(t, 2, twoEach)
+		put(t, l.sim, sealFile(f.stream, 0), seal[:x.size], false)
+		l.open()
+		if x.came {
+			l.ingest(f.frames[2])
+		}
+		if x.new {
+			mkdirs(t, l.sim, evidenceRoot+"/"+streamSuffix(f.stream))
+		}
+		copied := func(s record.OriginStream) *segment.OriginSource {
+			src, err := l.rcv.Copy(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return src
+		}
+		got, err := BegunAside(t.Context(), l.sim, authority(), selfNode, copied)
+		if err != nil || len(got) != min(1, int(x.want)) || len(got) == 1 && got[0] != (record.BegunFrame{Stream: f.stream, Sequence: x.want}) {
+			t.Errorf("%+v: %+v %v", x, got, err)
+		}
+		if err := l.sim.Unlink(t.Context(), l.rcv.SetAside()[0].Path); err != nil {
+			t.Fatal(err)
+		}
+		put(t, l.sim, l.rcv.SetAside()[0].Path, seal[:x.size-1], true)
+		if _, err := BegunAside(t.Context(), l.sim, authority(), selfNode, copied); !errors.Is(err, segment.ErrCorrupt) {
+			t.Errorf("%+v: other bytes: %v", x, err)
+		}
 	}
 }

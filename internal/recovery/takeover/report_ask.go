@@ -128,6 +128,7 @@ type Courier struct {
 	Ask   func(context.Context, ReportCall) (record.ReportPart, error)
 	NewID func() (record.UUID, error)
 	Wait  func(context.Context, time.Duration) error
+	Busy  func(node record.UUID, err error) // hears it once if a node is at work on one ask for some seconds, or is nil
 	Call  ReportCall
 }
 
@@ -198,6 +199,9 @@ func (c Courier) once(ctx context.Context, to record.Launch, q record.ReportAsk)
 		}
 		if err = c.Wait(ctx, pause); err != nil {
 			return part, err
+		}
+		if 2*pause >= mostBusy && pause < mostBusy && c.Busy != nil {
+			c.Busy(to.Node, asks(to.Node, to, &reportSays{to.Node, part}))
 		}
 		pause = min(2*pause, mostBusy)
 	}

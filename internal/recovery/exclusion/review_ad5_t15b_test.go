@@ -7,11 +7,14 @@ import "testing"
 // A's guest had three launches: the first with a recorded stop, the second joined and ended by itself, and the third is there now and joined
 // nothing. No stop of the third proves the end of the second, so none should be ordered (Excluder.alone). It is: proveNext hands no other
 // launch over. Then a person is asked again and again for a stop of the second, which is over. The cure turns this test round.
+// The third was started by an older launch guard: where the guard recorded that start, it proves the second over
+// (TestALaterGuestOfAThatNobodyJoined).
 func TestReviewT15bShowsAStopForNothing(t *testing.T) {
 	b, _, _ := overAndBack(t)
 	b.end(10)
 	second := launch(nodeA, 42)
 	b.joins(second, target(b, nodeA))
+	b.rig.OldGuard = true
 	b.rig.Boot(id(nodeA), 41, true)
 	third := target(b, nodeA)
 	c := b.attempt(11, second)
