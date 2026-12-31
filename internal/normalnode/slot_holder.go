@@ -377,7 +377,7 @@ func (r *Replication) resumeOrigin(ctx context.Context, session fsapi.UUID) erro
 	if err != nil {
 		return nil // this node has none, or not yet
 	}
-	if err := r.endsOwn(ctx, o); err != nil {
+	if err := r.endsOwn(ctx, session, o); err != nil {
 		return err
 	}
 	return o.Resume(ctx)

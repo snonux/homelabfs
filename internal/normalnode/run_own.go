@@ -268,10 +268,10 @@ func (c *closure) stepOwn(ctx context.Context, a record.MemoryAcceptance, accept
 // result once more and B's receipt for it, is not sure here: once all nodes agreed on a start above the slot, A forgot the frames before that
 // result and B its receipt (part 15 of the transactions), and PUBLISHED can be lost before that with a session. What A answers from it keeps
 // for the life of this launch. An origin that is stopped takes nothing, as in Resume.
-func (r *Replication) endsOwn(ctx context.Context, o *origin.Origin) error {
+func (r *Replication) endsOwn(ctx context.Context, session fsapi.UUID, o *origin.Origin) error {
 	header, err := r.ownHeader()
-	if err != nil {
-		return nil // not A with runs, or its session ended again
+	if err != nil || header.Session != session {
+		return nil // not A with runs, or not the session of its origin with B: an answer that comes too late must not end that of another node
 	}
 	cl, err := r.roles.closureFor(header.Authority)
 	if err != nil {
