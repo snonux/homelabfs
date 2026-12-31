@@ -85,10 +85,15 @@ func printTakeoverPlan(c Config, plan admin.TakeoverPlan, output io.Writer) erro
 	return nil
 }
 
+// planOptionsOf is what the configuration alone says.
+func planOptionsOf(c Config) normalnode.PlanOptions {
+	return normalnode.PlanOptions{FrontEnd: frontEndStays(c), Whole: hasFenceKey(c)}
+}
+
 // takeoverPlanHook is Config.TakeoverPlan of the admin socket. The end of the daemon ends a plan,
 // which would hold the end up otherwise.
 func takeoverPlanHook(daemon context.Context, c Config, node *normalnode.Node) func(context.Context, admin.TakeoverPlanRequest) (admin.TakeoverPlan, error) {
-	o := normalnode.PlanOptions{FrontEnd: frontEndStays(c)}
+	o := planOptionsOf(c)
 	return func(ctx context.Context, ask admin.TakeoverPlanRequest) (admin.TakeoverPlan, error) {
 		ctx, cancel := context.WithCancelCause(ctx)
 		defer cancel(nil)

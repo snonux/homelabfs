@@ -33,6 +33,7 @@ type PlanReader interface {
 // PlanOptions are the facts that the daemon knows and the node does not.
 type PlanOptions struct {
 	FrontEnd bool // it serves a FUSE or NFS front end of the volume
+	Whole    bool // it has the keys of a whole takeover; without them takeover-start is refused, whatever this node could serve
 }
 
 // ErrNoPlan: a node without ReplicationConfig.Takeover makes no plan.
@@ -57,6 +58,7 @@ type planFacts struct {
 	snapshots bool   // this node has the snapshot barrier's gate
 	noBase    bool   // the authority came of a takeover, and this node lacks what it began with
 	nameless  bool   // the key all_origin_nameless_end here
+	noServer  error  // why this launch can serve no successor; only with PlanOptions.Whole
 	retires   bool   // the key all_origin_retirement here, which brings the permanent ledger
 	registry  uint64 // the revision of this node's registry
 	sessions  []admin.PlanSession
@@ -105,6 +107,9 @@ func (n *Node) planNode(ask admin.TakeoverPlanRequest, o PlanOptions) planFacts 
 		f.nameless, f.retires = r.cfg.NamelessEnd, r.cfg.Limits.Ledger > 0
 	}
 	f.noBase = f.known && !takeover.First(f.authority) && n.repl.roles.succeeds(f.hash) == nil
+	if o.Whole {
+		f.noServer = n.cannotServe()
+	}
 	f.snapshots = n.repl.snapshot != nil
 	f.sessions, f.peers = n.repl.planSessions()
 	return f

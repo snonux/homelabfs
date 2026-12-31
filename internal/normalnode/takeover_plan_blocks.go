@@ -133,6 +133,9 @@ func (f planFacts) nodeBlocks(l *planLines) {
 	if !f.retires {
 		l.add(BlockRetirement, "none today for this authority: the key changes only with a restart. "+takeover.RestartCost, "this node runs without all_origin_retirement, and the view of a successor needs the permanent ledger that comes with it")
 	}
+	if f.noServer != nil {
+		l.add(takeover.BlockCannotServe, takeover.NeedsServer, "%v", f.noServer)
+	}
 	if f.noBase {
 		l.add(BlockNoBase, "bring the base of this authority from a node that has served it since the last takeover, and put it beside the authority file; this node takes it from there by itself", "manifest version %d and epoch %d say that a takeover made this authority, and this node does not have what it began with", f.authority.ManifestVersion, f.authority.Volumes[0].Epoch)
 	}

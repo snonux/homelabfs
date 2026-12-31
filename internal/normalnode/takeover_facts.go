@@ -98,7 +98,7 @@ func (n *Node) tellFacts(ctx context.Context, asker record.Launch) record.Takeov
 // ownFacts is one look at this node. It ends with ctx, also beside a disk that hangs. An error says nothing of
 // the node; ErrPlanHangs is another look that still runs.
 func (n *Node) ownFacts(ctx context.Context) (takeover.Facts, error) {
-	f := n.planNode(admin.TakeoverPlanRequest{}, PlanOptions{FrontEnd: n.takeover.frontEnd})
+	f := n.planNode(admin.TakeoverPlanRequest{}, PlanOptions{FrontEnd: n.takeover.frontEnd, Whole: true})
 	out := takeover.Facts{By: f.self, Registry: f.registry, Asks: record.AsksLast}
 	if g := n.EtcdGate(); g != nil {
 		out.Gate, out.Etcd = true, g.saw.Load()
@@ -126,9 +126,6 @@ func (n *Node) ownFacts(ctx context.Context) (takeover.Facts, error) {
 	shut := n.factsShut(f)
 	out.Answered = n.factsAnswered(&l)
 	n.factsOfNode(&l, f, shut.unless(out.Answered))
-	if err := n.cannotServe(); err != nil {
-		l.add(takeover.BlockCannotServe, "", "%v", err)
-	}
 	for _, b := range l {
 		out.Blocks = append(out.Blocks, takeover.Line{Name: b.Name, Reason: b.Reason, Needs: b.Needs})
 	}

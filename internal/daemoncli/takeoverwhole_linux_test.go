@@ -153,7 +153,7 @@ func (l *wholeLab) floors() {
 		if _, _, err := l.give(m, "takeover-floors", "--volume", l.configs[m].VolumeID, "--new-guests"); err != nil {
 			l.t.Fatal(err)
 		}
-		if got := planNamesOf(l.plan(m, l.named()...).Blocks); slices.Contains(got, blockNoFloor) {
+		if got := planNamesOf(l.plan(m, l.named()...).Blocks); slices.Contains(got, blockNoFloor) || slices.Contains(got, takeover.BlockCannotServe) {
 			l.t.Fatalf("daemon %d: %v", m, got)
 		}
 	}
