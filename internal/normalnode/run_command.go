@@ -51,8 +51,26 @@ func (n *Node) AdminTransaction(ctx context.Context, peer admin.Peer, r admin.Tr
 		return admin.Transaction{}, fmt.Errorf("%w; run the command at the node that is A now", err)
 	}
 	t := transactAsk{node: n, r: r, cred: fsapi.Cred{UID: peer.UID, GID: peer.GID}}
+	asks := r.Do == admin.TransactStatus || r.Do == admin.TransactCancel
+	if r.Do == admin.TransactRename || r.Do == admin.TransactLink {
+		n.transactStop.Store(0)
+		n.transactTrying.Store(r.Number)
+		defer n.transactTrying.Store(0)
+	}
 	for {
+		// Between two tries of a rename the service does not know its number, but the rename may still be done. Both looks are needed, as it can end
+		// or begin during the question.
+		tried := n.transactTrying.Load() == r.Number
 		got, again, err := t.once(ctx)
+		if tried = tried || n.transactTrying.Load() == r.Number; asks && tried && err == nil && got.State == admin.TransactionRefused && !got.Claimed {
+			got = t.is(admin.TransactionPending, "")
+			if again = r.Do == admin.TransactCancel; again {
+				n.transactStop.Store(r.Number) // the rename ends before its next try, and then the answer is final
+			}
+		}
+		if !asks && again && got.State == admin.TransactionRefused && n.transactStop.Load() == r.Number {
+			return t.is(admin.TransactionRefused, transactReasons[fsapi.AbortRequested]), nil
+		}
 		if err != nil || !again {
 			return got, err
 		}

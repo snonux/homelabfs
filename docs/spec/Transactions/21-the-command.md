@@ -43,10 +43,12 @@ homelabfs transaction --config FILE --volume UUID --number N status|cancel|retir
    Nobody hears "nothing was done" only because nothing can be asked now, for instance at an A that has started without its partner: an earlier run of the same command may have done it, so that is `unknown`.
 
 6. **One at a time.** A second rename, link or retire on the node is refused at once as busy, and has not reached the service then. A `status` or `cancel` goes beside it, one at a time too.
-   `cancel` does not block a number that was never asked for: that says `never_asked`, and a rename that is only on its way still goes.
+   A rename that waits for room asks again and again, and in between the service does not know it. `status` says `pending` then. `cancel` ends the waiting: the rename says `refused`, `cancelled`, without a claim, and the cancel `never_asked`.
+   `cancel` does not block a number that was never asked for: that says `never_asked`, and the number can still be used.
 
 7. **The audit log** has 4 MiB, and a full one ends every audited control of the daemon until it is moved away and the daemon is started again. So the command fills three quarters of it at most, about 3,700 requests with short paths,
    and is refused then, before anything is asked. The rest is for the other controls, as a takeover.
+   A `status` is refused then too, so an unknown outcome waits for the new start.
 
 8. **What it does not do.** Paths are UTF-8 and at most 1,024 bytes each, as JSON carries them; a file with another name needs a mount. No expectations about revisions or parents can be given yet.
    No other node and no guest can ask: that needs the kinds 40 to 46 between nodes ([part 4](04-request-wire-decisions.md)), and for a mount the barrier of a cache domain ([part 7](07-one-order-visible-cuts.md), T1).

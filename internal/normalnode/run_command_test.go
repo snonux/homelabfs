@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
 )
@@ -35,5 +36,29 @@ func TestTransactionNumbersStayInReach(t *testing.T) {
 	// What was given up is not too far, whatever comes later.
 	if got := r.command9i(long9i, rename9i(1, "/one", "/two")); got.State != admin.TransactionRetired || r.names() != "one" {
 		t.Fatalf("%+v, %s", got, r.names())
+	}
+}
+
+// A cancel ends a rename that waits for room, and is not only told that it waits. The number stays free.
+func TestACancelEndsTheWaiting(t *testing.T) {
+	r, full := full9j(t, 906)
+	n := &Node{repl: r.nodes[roleA].r}
+	full.Store(true)
+	rename := r.begins9j(n, rename9i(1, "/one", "/two"))
+	for n.transactTrying.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	begun := time.Now()
+	if got := r.ends9i(r.begins9j(n, do9i(1, admin.TransactCancel))); got.State != admin.TransactionRefused && got.State != admin.TransactionAborted {
+		t.Fatalf("cancel: %+v", got)
+	}
+	if got := r.ends9i(rename); got.State == admin.TransactionCommitted || got.Reason != "cancelled" || time.Since(begun) > long9i/2 {
+		t.Fatalf("the rename: %+v after %v", got, time.Since(begun))
+	}
+	if full.Store(false); r.names() != "one" {
+		t.Fatal(r.names())
+	}
+	if got := r.ends9i(r.begins9j(n, rename9i(2, "/one", "/two"))); got.State != admin.TransactionCommitted || r.names() != "two" {
+		t.Fatalf("the next: %+v, %s", got, r.names())
 	}
 }
