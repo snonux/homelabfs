@@ -14,6 +14,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // Takeovers keeps the evidence of each takeover, one for each successor
@@ -148,16 +149,19 @@ func (s *Takeovers) Digest(successor record.Hash) (digest record.Hash, ok bool) 
 	return record.Hash{}, false
 }
 
-// Check is how far one file was read, so that a look with little time goes on where the last one stopped. The zero value is the start.
+// Check is how far one file was read, so that a look with little time goes on where the last one stopped. What was read counts as long as
+// the name leads to the same file. The zero value is the start.
 type Check struct {
 	name string
+	file vfs.Info
 	at   int64
 	sum  hash.Hash
 	done bool
 }
 
 // Verify reads the evidence that is kept for successor as far as ctx lets it, and holds it against its digest. bytes is its size. ok is
-// false if none is kept. Without an error c has all of it, and a repeat reads nothing.
+// false if none is kept. Without an error c has all of it, and a repeat only looks
+// whether the file is still that one.
 func (s *Takeovers) Verify(ctx context.Context, successor record.Hash, c *Check) (bytes int64, ok bool, err error) {
 	s.mu.Lock()
 	i, bad := s.of(successor), s.err
@@ -169,28 +173,38 @@ func (s *Takeovers) Verify(ctx context.Context, successor record.Hash, c *Check)
 	if bad != nil || i < 0 {
 		return 0, false, bad
 	}
-	if c.name != name || c.sum == nil {
-		*c = Check{name: name, sum: sha256.New()}
-	}
-	if c.done {
-		return bytes, true, nil
-	}
-	if err := s.goesOn(ctx, bytes, c); err != nil {
+	if err := s.goesOn(ctx, name, bytes, c); err != nil {
 		if ctx.Err() == nil {
 			*c = Check{}
 		}
 		return bytes, true, fmt.Errorf("keepstore: %w", err)
 	}
-	c.done = true
 	return bytes, true, nil
 }
 
-func (s *Takeovers) goesOn(ctx context.Context, bytes int64, c *Check) (retErr error) {
-	f, err := s.b.Open(ctx, path.Join(s.dir, c.name), os.O_RDONLY, 0)
+func (s *Takeovers) goesOn(ctx context.Context, name string, bytes int64, c *Check) (retErr error) {
+	f, err := s.b.Open(ctx, path.Join(s.dir, name), os.O_RDONLY, 0)
 	if err != nil {
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, f.Close()) }()
+	st, ok := f.(vfs.Statter)
+	if !ok {
+		return errors.New("the backend has no descriptor metadata")
+	}
+	info, err := st.Stat(ctx)
+	if err != nil {
+		return err
+	}
+	if c.name != name || c.file != info || c.sum == nil {
+		*c = Check{name: name, file: info, sum: sha256.New()}
+	}
+	if info.Size != bytes {
+		return fmt.Errorf("%w: %s has %d bytes and had %d", ErrCorrupt, name, info.Size, bytes)
+	}
+	if c.done {
+		return nil
+	}
 	for buf := make([]byte, 1<<20); c.at < bytes; {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -202,9 +216,10 @@ func (s *Takeovers) goesOn(ctx context.Context, bytes int64, c *Check) (retErr e
 		_, _ = c.sum.Write(part) // a hash never fails
 		c.at += int64(len(part))
 	}
-	if n, _ := f.ReadAt(ctx, make([]byte, 1), bytes); n != 0 || hex.EncodeToString(c.sum.Sum(nil)) != digestOf(c.name) {
+	if hex.EncodeToString(c.sum.Sum(nil)) != digestOf(c.name) {
 		return fmt.Errorf("%w: %s has other bytes than its name says", ErrCorrupt, c.name)
 	}
+	c.done = true
 	return nil
 }
 

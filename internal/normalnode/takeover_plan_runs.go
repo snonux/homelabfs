@@ -59,7 +59,9 @@ func (n *Node) planRuns(ctx context.Context, a record.NormalAuthority, hash reco
 		return p
 	}
 	kept, has, err := roles.partners.keeps(ctx, hash)
-	p.kept, p.err = kept, errors.Join(p.err, err)
+	if p.kept = kept; p.err == nil || errors.Is(p.err, errPlanTime) && err != nil { // what is more than a want of time is said first
+		p.err = err
+	}
 	// A launch that the authority names and that never had B's roles accepted nothing, and says so (KeptPartners.never).
 	p.lost = err == nil && !has && !d.keptWhole && (n.repl.local != a.OwnerPartner || roles.partners.of(hash) != nil)
 	return p

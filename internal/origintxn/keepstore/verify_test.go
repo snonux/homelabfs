@@ -36,6 +36,8 @@ func (f slowFile) ReadAt(ctx context.Context, p []byte, at int64) (int, error) {
 	return n, err
 }
 
+func (f slowFile) Stat(ctx context.Context) (vfs.Info, error) { return f.File.(vfs.Statter).Stat(ctx) }
+
 // A look goes on where the last one had no more time, reads each part once, and a repeat behind the end nothing. A byte that is wrong or
 // too many, and a file that is gone, are errors.
 func TestVerifyGoesOn(t *testing.T) {
@@ -77,10 +79,10 @@ func TestVerifyGoesOn(t *testing.T) {
 		}
 	}
 	slow.end = nil
-	if looks != 3 || slow.reads != 5 { // four parts, and that nothing is behind them
+	if looks != 3 || slow.reads != 4 {
 		t.Fatalf("%d looks, %d reads", looks+1, slow.reads)
 	}
-	if _, _, err := s.Verify(t.Context(), hash, &c); err != nil || slow.reads != 5 {
+	if _, _, err := s.Verify(t.Context(), hash, &c); err != nil || slow.reads != 4 {
 		t.Fatalf("a repeat: %v, %d reads", err, slow.reads)
 	}
 
