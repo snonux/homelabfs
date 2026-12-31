@@ -14,11 +14,10 @@ Every row below has passed or is covered in VMs (`tools/cloud/takeover.sh`, `too
 | Missing | Why it is needed | What removes it |
 |---|---|---|
 | **A host with two storage devices** | The broker keeps its store and a copy on two pools. f3 has one device and gets no second one (Paul, 2026-12-25). A second pool on a partition or in a file does [not count](../Fence-store.md#f3-has-one-device), and `da0` of f3, the stick with keys, is never one | Paul names another host |
-| **The command that grants a fenced guest its next start** | The launch guard starts a guest that was stopped by the broker only under a grant, and no command writes one. The takeover itself finishes without it; A never comes back | A further slice of `mb5`. **Not built** |
-| **What gives each guest its launch file at each boot** | The daemon says in it which launch of its guest it runs in, and a stop names that launch. In the VMs the test does it. By hand it is possible for a trial: `hfs-fence launch` prints both identities | The same |
+| **What gives each guest its launch file at each boot** | The daemon says in it which launch of its guest it runs in, and a stop names that launch. In the VMs the test does it. By hand it is possible for a trial: `hfs-fence launch` prints both identities, and `hfs-fence grant` the whole file | A further slice of `mb5`. **Not built** |
 | **A network from the guests to an etcd outside of their host** | An etcd on the host whose guest is stopped is no witness. The lab's switch `hfslab` has no uplink and no NAT, and the guests have no default route | A reviewed change of the lab's network. No route or NAT by hand for a run |
 
-The command that runs the broker is built since 2026-12-31: [`broker-run`](../../spec/Takeover/11-broker-process.md#broker-run-as-built), tried in VMs only. A person carries `ask/` and `answer/`, [as it says there](../../spec/Takeover/11-broker-process.md#broker-run-as-built).
+The commands that run the broker and let a stopped guest start again are built since 2026-12-31: [`broker-run`](../../spec/Takeover/11-broker-process.md#broker-run-as-built) and [`grant`](../../spec/Takeover/11-broker-process.md#grant-as-built), tried in VMs only. A person carries `ask/` and `answer/`, [as it says there](../../spec/Takeover/11-broker-process.md#broker-run-as-built).
 And [two points](../../spec/Takeover/11-broker-process.md#c3-at-the-node) of the review of the broker's side that are due "before a real use": 3 and 6.
 
 **So an agent that comes here first checks this table.** If one line still holds, do section 1, write down which line, and stop.
@@ -89,7 +88,15 @@ Clients write at B and C all the time, each with a list of what was confirmed. A
 `run` and `plan_sha256` are what `hfs-fence plan` printed; everything else stands in the status. It counts once. If it did not count, the status says why, and the next one has the next number.
 A question to the broker needs an approval too; then `stop` is false, and it stops nothing.
 
-**After it:** A comes back by a start of its guest through the guard with a grant, and `takeover-base` at C: [the return](../../spec/Takeover/21-a-node-that-comes-back.md#the-return). An attempt that shall not go on: `takeover-end`, and the next `takeover-start` names it with `--supersede`.
+**After it, A comes back**, as root on the host, and only once the status says `FINISHED` ([`grant`](../../spec/Takeover/11-broker-process.md#grant-as-built)):
+
+1. `hfs-fence grant -store DIR -copy DIR` shows what A's guest needs. *Nothing proves that launch … has ended*: stop here. That takeover did not end as it should; do not write `"without_proof":true` for a run that is to count.
+2. A person looks that A's guest is `Stopped` in `vm list` and no process names it, puts the printed approval into a new file for root alone, with a name in `"by"`, in a folder without a guest's name in its path.
+3. `hfs-fence grant -store DIR -copy DIR -approval FILE -apply`. It must say that the guest *may start as launch …*. Keep what it prints. After a kill or an error give it again with the same file.
+4. Type the printed line of `hfs-fence launch` in a root shell. Put the printed launch file into the guest, at the path of `all_origin_takeover_guest_launch`, for the daemon's user alone (0600), before its daemon starts.
+5. `takeover-base` at C, and A's daemon: [the return](../../spec/Takeover/21-a-node-that-comes-back.md#the-return). Then steps 10 and 11 of section 2 for this guest.
+
+An attempt that shall not go on: `takeover-end`, and the next `takeover-start` names it with `--supersede`.
 
 ## 4. The rows
 
