@@ -86,7 +86,7 @@ func (o *ownJournals) begun(s record.OriginStream) []record.SourceCoverage {
 }
 
 // firstFrame is the first frame of the peer's own journal if m names it. A node that names
-// its own also takes a PROGRESS that is older than one it has.
+// its own also takes a PROGRESS that is older than one it has, and the frame of a lost Sync.
 func firstFrame(m record.SessionManifest, peer record.Launch) *record.NormalRef {
 	for _, s := range m.Sources {
 		if s.Holder == peer && s.Last.Creator == peer && s.Stream.Origin == peer.Node && s.Through == 1 {
@@ -94,6 +94,12 @@ func firstFrame(m record.SessionManifest, peer record.Launch) *record.NormalRef 
 		}
 	}
 	return nil
+}
+
+// KeepsLostBarrier implements origin.LostBarrierPeer: a node that names its own journal does.
+func (s *SessionCarrier) KeepsLostBarrier(to record.Launch) bool {
+	l, err := s.link(to)
+	return err == nil && l.journal != nil
 }
 
 // tellOwn sends to a link what has to be there before a DURABLE.

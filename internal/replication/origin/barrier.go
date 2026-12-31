@@ -37,6 +37,12 @@ type BarrierPeer interface {
 	Barrier(ctx context.Context, to record.Launch, req BarrierRequest) error
 }
 
+// LostBarrierPeer is a BarrierPeer that knows whether to keeps the frame of a barrier that
+// ended with its session. One that does not would end the session over it.
+type LostBarrierPeer interface {
+	KeepsLostBarrier(to record.Launch) bool
+}
+
 // BarrierState is one barrier's origin-side phase.
 type BarrierState uint8
 

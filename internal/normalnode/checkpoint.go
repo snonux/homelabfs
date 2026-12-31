@@ -573,7 +573,10 @@ func (p *checkpointer) gather(ctx context.Context, a record.NormalAuthority, gen
 		return nil, errors.New("normalnode: A's journal cannot be archived")
 	}
 	e.own = CheckpointStream{Stream: cl.serial.Stream(), Source: source}
-	unfilled := e.awaitNew(ctx, cl)
+	var unfilled error
+	if !p.setHolds() { // a set waits for no copy: the gate is closed to all writes
+		unfilled = e.awaitNew(ctx, cl)
+	}
 	if e.others, err = p.o.Streams(ctx, a); err != nil {
 		return nil, err
 	}

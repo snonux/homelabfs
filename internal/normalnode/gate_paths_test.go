@@ -230,6 +230,8 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"sync_route.go Replication.submitBarrier: machine.SubmitBarrier",
 			"sync_route.go closure.barrierData: c.sequence",
 			"sync_route.go closure.barrierData: machine.CheckBarrierFrame",
+			"sync_route.go closure.lostBarrier: machine.CheckBarrierFrame", // inside that c.sequence
+			"sync_route.go closure.lostBarrier: recipient.RetainBarrier",
 			"sync_route.go closure.barrierDurable: c.sequence",
 			"sync_route.go closure.checkSyncHolder: machine.DenyQueued",
 			"sync_route.go closure.finishBarrier: machine.CompleteBarrier",

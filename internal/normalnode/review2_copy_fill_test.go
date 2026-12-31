@@ -203,7 +203,8 @@ func TestReviewStop2FindingALostSyncLeavesAGap(t *testing.T) {
 		for k := int64(1); k <= 16; k++ {
 			t.Run(fmt.Sprintf("sync=%v at %d", sync, k), func(t *testing.T) {
 				t.Parallel()
-				c := newClientWorldWith(t, 9300+uint64(k), ClientOptions{Barriers: true, HolderWait: time.Hour, Retirement: true})
+				// rolls: the journals of a daemon, which its manifest names. Only such a peer gets the frame of a lost Sync.
+				c := newClientWorldLimited(t, 9300+uint64(k), ClientOptions{Barriers: true, HolderWait: time.Hour, Retirement: true}, simLimits, rolls)
 				copies := copiesFor(c)
 				c.writes(roleB, "own")
 				c.writes(roleC, "foreign")
