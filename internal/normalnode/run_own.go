@@ -103,11 +103,13 @@ func (r *Replication) ownRequest(ctx context.Context, c record.NormalControl, p 
 	return err
 }
 
-// ownRefused tells A's origin that A denied its request.
-func (r *Replication) ownRefused(c record.NormalControl) {
-	if _, o, err := r.admitOwn(c.Header); err == nil {
+// ownRefused tells A's origin that A denied its request. If it cannot, the session has to end, so that the origin asks again.
+func (r *Replication) ownRefused(c record.NormalControl) error {
+	_, o, err := r.admitOwn(c.Header)
+	if err == nil {
 		o.Refused(c)
 	}
+	return err
 }
 
 // ownControl routes a handed-over control body other than a request or its reply: the
@@ -215,10 +217,11 @@ func (c *closure) ownAccepted(ctx context.Context, o *origin.Origin, accepted re
 		if err != nil {
 			return err
 		}
+		_, again := c.frames.Frame(accepted)
 		if err := c.frames.Retain(accepted, frame); err != nil {
 			return err
 		}
-		return c.stepOwn(ctx, a, accepted, target)
+		return c.stepOwn(ctx, a, accepted, target, again)
 	})
 }
 
@@ -230,12 +233,19 @@ const (
 
 // stepOwn gives A's Machine the choice or the result that B accepted, and publishes. It
 // runs inside c.sequence.
-func (c *closure) stepOwn(ctx context.Context, a record.MemoryAcceptance, accepted record.NormalRef, target []byte) (err error) {
+//
+// B gives its acceptance again on each new session, as what followed can be lost with the one before: the certificate or PUBLISHED of A to
+// itself is dropped when its session ends (handOwn). So A answers it again, as closure.repeat does for the write of another node.
+func (c *closure) stepOwn(ctx context.Context, a record.MemoryAcceptance, accepted record.NormalRef, target []byte, again bool) (err error) {
 	if a.Phase != acceptedChoice && a.Phase != acceptedResult {
 		return nil // PREPARED_ACCEPT: the origin chose, and the Machine waits for the choice
 	}
 	if target == nil { // the origin refuses such an acceptance before, so this is not reached
 		return fmt.Errorf("normalnode: B accepted a frame that A's origin does not hold: %w", fsapi.Invalid)
+	}
+	h, open := c.machine.Holder()
+	if done, err := c.published.again(ctx, a.Target.Creator, a, open && h.Slot == a.Slot); done || err != nil {
+		return err
 	}
 	sources := []record.SourceCoverage{{Stream: a.Target.Stream, Holder: a.Target.Creator, Through: a.Target.Sequence, Last: a.Target}}
 	switch a.Phase {
@@ -243,6 +253,9 @@ func (c *closure) stepOwn(ctx context.Context, a record.MemoryAcceptance, accept
 		err = c.machine.Choose(ctx, sequencer.Choice{Grant: a.Grant, Choice: a.Target, Acceptance: accepted, Sources: sources})
 	case acceptedResult:
 		err = c.machine.Protect(ctx, sequencer.Protected{Result: target, ResultAccept: accepted, Sources: sources})
+	}
+	if err == nil && again {
+		err = c.machine.Resend(ctx)
 	}
 	if err != nil {
 		return err
