@@ -21,7 +21,8 @@ func TestReviewA2ForgetBehindTheAnswer(t *testing.T) {
 	repl.etcdGate = g
 	hash := repl.hashNow()
 	g.Open(hash)
-	var stop atomic.Bool
+	const rounds = 24 // of two changes: nothing retires here, and the view has room for 64
+	var begun atomic.Int64
 	var clients sync.WaitGroup
 	var changes, again, most atomic.Int64
 	call := func(q fsapi.Command) fsapi.Errno {
@@ -39,7 +40,7 @@ func TestReviewA2ForgetBehindTheAnswer(t *testing.T) {
 	for i := range 4 {
 		clients.Go(func() {
 			dir := fmt.Sprint("d", i)
-			for !stop.Load() && !t.Failed() {
+			for begun.Add(1) <= rounds && !t.Failed() {
 				for _, q := range []fsapi.Command{{Operation: fsapi.Mkdir, Parent: w.root, Name: dir, Mode: 0o755}, {Operation: fsapi.Sync, Object: w.root, Durability: fsapi.DirectoryDurability}, {Operation: fsapi.Rmdir, Parent: w.root, Name: dir}} {
 					if code := call(q); code != fsapi.OK {
 						t.Errorf("%v of %s: %v, the mount failed: %v", q.Operation, dir, code, w.mount.Failed())
@@ -52,7 +53,9 @@ func TestReviewA2ForgetBehindTheAnswer(t *testing.T) {
 	}
 	rng := rand.New(rand.NewPCG(77200, 1))
 	flaps := 0
-	for end := time.Now().Add(4 * time.Second); time.Now().Before(end) && !t.Failed(); flaps++ {
+	done := make(chan struct{})
+	go func() { clients.Wait(); close(done) }()
+	for over := false; !over; flaps++ {
 		time.Sleep(time.Duration(rng.IntN(30)) * time.Millisecond)
 		g.Close()
 		time.Sleep(time.Duration(rng.IntN(10)) * time.Millisecond)
@@ -62,9 +65,12 @@ func TestReviewA2ForgetBehindTheAnswer(t *testing.T) {
 			w.ac = w.net.open(roleA, roleC)
 		}
 		g.Open(hash)
+		select {
+		case <-done:
+			over = true
+		default:
+		}
 	}
-	stop.Store(true)
-	clients.Wait()
 	w.file("last")
 	w.until("the last forget", func() bool { return c.open.Load() == 0 })
 	o, err := repl.Origin()
