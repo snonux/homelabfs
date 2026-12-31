@@ -324,6 +324,7 @@ func (r *Replication) mayInstallLocked(ctx context.Context, runs bool, look runL
 	begins, err := look.stillHoldsLocked(r, hash)
 	if err == nil && begins != nil {
 		r.roles.begins = begins
+		r.roles.succeeds(hash).uses(begins)
 	}
 	return err
 }

@@ -4,7 +4,7 @@
 > what both nodes of the pair begin the next one with.
 > **When:** before changing the report, the choice or the start of a successor for `runs`, or the record `PartnerKept` (kind 34).
 
-Status: 2026-12-31. Design; the steps in item 8 say what is built. Until all are, a node with `runs` refuses a takeover (`serve-not-built`).
+Status: 2026-12-31. Design; the steps in item 8 say what is built. Until all are, the plan refuses a volume with transactions (`TRANSACTION`).
 *Decided under the owner's delegation; the owner may override.*
 
 1. **Two readers of one history.** `ad5` selects each slot of the pair's survey and repeats the ordinary writes from slot 1. It knows no transaction, and
@@ -48,8 +48,8 @@ Status: 2026-12-31. Design; the steps in item 8 say what is built. Until all are
 
    At `L1` both answer with digests, the one of the evidence among them (in the place of the ledger's). At `M2` and `M3` each makes the evidence durable before it
    writes the `NormalRecovery`, *beside the seals of the attempt* (`successor.evidence`) and not in its store of takeovers: an attempt can be given up behind `M2`, and that store takes
-   only authorities of one line, so what it left would keep the next successor out for good. It goes into the store with the successor (`I3`, 7d).
-   `M4` holds that file against the digest, and `V1` makes the history from it. So behind `V1` both have what the third node needs.
+   only authorities of one line, so what it left would keep the next successor out for good. It goes into the store once etcd has the successor: at `V1`, or when the node starts again. `I3` only wants it there. A store that is full or broken keeps nobody from serving, as the file stays; the node tries again and says why, and until then it can be of no next pair. The file ends with its own SHA-256, as a node that starts again has no other word about it.
+   `M4` holds that file against the digest. `V1` makes the history from the disk once more, and wants the same digest and the file. So behind `V1` both have what the third node needs.
    An authority behind a takeover finds what it began with itself in the store. A node without that ends the attempt by name (`no-base`).
 
 7. **The third node** gets the evidence and one start as a file (`keepstore.Give`, part 14): a command writes it at A or B, a person copies it, and
@@ -63,7 +63,8 @@ Status: 2026-12-31. Design; the steps in item 8 say what is built. Until all are
    | 7b, first half | the evidence from the survey of the pair, whole journals only; the rule for a lost A (`RecoverInput.Lost`, `selection.OwnKept`); cut ends from the reports | 2026-12-31 (`run_pair_evidence.go`), which refuses a trimmed journal; no caller |
    | 7b, second half | the agreed start in the reports, and `AsksLast` raised; journals that a trim cut below it | |
    | 7c | the setting in the authority; `S4` always reads the set, as each node does at `S5`; `L1` to `M4` with it | 2026-12-31 (`takeover_choice_runs.go`); the plan still refuses each authority with transactions |
-   | 7d | `V1`: the roles of the successor with `runs` and the store at both nodes, over three nodes with real cuts; in the plan the room for B's set and for the evidence (256 MiB at the most, in memory and beside the seals, where given up attempts have left theirs), a base from the store of takeovers, and the refusal of a trimmed journal, and then no block any more | |
+   | 7d, first half | `I3` and `V1`: the roles of the successor with `runs` at both nodes, the store of takeovers, and a node of the pair that starts again | 2026-12-31 (`successor_runs.go`); the plan still refuses |
+   | 7d, second half | in the plan the room for B's set and for the evidence (256 MiB at the most, in memory and beside the seals, where given up attempts have left theirs), a base from the store of takeovers, and the refusal of a trimmed journal, and then no block any more | |
    | 7e | the command for the third node | |
 
 9. **Not here:** the key that lets a daemon run transactions. It also needs a capacity policy in a daemon, so that B's pin can end (part 9), and the resync on request beside transactions.
