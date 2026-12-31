@@ -181,12 +181,12 @@ func TestReviewT15BegunShowsASealThatDeniesNothing(t *testing.T) {
 }
 
 // All that B has is a cut first frame, so its report has no frontier and names the journal only among its cut ends (Set.Cuts). An empty
-// file in the copy is then taken for one of a journal that the report does not name, against the text of part 13 (finding 15).
-func TestReviewT15BegunShowsAFirstFrameThatDeniesNothing(t *testing.T) {
+// file in the copy says all the same that B had the frame (finding 15, cured).
+func TestReviewT15BegunAFirstFrameDenies(t *testing.T) {
 	for _, x := range []struct {
 		size int
 		want bool
-	}{{0, false}, {13, false}, {60, true}} {
+	}{{0, true}, {13, true}, {60, true}} {
 		t.Run(fmt.Sprint(x.size), func(t *testing.T) {
 			b, c := newSmall(t, vfs.Lose, vfs.Lose), newSmallOf(t, id(4), vfs.Lose, vfs.Lose)
 			b.cuts, c.cuts = true, true

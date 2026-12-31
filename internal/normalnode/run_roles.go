@@ -1,6 +1,7 @@
 package normalnode
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -62,6 +63,7 @@ type closureRuns struct {
 	unasked atomic.Pointer[error]
 	rights  []*fence.Participant // SequencerGate and OriginChoice, or none (takeGate)
 	unwatch context.CancelFunc   // of watchRights
+	later   func() bool          // a full view will soon have room (roomBelowStarts), or nil
 }
 
 var _ record.TxnFrames = (*closureRuns)(nil)
@@ -373,7 +375,7 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 			return err
 		}
 		gate.disk, r.gate = s.cfg.room, gate // the room that everything else that writes asks too
-		gate.c.CleanLimit = s.cfg.runs.cleanLimit
+		gate.c.CleanLimit, gate.c.Later, gate.c.PhaseBytes = s.cfg.runs.cleanLimit, r.later, cmp.Or(s.cfg.runs.phases, phaseMemory)
 		if r.order, err = memory.NewOneOrder(s.local, a, m.Baseline, machine.Last); err != nil {
 			return err
 		}

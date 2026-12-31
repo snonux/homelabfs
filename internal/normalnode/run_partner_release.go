@@ -23,7 +23,7 @@ import (
 // the write. What stays is the slot's receipt.
 
 // ownReceipts bounds the receipts of released slots that B keeps for the life of its
-// process. With that many B releases nothing more, and its room fills.
+// process or until a start covers them (partnerForget). With that many B releases nothing more, and its room fills.
 const ownReceipts = 4096
 
 // receipts are what B keeps of the slots that its ordinary role released: the choice of
@@ -34,12 +34,40 @@ type receipts struct {
 	choices map[record.NormalRef][]byte // by grant
 	answers map[record.NormalRef][]byte
 	spans   map[record.NormalRef]slotSpan // by grant, for the pin of B's copy (run_partner_pin.go)
+	// gone is the last frame of each stream whose slot has no receipt any more (forget).
+	gone map[record.OriginStream]uint64
 }
 
 // slotSpan is where a released slot lies in A's stream: from its grant to its result.
 type slotSpan struct {
 	stream      record.OriginStream
 	first, last uint64
+	serial      uint64
+	frames      []record.NormalRef // that B answered
+}
+
+// forget drops the receipts of the slots before the one with serial below. A sends none of their
+// frames again, as it has granted a later slot; a copy that is late is of no use to it.
+func (c *receipts) forget(below uint64) {
+	for grant, s := range c.spans {
+		if s.serial >= below {
+			continue
+		}
+		for _, ref := range s.frames {
+			delete(c.answers, ref)
+		}
+		delete(c.choices, grant)
+		delete(c.spans, grant)
+		if c.gone == nil {
+			c.gone = map[record.OriginStream]uint64{}
+		}
+		c.gone[s.stream] = max(c.gone[s.stream], s.last)
+	}
+}
+
+// late reports a frame of A of a slot that has no receipt any more.
+func (c *receipts) late(ref record.NormalRef) bool {
+	return ref.Sequence <= c.gone[ref.Stream]
 }
 
 // note keeps the receipt of h; false: there is no room for one more.
@@ -57,13 +85,14 @@ func (c *receipts) note(h memory.Retained) (bool, error) {
 	if c.choices == nil {
 		c.choices, c.answers, c.spans = map[record.NormalRef][]byte{}, map[record.NormalRef][]byte{}, map[record.NormalRef]slotSpan{}
 	}
-	span := slotSpan{stream: h.Grant.Stream, first: h.Grant.Sequence, last: h.Grant.Sequence}
+	span := slotSpan{stream: h.Grant.Stream, first: h.Grant.Sequence, last: h.Grant.Sequence, serial: h.Slot.Serial}
 	for i, frame := range [][]byte{h.Fragment, h.Choice, h.Result} {
 		ref, err := record.NormalReference(frame)
 		if err != nil {
 			return false, err
 		}
 		c.answers[ref] = h.Accepted[i].Frame
+		span.frames = append(span.frames, ref)
 		span.first, span.last = min(span.first, ref.Sequence), max(span.last, ref.Sequence)
 	}
 	c.choices[h.Grant], c.spans[h.Grant] = h.Choice, span
@@ -190,6 +219,36 @@ func (p *KeptPartner) forget(right func() (func(), error), h memory.Retained, fr
 		return err
 	})
 	return full, err
+}
+
+// partnerForget lets B's roles forget the slots before the one with serial below, where every node of
+// the authority keeps a start (docs/spec/Transactions/15-memory-below-a-start.md, item 6). mine is false
+// on every node but B. The error is that of a B that a takeover stopped: it keeps all that it has.
+func (r *Replication) partnerForget(hash record.Hash, below uint64) (mine bool, err error) {
+	r.mu.Lock()
+	s := r.roles
+	mine = s != nil && s.cfg.runs != nil && r.hash == hash && r.authority != nil && r.local == r.authority.OwnerPartner
+	r.mu.Unlock()
+	if !mine {
+		return false, nil
+	}
+	p := s.partners.of(hash)
+	if p == nil {
+		return false, nil
+	}
+	leave, err := r.partnerRight(hash)
+	if err != nil {
+		return true, err
+	}
+	defer leave()
+	return true, p.Locked(context.Background(), func() error {
+		if p.sealed {
+			return errSealed
+		}
+		p.Phases().Forget(below)
+		p.receipts.forget(below)
+		return nil
+	})
 }
 
 // releaseOwn lets B's ordinary role release what may go, on a node that is B with runs and

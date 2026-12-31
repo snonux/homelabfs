@@ -218,12 +218,19 @@ func (w *cutWorld) untrimmed(m int) *vfs.Simulator {
 func (w *cutWorld) recovered() (got, whole *runStart) {
 	w.t.Helper()
 	look5cOn(w.powerWorld)
-	whole, err := w.find(func(e *runEvidence) {
+	full := func(e *runEvidence) {
 		e.Starts = nil
 		for i := range e.Disks {
 			e.Disks[i].Root = w.untrimmed(i)
 		}
-	})
+	}
+	whole, err := w.find(full)
+	if errors.Is(err, origintxn.ErrWaiting) { // B forgot what lies below a start, so its seal has no use without one: as if B had died
+		whole, err = w.find(func(e *runEvidence) {
+			full(e)
+			e.Copies, e.Ended = nil, append(e.Ended, w.nodes[roleB].launch)
+		})
+	}
 	if err == nil {
 		got, err = w.find(func(*runEvidence) {})
 	}

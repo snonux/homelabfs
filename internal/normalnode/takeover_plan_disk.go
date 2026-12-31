@@ -68,6 +68,7 @@ type planStream struct {
 	facts          frameFacts
 	stands         bool // what the looks before kept of it was held against the disk in this look
 	err            error
+	absent         bool               // there is no copy of any stream of this node (withoutCopy)
 	own            bool               // of this node; only a look at journals that nobody opened says it
 	cut            *segment.OwnCutEnd // what a cut left behind through, at a node that takes that for a frame that was never written
 	begun          *segment.OwnCutEnd // the same behind through of a copy that nobody opened: its origin has that frame
@@ -97,7 +98,7 @@ type planDisk struct {
 	streams       []planStream
 	slot          uint64 // the highest that a frame or a cut of A names
 	selected      uint64 // the highest of which a certificate is known here
-	began         uint64 // the last one of the authorities before this one, as far as this node has what this one began with
+	began         bool   // the authorities before this one had one, as far as this node has what this one began with
 	transaction   string // the first frame of one, or empty
 	dependencies  []transition.Dependency
 	work          int64                // the same of all that a report of this disk reads
@@ -129,7 +130,7 @@ func (n *Node) planMemory(hash record.Hash) (d planDisk) {
 	}
 	if n.repl != nil {
 		if k := n.repl.roles.succeeds(hash); k != nil && k.view != nil {
-			d.began, _ = k.view.Through()
+			d.began = k.view.Began()
 		}
 	}
 	if n.client != nil {
@@ -279,6 +280,7 @@ func (d *planDisk) readAll(ctx context.Context, hash record.Hash) {
 			s.err = errors.Join(s.err, errPlanTrimmed)
 		}
 	}
+	d.passesAbsent()
 	d.gather()
 	d.holdCuts()
 }

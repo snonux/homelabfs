@@ -29,6 +29,20 @@ func (v *Verifier) Descends(ctx context.Context, visible, head *record.SelectedR
 	return v.descends(visible, head)
 }
 
+// Reaches proves, as Descends, that no slot between shown and head changed an image, for a caller that
+// then drops the frames below head. A proof for shown that goes further is enough, and it stays: a
+// stage in flight may need just that one (provedAbove), and frames below its head may be gone. So head
+// must lie on the chain that A wrote, as the slot of A's own start does; that is not checked then.
+func (v *Verifier) Reaches(ctx context.Context, shown, head *record.SelectedRef) error {
+	v.mu.Lock()
+	further := head != nil && v.proved != nil && samePredecessor(v.proved.visible, shown) && v.proved.head.Slot.Serial > head.Slot.Serial
+	v.mu.Unlock()
+	if further {
+		return ctx.Err()
+	}
+	return v.Descends(ctx, shown, head)
+}
+
 // descends proves each slot once: it stops at what it proved for the same visible cut.
 // That cut must be one that this verifier trusts. v.mu is held.
 func (v *Verifier) descends(visible, head *record.SelectedRef) error {

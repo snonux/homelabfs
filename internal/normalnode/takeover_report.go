@@ -65,6 +65,7 @@ type nodeReport struct {
 	settings    viewSettings
 	base        *succession     // what the authority began with; nil for the empty volume, and at a node that lacks it
 	successors  *SuccessorFiles // nil: noSuccessor says why
+	ahead       *preparation    // what I3 does beside the file of the authority
 	noSuccessor error
 	server      SuccessorServer // nil: this node has nothing that serves a successor
 	handed      **handedOver    // what the launch keeps of what it gave to server
@@ -112,6 +113,9 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 	r := &nodeReport{authority: a, promise: p, self: self, current: c.roles.Journal, journals: c.journals, seals: reportSeals{n.takeover.root, p.Transition},
 		look: func(ctx context.Context) planDisk { return n.planDisk(ctx, a, hash) }, now: time.Now, remembers: &n.takeover.reports,
 		settings: settingsOf(c.roles), base: n.repl.roles.succeeds(hash), successors: n.takeover.successors, noSuccessor: n.takeover.noSuccessor, server: n.takeover.serving(), handed: &n.takeover.handed}
+	if n.takeover.successors != nil {
+		r.ahead = n.preparation(c.journals, c.roles.Journal)
+	}
 	starts, err := cluster.Launches(ctx, n.takeover.root)
 	if err != nil {
 		return nil, err

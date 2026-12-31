@@ -10,6 +10,10 @@ func (s *Sequencer) ResultAcceptance(grant record.NormalRef) (record.NormalRef, 
 	return ref, ok
 }
 
+// Before reports whether a phase slot follows the one that certificate selected. Whoever checks the
+// slot reads that certificate too, and if it is an ordinary slot's, the engine does not have it.
+func (s *Sequencer) Before(certificate record.NormalRef) bool { return s.before[certificate] }
+
 func (s *Sequencer) accept(grant, accept record.NormalRef) {
 	if s.accepted == nil {
 		s.accepted = map[record.NormalRef]record.NormalRef{}

@@ -110,6 +110,9 @@ func (r *Replication) partnerData(ctx context.Context, header record.ControlHead
 			return nil, errSealed
 		}
 		p.writes.on(header.Session)
+		if p.receipts.late(ref) {
+			return nil, nil
+		}
 		if err := p.writes.keep(ref, frame); err != nil {
 			return nil, err
 		}
@@ -161,6 +164,9 @@ func (r *Replication) partnerDurable(ctx context.Context, header record.ControlH
 			return nil, errSealed
 		}
 		p.writes.on(header.Session)
+		if p.receipts.late(d.Last) {
+			return nil, nil
+		}
 		if _, held := p.writes.frames[d.Last]; !held {
 			return nil, p.writes.wait(d)
 		}

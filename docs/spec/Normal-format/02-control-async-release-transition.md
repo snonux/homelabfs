@@ -235,8 +235,8 @@ key offers the feature ([Transactions, part 12](../Transactions/12-a-checkpoint-
 | ---: | --- |
 | 47 `OrderKnown` | `Order uuid`; `Last *SelectedRef`; `Lost bool`. B to A. `Last` names a slot of the header's authority and receiver, and is absent if `Lost` |
 | 48 `OrderCertificates` | `Certificates []bytes` (min 1, max 256): exact `SlotSelection` records of the header's authority and sender, each one naming the one before it as its predecessor. A to B |
-| 58 `OrderStart` | `Serial u64` (min 1); `Base *hash`; `Digest hash`. A to every other node: it made the start of a recovery at that slot. `Base` is the start that it was made from, which every node keeps; absent: the first baseline |
-| 59 `OrderStartProven` | `Serial u64` (min 1); `Digest hash`: what the sender found for that slot. If it is A's digest, the sender keeps the start durably. To A |
+| 58 `OrderStart` | `Serial u64` (min 1); `Base *hash`; `Digest hash`. A to every other node: it made the start of a recovery at that slot. `Base` is the start that it was made from, which every node keeps; absent: the first baseline. If `Base` is `Digest`, A only says that every node keeps it |
+| 59 `OrderStartProven` | `Serial u64` (min 1); `Digest hash`: what the sender found for that slot. If it is A's digest, the sender keeps the start durably; `Below u64`: at B, its memory roles hold no slot before this one any more, else 0. To A |
 
 - **Feature.** They need `HFSNCAP` feature bit 3, so `features` = 15. On any other session
   neither side sends one, and one that arrives ends the session.
