@@ -158,7 +158,7 @@ func (p planRuns) journal(a record.NormalAuthority, hash record.Hash) record.Ori
 	return originStream(a, a.Sequencer.Node, authorityID(hash, "what a successor is made of beside the journals"))
 }
 
-// readsOwn is whether every journal of node itself was read, where the end of the set would be.
+// readsOwn is whether every journal of node itself was read: for the one of B, where the end of the set would be.
 func (d planDisk) readsOwn(node record.UUID) bool {
 	return d.unknown == nil && !slices.ContainsFunc(d.streams, func(s planStream) bool { return s.stream.Origin == node && s.err != nil })
 }
@@ -189,9 +189,9 @@ func (f planFacts) transactionBlock(l *planLines) {
 	}
 	for _, c := range d.start {
 		at := func(s planStream) bool {
-			return s.stream == c.Stream && (s.err != nil || s.first <= c.Through && s.end >= c.Through)
+			return s.stream == c.Stream && s.first <= c.Through && s.end >= c.Through
 		}
-		if c.Last != nil && d.unknown == nil && !slices.ContainsFunc(d.streams, at) {
+		if c.Last != nil && d.readsOwn(c.Stream.Origin) && !slices.ContainsFunc(d.streams, at) {
 			l.add(BlockTransaction, "none for this node: it has a new disk, or lost a journal, and cannot be of the pair that goes on", "journal %s of node %s is not here at frame %d, where the last agreed start ends: a takeover that begins there would end with the volume closed", c.Stream.Journal, c.Stream.Origin, c.Through)
 			break
 		}
