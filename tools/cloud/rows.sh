@@ -11,6 +11,7 @@
 #   NewPartner                                         46 minutes, with two whole takeovers
 #   AllRestart TakeoverRace                            30 and 13 minutes, with a whole takeover each
 #   ThreeVolumes                                       62 minutes, with a whole takeover; 3 GB of memory for each VM
+#                                                      (HFS_ROWS_FULL_SPEED=1: its clients write without a pause)
 # As for takeover.sh the VMs must be off before and are off afterwards; what is missing is made. etcd
 # runs on this machine. Each test leaves its folder /hfsdata0/m1-TIME on every VM.
 #
