@@ -484,6 +484,9 @@ func (d sealedDisk) readAll(ctx context.Context, limits segment.OriginLimits, su
 	if err := l.cutCopies(ctx, limits); err != nil {
 		return journal, nil, nil, err
 	}
+	if err := l.sealedCopies(ctx, limits); err != nil {
+		return journal, nil, nil, err
+	}
 	*ends = append(*ends, l.ends...)
 	var witnesses []origintxn.Witness
 	for _, a := range e.Predecessors {
@@ -581,6 +584,7 @@ type diskLook struct {
 	bytes   int64
 	streams map[record.Hash][]record.OriginStream // the node's own ones with a file
 	copies  map[record.OriginStream][][]byte      // of other nodes' journals
+	copyIns map[string]bool                       // the directories of those that have a file
 	begins  map[string]uint64                     // where the release anchor in the directory of a copy says that it begins
 	marks   map[record.Hash]string                // an end of an own journal was set aside
 	unknown string                                // the first file of an own journal under none of authorities
@@ -591,7 +595,7 @@ type diskLook struct {
 
 func (l *diskLook) walk(ctx context.Context) error {
 	l.streams, l.copies, l.marks = map[record.Hash][]record.OriginStream{}, map[record.OriginStream][][]byte{}, map[record.Hash]string{}
-	l.begins = map[string]uint64{}
+	l.begins, l.copyIns = map[string]uint64{}, map[string]bool{}
 	hashes, err := l.hashes()
 	if err != nil {
 		return err
@@ -731,10 +735,13 @@ func (l *diskLook) file(ctx context.Context, scan *earlierScan, name string, inf
 			l.streams[hash] = append(l.streams[hash], stream)
 		}
 	case "replica-v3":
+		if !strings.HasPrefix(name, replicaAside) {
+			l.copyIns[path.Dir(name)] = true
+		}
 		if base := path.Base(name); strings.HasSuffix(base, ".anchor") {
 			return l.anchor(ctx, scan, name, info.Size)
 		} else if !strings.HasPrefix(base, "s") {
-			return nil // a seal
+			return nil // a seal: sealedCopies
 		}
 		if strings.HasPrefix(name, replicaAside) {
 			return l.setAside(ctx, scan, name, info.Size, hashes)
