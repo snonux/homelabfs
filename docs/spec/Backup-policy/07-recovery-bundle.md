@@ -5,7 +5,7 @@
 > of all hosts, or when `internal/snapshot/bundle`, `internal/snapshot/writeout` or `internal/daemoncli/snapshotkeep.go` changes. **Sections:** Which way
 > back; Keep a set; All hosts are lost; What is checked; Let the daemon forget a set; Decisions; Limits; Where the failures are tested.
 
-Status: implemented 2026-12-31. The commands start no daemon, ask none, and change no set and no volume: `release-request` only writes a file. *Decided under the owner's
+Status: implemented 2026-12-31. The commands start no daemon, ask none, and change no set and no volume: `release-request` only writes a file. Shown in VMs with real ZFS, a stock Linux client and a real package: the machine that restored had never known the volume. *Decided under the owner's
 standing rule (fail closed, smallest scope); the owner may override.*
 
 ## Which way back
