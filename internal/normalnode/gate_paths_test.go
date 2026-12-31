@@ -183,6 +183,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"copy_fill.go checkpointEvidence.awaitNew: machine.Coverage",
 			"copy_fill.go checkpointEvidence.awaitNew: serial.Sequence",
 			"copy_fill.go copyFiller.fillGone: machine.Coverage", // the same without a checkpoint, once a node is gone
+			"copy_fill.go copyFiller.fillGone: machine.Chosen",
 			"copy_fill.go copyFiller.fillGone: serial.Sequence",
 			"client_retire.go checkpointer.takeTurn: serial.Sequence",
 			"run_retire.go CatchUp.takeBelow: serial.Sequence",

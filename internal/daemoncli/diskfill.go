@@ -92,7 +92,11 @@ func runDiskFill(ctx context.Context, args []string, output, stderr io.Writer) (
 	if err := h.Run(ctx, p); err != nil {
 		return fmt.Errorf("the fill did not end, and this node does not start on this disk until it did. Give the same command again: %w", err)
 	}
-	_, err = fmt.Fprintln(output, "Everything is there. Start replication, and bring this node back by takeover-start --stops-recorded.\nKeep the other disks of this node, and never start it on one of them again.")
+	next := "Start replication, and bring this node back by takeover-start --stops-recorded."
+	if p.Successor {
+		next = "Start replication. This node follows the other two then, without a takeover."
+	}
+	_, err = fmt.Fprintf(output, "Everything is there that these disks can show. %s\nKeep the other disks of this node, and never start it on one of them again.\n", next)
 	return err
 }
 
@@ -102,6 +106,7 @@ func printDiskFill(output io.Writer, p diskfill.Plan, self fsapi.UUID) (err erro
 			_, err = fmt.Fprintf(output, format+"\n", args...)
 		}
 	}
+	say("The sequencer A is node %s now, and its partner B node %s.", p.A, p.B)
 	if p.Begun {
 		say("An earlier fill of this disk did not end.")
 	}
@@ -115,6 +120,9 @@ func printDiskFill(output io.Writer, p diskfill.Plan, self fsapi.UUID) (err erro
 		} else {
 			say("%s ends at frame %d. No other disk has more.", what, j.Has)
 		}
+		if j.Half() {
+			say("Behind it is half a frame, which was never written whole. It stays, and the takeover leaves it out.")
+		}
 	}
 	for _, id := range p.Launches {
 		say("This disk does not know the start %s of this node. It is recorded.", id)
@@ -123,7 +131,7 @@ func printDiskFill(output io.Writer, p diskfill.Plan, self fsapi.UUID) (err erro
 		say("The join record of launch %s of node %s comes from another disk.", j.Daemon.Incarnation, j.Daemon.Node)
 	}
 	for _, id := range p.Silent {
-		say("No disk has a frame of the start %s of this node, and A granted it nothing.", id)
+		say("No disk has a frame of the start %s of this node, and A granted it nothing (since the last takeover).", id)
 	}
 	for _, id := range p.Sets {
 		say("Snapshot set %s is not on this disk any more: restore nothing from this node's part of it.", id)

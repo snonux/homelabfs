@@ -2,10 +2,10 @@
 
 > **What:** how a node whose disk was set back (a snapshot, a clone, the restore of one replica) gets its later frames again before it starts,
 > by the offline command `disk-fill`. **When:** before you use it, and before work on step 4 of `S01`, `BlockSetBack` or `internal/recovery/diskfill`.
-> **Sections:** The problem; For the operator; The rule; The three disks of a mistake; The pictures; A run; What it refuses; What it leaves; Tests; Open. The text decides.
+> **Sections:** The problem; For the operator; The rule; Which authority; The three disks of a mistake; The pictures; A run; What it refuses; What it leaves; Tests; Open. The text decides.
 
 Task `cb5`, 2026-12-31. **Built, off by default:** nobody but the operator calls it, and it needs `all_origin_takeover`. *Decided under the owner's
-delegation, the safest default each time; the owner may override.* Roles: **A** sequencer, **B** its partner, **C** the third node, whose disk is older.
+delegation, the safest default each time; the owner may override.* Roles **as they are now**: **A** sequencer, **B** its partner, **C** the third node, whose disk is older. A takeover changes them.
 
 ## The problem
 
@@ -16,13 +16,15 @@ refuses by `NEEDS_OPERATOR(disk-set-back)`. A and B go on, but C is out. This co
 ## For the operator
 
 1. Stop C, and leave it down. Keep every disk that C ever ran on.
-2. **After that** take a picture of the control directory of A, with `normal-journal`, and one of B's: a ZFS snapshot of both datasets, or a copy. Their daemons may
-   run on. If A or B is down too, take it from after its stop.
-3. At C: `homelabfs disk-fill --config FILE --a DIR --b DIR`. It changes nothing and says what is missing. If C ran on more than one disk, add each other
-   one by `--own DIR`.
-4. The same with `--confirm`. If it is stopped in the middle, give it again; until it is through no daemon starts there.
-5. Start C's replication, and bring it back by [`takeover-start --stops-recorded`](../spec/Takeover/22-nodes-that-start-again-under-a-mount.md).
-6. Never start C on one of its other disks again.
+2. Find out who A and B are now. If you give them the wrong way round, the command refuses and names the node of each.
+3. **After the stop of C** take a picture of the control directory of **B first, and then of A**, each with `normal-journal`: a ZFS snapshot of both datasets, or a copy. Their daemons may
+   run on. A snapshot is of one moment. A copy of a disk in use is not, and can be refused for a frame that came meanwhile: then make another one. If A or B is down, take its disk as it is since its stop. **Never use a snapshot of A from before its loss.**
+4. At C: `homelabfs disk-fill --config FILE --a DIR --b DIR`. It changes nothing and says what is missing. If C ran on more than one disk, add each other
+   one by `--own DIR`. If it asks for the files of `takeover-base`, bring them first ([how](../spec/Takeover/21-a-node-that-comes-back.md#the-return)).
+5. The same with `--confirm`. If it is stopped in the middle, give it again **with the same pictures or newer ones**; until it is through no daemon starts there.
+6. Start C's replication. If the volume was never taken over, bring C back by [`takeover-start --stops-recorded`](../spec/Takeover/22-nodes-that-start-again-under-a-mount.md).
+   Behind a takeover C follows the other two by itself. The command says which of the two it is.
+7. Never start C on one of its other disks again.
 
 If C's last disk is still whole, and C did not run on another one since, that disk goes back in its place and nothing has to be filled.
 
@@ -35,13 +37,29 @@ of the authority, each frame that one of the disks has. Both kinds are filled, i
 journal before it sends it, and it names C's choice, the last frame of the write; the others lie before it in the same journal. So:
 
 - **Each frame that a certificate names has to be there after the fill.** This is checked, not taken for granted. One that no disk has refuses all of it.
-- The same holds for each frame that a node confirmed: C's receiver checkpoints name frames of A and B. Without them the disk would look as if it had lost them.
+- The same holds for each frame that C itself confirmed: its receiver checkpoints name frames of A and B. Without them the disk would look as if it had lost them.
+- What A and B say of each other's frames does not count. They write on, and C gets the rest from them as ever.
 - What only C's lost disk had was never certified. No client was told of it, and it has no effect (`S4`).
 
 **So both A's disk and B's are needed.** If A's is lost for good, an older disk of C cannot be shown to be complete: it stays out.
 
 **A completes its copy at once when C is gone.** A keeps the last frames of C in RAM first and used to write them down with the next traffic. With C away for two seconds, A's catch-up
 round now writes what it still holds (`copyFiller.fillGone`), so a picture from a moment later has them. If A lost its power in that moment, the check above says so.
+
+**The write under way too.** A certifies a write before C gives its result. If C is gone in between, A's disk names C's choice, and nobody was told of the write. A writes that frame down in the
+same round, else that name would refuse C's disk for good.
+
+## Which authority
+
+A takeover leaves the installed authority file as it is, and puts the successor and the kept activation beside it. So the command takes **the newest activation that one of the disks keeps**, or the
+installed authority if there is none. Each node keeps it before it serves, so no client was told of anything under one that nobody kept. Then:
+
+- the disks of A and B both have to show exactly that one, and every disk has to be of its line. A picture from before a takeover is refused;
+- C's disk has to have that authority, one of those before it, and its base. An older one gets them from `takeover-base` first;
+- only the journals under that authority are filled and compared. The ones before it are in the base.
+
+**The disk of the partner cannot be filled,** nor that of the sequencer. Behind a first takeover those are the two nodes that were left, and the third node is the old A. If the partner's disk is set back, put its last
+disk in its place again. If that is gone, the sequencer goes on with the third node, but no command gives the partner a new disk yet.
 
 ## The three disks of a mistake
 
@@ -57,11 +75,17 @@ copies of A and B as far as they came.
 ## The pictures
 
 A picture of A from *before* C's stop can lack the last certificates, and then the check does not know that they exist. The command cannot see when a picture was made, so the order is the operator's.
-Two things stand behind it:
+What it can see, it refuses:
 
-- C's own disk, or a newer copy at B, names frames that such a picture lacks: refused as missing.
-- The comparison before `C1` is made again when C comes back, against what A or B has at that time. If A certified more than C has now, it refuses, with nothing stopped. Then
-  give the command again with a newer picture. If A is lost, `S2` compares with B, and B accepted each write before A certified it.
+- **A's own journal ends in A's picture below a copy of it** on another disk. A writes each frame before anybody else has it, so that picture is the older one. This is why B's is made first;
+- a frame of C that a certificate names, or one that C's own results and checkpoints name, and that no disk has;
+- a journal that ends below what an earlier fill of this disk knew. Its marks say how far each one goes.
+
+And when C comes back, `takeover-start` compares its disk with the word of both other nodes before anything is stopped, **also of the one that is given up, if it still answers** (`takeover.setBackByLost`). If A certified more than C
+has now, it refuses. Then give the command again with a newer picture.
+
+**What is left:** a picture of A from before C's stop, no copy anywhere that goes further, and A lost for good before C is back. Then nothing shows the gap. B does not close it: for a write of C it is A that accepts, and B gets the
+frames about a second later. So keep to the order of the steps.
 
 ## A run
 
@@ -75,10 +99,11 @@ The locks of the control directory and of the journals are held, also those of e
 
 Each with nothing written:
 
-- a disk of another cluster or node, or with another authority. If a takeover came since, C gets the new one by `takeover-base`, and its old journals are over;
+- a disk of another cluster or node, or of an authority that does not fit ([above](#which-authority));
 - a directory given twice, one whose `normal-journal` is empty (not mounted, or not in the picture), an `--own` disk under a daemon, a disk that was shut, or one that is half filled;
 - two disks with different bytes for one frame, a hole, damage, first frames that were released, an end that was set aside, the trace of a loss (`replica-lost-v3`);
-- half a frame at the end, unless another disk has that frame whole and beginning with the same bytes;
+- half a frame at the end of a copy that no other disk has whole, or that begins another frame than the whole one. **At the end of a journal of its own it stays where it is** if nobody has more: it was never written whole, and
+  [a takeover leaves it out](../spec/Takeover/13-building-the-messages.md#an-end-that-was-never-written). But if A or B has the beginning of that frame as well, C once had all of it, and the disk is refused;
 - a frame that is named and on none of the disks (`ErrMissing`), or a grant to a start whose journal is nowhere;
 - a takeover against this authority that A or B answered and this disk does not know: C may have answered it too, on the disk that is gone;
 - transactions, `all_origin_nfs_lab_restart`, `all_origin_restored`, starts kept as a chain (`--ordered`) of which one is missing;
@@ -90,14 +115,17 @@ Each with nothing written:
 - The birth record does not name the filled frames, and the two marks are names that `journal-repair-tail` and `journal-witness` do not know. So both refuse this disk, as before the fill.
 - The snapshot book, the audit log, promises and answers are not touched. **A snapshot set that the book of A or B has and C's does not is printed:** C's part of it may be gone, so nothing is restored from there.
   New sets count C as ever.
+- The floors of the guests (`fence-floor-v1`) and what the etcd gate saw (`gate-v1`) stay as old as the disk. That matters only if etcd was set back as well.
 - Checkpoints are not copied. C makes its next one itself.
 
 ## Tests
 
-- `internal/recovery/diskfill`: a stop behind each write and the command given again; the fill from A and B alone; a journal of several segments; half a frame; about 20 refusals; a start without a journal.
+- `internal/recovery/diskfill`: a stop behind each write and the command given again; the fill from A and B alone; a journal of several segments; half a frame; about 30 refusals; older pictures the second time; a start without a journal.
 - With real daemons (`internal/daemoncli`): `TestAnOlderDiskIsFilledAndComesBack` (step 4 of [`S01`](../spec/Simulation/05-placement-and-snapshots.md#s01-restore-one-old-replica-versus-intentional-whole-closure-rollback)),
   `TestADiskThatCRanOnByMistakeIsFilled`, `TestTheDiskFromBeforeAMistakeIsFilled`. Each ends with C back over a takeover, every answered write read there, and a new snapshot set that restores.
+  Behind a takeover: `TestAThirdNodeIsFilled`, up to a second takeover that it leads, and `TestAPartnerIsNotFilled`. A cut within a write: `TestCIsGoneInTheMiddleOfAWrite`.
 
 ## Open
 
+- A new or filled disk for the partner.
 - C's daemon could ask A and B itself. That is the online way, some 3,000 lines (`hb5`).

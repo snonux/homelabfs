@@ -80,6 +80,52 @@ func TestAFrameBetweenTheTwoLooks(t *testing.T) {
 	}
 }
 
+// The node that is given up answers still, and knows a frame of C that neither of the others has. Without its word that write is lost.
+func TestTheLostNodeKnowsMore(t *testing.T) {
+	b, c := launch(nodeB, lifeB), launch(nodeC, lifeC)
+	for name, x := range map[string]struct {
+		through uint64 // of C's journal, by the word of A
+		later   uint64 // where that ends in the second look at C
+		by      record.UUID
+		fails   bool
+		want    bool
+	}{
+		"it knows more":         {9, 7, id(nodeA), false, true},
+		"C wrote it meanwhile":  {9, 9, id(nodeA), false, false},
+		"it knows no more":      {7, 7, id(nodeA), false, false},
+		"it is gone":            {9, 7, id(nodeA), true, false},
+		"another node answered": {9, 7, id(nodeB), false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			atB, atC := &w.nodes[b.Node].facts, &w.nodes[c.Node].facts
+			atB.Ends = &record.FactsEnds{Starts: []record.UUID{b.Incarnation}}
+			atC.Ends = &record.FactsEnds{Starts: []record.UUID{c.Incarnation}, Own: []record.JournalEnd{endOf(c, 7)}}
+			s := w.atB()
+			was, looks := s.cfg.Facts, 0
+			s.cfg.Facts = func(ctx context.Context, n record.UUID) (Facts, error) {
+				if n == id(nodeA) {
+					if x.fails {
+						return Facts{}, context.DeadlineExceeded
+					}
+					return Facts{By: record.Launch{Node: x.by, Incarnation: id(lifeA)}, Authority: atB.Authority, Ends: &record.FactsEnds{Named: []record.JournalEnd{endOf(c, x.through)}}}, nil
+				}
+				f, err := was(ctx, n)
+				if n == c.Node {
+					if looks++; looks > 1 {
+						f.Ends = &record.FactsEnds{Starts: []record.UUID{c.Incarnation}, Own: []record.JournalEnd{endOf(c, x.later)}}
+					}
+				}
+				return f, err
+			}
+			_, l, err := s.look(t.Context(), w.command(), record.UUID{})
+			if got := slices.ContainsFunc(l, func(x Line) bool { return x.Name == BlockSetBack }); err != nil || got != x.want {
+				t.Fatalf("%+v, %v", l, err)
+			}
+		})
+	}
+}
+
 func TestTheEndsOfAnAnswer(t *testing.T) {
 	w := newWorld(t)
 	f := w.nodes[id(nodeC)].facts

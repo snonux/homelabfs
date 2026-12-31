@@ -13,11 +13,19 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
 )
 
-// diskOf copies the control directory of node m, with its journals, as it is now.
+// diskOf copies the control directory of node m, with its journals, as it is at one moment: a snapshot of ZFS. A copy that takes a while has frames that
+// name others which it lacks. So the journals are listed until two lists in a row are the same, and the copy has only those files: none of them changes.
 func (l *snapshotLab) diskOf(m int) string {
 	l.t.Helper()
 	dir := filepath.Join(l.t.TempDir(), "disk")
-	if out, err := exec.CommandContext(l.t.Context(), "cp", "-a", l.configs[m].ControlDir, dir).CombinedOutput(); err != nil {
+	const script = `set -e
+cd "$1"
+is=$(find normal-journal | sort)
+until test "$is" = "$was"; do was=$is; is=$(find normal-journal | sort); done
+mkdir -m 700 "$2"
+find . -mindepth 1 -maxdepth 1 ! -name normal-journal -exec cp -a -t "$2" {} +
+printf '%s\n' "$is" | tar -c --no-recursion -T - | tar -xp -C "$2"`
+	if out, err := exec.CommandContext(l.t.Context(), "sh", "-c", script, "sh", l.configs[m].ControlDir, dir).CombinedOutput(); err != nil {
 		l.t.Fatalf("%v: %s", err, out)
 	}
 	return dir

@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"git.buetow.org/homelabfs/internal/cluster"
@@ -20,6 +22,8 @@ import (
 
 // spoolName is the file in the journals' spool from which each frame gets its name, so that a stop leaves no half one.
 const spoolName = "disk-fill.tmp"
+
+const markFormat = "homelabfs.disk-fill/1"
 
 // mark is what the two files of a fill say (cluster.FillBegunName, cluster.FillDoneName).
 type mark struct {
@@ -40,7 +44,7 @@ type markJournal struct {
 }
 
 func (h *Held) mark(p Plan) ([]byte, error) {
-	m := mark{Format: "homelabfs.disk-fill/1", Authority: hex.EncodeToString(h.hash[:])}
+	m := mark{Format: markFormat, Authority: hex.EncodeToString(h.hash[:])}
 	for _, d := range h.disks {
 		m.Disks = append(m.Disks, d.dir)
 	}
@@ -55,6 +59,41 @@ func (h *Held) mark(p Plan) ([]byte, error) {
 	}
 	raw, err := json.MarshalIndent(m, "", "  ")
 	return append(raw, '\n'), err
+}
+
+// floor names a journal of the authority of now.
+type floor struct{ origin, journal string }
+
+func floorOf(s record.OriginStream) floor { return floor{s.Origin.String(), s.Journal.String()} }
+
+// earlier says how far each journal goes by the marks of the fills before. One that did not end can have been the only one that knew of a frame, and
+// the disks of now can be older than those of then.
+func (h *Held) earlier(ctx context.Context) (map[floor]uint64, error) {
+	out := map[floor]uint64{}
+	for _, name := range []string{cluster.FillBegunName, cluster.FillDoneName} {
+		raw, err := os.ReadFile(filepath.Join(h.in.Control, name))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		var m mark
+		if err == nil {
+			err = json.Unmarshal(raw, &m)
+		}
+		if err == nil && m.Format != markFormat {
+			err = fmt.Errorf("it has the format %q", m.Format)
+		}
+		if err != nil {
+			return nil, refused("%s of an earlier fill: %w", name, err)
+		}
+		if m.Authority != hex.EncodeToString(h.hash[:]) {
+			continue // a takeover came since, and its journals are other ones
+		}
+		for _, j := range m.Journals {
+			f := floor{j.Origin, j.Journal}
+			out[f] = max(out[f], j.Ends)
+		}
+	}
+	return out, ctx.Err()
 }
 
 // Run brings what p, the plan of just now, says. Behind an error the disk has the mark of a fill that began, and no daemon starts on it: the

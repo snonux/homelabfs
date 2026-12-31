@@ -19,18 +19,25 @@ import (
 )
 
 // isOn puts another disk in the place of C's.
-func (l *snapshotLab) isOn(dir string) {
-	c := &l.configs[2]
+func (l *snapshotLab) isOn(dir string) { l.nodeIsOn(2, dir) }
+
+func (l *snapshotLab) nodeIsOn(m int, dir string) {
+	c := &l.configs[m]
 	c.ControlDir, c.AllOriginAuthority = dir, filepath.Join(dir, filepath.Base(c.AllOriginAuthority))
 }
 
 // fills gives disk-fill at C, whose daemon is down.
 func (l *snapshotLab) fills(a, b string, more ...string) (string, error) {
 	l.t.Helper()
+	return l.nodeFills(2, a, b, more...)
+}
+
+func (l *snapshotLab) nodeFills(m int, a, b string, more ...string) (string, error) {
+	l.t.Helper()
 	diskFillLimits = retentionServeOptions.journals
 	defer func() { diskFillLimits = segment.OriginLimits{} }()
 	var out, warned bytes.Buffer
-	c := l.configs[2]
+	c := l.configs[m]
 	writeAllOrigin(l.t, configName(c), c)
 	err := Run(l.t.Context(), append([]string{"disk-fill", "--config", configName(c), "--a", a, "--b", b}, more...), &out, &warned)
 	return out.String(), err
@@ -39,7 +46,8 @@ func (l *snapshotLab) fills(a, b string, more ...string) (string, error) {
 // filled wants the fill to bring something once, and to have nothing left to do then. No file that was there changes.
 func (l *snapshotLab) filled(more ...string) {
 	l.t.Helper()
-	a, b, dir := l.diskOf(0), l.diskOf(1), l.configs[2].ControlDir
+	b := l.diskOf(1) // before A: see the design
+	a, dir := l.diskOf(0), l.configs[2].ControlDir
 	before := l.bytesOf(dir)
 	out, err := l.fills(a, b, more...)
 	if err != nil || !strings.Contains(out, "Nothing was changed. The same command with --confirm brings it.") {
@@ -48,7 +56,7 @@ func (l *snapshotLab) filled(more ...string) {
 	if now := l.bytesOf(dir); len(now) != len(before) {
 		l.t.Fatalf("%d files behind a look, %d before", len(now), len(before))
 	}
-	if out, err = l.fills(a, b, append(more, "--confirm")...); err != nil || !strings.Contains(out, "Everything is there.") {
+	if out, err = l.fills(a, b, append(more, "--confirm")...); err != nil || !strings.Contains(out, "Everything is there that these disks can show.") {
 		l.t.Fatalf("%v: %s", err, out)
 	}
 	l.t.Log(out)
@@ -143,7 +151,8 @@ func TestTheDiskFromBeforeAMistakeIsFilled(t *testing.T) {
 	mistaken := launchOf(l.serves[2]).Incarnation.String()
 	c.goesDown(2)
 	l.isOn(last)
-	if out, err := l.fills(l.diskOf(0), l.diskOf(1)); !errors.Is(err, diskfill.ErrRefused) && !strings.Contains(out, mistaken) {
+	b := l.diskOf(1)
+	if out, err := l.fills(l.diskOf(0), b); !errors.Is(err, diskfill.ErrRefused) && !strings.Contains(out, mistaken) {
 		t.Fatalf("%v: %s", err, out)
 	}
 	l.filled("--own", older)

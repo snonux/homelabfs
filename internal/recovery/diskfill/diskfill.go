@@ -65,9 +65,11 @@ type Held struct {
 	in        Input
 	authority record.NormalAuthority
 	hash      record.Hash
+	successor bool               // of a takeover
 	stopped   []*cluster.Stopped // of Node, and of its other disks
 	lock      io.Closer
-	disks     []disk // the first is Input.Control
+	disks     []disk           // the first is Input.Control
+	floors    map[floor]uint64 // see earlier
 
 	step func(string) error // of a test: it runs behind each write
 }
@@ -83,50 +85,98 @@ func Hold(ctx context.Context, in Input) (_ *Held, retErr error) {
 	if filepath.Dir(in.Authority) != in.Control {
 		return nil, refused("the authority file %s is not in the control directory, so it is not known where the other disks have theirs", in.Authority)
 	}
-	var err error
-	if h.authority, h.hash, err = authorityOf(in.Authority); err != nil {
+	// A lock on each disk of this node keeps the daemon away, wherever it was started.
+	own := append([]string{in.Control}, in.Own...)
+	for i, dir := range own {
+		if err := h.hold(ownName(i), dir); err != nil {
+			return nil, err
+		}
+	}
+	if err := h.agree(ctx); err != nil {
 		return nil, err
 	}
 	a := h.authority
 	if a.Cluster != in.Cluster || !slices.Contains(a.Admitted, in.Node) {
-		return nil, refused("the authority %s is not of this node's cluster, or does not admit it", in.Authority)
+		return nil, refused("the authority %x is not of this node's cluster, or does not admit it", h.hash)
 	}
 	if in.Node == a.Sequencer.Node || in.Node == a.OwnerPartner.Node {
-		return nil, refused("this node is A or B of the volume. Only the disk of a third node can be filled: what it lacks was certified by A, and A's own journal says so")
+		return nil, refused("this node is A or B of the volume now: the sequencer is node %s and its partner node %s. Only the disk of the third node can be filled: "+
+			"what that lacks was certified by A, and A's own journal says so", a.Sequencer.Node, a.OwnerPartner.Node)
 	}
-	// A lock on each disk of this node keeps the daemon away, wherever it was started.
-	if err := h.hold(ctx, "this disk", in.Control, in.Node); err != nil {
+	if err := h.open(ctx, ownName(0), in.Control, in.Node); err != nil {
 		return nil, err
 	}
-	for _, s := range []disk{{name: "the disk of A", dir: in.A, node: a.Sequencer.Node}, {name: "the disk of B", dir: in.B, node: a.OwnerPartner.Node}} {
+	for _, s := range []disk{{name: nameA, dir: in.A, node: a.Sequencer.Node}, {name: nameB, dir: in.B, node: a.OwnerPartner.Node}} {
 		if err := cluster.CheckPicture(s.dir, s.node); err != nil {
-			return nil, refused("%s: %w", s.name, err)
+			return nil, refused("%s has to be that of node %s now: %w", s.name, s.node, err)
 		}
 		if err := h.open(ctx, s.name, s.dir, s.node); err != nil {
 			return nil, err
 		}
 	}
 	for i, dir := range in.Own {
-		if err := h.hold(ctx, fmt.Sprintf("disk %d of --own", i+1), dir, in.Node); err != nil {
+		if err := h.open(ctx, ownName(i+1), dir, in.Node); err != nil {
 			return nil, err
 		}
 	}
 	return h, h.differ()
 }
 
-func authorityOf(name string) (a record.NormalAuthority, hash record.Hash, err error) {
-	a, ok, err := normalnode.LoadAuthorityFile(name)
-	if err == nil && !ok {
-		err = refused("%s is not there", name)
+const (
+	nameA = "the disk of A"
+	nameB = "the disk of B"
+)
+
+func ownName(i int) string {
+	if i == 0 {
+		return "this disk"
 	}
-	if err == nil {
-		hash, err = record.NormalAuthorityHash(a)
-	}
-	return a, hash, err
+	return fmt.Sprintf("disk %d of --own", i)
 }
 
-func (h *Held) hold(ctx context.Context, name, dir string, node record.UUID) error {
-	s, err := cluster.HoldStopped(dir, node)
+// agree finds the authority that the volume has now: the newest one that a disk shows. A and B each keep it before they serve, so both have to
+// show that one. A disk of this node can be from before it. But the one that is filled has to have the files with which it can go on, as without
+// them no start on it would follow.
+func (h *Held) agree(ctx context.Context) error {
+	base := filepath.Base(h.in.Authority)
+	type one struct {
+		name, dir string
+		x         normalnode.AuthorityOnDisk
+	}
+	all := []one{{name: nameA, dir: h.in.A}, {name: nameB, dir: h.in.B}}
+	for i, dir := range append([]string{h.in.Control}, h.in.Own...) {
+		all = append(all, one{name: ownName(i), dir: dir})
+	}
+	var now normalnode.AuthorityOnDisk
+	var says string
+	for i := range all {
+		x, err := normalnode.LookAtAuthority(filepath.Join(all[i].dir, base), h.in.Node)
+		if err != nil {
+			return refused("%s: %w", all[i].name, err)
+		}
+		if all[i].x = x; i == 0 || x.Follows(now) {
+			now, says = x, all[i].name
+		}
+	}
+	for i, d := range all {
+		switch {
+		case !now.Follows(d.x):
+			return refused("%s shows the authority %x and %s shows %x, and neither came of the other", says, now.Hash[:6], d.name, d.x.Hash[:6])
+		case i < 2 && d.x.Hash != now.Hash:
+			return refused("%s is from before a takeover: it shows the authority %x, and %s shows %x. Make a new picture. If that node was away since, it has to come back first",
+				d.name, d.x.Hash[:6], says, now.Hash[:6])
+		}
+	}
+	if err := normalnode.CanGoOnWith(ctx, h.in.Authority, h.in.Node, now); err != nil {
+		return refused("a takeover came since, and this disk does not have what it needs to go on behind it. Give takeover-base at a node that serves, put the two files that it "+
+			"names beside %s, and give this command again: %w", h.in.Authority, err)
+	}
+	h.authority, h.hash, h.successor = now.Authority, now.Hash, len(now.Before) > 0
+	return nil
+}
+
+func (h *Held) hold(name, dir string) error {
+	s, err := cluster.HoldStopped(dir, h.in.Node)
 	if err != nil {
 		return refused("%s: %w", name, err)
 	}
@@ -134,18 +184,13 @@ func (h *Held) hold(ctx context.Context, name, dir string, node record.UUID) err
 	if m, _ := s.Mark(); m != nil {
 		return refused("%s: %w", name, cluster.ErrShut)
 	}
-	return h.open(ctx, name, dir, node)
+	return nil
 }
 
 func (h *Held) open(ctx context.Context, name, dir string, node record.UUID) (err error) {
 	h.disks = append(h.disks, disk{name: name, dir: dir, node: node})
 	d := &h.disks[len(h.disks)-1]
 	if len(h.disks) > 1 {
-		if _, hash, err := authorityOf(filepath.Join(dir, filepath.Base(h.in.Authority))); err != nil {
-			return refused("%s: %w", name, err)
-		} else if hash != h.hash {
-			return refused("%s has another authority. If a takeover came since, this node gets the new one by takeover-base; its journals of the old one are over", name)
-		}
 		if _, err := os.Lstat(filepath.Join(dir, cluster.FillBegunName)); err == nil {
 			return refused("%s: %w", name, cluster.ErrFilling)
 		}

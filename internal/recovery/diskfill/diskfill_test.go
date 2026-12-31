@@ -2,6 +2,7 @@ package diskfill
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -318,6 +319,18 @@ func TestAnEarlierTakeoverIsNoReason(t *testing.T) {
 	}
 }
 
+// B writes on. A certified its write in between the two pictures, and has no copy of it yet. That is B's, and no matter of C's disk.
+func TestAWriteOfBBetweenThePictures(t *testing.T) {
+	w := newWorld(t)
+	w.usual()
+	choice := w.kind(record.NormalChoiceKind)
+	choice.Stream, choice.Sequence, choice.Creator = stream(nodeB), 9, w.authority.OwnerPartner
+	w.has("a", stream(nodeA), w.certifies(6, *choice))
+	if _, err := w.fill(w.input(), nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Without the last disk the frames come from A, and frame 8, which nobody was told of, is gone.
 func TestTheFillFromTheOthersAlone(t *testing.T) {
 	w := newWorld(t)
@@ -391,6 +404,9 @@ func TestWhatIsNotFilled(t *testing.T) {
 		return segment.OriginDirectory(s) + "/" + segment.FrameName(n)
 	}
 	remove := func(w *world, name, file string) { w.ok(os.Remove(filepath.Join(w.dirs[name], journalName, file))) }
+	copyOf := func(s record.OriginStream, n uint64) string {
+		return strings.Replace(lastOf(s, n), "origin-v3", "replica-v3", 1)
+	}
 	for name, c := range map[string]struct {
 		edit func(w *world)
 		in   func(w *world) Input
@@ -401,14 +417,14 @@ func TestWhatIsNotFilled(t *testing.T) {
 			a := w.authority
 			a.ManifestVersion = 2
 			w.disk("a", nodeA, a)
-		}, nil, "has another authority", nil},
+		}, nil, "neither came of the other", nil},
 		"the disks of A and B the wrong way round": {nil, func(w *world) Input { in := w.input(); in.A, in.B = in.B, in.A; return in }, "identity mismatch", nil},
 		"the disk itself as --own":                 {nil, func(w *world) Input { return w.input("older") }, "", nil},
 		"an empty picture": {func(w *world) {
 			w.ok(os.RemoveAll(filepath.Join(w.dirs["a"], journalName)), os.Mkdir(filepath.Join(w.dirs["a"], journalName), 0o700))
 		}, nil, "is empty", nil},
 		"the certified frame is nowhere": {func(w *world) {
-			remove(w, "a", strings.Replace(lastOf(stream(nodeC), 7), "origin-v3", "replica-v3", 1))
+			remove(w, "a", copyOf(stream(nodeC), 7))
 		}, nil, "frame 7 of journal", ErrMissing},
 		"another frame than the certified one": {func(w *world) { w.has("a", stream(nodeA), w.certifies(6, w.ref(w.frame(stream(nodeC), 24, 7)))) }, nil, "is not the one that was certified", nil},
 		"C confirmed what nobody has": {func(w *world) {
@@ -420,11 +436,32 @@ func TestWhatIsNotFilled(t *testing.T) {
 		"a hole at A":               {func(w *world) { remove(w, "a", lastOf(stream(nodeA), 2)) }, nil, "the disk of A", nil},
 		"the trace of a loss at B":  {func(w *world) { w.put("b", journalName+"/"+receiver.LostRoot+"/x", nil) }, nil, "trace of a loss", nil},
 		"an end that was set aside": {func(w *world) { w.put("older", journalName+"/"+segment.TornEvidenceDirectory(stream(nodeC))+"/x", nil) }, nil, "was set aside", nil},
-		"half a frame that nobody has whole": {func(w *world) {
-			f := w.frame(stream(nodeC), 23, 9)
-			w.has("older", stream(nodeC), w.frames(stream(nodeC), 3, 8)...)
-			w.put("older", journalName+"/"+lastOf(stream(nodeC), 9), f[:40])
+		"half a frame of a copy that nobody has whole": {func(w *world) {
+			w.has("older", stream(nodeB), w.frames(stream(nodeB), 1, 4)...)
+			w.put("older", journalName+"/"+copyOf(stream(nodeB), 5), w.frame(stream(nodeB), 22, 5)[:40])
 		}, nil, "ends in half a frame", nil},
+		"A has the beginning of a frame of C": {func(w *world) {
+			w.put("a", journalName+"/"+copyOf(stream(nodeC), 8), w.frame(stream(nodeC), 23, 8)[:40])
+		}, nil, "has the beginning of frame 8", nil},
+		"a picture of A that is older than B's": {func(w *world) {
+			w.has("b", stream(nodeA), w.certifies(5, w.ref(w.frame(stream(nodeC), 23, 7))), w.frame(stream(nodeA), 21, 6))
+		}, nil, "the picture of A is too old", nil},
+		"a result of a certificate that nobody has": {func(w *world) {
+			cert := w.ref(w.certifies(6, w.ref(w.frame(stream(nodeC), 23, 7))))
+			w.has("c", stream(nodeC), w.encode(stream(nodeC), 23, 9, record.NormalResult{Grant: w.grant(), Selected: record.SelectedRef{Slot: w.slot(), Certificate: cert}, Value: record.GrantResult{}}))
+		}, own, "frame 6 of journal", ErrMissing},
+		"a picture of B from before a takeover":      {func(w *world) { w.follows("a") }, nil, "the disk of B is from before a takeover", nil},
+		"a takeover of which this disk has no files": {func(w *world) { w.follows("a"); w.follows("b") }, nil, "takeover-base", normalnode.ErrSuccessorAbsent},
+		"the same without the base": {func(w *world) {
+			w.follows("a")
+			w.follows("b")
+			w.follows("older")
+		}, nil, "takeover-base", normalnode.ErrNoBase},
+		"an activation without its authority": {func(w *world) {
+			w.follows("a")
+			w.follows("b")
+			w.ok(os.Remove(normalnode.SuccessorName(filepath.Join(w.dirs["b"], "authority"), w.follows("b"))))
+		}, nil, "the disk of B", normalnode.ErrSuccessorAbsent},
 		"a takeover that this disk does not know": {func(w *world) {
 			w.answered("b", nodeB, w.hash)
 		}, nil, "knows a takeover " + id(50).String(), nil},
@@ -466,6 +503,75 @@ func TestWhatIsNotFilled(t *testing.T) {
 				t.Error(err)
 			}
 		})
+	}
+}
+
+// follows puts a successor on a disk with its activation, as a node keeps it that serves it.
+func (w *world) follows(name string) record.Hash {
+	w.t.Helper()
+	next := w.authority
+	next.Sequencer, next.OwnerPartner = record.Launch{Node: id(nodeB), Incarnation: id(31)}, record.Launch{Node: id(nodeA), Incarnation: id(32)}
+	next.Volumes = slices.Clone(next.Volumes)
+	next.Volumes[0].Epoch++
+	next.FenceLineage = append(slices.Clone(next.FenceLineage), record.Hash{2})
+	hash := w.must(record.NormalAuthorityHash(next)).(record.Hash)
+	w.put(name, filepath.Base(normalnode.SuccessorName("/authority", hash)), w.must(record.EncodeNormalAuthority(next)).([]byte))
+	raw := w.must(record.EncodeSeenActivation(record.SeenActivation{Attempt: id(50), Authority: hash, Manifest: record.Hash{1}, Lineage: []record.Hash{w.hash}, Revision: 9,
+		Sequencer: next.Sequencer, Partner: next.OwnerPartner})).([]byte)
+	sum := sha256.Sum256(raw)
+	w.put(name, "authority.activation", append(raw, sum[:]...))
+	return hash
+}
+
+// A power cut within the last start of C leaves half a frame that nobody else can have. It stays, and is no reason.
+func TestHalfAFrameOfTheLastStart(t *testing.T) {
+	for _, half := range []int{0, 40} {
+		w := newWorld(t)
+		w.usual()
+		w.launch("older", nodeC, 24)
+		s := stream(nodeC)
+		s.Journal = id(99)
+		file := journalName + "/" + segment.OriginDirectory(s) + "/" + segment.FrameName(1)
+		w.put("older", file, w.frame(s, 24, 1)[:half])
+		before := w.files("older")
+		p, err := w.fill(w.input(), nil)
+		if err != nil || !slices.ContainsFunc(p.Journals, Journal.Half) {
+			t.Fatalf("%+v, %v", p, err)
+		}
+		w.whole(before, map[byte]uint64{nodeA: 5, nodeB: 4, nodeC: 7})
+		if p, err := w.fill(w.input(), nil); err != nil || !p.Empty() {
+			t.Fatalf("%+v, %v", p, err)
+		}
+	}
+}
+
+// The command is given again with pictures from before the ones of the first time. What that one knew is not forgotten.
+func TestAgainWithOlderPictures(t *testing.T) {
+	for stop := 1; stop < 12; stop++ {
+		w := newWorld(t)
+		w.usual()
+		n := 0
+		if _, err := w.fill(w.input(), func(string) error {
+			if n++; n >= stop {
+				return errStop
+			}
+			return nil
+		}); !errors.Is(err, errStop) {
+			t.Fatal(err)
+		}
+		newer := w.input()
+		w.disk("a", nodeA, w.authority)
+		w.disk("b", nodeB, w.authority)
+		w.has("a", stream(nodeC), w.frames(stream(nodeC), 1, 3)...)
+		w.has("a", stream(nodeA), w.frames(stream(nodeA), 1, 3)...)
+		w.has("b", stream(nodeB), w.frames(stream(nodeB), 1, 2)...)
+		if _, err := w.fill(w.input(), nil); !errors.Is(err, ErrRefused) {
+			t.Fatalf("stop %d: %v", stop, err)
+		}
+		if _, err := w.fill(newer, nil); err != nil {
+			t.Fatalf("stop %d: %v", stop, err)
+		}
+		w.whole(nil, map[byte]uint64{nodeA: 5, nodeB: 4, nodeC: 7})
 	}
 }
 

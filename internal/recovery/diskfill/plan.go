@@ -36,9 +36,13 @@ type Journal struct {
 	cut  *segment.OwnCutEnd
 }
 
+// Half is whether the journal ends in half a frame that stays: it was never written whole, so nobody was told of it.
+func (j Journal) Half() bool { return j.cut != nil && j.Ends == j.Has }
+
 type heldJournal struct {
-	disk int
-	src  *segment.OriginSource
+	disk  int
+	src   *segment.OriginSource
+	began bool // a frame behind the end, or the seal that goes before it
 }
 
 func (h heldJournal) end() uint64 { return h.src.Next() - 1 }
@@ -48,22 +52,28 @@ type Plan struct {
 	Journals []Journal
 	Joins    []participant.Join
 	Launches []record.UUID // starts of the node that its disk does not know
-	// Silent are starts of the node that no disk has a frame of. No grant names one.
+	// Silent are starts of the node that no disk has a frame of under the authority of now. No grant names one.
 	Silent []record.UUID
 	// Sets are snapshot sets that A or B knows and this disk does not: its own snapshots of them are gone or were never made.
 	Sets  []record.UUID
 	Bytes uint64
 	// Begun: an earlier fill of this disk did not end.
 	Begun bool
+	// A and B are the nodes of the volume as it is now.
+	A, B record.UUID
+	// Successor: a takeover made that. The node comes back by its start alone then.
+	Successor bool
 }
 
 // Empty is whether the disk has everything.
 func (p Plan) Empty() bool {
-	return !p.Begun && len(p.Joins) == 0 && len(p.Launches) == 0 && !slices.ContainsFunc(p.Journals, func(j Journal) bool { return j.Ends > j.Has || j.cut != nil })
+	return !p.Begun && len(p.Joins) == 0 && len(p.Launches) == 0 && !slices.ContainsFunc(p.Journals, func(j Journal) bool { return j.Ends > j.Has })
 }
 
 // Plan reads all the disks whole and changes nothing. Its error says why the disk cannot be filled from them.
 func (h *Held) Plan(ctx context.Context) (p Plan, err error) {
+	p.Successor = h.successor
+	p.A, p.B = h.authority.Sequencer.Node, h.authority.OwnerPartner.Node
 	if _, err := os.Lstat(filepath.Join(h.in.Control, cluster.FillBegunName)); err == nil {
 		p.Begun = true
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -72,10 +82,22 @@ func (h *Held) Plan(ctx context.Context) (p Plan, err error) {
 	if err := h.later(); err != nil {
 		return p, err
 	}
+	if h.floors, err = h.earlier(ctx); err != nil {
+		return p, err
+	}
 	w := &walk{h: h, streams: map[record.OriginStream]*Journal{}, grants: map[record.UUID]record.NormalRef{}, wrote: map[record.UUID]bool{}}
 	for i := range h.disks {
 		if err := w.list(ctx, i); err != nil {
 			return p, err
+		}
+	}
+	known := map[floor]bool{}
+	for s := range w.streams {
+		known[floorOf(s)] = true
+	}
+	for f, had := range h.floors {
+		if !known[f] && had > 0 {
+			return p, tooOld(f, had, 0)
 		}
 	}
 	for _, j := range w.inOrder() {
@@ -88,6 +110,9 @@ func (h *Held) Plan(ctx context.Context) (p Plan, err error) {
 		return p, err
 	}
 	for _, j := range w.inOrder() {
+		if err := w.began(j); err != nil {
+			return p, err
+		}
 		p.Journals = append(p.Journals, *j)
 	}
 	if p.Joins, err = h.joins(); err != nil {
@@ -180,11 +205,14 @@ func files(dir, top string) (out []string, err error) {
 	return out, err
 }
 
+// named is a frame that by names.
+type named struct{ ref, by record.NormalRef }
+
 // walk reads the journals of all disks and what they name.
 type walk struct {
 	h       *Held
 	streams map[record.OriginStream]*Journal
-	names   []record.NormalRef // the frames that a certificate chose, or that a node confirmed
+	names   []named // the frames that a certificate chose, or that a node confirmed
 	grants  map[record.UUID]record.NormalRef
 	wrote   map[record.UUID]bool // the starts of the node with a frame
 	missing uint64               // the bytes that the last read found missing
@@ -256,7 +284,7 @@ func (w *walk) take(at int, s record.OriginStream, src *segment.OriginSource, cu
 		j = &Journal{Stream: s}
 		w.streams[s] = j
 	}
-	j.held = append(j.held, heldJournal{at, src})
+	j.held = append(j.held, heldJournal{at, src, cut != nil || sealed(src)})
 	if at == 0 {
 		j.Has, j.cut = src.Next()-1, cut
 	}
@@ -267,11 +295,18 @@ func (w *walk) take(at int, s record.OriginStream, src *segment.OriginSource, cu
 	return nil
 }
 
+// sealed: a copy gets the seal of its last segment only with the next frame at hand (docs/spec/Takeover/13-building-the-messages.md, "An end that was
+// never written").
+func sealed(src *segment.OriginSource) bool {
+	all := src.Instances()
+	return len(all) > 0 && all[len(all)-1].Sealed
+}
+
 // read goes through the longest one, and holds every other one against it.
 func (w *walk) read(ctx context.Context, j *Journal) error {
 	w.missing = 0
-	if j.cut != nil && j.Ends == j.Has {
-		return refused("journal %s of node %s ends in half a frame on this disk, and no other disk has the whole one", j.Stream.Journal, j.Stream.Origin)
+	if err := w.ends(j); err != nil {
+		return err
 	}
 	best := j.held[j.best]
 	_, err := best.src.EachDecodedBackIn(ctx, 1, j.Ends, func(raw []byte, f record.NamedFrame) (bool, error) {
@@ -298,6 +333,45 @@ func (w *walk) read(ctx context.Context, j *Journal) error {
 	return nil
 }
 
+// ends looks at the ends alone. A writes each frame before anybody else gets it, so a picture of A that ends below a copy is older than that copy,
+// and what A certified in between is in neither.
+func (w *walk) ends(j *Journal) error {
+	at := func(name string) (end uint64) {
+		for _, h := range j.held {
+			if w.h.disks[h.disk].name == name {
+				end = h.end()
+			}
+		}
+		return end
+	}
+	if j.Stream.Origin == w.h.authority.Sequencer.Node && at(nameA) < j.Ends {
+		return refused("the picture of A is too old: its own journal %s ends there at frame %d, and %s has frame %d. Make new ones, of B first and then of A. If A is lost and "+
+			"there is no picture of it from after that, this disk cannot be filled", j.Stream.Journal, at(nameA), j.From, j.Ends)
+	}
+	if j.Stream.Origin != w.h.in.Node && j.Half() {
+		return refused("the copy of the journal %s of node %s ends in half a frame on this disk, and no other disk has the whole one. Make new pictures", j.Stream.Journal, j.Stream.Origin)
+	}
+	if had := w.h.floors[floorOf(j.Stream)]; j.Ends < had {
+		return tooOld(floorOf(j.Stream), had, j.Ends)
+	}
+	return nil
+}
+
+// began refuses the beginning of a frame of this node that nobody has whole. This node had it on the disk that is gone, and a takeover would stop at it
+// with the volume closed.
+func (w *walk) began(j *Journal) error {
+	for _, h := range j.held {
+		if d := w.h.disks[h.disk]; h.began && h.end() == j.Ends && j.Stream.Origin == w.h.in.Node && d.node != w.h.in.Node {
+			return refused("%s has the beginning of frame %d of this node's journal %s, and no disk has all of it. If that stays in a newer picture, this disk cannot be filled", d.name, j.Ends+1, j.Stream.Journal)
+		}
+	}
+	return nil
+}
+
+func tooOld(f floor, had, ends uint64) error {
+	return refused("an earlier fill of this disk knew frame %d of journal %s of node %s, and these disks end at %d. Give it the disks of then, or newer pictures", had, f.journal, f.origin, ends)
+}
+
 // frame notes what f names.
 func (w *walk) frame(f record.NamedFrame) error {
 	if k := f.Ref.Kind; k >= record.TxnSessionKind && k <= record.TxnCompleteKind {
@@ -312,29 +386,35 @@ func (w *walk) frame(f record.NamedFrame) error {
 			w.grants[p.OriginLaunch.Incarnation] = f.Ref
 		}
 	case record.SlotSelection:
-		w.names = append(w.names, p.Choice)
+		w.names = append(w.names, named{p.Choice, f.Ref})
+	case record.NormalResult:
+		w.names = append(w.names, named{p.Selected.Certificate, f.Ref})
 	case record.NormalFrontier:
 		c, err := receiver.ValidateCheckpoint(f.NormalRecord)
 		if err != nil {
 			return err
 		}
 		if c.Durable > 0 {
-			w.names = append(w.names, c.Sources[0].Last)
+			w.names = append(w.names, named{c.Sources[0].Last, f.Ref})
 		}
 	}
 	return nil
 }
 
-// named wants every frame that something names. A certificate of A names the last frame of a write, and the others lie before it.
+// named wants every frame of this node that something names, and every frame that this node itself names: its own work, and what it said that it has. A
+// certificate of A names the last frame of a write, and the others lie before it. What A and B say of each other is no matter of this disk: they write on,
+// and A certifies a write of B before its own copy has it.
 func (w *walk) named(ctx context.Context) error {
-	for _, ref := range w.names {
-		if !rollback.Wrote(w.h.authority, ref.Stream) {
+	for _, n := range w.names {
+		ref := n.ref
+		if self := w.h.in.Node; !rollback.Wrote(w.h.authority, ref.Stream) || ref.Stream.Origin != self && n.by.Stream.Origin != self {
 			continue
 		}
 		j := w.streams[ref.Stream]
 		if j == nil || ref.Sequence > j.Ends {
-			return fmt.Errorf("%w: frame %d of journal %s of node %s. A certified it, or a node confirmed that it has it. If the picture of A is from before the "+
-				"stop of this node, make a new one", ErrMissing, ref.Sequence, ref.Stream.Journal, ref.Stream.Origin)
+			return fmt.Errorf("%w: frame %d of journal %s of node %s. Frame %d of journal %s of node %s says that it was certified or confirmed. If the picture of A or B is from "+
+				"before the stop of this node, or is a copy that was made while its daemon ran, make a new one", ErrMissing, ref.Sequence, ref.Stream.Journal, ref.Stream.Origin,
+				n.by.Sequence, n.by.Stream.Journal, n.by.Stream.Origin)
 		}
 		if _, err := j.held[j.best].src.Read(ctx, ref); err != nil {
 			return refused("frame %d of journal %s of node %s is not the one that was certified or confirmed: %w", ref.Sequence, ref.Stream.Journal, ref.Stream.Origin, err)

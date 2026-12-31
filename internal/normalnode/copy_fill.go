@@ -168,7 +168,9 @@ func (c *CatchUp) fillGone(ctx context.Context, a record.NormalAuthority, genera
 func (f *copyFiller) fillGone(ctx context.Context, cl *closure, self record.UUID, generation uint64, end time.Time) error {
 	var covered []record.SourceCoverage
 	if err := cl.serial.Sequence(ctx, func(context.Context) error {
-		covered = cl.machine.Coverage()
+		// The write under way too, once A certified it: the certificate names a frame of C then, and
+		// if C is gone in that moment nothing else ever writes that frame down.
+		covered = append(cl.machine.Coverage(), cl.machine.Chosen()...)
 		return nil
 	}); err != nil {
 		return nil // A's right is stopped, or its stream is busy: the next step asks again

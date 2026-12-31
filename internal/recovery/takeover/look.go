@@ -97,6 +97,7 @@ func (c *Controller) lookAtBegun(ctx context.Context, l *lines, volume record.UU
 // look gives every line that it finds. own is the attempt that looks, zero before there is one. An
 // error is the end of ctx or of a log.
 func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s seen, l lines, err error) {
+	lost := c.asksLost(ctx, cmd)
 	here, err := c.cfg.Facts(ctx, c.self().Node)
 	if err != nil {
 		l.facts(err, BlockDiscovery, "see to this node", "this node")
@@ -129,6 +130,7 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 	l.together(append([]record.UUID{own}, cmd.Supersedes...), here, there)
 	l.rooms(here, there)
 	c.setBack(ctx, &l, here, there)
+	c.setBackByLost(ctx, &l, lost(), here, there)
 	l.starts(here, there)
 	l.preferC(cmd, s.authority, c.self().Node, other)
 	for _, f := range []Facts{here, there} {
