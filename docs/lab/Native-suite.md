@@ -8,7 +8,7 @@
 > clients that write while a node, its links or etcd fail).
 
 Status, 2026-12-31: window 1 is built and rehearsed with real daemons, on one Linux
-machine and on three FreeBSD VMs (section 6). Since then fourteen rows have tests with writing
+machine and on three FreeBSD VMs (section 6). Since then fifteen rows have tests with writing
 clients, on three FreeBSD VMs only ([section 8](#8-rows-in-vms)). **Nothing has run on the lab**, and f3
 carries production, so no window opens there until Paul decides how lab work goes on.
 
@@ -22,8 +22,8 @@ carries production, so no window opens there until Paul decides how lab work goe
 - **The rows in VMs** ([section 8](#8-rows-in-vms)) have clients that write while the fault happens, with the keys for takeover, catch-up
   and the lab's NFS mount, which are all off by default. A client calls the daemon there or writes through NFS; nothing is a production workload.
 
-What no test here has yet: several volumes (R06), a partner that starts again beside a healthy owner (R03), and a new
-partner or a fourth node beside a living owner (the rest of F05).
+What no test here has yet: several volumes (R06), and a new partner or a fourth node beside a living owner (the rest of
+R03 and F05).
 
 In window 1 the streams need frames. `seed` writes synthetic ones as an earlier journal while the
 daemon is stopped, as the loopback tests do. They are valid frames, **not client
@@ -210,8 +210,8 @@ later one that was confirmed; that looks like a loss of the later one, so the lo
 | `ResyncInterrupted` | D04 | B is ordered to fetch A's checkpoint while C is out of its reach, and the link is cut in the middle of the fetch again and again. The checkpoint is one chunk, so the fetch begins it anew each time. B gives no view before all is there, and then the same digest as A. Clients write through the NFS mounts of A and C meanwhile | a journal that was trimmed: no daemon trims here. The order also reaches B only behind all frames of A before it |
 | `SlowReplica` | D05 | C's disk is slow and C falls behind; B's client goes on, and C has all afterwards | the bound of a queue, and the reserve of the retention |
 | `OldOwnerReturns` | parts of R07 and R05 | A is cut off under load, so the end of its journal (its own grants, no data of a client) is nowhere else, and loses its power. C takes over with B. A comes back as a node that keeps copies. The end of its old journal stays on its disk and is in no copy at B or C, and what the clients of B left stays the same. Then B dies, and A serves with C: it has what was written while it was away | R07: old frames sorted into kinds, a journal that is locked against writes, a planned way back to A. R05: a C that is cut off over a change of the owner |
+| `PartnerRestarts` | parts of R03 | B loses its power with its clients at rest, and starts again beside a healthy A. C goes on writing. A's count of what B has stands still, B gets no more of A's journal, is not READY and confirms nothing. The next takeover, a cold start at C, stops A, and at the end B has all of A's journal | B is not replaced under a living A: the owner moves to C. A B that dies with a write of its own open, or before A's disk has its last frames: then writes stop until the takeover, at once or after 63 more changes |
 | `AllRestart` | R09, in the order C, B, A | C loses its power first, so it lacks what B's clients were told of after that; then A and B go in the middle of calls. With all three there again nobody is READY and nothing is confirmed. C, which knows the least, takes over by a cold start and has every confirmed call. The old owner comes back as a copy | the order B, C without A, and a power cut of the whole host: `TestLabTakeoverColdThreeVMs` and `TestLabTakeoverHostCutThreeVMs` (`ad5`). A disk that loses what was not synced: the host keeps it |
 | `TakeoverRace` | part of F05 | A dies, and the command is given at B and at C at the same moment. One attempt gets the volume and finishes. The other command is refused or its attempt ends, and it stops nobody. Only C serves, with every confirmed call | both attempts at etcd together (`TestTakeoverTwoCommandsAtOnce`, in one process), the replacement of a partner, a fourth node, and a client that moves its mount |
 
-F01, a cut-off A, is `TestLabTakeoverCutOffThreeVMs`. **Not there yet:** R06 (several volumes on three nodes), and R03: its test
-is written, is red and is not in the tree: it found a takeover that never ends (`ad5` repairs it).
+F01, a cut-off A, is `TestLabTakeoverCutOffThreeVMs`. **Not there yet:** R06 (several volumes on three nodes).
