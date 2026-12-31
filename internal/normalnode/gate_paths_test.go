@@ -373,6 +373,9 @@ func TestWhoShowsACut(t *testing.T) {
 			"slot_holder.go closure.deny: published.Reply",
 			"slot_holder.go closure.repeat: published.again",
 			"run_own.go closure.stepOwn: published.again", // the same for A's own write
+			"run_own.go Replication.endsOwn: a.published", // A's own origin, which takes it only with its right
+			"run_own.go Replication.endsOwn: published.generations",
+			"run_own.go Replication.endsOwn: published.resultAt",
 			"snapshot_gate.go snapshotGate.refuse: published.Reply",
 		},
 		"a replica, and A's own rebuild of a view: how far A's view shows, in A's session manifest": {

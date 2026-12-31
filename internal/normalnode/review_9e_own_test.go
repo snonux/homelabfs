@@ -221,3 +221,53 @@ func TestReview9eADenialAtAStoppedAAndAShutGate(t *testing.T) {
 		}
 	})
 }
+
+// drop9e loses one PUBLISHED of A to itself, as the end of its session does.
+type drop9e struct {
+	sequencer.Network
+	self record.Launch
+	lose atomic.Bool
+}
+
+func (c *drop9e) Published(ctx context.Context, to record.Launch, p record.Published) error {
+	if to == c.self && c.lose.CompareAndSwap(true, false) {
+		return nil
+	}
+	return c.Network.Published(ctx, to, p)
+}
+
+// A's origin still lacks PUBLISHED of a slot as all nodes agree on a start above it. Whoever takes the frames of that slot away from A has to leave the
+// origin a way to its answer, or the session with B ends each time: A does not hold the certificate that goes before the result.
+func TestReview9eAStartAboveASlotWithoutItsAnswer(t *testing.T) {
+	w := newBelowWorld(t, 9540, 24) // whose view gives up what lies below a start
+	edit := w.edit
+	w.edit = func(m int, s *startsConfig) { edit(m, s); s.frames = 1 } // and starts are made all the time
+	w.serveBelow(1)
+	log := w.closure().published
+	at := &drop9e{Network: log.next, self: w.nodes[roleA].r.local}
+	at.lose.Store(true)
+	log.next = at
+	own := w.asks("unanswered")
+	s := own.status()
+	if at.lose.Load() || s.State != origin.Resulted {
+		t.Fatalf("the write is %+v", s)
+	}
+	cl := w.closure()
+	slot := cl.view.Selected().Slot
+	next := slot
+	next.Serial++
+	held := len(cl.framesBelow(next))
+	w.known(4)
+	w.known(4)
+	for end := time.Now().Add(2 * time.Second); len(cl.framesBelow(next)) > 2 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+	}
+	left := len(cl.framesBelow(next))
+	agreed, _ := w.stores[roleA].Agreed()
+	t.Logf("slot %d; the agreed start is at %d; A held %d frames up to the slot, and holds %d", slot.Serial, agreed.Serial, held, left)
+	for range 2 {
+		w.reopen()
+	}
+	if s := own.status(); s.State != origin.Replied || !w.sessionReady(w.net.b.sessions[[2]int{roleA, roleB}]) {
+		t.Errorf("the write is %+v, the session with B lives %v: %v", s, w.sessionReady(w.net.b.sessions[[2]int{roleA, roleB}]), w.net.carriers[roleA].LastError())
+	}
+}
