@@ -125,7 +125,7 @@ type PlanEtcd struct {
 // PlanSlots are the slots that this node's disk and memory know. AtLeast is the highest one:
 // another node may know a higher one, and never does it say that there is none above. All says
 // that every frame of every stream here was read. After is how many follow Checkpoint, the slot
-// of the last checkpoint on this node that can be used, zero for none.
+// of the last checkpoint on this node that can be used, or with transactions of the last agreed start, zero for none.
 type PlanSlots struct {
 	AtLeast        uint64       `json:"at_least"`
 	Selected       uint64       `json:"selected_at_least"`

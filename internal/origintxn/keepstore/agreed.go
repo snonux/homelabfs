@@ -134,11 +134,43 @@ func (s *Starts) KeptIn(authority record.Hash) ([]KeptStart, error) {
 	return out, nil
 }
 
-// HalfFull is whether the store has half of the starts or bytes that it takes, or cannot be used.
-func (s *Starts) HalfFull() bool {
+// HalfFull is whether the starts of authority behind the last agreed one take half of what the others leave free, in number or in
+// bytes, or the store cannot be used. The others can be those of an authority that is over: they go only once all nodes
+// agree in this one. So whatever they take, this one has room for some.
+func (s *Starts) HalfFull(authority record.Hash) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.err != nil || len(s.names) >= s.limits.Records/2 || s.bytes >= s.limits.Bytes/2
+	if s.err != nil {
+		return true
+	}
+	records, others := 0, map[string]bool{}
+	mine := func(i int) bool {
+		line := s.kept[i].line
+		return i > s.last && line[len(line)-1] == authority
+	}
+	for i, k := range s.kept {
+		if mine(i) {
+			records++
+			continue
+		}
+		for name := range k.parts {
+			others[name] = true
+		}
+	}
+	bytes := int64(0)
+	for i, k := range s.kept {
+		if !mine(i) {
+			continue
+		}
+		bytes += s.sizes[i]
+		for name, size := range k.parts {
+			if !others[name] {
+				others[name] = true
+				bytes += size
+			}
+		}
+	}
+	return records > 0 && (records >= (s.limits.Records-len(s.names)+records+1)/2 || bytes >= (s.limits.Bytes-s.bytes+bytes)/2)
 }
 
 func (s *Starts) at(digest record.Hash) int {

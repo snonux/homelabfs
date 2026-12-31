@@ -513,12 +513,20 @@ func (d planDisk) onlyLate() bool {
 	return !d.all() && (listed || d.unknown == errPlanTime) && !slices.ContainsFunc(d.streams, func(s planStream) bool { return s.err != nil && s.err.Error() != errPlanTime.Error() })
 }
 
-// base is the slot that a replay could begin after.
-func (d planDisk) base() uint64 {
-	if d.checkpoint == nil {
-		return 0
+// base is the slot that a replay could begin after: that of the checkpoint, or with transactions of the last agreed start that is
+// whole here, whichever of the two nodes noted it.
+func (d planDisk) base() (slot uint64) {
+	if d.checkpoint != nil {
+		slot = d.checkpoint.slot
 	}
-	return d.checkpoint.slot
+	if own := d.runs.starts; own != nil {
+		for _, s := range []*record.FactsStarts{own, d.runs.other} {
+			if s != nil && s.Agreed != nil && slices.Contains(own.Kept, *s.Agreed) {
+				slot = max(slot, s.Agreed.Serial)
+			}
+		}
+	}
+	return slot
 }
 
 // after is how many slots a replay would have at least.

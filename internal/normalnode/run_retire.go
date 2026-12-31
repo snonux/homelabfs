@@ -218,7 +218,7 @@ func (c *closure) giveUpBelow(ctx context.Context, b *belowStart) error {
 
 // roomBelowStarts reports whether a full view of A may expect room from the next start. The Machine
 // asks it under A's stream lock. It is false where no start is made or the last step to one failed,
-// as with a node that does not answer.
+// as with a B that does not answer.
 func (r *Replication) roomBelowStarts(hash record.Hash) bool {
 	starts := r.roles.cfg.runs.starts
 	if starts == nil {

@@ -134,16 +134,27 @@ func TestTwoNodesGoOnWhileTheThirdIsAway(t *testing.T) {
 	}
 }
 
-// The bound of what A's journal may have behind the last start that all have. At it A's view gets no room any more, and says so. C ends it.
+// The bounds of what A's journal may have behind the last start that all have. At each A's view gets no room any more, and says so. C ends it.
 func TestAStopsWhenANodeIsAwayForLong(t *testing.T) {
+	for _, bound := range []string{"bytes", "slots"} {
+		t.Run(bound, func(t *testing.T) { testAStopsAt(t, bound) })
+	}
+}
+
+func testAStopsAt(t *testing.T, bound string) {
 	w := newForgetWorld(t, 7910, 0)
 	w.writes(4)
 	w.open()
 	w.agreed(0)
 	starts := w.nodes[roleA].r.roles.cfg.runs.starts
 	r := w.svc[roleA].current()
-	starts.ahead = pinnedBytes(r.own.OriginSource, 1) + 64<<10
+	if bound == "bytes" {
+		starts.ahead = pinnedBytes(r.own.OriginSource, 1) + 64<<10
+	} else {
+		starts.aheadSlots = 20
+	}
 	w.leaves()
+	before, _ := w.stores[roleA].Agreed()
 	full := func() bool { return w.reported(roleA, "WAITING(start)", "not every node has the starts") }
 	n := 0
 	w.until("word that C is away for too long", func() bool {
@@ -157,12 +168,21 @@ func TestAStopsWhenANodeIsAwayForLong(t *testing.T) {
 		t.Error("A expects room")
 	}
 	last, _ := w.stores[roleA].Last()
-	for n := range 12 {
-		w.asks(fmt.Sprint("behind ", n))
+	if at := last.Serial - before.Serial; bound == "slots" && (at < 20 || at > 40) {
+		t.Errorf("A stopped with its last start %d slots behind the agreed one", at)
+	}
+	denied := false
+	for n := 0; n < 40 && !denied; n++ {
+		denied = w.asks(fmt.Sprint("behind ", n)).status().Denied != nil
 		w.step2(5)
 	}
-	if s := w.asks("too much").status(); s.Denied == nil {
-		t.Fatalf("a write into a full view: %+v", s)
+	if !denied {
+		t.Fatal("the view is never full")
+	}
+	for n := range 3 {
+		if s := w.asks(fmt.Sprint("too much ", n)).status(); s.Denied == nil {
+			t.Fatalf("a write into a full view: %+v", s)
+		}
 	}
 	if now, _ := w.stores[roleA].Last(); now.Digest != last.Digest {
 		t.Fatalf("a start at slot %d behind the bound", now.Serial)

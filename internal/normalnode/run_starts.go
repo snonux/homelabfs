@@ -56,8 +56,10 @@ type startsConfig struct {
 	frames uint64
 	pause  time.Duration
 	bytes  int
-	// ahead is the most bytes of A's own stream behind the last start that all nodes keep; 0: startsAhead. Only tests set it.
-	ahead int64
+	// ahead is the most bytes of A's own stream behind the last start that all nodes keep, aheadSlots the most slots; 0: startsAhead and
+	// slotsAhead. Only tests set them.
+	ahead      int64
+	aheadSlots uint64
 	// old is this node's own store of takeovers (keepstore.Takeovers). Nil: what is over stays there.
 	old interface {
 		DropOld(ctx context.Context, successor record.Hash) error

@@ -26,6 +26,9 @@ import (
 // stops with an answer to the client, and not B with an open slot.
 const startsAhead = partnerPinDefault / 4 * 3
 
+// slotsAhead bounds the slots of it. The takeover that goes on without the third node begins at that start, and takes planSlots.
+const slotsAhead = (planSlots - planSlotsLeft) / 4 * 3
+
 // voice is what A knows of the starts of one other node.
 type voice struct {
 	at    uint64              // the slot of the last start that it keeps; it has those before too
@@ -249,7 +252,7 @@ func (c *CatchUp) nextStart(ctx context.Context, r *catchUpRound, a record.Norma
 	if now.Before(s.next) && (!crowded || now.Sub(s.made) < startRetry) || !crowded && !c.startDue(r, last, hash) {
 		return
 	}
-	if err := c.tooFarAhead(r, x); err != nil {
+	if err := c.tooFarAhead(r, hash, x); err != nil {
 		s.stuck.Store(true)
 		c.o.Report("start of a recovery", record.UUID{}, err)
 		return
@@ -259,18 +262,22 @@ func (c *CatchUp) nextStart(ctx context.Context, r *catchUpRound, a record.Norma
 }
 
 // tooFarAhead: a node lacks so much that no further start is made before it has more.
-func (c *CatchUp) tooFarAhead(r *catchUpRound, x startState) error {
+func (c *CatchUp) tooFarAhead(r *catchUpRound, hash record.Hash, x startState) error {
 	cfg := c.roles.runs.starts
 	if last := x.last(); last.Digest == (record.Hash{}) || last.Digest == x.agreed.Digest {
 		return nil
 	}
-	from := uint64(1)
+	from, slots := uint64(1), x.last().Serial
+	if x.agreed.Authority == hash {
+		slots -= min(slots, x.agreed.Serial)
+	}
 	if at := x.agreed.At(r.own.Stream()); at != nil {
 		from = at.Sequence
 	}
 	limit := cmp.Or(cfg.ahead, min(startsAhead, cmp.Or(c.roles.runs.partnerPin, partnerPinDefault)/4*3))
-	if n := pinnedBytes(r.own.OriginSource, from); n >= limit || cfg.store.HalfFull() {
-		return fmt.Errorf("WAITING(start): not every node has the starts behind slot %d, and A's journal has %d bytes behind it, of the %d that it may have, or the store of starts is half full. No later start is made until the node that is away has them, or a takeover goes on without it", x.agreed.Serial, n, limit)
+	most := cmp.Or(cfg.aheadSlots, slotsAhead)
+	if n := pinnedBytes(r.own.OriginSource, from); n >= limit || slots >= most || cfg.store.HalfFull(hash) {
+		return fmt.Errorf("WAITING(start): not every node has the starts behind the last agreed one, of slot %d. There are %d slots behind it, of the %d that there may be, with %d bytes of A's journal, of %d, or the store of starts is half full. No later start is made until the node that is away has them, or a takeover goes on without it", x.agreed.Serial, slots, most, n, limit)
 	}
 	return nil
 }
