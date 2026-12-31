@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -52,7 +53,14 @@ type report struct {
 	err error // of the first write that failed
 }
 
+// line prints one. A value can hold the text of a record, which whoever wrote the store chose: with a line end or a control byte in it, it is quoted, so that it
+// cannot write a line of its own.
 func (r *report) line(what, format string, a ...any) {
+	for i, v := range a {
+		if s := fmt.Sprint(v); strings.ContainsFunc(s, func(c rune) bool { return !strconv.IsPrint(c) }) {
+			a[i] = strconv.Quote(s)
+		}
+	}
 	if r.err == nil {
 		_, r.err = fmt.Fprintf(r.out, "%-10s  %s\n", what, fmt.Sprintf(format, a...))
 	}

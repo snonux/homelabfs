@@ -1,7 +1,7 @@
 package fencebroker_test
 
 // The second look of the review of a later start (docs/reviews/REVIEW-ad5-later-start.md): broker-show, and grants and requests over a store of an older
-// build. A test with Shows in its name passes while the finding is there.
+// build. The tests of findings 6, 7 and 10 passed while those were there, and were turned round with the cure.
 
 import (
 	"bytes"
@@ -16,35 +16,39 @@ import (
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 )
 
-const saysTrue = "hfs-test0: --stops-recorded is true"
+const (
+	saysTrue = "hfs-test0: --stops-recorded is true"
+	saysNot  = "--stops-recorded is NOT true"
+)
 
-// Shows: the headline says that the flag is true where C3 gets no proof of an earlier run: the first launch was started by a guard that recorded none, or the
-// same launch was started twice. Only a later line says what is missing.
-func TestReviewShowsTheFlagCalledTrueWithoutAProof(t *testing.T) {
+// C3 gets no proof of an earlier run: the first launch was started by a guard that recorded none, or the same launch was started twice, or an operation is open.
+// The headline does not call the flag true then: at most for the launches that it lists, with the condition beside it.
+func TestReviewTheFlagIsNotCalledTrueWithoutAProof(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		do   func(*rebooter)
 		last func(*rebooter) codec.NodeLaunch
 		want error
+		says string
 	}{
-		"no record of the first": {func(r *rebooter) { r.starts(r.Fresh(1)) }, func(r *rebooter) codec.NodeLaunch { return r.Fresh(1) }, fencebroker.ErrNotFound},
-		"nor behind two others":  {func(r *rebooter) { r.starts(r.Fresh(1)); r.starts(r.Fresh(2)) }, func(r *rebooter) codec.NodeLaunch { return r.Fresh(2) }, fencebroker.ErrNotFound},
-		"the same launch twice":  {func(r *rebooter) { r.starts(r.Old(0)); r.starts(r.Old(0)) }, func(r *rebooter) codec.NodeLaunch { return r.Old(0) }, fencebroker.ErrNotFound},
+		"no record of the first": {func(r *rebooter) { r.starts(r.Fresh(1)) }, func(r *rebooter) codec.NodeLaunch { return r.Fresh(1) }, fencebroker.ErrNotFound, "If there was one, " + saysNot},
+		"nor behind two others":  {func(r *rebooter) { r.starts(r.Fresh(1)); r.starts(r.Fresh(2)) }, func(r *rebooter) codec.NodeLaunch { return r.Fresh(2) }, fencebroker.ErrNotFound, "is true only if no other one ever ran"},
+		"the same launch twice":  {func(r *rebooter) { r.starts(r.Old(0)); r.starts(r.Old(0)) }, func(r *rebooter) codec.NodeLaunch { return r.Old(0) }, fencebroker.ErrNotFound, "hfs-test0: " + saysNot},
 		"an open operation": {func(r *rebooter) {
 			r.starts(r.Old(0))
 			r.starts(r.Fresh(1))
 			r.start(&lifeline{left: 5})
 			_, _ = r.b.Submit(r.t.Context(), r.RequestOn(0, r.Fresh(1), 1))
 			r.start(&lifeline{left: -1})
-		}, func(r *rebooter) codec.NodeLaunch { return r.Fresh(1) }, fencebroker.ErrConflict},
+		}, func(r *rebooter) codec.NodeLaunch { return r.Fresh(1) }, fencebroker.ErrConflict, "hfs-test0: " + saysNot},
 	} {
 		r := newRestarter(t)
 		c.do(r)
 		if _, err := r.ended(r.Old(0), c.last(r)); !errors.Is(err, c.want) {
 			t.Fatal(name, err)
 		}
-		if out := r.shows(in(machine(1, 1))); !strings.Contains(out, saysTrue) {
-			t.Errorf("%s: cured\n%s", name, out)
+		if out := r.shows(in(machine(1, 1))); strings.Contains(out, saysTrue) || !strings.Contains(out, c.says) {
+			t.Errorf("%s:\n%s", name, out)
 		}
 	}
 }
@@ -83,8 +87,8 @@ func TestReviewALostOrdinalHidesTheLaunches(t *testing.T) {
 	}
 }
 
-// Shows: the text of an incident comes to the terminal as it is, with its line ends and control bytes, so it can write a line of the report.
-func TestReviewShowsTheTextOfAnIncidentUnquoted(t *testing.T) {
+// The text of an incident comes to the terminal quoted, so its line ends and control bytes write no line of the report.
+func TestReviewTheTextOfAnIncidentIsQuoted(t *testing.T) {
 	t.Parallel()
 	r := newRestarter(t)
 	r.starts(r.Old(0))
@@ -92,9 +96,65 @@ func TestReviewShowsTheTextOfAnIncidentUnquoted(t *testing.T) {
 	const line = "launches    " + saysTrue + " for the 1 before the last"
 	r.put(fencebroker.PutIncidentOf(r.store, r.VM(0), "x\x1b[2J\n"+line+"\n"))
 	out := r.shows(in(machine(1, 1)))
-	if !slices.Contains(strings.Split(out, "\n"), line) || !strings.Contains(out, "\x1b[2J") {
-		t.Errorf("cured\n%q", out)
+	if slices.Contains(strings.Split(out, "\n"), line) || strings.Contains(out, "\x1b") || !strings.Contains(out, `"x\x1b[2J\nlaunches `) {
+		t.Errorf("%q", out)
 	}
+}
+
+// Behind a start by an older guard (kind 11) no question brings a proof, so the refusal names what does. Behind a later start that proves something it does not.
+func TestReviewTheRefusalNamesTheWayBehindAnOlderGuard(t *testing.T) {
+	t.Parallel()
+	for _, inTurn := range []bool{true, false} {
+		r := newRestarter(t)
+		first, second, third := r.Old(0), r.Fresh(1), r.Fresh(2)
+		r.starts(first)
+		if inTurn {
+			r.starts(second)
+		} else {
+			r.put(fencebroker.PutStart(r.store, r.VM(0), second, machine(1, 1)))
+			r.denies("by an older guard", first, second, fencebroker.ErrNotFound, "no later start")
+		}
+		_, err := r.b.Submit(t.Context(), r.RequestOn(0, first, 1))
+		if !errors.Is(err, fencebroker.ErrInhibited) || strings.Contains(err.Error(), "by the present launch guard, proves") == inTurn {
+			t.Error(inTurn, err)
+		}
+		r.starts(third) // the way that it names
+		if _, err := r.ended(first, third); err != nil {
+			t.Error(inTurn, err)
+		}
+	}
+}
+
+// The same refusal of the same request is one audit record until something else happens to the guest. Another request, and the same one behind a start, has its own.
+func TestReviewTheSameRefusalIsRecordedOnce(t *testing.T) {
+	t.Parallel()
+	r := newRestarter(t)
+	first := r.Old(0)
+	r.starts(first)
+	r.starts(r.Fresh(1))
+	refused := func(nonce byte, want int) {
+		t.Helper()
+		for range 3 {
+			if _, err := r.b.Submit(t.Context(), r.RequestOn(0, first, nonce)); !errors.Is(err, fencebroker.ErrInhibited) {
+				t.Fatal(err)
+			}
+		}
+		all, err := r.b.Audit()
+		if err != nil {
+			t.Fatal(err)
+		}
+		all = slices.DeleteFunc(all, func(a fencebroker.AuditRecord) bool { return a.Event != fencebroker.EventRefused })
+		if len(all) != want {
+			t.Fatal(len(all), "records, want", want)
+		}
+	}
+	refused(1, 1)
+	refused(2, 2)
+	refused(1, 2)
+	r.InventoryFails(errors.New("a later launch runs")) // as that of a real host says
+	refused(1, 2)
+	r.starts(r.Fresh(2))
+	refused(1, 3)
 }
 
 // A grant that rests on a later start opens nothing while the guest runs or its stop is open, and the launch that is over stays refused. The proof about the

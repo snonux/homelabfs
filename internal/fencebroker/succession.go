@@ -183,7 +183,7 @@ func (v vmRecords) succession(q codec.StopQuestion, kernel func() (Kernel, error
 	}
 	if i := slices.IndexFunc(v.audits[a.Sequence:], func(x AuditRecord) bool { return x.VM == t.VM && x.Event == EventIncident }); i >= 0 {
 		x := v.audits[a.Sequence:][i]
-		return codec.Succession{}, fmt.Errorf("%w: audit %d records one after the start of launch %v: %s", ErrIncident, x.Sequence, t.Launch.Launch, x.Detail)
+		return codec.Succession{}, fmt.Errorf("%w: audit %d records one after the start of launch %v: %q", ErrIncident, x.Sequence, t.Launch.Launch, x.Detail)
 	}
 	return out, nil
 }

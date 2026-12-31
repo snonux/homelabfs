@@ -148,7 +148,8 @@ func decodeRequest(raw []byte) (codec.Request, error) {
 //     the proof was refused. The same request asks again; after its time it ends UNKNOWN.
 //   - ErrOpen without ErrStopped: a look before the tombstone or the first stop was refused. No
 //     stop was sent, but the launch may be revoked. The same request asks again.
-//   - Another refusal of a request that was never accepted leaves only an audit record.
+//   - Another refusal of a request that was never accepted leaves only an audit record. For a launch that is
+//     over by a later start the same request again leaves none.
 //   - Any other error, such as of the store, of its records or of ctx, says nothing about
 //     the guest: a stop may have been sent. Send the same request again.
 func (b *Broker) Submit(ctx context.Context, raw []byte) (Result, error) {
@@ -193,15 +194,22 @@ func (b *Broker) Submit(ctx context.Context, raw []byte) (Result, error) {
 }
 
 // refused audits a refusal; contradictory records are an incident, unless eventOf says so.
-// Nothing is written beside a record of a newer build or a damaged proof.
+// Nothing is written beside a record of a newer build or a damaged proof, nor for the same request about a launch that is over once more: a takeover can send
+// it at each try for ever, and the broker reads all records at each call.
 func (b *Broker) refused(err error, d record.Hash, vm record.UUID) error {
 	if errors.Is(err, ErrDamagedProof) {
 		return err
 	}
-	if _, newer := readAudits(b.cfg.Store); errors.Is(newer, ErrNewer) {
+	audits, newer := readAudits(b.cfg.Store)
+	if errors.Is(newer, ErrNewer) {
 		return errors.Join(err, newer)
 	}
-	return errors.Join(err, b.audit(b.eventOf(vm, err), d, vm, 0, err.Error()))
+	ev, detail := b.eventOf(vm, err), err.Error()
+	detail = detail[:min(len(detail), maxReason)]
+	if errors.Is(err, errOver) && noted(audits, vm, func(a AuditRecord) bool { return a.Event == ev && a.Request == d && a.Detail == detail }) {
+		return err
+	}
+	return errors.Join(err, b.audit(ev, d, vm, 0, detail))
 }
 
 // eventOf is the audit event of an error that was met while asking about vm. A tombstone
@@ -239,21 +247,40 @@ func (b *Broker) admit(ctx context.Context, raw []byte, d record.Hash) (codec.Re
 	if err != nil {
 		return req, pt, err
 	}
-	if _, err := b.look(ctx, req, pt); err != nil {
-		return req, pt, err
-	}
+	_, refusal := b.look(ctx, req, pt)
 	v, err := b.checkStore(req.Target.VM)
+	// First, also before what the look says: an inventory of the guest that runs refuses such a launch too, and with another word.
+	if err == nil {
+		if over := v.over(req.Target); over != nil {
+			return req, pt, over
+		}
+	}
+	if refusal != nil {
+		return req, pt, refusal
+	}
 	if err != nil {
 		return req, pt, err
 	}
 	if err := checkConflicts(v.ops, req, d); err != nil {
 		return req, pt, err
 	}
-	// A stop would prove nothing about a launch that is over by a later start, and its tombstone would revoke the permission of the one that runs.
-	if err := v.overtaken(req.Target.VM, req.Target.Launch); err != nil {
-		return req, pt, fmt.Errorf("no stop of a launch that is over, ask for the recorded one: %w", err)
-	}
 	return req, pt, nil
+}
+
+// errOver refuses a stop for good, whatever the caller does.
+var errOver = errors.New("no stop of a launch that is over")
+
+// over refuses a stop of a launch that is over by a later start: it would prove nothing, and its tombstone would revoke the permission of the launch that runs.
+func (v vmRecords) over(t codec.Target) error {
+	err := v.overtaken(t.VM, t.Launch)
+	if err == nil {
+		return nil
+	}
+	hint := ""
+	if !v.endedByStart(t) { // the later start is of an older guard
+		hint = "; if no stop is recorded, only the next start of the guest in another launch, by the present launch guard, proves the end"
+	}
+	return fmt.Errorf("%w, ask for the recorded one: %w%s", errOver, err, hint)
 }
 
 // look asks the inventory and the Authorizer whether the target may be stopped now,

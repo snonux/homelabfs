@@ -1,7 +1,7 @@
 package exclusion_test
 
-// The second look of the review of a later start (docs/reviews/REVIEW-ad5-later-start.md): the older form of the question. A test with Shows in its name
-// passes while the finding is there.
+// The second look of the review of a later start (docs/reviews/REVIEW-ad5-later-start.md): the older form of the question. The tests of findings 8 and 9
+// had Shows in their names while those were there.
 
 import (
 	"fmt"
@@ -131,9 +131,9 @@ func TestReviewTheBoundOfTheQuestionsWithAnOlderBroker(t *testing.T) {
 	}
 }
 
-// Shows: a request about a launch that is over, where the later start is no proof (the host started again since, and the command is no cold one), is sent again at
-// each try of C3 and each time refused with one more audit record. Nothing slows that down: the question behind it is paused, and the request is not.
-func TestReviewShowsARefusedRequestIsSentAtEachTry(t *testing.T) {
+// A request about a launch that is over, where the later start is no proof (the host started again since, and the command is no cold one), is sent again at
+// each try of C3, as it goes on once the broker takes it. The broker refuses it each time, and has one audit record of that.
+func TestReviewARefusedRequestIsRecordedOnce(t *testing.T) {
 	b := newBench(t)
 	c := b.attempt(9)
 	b.waits(c, 1, waitA, "is stored")
@@ -155,25 +155,53 @@ func TestReviewShowsARefusedRequestIsSentAtEachTry(t *testing.T) {
 		}
 	}
 	t.Log(audits()-before, "audit records and", len(b.rig.Asked)-asked, "questions in", tries, "tries")
-	if len(b.rig.Sent) != tries || audits()-before != tries {
-		t.Error("cured:", len(b.rig.Sent))
+	if len(b.rig.Sent) != tries || audits()-before != 1 {
+		t.Error(len(b.rig.Sent), "requests,", audits()-before, "records")
 	}
 	if b.rig.Stops(id(nodeA)) != 0 {
 		t.Error("stopped")
 	}
 }
 
-// Shows: the way of the runbook for a guest that was fenced before is a grant for new identities, then its end, and then its start. If C3 stops the guest between the
-// grant and that start, the stop proves nothing: not by its attestation and not as a recorded one. The takeover waits, with A stopped, until the guest starts as granted.
-func TestReviewShowsAStopBehindAGrantProvesNothingBeforeTheStart(t *testing.T) {
+// fencedBefore: A's guest was stopped once and runs again in launch 12.
+func fencedBefore(t *testing.T) *bench {
 	b := newBench(t)
 	b.rig.Fence(id(nodeA), b.request(1).Predecessors[0])
 	b.rig.Boot(id(nodeA), 12, true)
 	b.runs[0].Guest = target(b, nodeA)
+	return b
+}
+
+// grants gives A's guest the permission for launch 13.
+func (b *bench) grants() {
+	b.t.Helper()
 	next := exclusiontest.Launch(id(nodeA), 13)
-	if err := b.rig.Broker.AuthorizeRecoveryLaunch(t.Context(), target(b, nodeA).VM, next, record.Artifact{Kind: 6, ID: exclusiontest.ID(8, 1), Length: 9, SHA256: record.Hash{8}}); err != nil {
-		t.Fatal(err)
+	if err := b.rig.Broker.AuthorizeRecoveryLaunch(b.t.Context(), target(b, nodeA).VM, next, record.Artifact{Kind: 6, ID: exclusiontest.ID(8, 1), Length: 9, SHA256: record.Hash{8}}); err != nil {
+		b.t.Fatal(err)
 	}
+}
+
+// The order of the runbook for a guest that was fenced before: its end, the grant for new identities, its start at once. No takeover finds it between grant and
+// start, so the launch before is over by that start, and the takeover stops the guest once and does not wait.
+func TestReviewShutDownThenGrantThenStart(t *testing.T) {
+	b := fencedBefore(t)
+	was := target(b, nodeA)
+	g := b.rig.Guest(id(nodeA))
+	g.Running, g.Unseen = false, true
+	b.grants()
+	b.rises(nodeA, 13, launch(nodeA, 43))
+	c := b.attempt(9, launch(nodeA, 43))
+	b.finish(c)
+	if b.rig.Stops(id(nodeA)) != 2 || !b.provenIn(c, was) { // the first one was the fence before
+		t.Fatal("stops:", b.rig.Stops(id(nodeA)))
+	}
+}
+
+// Why the runbook has that order: if the grant comes first and C3 stops the guest between it and the start, the stop proves nothing: not by its attestation and not
+// as a recorded one. The takeover waits, with A stopped, until the guest starts as granted. That rule is older and stays.
+func TestReviewAStopBehindAGrantProvesNothingBeforeTheStart(t *testing.T) {
+	b := fencedBefore(t)
+	b.grants()
 	c := b.attempt(9)
 	b.waits(c, 1, waitA, "is stored")
 	b.waits(c, 5, waitA, "holds a grant for the later launch")

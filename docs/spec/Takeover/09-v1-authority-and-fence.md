@@ -366,7 +366,8 @@ every predecessor volume and every covered view must be in the plan's list for
 that VM, and an inventory error refuses); a refused controller authorization; a
 nonce used by another stored request; any request for a VM with an open
 operation; and a new request for a launch a COMPLETED operation revoked. A
-refusal writes only an audit record. A request without a state record counts as
+refusal writes only an audit record, and none when the same request about a launch that is over by a
+later start comes again. A request without a state record counts as
 open. An identical request (same bytes) resumes its operation.
 
 **Looks and ends.** Collateral and authorization are asked again before the tombstone,
