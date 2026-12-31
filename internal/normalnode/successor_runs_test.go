@@ -380,15 +380,18 @@ func TestWhoCanServeNoTransactionsSaysSo(t *testing.T) {
 	whole := func() *Node {
 		return &Node{client: &Client{}, repl: &Replication{roles: &roleState{cfg: RoleConfig{runs: &runsConfig{takeovers: oneTakeover{}, ownWrites: true, othersWrites: true}}}}}
 	}
-	if err := whole().lacksForRuns(); err != nil {
-		t.Fatal(err)
+	mounted := whole()
+	mounted.client.mount, mounted.client.survives = &LabMount{}, true // one that would not go on lacks earlier, in lacksForServing
+	for _, n := range []*Node{whole(), mounted} {
+		if err := n.lacksForRuns(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for name, edit := range map[string]func(*Node){
 		"store":         func(n *Node) { n.repl.roles.cfg.runs.takeovers = nil },
 		"own writes":    func(n *Node) { n.repl.roles.cfg.runs.ownWrites = false },
 		"others writes": func(n *Node) { n.repl.roles.cfg.runs.othersWrites = false },
 		"snapshots":     func(n *Node) { n.repl.snapshot = &snapshotGate{} },
-		"mount":         func(n *Node) { n.client.mount, n.client.survives = &LabMount{}, true },
 	} {
 		n := whole()
 		edit(n)

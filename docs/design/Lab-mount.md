@@ -240,7 +240,7 @@ Tests: `TestLabRestartGoesOn*` with real daemons, `TestLabRestartGoesOnThreeVMs`
 The key `all_origin_nfs_lab_takeover`, off by default, on all three nodes or on none. When A is
 lost, the mount at C does not end: its clients wait, and go on once a
 [takeover](../spec/Takeover/19-the-successor.md) is done. It needs `all_origin_nfs_lab_mount`
-with [retirement](#a-volume-that-goes-on) and the [two keys of a whole takeover](../spec/Takeover/19-the-successor.md#the-keys-of-a-whole-takeover),
+with [retirement](#a-volume-that-goes-on) or [transactions](../spec/Transactions/16-the-takeover-of-a-daemon.md) (item 11 there says who knows an outcome then), and the [two keys of a whole takeover](../spec/Takeover/19-the-successor.md#the-keys-of-a-whole-takeover),
 and excludes `all_origin_nfs_lab_restart` and `all_origin_nfs_lab_large`.
 
 | A call at C while no node leads | What its client sees |

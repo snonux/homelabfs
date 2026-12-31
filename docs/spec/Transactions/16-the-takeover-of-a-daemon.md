@@ -99,3 +99,12 @@ Status: 2026-12-31. Built (item 9), off by default: `all_origin_takeover` beside
       (`TestReviewTxOnlyB`, `TestReviewTxBAgain`): B writes its set at `S1`. The same file helps.
     - *Behind a takeover the volume goes on without the lost node*, up to the bound of [part 18](18-one-node-away.md), item 5. Until 2026-12-31 it took about 60 changes.
       The node is back only with what `takeover-base` wrote (item 8): with the authority file alone it follows and keeps copies, but makes no start (`TestReviewTxNoBase`).
+11. **The mount at C goes on** (`all_origin_nfs_lab_takeover`, off by default; [what clients see](../../design/Lab-mount.md#over-a-takeover)). C is the same launch and becomes the partner. For each call that was in doubt as A was lost it finds out what
+    became of it (`LabMount.earlier`), and tells its client. Three sources, in this order:
+    - *The history that the successor began with* has each slot behind the later agreed start of the two nodes, with its result or its refusal (`inheritedRuns.answer`, `origintxn.OwnWrite.Value`).
+    - *C's own result on its disk* (`Origin.OwnResult`), for a call below that start. The word that it was published never came, so before the takeover C may tell nobody. Behind it C may: no start covers a slot of C without C's result, and
+      each history behind that start has the slot. It is rare: C has to agree on a start above its own call and lose A before the answer comes.
+    - *Neither:* it was never done and never will be, and the client asks again (`JUKEBOX`). That holds only if the takeover came directly behind the authority of the call. If another one came between and C did not hear of it, nobody knows: `NFS3ERR_IO`.
+
+    The history stays in memory as long as the authority lasts. Checked with three real daemons, two clients at C and transactions between them, with more changes behind the takeover than a view has room for (`TestAMountWithTransactionsGoesOnOverATakeover`; A falls silent in one direction or the other);
+    a change of C behind which A and B went on over several starts (`TestAnAnswerFromTheHistoryBehindATakeover`); and each source by itself (`TestWhatACallInDoubtIsToldBehindATakeoverWithTransactions`).

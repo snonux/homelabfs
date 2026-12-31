@@ -178,8 +178,8 @@ func (r *Replication) earlierAnswer(ctx context.Context, operation record.UUID) 
 	if !ok || k == nil {
 		return nextview.Answer{}, false, fmt.Errorf("%w: no authority that came of a takeover", ErrNotReady)
 	}
-	if k.view == nil { // the sessions of the transactions answer for themselves; a mount that outlives a takeover is refused beside them
-		return nextview.Answer{}, false, fmt.Errorf("normalnode: the answers to ordinary calls from before a takeover with transactions: %w", fsapi.Unsupported)
+	if k.view == nil {
+		return k.runs.answer(operation)
 	}
 	a, ok, err := k.view.Answer(ctx, operation)
 	if err == nil && !ok && (k.restored || k.view.RolledBack()) {

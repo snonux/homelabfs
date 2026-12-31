@@ -32,7 +32,14 @@ type doubt struct {
 	object    fsapi.ObjectID
 	hash      record.Hash // of the authority that it was sent under
 	origin    *origin.Origin
-	lost      bool // of a sync: this node's disk, or its room for one, failed
+	answer    *nextview.Answer // what the first takeover behind it said: a later one may not have it any more
+	lost      bool             // of a sync: this node's disk, or its room for one, failed
+}
+
+// itself is what this node made of the change, if it was that far: the origin has its result on the disk.
+func (d *doubt) itself() (a nextview.Answer, ok bool) {
+	value, noEffect, ok := d.origin.OwnResult(d.operation)
+	return nextview.Answer{Operation: d.operation, NoEffect: noEffect, Value: value}, ok
 }
 
 // sends notes what a call sends, for the case that it ends in doubt.
@@ -99,7 +106,7 @@ func (m *LabMount) over(ctx context.Context, cred fsapi.Cred, q fsapi.Command) f
 	r := m.once(ctx, cred, q, &d)
 	if d.operation.Valid() {
 		defer m.client.open.Add(-1)
-		return m.settled(cred, q, d)
+		return m.settled(cred, q, &d)
 	}
 	// A refusal that met the change of the authority may be about that alone. It had no effect either way.
 	if after, ok := m.client.repl.installedHash(); r.Code != fsapi.OK && r.Code != fsapi.IO && (!ok || after != before) {
@@ -109,7 +116,7 @@ func (m *LabMount) over(ctx context.Context, cred fsapi.Cred, q fsapi.Command) f
 }
 
 // settled waits until the change of d is known.
-func (m *LabMount) settled(cred fsapi.Cred, q fsapi.Command, d doubt) fsapi.Result {
+func (m *LabMount) settled(cred fsapi.Cred, q fsapi.Command, d *doubt) fsapi.Result {
 	for {
 		if r, known := m.becameOf(cred, q, d); known {
 			return r
@@ -134,7 +141,7 @@ func (m *LabMount) pauses() bool {
 	return !m.failed
 }
 
-func (m *LabMount) becameOf(cred fsapi.Cred, q fsapi.Command, d doubt) (r fsapi.Result, known bool) {
+func (m *LabMount) becameOf(cred fsapi.Cred, q fsapi.Command, d *doubt) (r fsapi.Result, known bool) {
 	c := m.client
 	hash, ok := c.repl.installedHash()
 	switch {
@@ -151,9 +158,12 @@ func (m *LabMount) becameOf(cred fsapi.Cred, q fsapi.Command, d doubt) (r fsapi.
 		_, known = d.origin.Outcome(d.operation)
 		return r, known || r.Code != fsapi.IO
 	}
-	a, found, err := c.repl.earlierAnswer(c.ctx, d.operation)
+	a, found, err := m.earlier(hash, d)
 	if errors.Is(err, errBeforeRollback) {
 		err = nil // this launch sent it, and each launch began behind the rollback that its disk came of, so the answers would have it
+	}
+	if errors.Is(err, errNotTold) {
+		return failed(fsapi.IO), true
 	}
 	if err != nil {
 		return r, false
@@ -164,6 +174,7 @@ func (m *LabMount) becameOf(cred fsapi.Cred, q fsapi.Command, d doubt) (r fsapi.
 	if r, known = toldBy(q, a, found); known {
 		return r, true
 	}
+	d.answer = &a
 	now := m.once(c.ctx, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Getattr, Mount: q.Mount, Object: d.object}, nil)
 	switch {
 	case now.Code == fsapi.NotFound || now.Code == fsapi.Stale:
@@ -175,6 +186,27 @@ func (m *LabMount) becameOf(cred fsapi.Cred, q fsapi.Command, d doubt) (r fsapi.
 		return r, false
 	}
 	return fsapi.Result{Count: int64(a.Value.AcceptedBytes), Attr: now.Attr}, true //nolint:gosec // the length of q.Data
+}
+
+var errNotTold = errors.New("normalnode: a takeover that this mount did not hear of came between, and what this one began from may lack the call")
+
+// earlier is what became of d's change under the authorities before hash.
+func (m *LabMount) earlier(hash record.Hash, d *doubt) (a nextview.Answer, found bool, err error) {
+	if d.answer != nil {
+		return *d.answer, true, nil
+	}
+	if a, found, err = m.client.repl.earlierAnswer(m.client.ctx, d.operation); err != nil || found {
+		return a, found, err
+	}
+	k := m.client.repl.roles.succeeds(hash)
+	if k == nil || k.runs == nil {
+		return a, false, nil
+	}
+	// The history begins at a start, and none has a slot of this node below it whose result is not on this disk.
+	if a, found = d.itself(); !found && (len(k.before) == 0 || k.before[0] != d.hash) {
+		err = errNotTold
+	}
+	return a, found, err
 }
 
 // toldBy is what the caller of q is told, from the answer that the lost sequencer gave or would have given. Not known: q was done, and

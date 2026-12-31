@@ -25,7 +25,7 @@ func TestEveryMethodOfTheOrigin(t *testing.T) {
 		"HandleSelection": right, "Resume": right, "SubmitOn": right, "SubmitBarrier": right,
 		"Submit": hands, // SubmitOn
 		"Cancel": decline, "Drain": decline,
-		"Away": told, "BarrierStatus": told, "Blocked": told, "Forget": told, "ForgetAnswered": told, "ForgetBarriers": told, "HandleCancelReply": told, "Newest": told, "Outcome": told, "Own": told,
+		"Away": told, "BarrierStatus": told, "Blocked": told, "Forget": told, "ForgetAnswered": told, "ForgetBarriers": told, "HandleCancelReply": told, "Newest": told, "Outcome": told, "Own": told, "OwnResult": told,
 		"Refused": told, "Return": told, "Revoke": told, "Status": told, "Stop": told, "Unanswered": told, "Unresolved": told, "Wait": told, "WaitBarrier": told,
 	}
 	entered := map[string]bool{}
@@ -79,6 +79,7 @@ func TestWhoChoosesAndWhoTells(t *testing.T) {
 		"internal/normalnode/closure.go buildOrigin: New",               // the one origin of a daemon, with its right
 		"internal/normalnode/lab_mount_takeover.go becameOf: Outcome",   // only under the authority that the call was sent under; behind a takeover the successor's answer counts
 		"internal/normalnode/lab_mount_takeover.go becameOf: Status",    // the same: settle makes the answer, and one without an outcome waits on or says IO
+		"internal/normalnode/lab_mount_takeover.go itself: OwnResult",   // behind a takeover only, whose history has each result of this node that began below it
 		"internal/normalnode/readiness.go Submit: Submit",               // LocalGate: hands the Status on; nobody calls it for a write
 		"internal/normalnode/readiness_admin.go AdminReadiness: Status", // of the readiness gate, no origin
 		"internal/normalnode/slot_holder.go resumeOrigin: Resume",       // gives an error only
@@ -168,7 +169,7 @@ var watched = map[string][]string{
 
 // telling are the calls of an origin that give the result of a write once it is done (C48). Outcome
 // gives it to be told; the others have it in their Status.
-var telling = []string{"Outcome", "Status", "Submit", "SubmitOn", "Resume", "SubmitBarrier", "WaitBarrier"}
+var telling = []string{"Outcome", "OwnResult", "Status", "Submit", "SubmitOn", "Resume", "SubmitBarrier", "WaitBarrier"}
 
 // another tells that x is no origin, by the name that the thing has everywhere in normalnode: the
 // copies' receiver, the source of a transition, and A's Machine. Any other name is listed.

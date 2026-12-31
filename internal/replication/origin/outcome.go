@@ -27,6 +27,18 @@ func (o *Origin) Outcome(id record.UUID) (Outcome, bool) {
 	return Outcome{Cut: *op.selected, Result: op.result, NoEffect: op.choiceKind == choiceDecline, After: op.grant.Mutation.Redo.Objects}, true
 }
 
+// OwnResult returns the result that this origin has on its disk, and whether it is of a DECLINE. It may not be published, so under the
+// authority of the operation nobody may be told it: only one that came of a takeover, whose history has every such result, may (LabMount.earlier).
+func (o *Origin) OwnResult(id record.UUID) (value record.GrantResult, noEffect, ok bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	op := o.ops[id]
+	if op == nil || op.state != Resulted && op.state != Replied {
+		return record.GrantResult{}, false, false
+	}
+	return op.result, op.choiceKind == choiceDecline, true
+}
+
 // Unanswered returns the results of the operations that wait for PUBLISHED or for M's acceptance of them, in no order.
 func (o *Origin) Unanswered() []record.NormalRef {
 	o.mu.Lock()
