@@ -86,8 +86,11 @@ type serveOptions struct {
 	journals segment.OriginLimits
 	// retention supplies the lease holder that all_origin_retention needs to
 	// trim anything. No configuration sets it: nobody surveys what the frames
-	// are still needed for, so outside tests the daemon keeps them all.
+	// are still needed for, so outside tests the daemon keeps them all, unless it has
+	// all_origin_transactions (withTrim).
 	retention *normalnode.CatchUpRetention
+	// trimPause takes the place of the constant of that name (transactions.go). Only tests set it.
+	trimPause time.Duration
 	// checkpoints changes the producer of all_origin_checkpoints. Only tests set
 	// it.
 	checkpoints func(*normalnode.ClientCheckpoints)
@@ -119,6 +122,7 @@ var serveViewLimits = logicalview.Limits{MaxSnapshotBytes: 64 << 10, MaxClaimByt
 type replicationServe struct {
 	node     *normalnode.Node
 	registry *cluster.Registry
+	cluster  *cluster.Once // the file behind registry
 	port     uint16
 	journal  *vfs.OS
 	// controlDir is set once the journal root is open: a clean stop notes the journals' ends there.
@@ -275,7 +279,8 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 		return nil, err
 	}
 	s := newReplicationServe(c, log, opts)
-	loader := cluster.JSONFile{Path: c.AllOriginCluster}
+	loader := &cluster.Once{File: cluster.JSONFile{Path: c.AllOriginCluster}}
+	s.cluster = loader
 	local, err := s.localAddress(ctx, loader, c.NodeID)
 	if p, ok := s.network.(*transport.Pinned); ok && err == nil {
 		err = p.Ready(local.Addr()) // before this start leaves anything
@@ -360,7 +365,7 @@ func (s *replicationServe) prepareReplication(ctx context.Context, c Config) (bo
 		err = largeRoles(s.roles)
 	}
 	if err == nil && (c.AllOriginRetention || opts.restartPort != 0 && c.AllOriginPromises) {
-		s.roles.Journals = normalnode.NewSharedJournals(s.journal, opts.journals)
+		s.roles.Journals = normalnode.NewSharedJournals(s.journal, journalLimits(c, opts.journals))
 	}
 	if err == nil && opts.wrapJournals != nil {
 		s.roles.Journals = opts.wrapJournals(s.roles.Journals)

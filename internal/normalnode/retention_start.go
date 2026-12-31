@@ -20,12 +20,17 @@ import (
 // All else that keeps a frame is as for every trim: the other nodes' receiver checkpoints, this node's own
 // evidence, B's pin, and what the caller surveys.
 //
-// Each node trims by its own store, so nobody has to ask for a lease. No daemon sets a startLeaser.
+// Each node trims by its own store, so nobody has to ask for a lease. A daemon does it with CatchUpOptions.BelowStarts.
 
 var (
 	errTrimNoStart = fmt.Errorf("WAITING(start): this node knows of no start of the installed authority on which all nodes agree: %w", fsapi.Unavailable)
 	errNoArchive   = errors.New("normalnode: a start has no archive")
 )
+
+// JournalRoll is segment.OriginLimits.Roll of a node whose journals are trimmed below agreed starts. A trim takes whole instances: of each
+// stream up to one stays below the start, and the open one. With the 64 MiB of a full instance those of three nodes
+// alone could be more than a takeover makes a report of (record.MaxReportWork).
+const JournalRoll = segment.EarlyInstance
 
 // startLeaser is a RetentionLeaser over this node's own store of starts. survey gives the pins of the categories that a
 // start says nothing of, and which of them it looked at: one that is not among them blocks every trim.
@@ -34,6 +39,38 @@ type startLeaser struct {
 	survey func(ctx context.Context, volume record.UUID) ([]retention.Pin, []retention.Category, error)
 	holds  retention.RecoveryHolds
 }
+
+// belowStarts makes BelowStarts the Retention of o.
+func (o *CatchUpOptions) belowStarts(runs *runsConfig) error {
+	switch {
+	case o.BelowStarts == 0:
+		return nil
+	case o.BelowStarts < 0 || o.Retention != nil || runs == nil || runs.starts == nil:
+		return errors.New("normalnode: a trim below the agreed starts needs transactions and no other way to trim")
+	}
+	o.Retention = &CatchUpRetention{Leases: &startLeaser{starts: runs.starts.store, survey: nothingElse, holds: noHolds{}}, Interval: o.BelowStarts}
+	return nil
+}
+
+// nothingElse is the survey of a node with TransactionsOptions. Nothing in it can need a frame below an agreed start for any of these
+// (docs/spec/Transactions/20-the-trim-in-a-daemon.md, item 2), as startTransactions refuses what could: whoever
+// lifts one of its exclusions has to give a survey of that here.
+//
+//   - Replica, membership: the nodes of an authority stay the same, and a pass is only for the authority that is installed.
+//     A node that left with the one before holds nothing: the next authority has journals of its own.
+//   - Catch-up, transfer: what a node of the authority lacks is held by its own receiver checkpoint. One that comes back takes a
+//     start and no older frame, and no copy is filled or made anew from another node's.
+//   - Snapshot, backup, point in time: there are none without checkpoints.
+func nothingElse(context.Context, record.UUID) ([]retention.Pin, []retention.Category, error) {
+	return nil, []retention.Category{retention.CategoryReplica, retention.CategoryMembership, retention.CategoryCatchUp, retention.CategoryTransfer,
+		retention.CategorySnapshot, retention.CategoryBackup, retention.CategoryPITR}, nil
+}
+
+// noHolds: a recovery reads a node only behind a promise of that node, and then it has no pass (retentionGC.floorOpen); and it reads
+// nothing below the last agreed start.
+type noHolds struct{}
+
+func (noHolds) RecoveryHolds(record.UUID) ([]retention.Pin, error) { return nil, nil }
 
 // Acquire implements RetentionLeaser. The pass holds the installed authority.
 func (l *startLeaser) Acquire(ctx context.Context, volume record.UUID) (RetentionLease, error) {
@@ -156,4 +193,17 @@ func (e pinEnds) withStart(a record.NormalAuthority, starts *startsConfig) (pinE
 		}
 	}
 	return out, nil
+}
+
+// certificatePin keeps the last selection certificate that src has, if that is a journal of the sequencer: the promise of a takeover has to
+// name one from a disk (TakeoverSelected), and on a volume that nobody writes to it can be the frame right before the start's cut.
+func (t *gcTrim) certificatePin(ctx context.Context, src *segment.OriginSource) ([]retention.Pin, error) {
+	if t.start == nil || t.stream().Origin != t.authority.Sequencer.Node {
+		return nil, nil
+	}
+	ref, ok, err := lastSelected(ctx, []*segment.OriginSource{src})
+	if err != nil || !ok {
+		return nil, err
+	}
+	return []retention.Pin{{Category: retention.CategoryRecovery, Stream: t.stream(), From: ref.Sequence, ID: "the last certificate, for the promise of a takeover"}}, nil
 }

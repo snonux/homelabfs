@@ -560,6 +560,8 @@ func TestOnlyTestsOpenUnprivileged(t *testing.T) {
 			own := strings.HasSuffix(filepath.Dir(p), "internal/fencebroker/filestore")
 			for line := range strings.Lines(string(b)) {
 				switch {
+				case forTest.MatchString(line):
+					t.Errorf("%s: %s", p, line)
 				case !strings.Contains(line, "Unprivileged") || !own && !unprivileged.MatchString(line):
 				case own && strings.HasPrefix(line, "func "):
 					declared++
@@ -577,7 +579,11 @@ func TestOnlyTestsOpenUnprivileged(t *testing.T) {
 	}
 }
 
-var unprivileged = regexp.MustCompile(`(Open|OpenCopied|Read|ReadFile|Exclude)Unprivileged\b`)
+var (
+	unprivileged = regexp.MustCompile(`(Open|OpenCopied|Read|ReadFile|Exclude)Unprivileged\b`)
+	// forTest is the inventory of the package collateral over any reader, also one that checks nothing.
+	forTest = regexp.MustCompile(`\.NewForTest\b`)
+)
 
 // N4: a state alone means that its request was lost.
 func TestListRefusesAStateWithoutItsRequest(t *testing.T) {

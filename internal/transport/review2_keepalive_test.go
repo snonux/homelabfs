@@ -322,14 +322,19 @@ func TestReview2PingBesideFrames(t *testing.T) {
 		})
 	}
 	all.Wait()
+	// Two goroutines more than before may still be loops on their way out, so the names decide, not the number.
+	left := func() bool {
+		stacks := make([]byte, 1<<20)
+		s := string(stacks[:runtime.Stack(stacks, true)])
+		return strings.Contains(s, "writeLoop") || strings.Contains(s, "readLoop")
+	}
 	for range 100 {
-		if runtime.NumGoroutine() <= before+2 {
+		if runtime.NumGoroutine() <= before+2 && !left() {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	stacks := make([]byte, 1<<20)
-	if s := string(stacks[:runtime.Stack(stacks, true)]); strings.Contains(s, "writeLoop") || strings.Contains(s, "readLoop") {
+	if left() {
 		t.Error("a loop is left")
 	}
 }

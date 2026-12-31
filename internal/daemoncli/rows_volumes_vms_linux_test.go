@@ -32,7 +32,7 @@ func newThreeVolumes(t *testing.T) (all [3]*takeoverVMs) {
 		x.volume, x.port, x.dir = volumes[s], 7640+10*s, x.dir+"-v"+itoa(s)
 		if s > 0 {
 			first := all[0]
-			x.fences, x.etcd, x.bin = first.fences, first.etcd, first.bin
+			x.fences, x.found, x.etcd, x.bin = first.fences, first.found, first.etcd, first.bin
 			names, addresses := x.names, x.addresses
 			for m := range x.configs {
 				host := (m + s) % 3
@@ -76,6 +76,8 @@ func newThreeVolumes(t *testing.T) (all [3]*takeoverVMs) {
 	if t.Failed() {
 		t.FailNow()
 	}
+	all[0].beside = all[1:]
+	all[0].stateAll()
 	return all
 }
 

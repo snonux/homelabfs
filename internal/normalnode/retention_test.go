@@ -663,6 +663,7 @@ func TestRetentionReinstallRefusesPass(t *testing.T) {
 		if n := node.Load(); n != nil {
 			n.repl.mu.Lock()
 			n.repl.generation++
+			n.repl.serving.Store(n.repl.generation) // as each install does at its end
 			n.repl.mu.Unlock()
 		}
 	}

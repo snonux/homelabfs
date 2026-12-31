@@ -2,7 +2,8 @@
 // (internal/fencebroker, with its store in files) over VMs that really run and really end. It starts each VM with a launch
 // identity of its own, holds the process from then on, and sees by the kernel's word that it ended.
 //
-// What it is not: the broker process of the lab, its ssh way, its launch guard on f3 or its inventory. Its key is made in the run
+// What it is not: the broker process of the lab, its ssh way or its launch guard on f3. Its inventory is that of the lab only
+// with a Statements in its Config. Its key is made in the run
 // and stays in memory. Who starts a VM of it by vm.sh goes round its guard; it then proves nothing about that VM any more.
 package fencehost
 
@@ -46,6 +47,8 @@ type Config struct {
 	Say    func(format string, args ...any)
 	// Open opens the store of the broker. This package names no way that skips the checks of a real broker's store: a test hands it in.
 	Open func(dir, copyDir string) (*filestore.Copied, error)
+	// Inventory is what the broker looks at before it stops a guest. Nil finds what the members of the enrolment say.
+	Inventory fencebroker.Collateral
 }
 
 // Host runs the broker and supervises the VMs.
@@ -224,7 +227,11 @@ func (h *Host) restart() error {
 		return err
 	}
 	k := *h.kernel.Load()
-	b, err := fencebroker.New(fencebroker.Config{Profile: fencebroker.ProfileNative, Store: s, Executor: executor{h}, Collateral: inventory{h}, Authorizer: authorizer{h},
+	found := h.cfg.Inventory
+	if found == nil {
+		found = inventory{h}
+	}
+	b, err := fencebroker.New(fencebroker.Config{Profile: fencebroker.ProfileNative, Store: s, Executor: executor{h}, Collateral: found, Authorizer: authorizer{h},
 		Clock: h.cfg.Clock, Key: h.key, HostBoot: k.Boot, Kernel: func() (fencebroker.Kernel, error) { return k, nil }, Boot: draw(), Plans: h.plans})
 	if err != nil {
 		return errors.Join(err, s.Close())

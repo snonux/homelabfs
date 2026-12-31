@@ -35,8 +35,13 @@ type cutWorld struct {
 
 func newCutWorld(t *testing.T, seed uint64, loss vfs.LossMode) *cutWorld {
 	t.Helper()
+	return newCutWorldWith(t, seed, loss, shortInstances)
+}
+
+func newCutWorldWith(t *testing.T, seed uint64, loss vfs.LossMode, limits func(*RoleConfig)) *cutWorld {
+	t.Helper()
 	w := &cutWorld{silent: -1}
-	w.startsWorld = newStartsWorldOver(newPowerWorldWith(t, seed, loss, shortInstances), seed, func(int, *startsConfig) {})
+	w.startsWorld = newStartsWorldOver(newPowerWorldWith(t, seed, loss, limits), seed, func(int, *startsConfig) {})
 	w.options = func(m int, o *CatchUpOptions) {
 		o.Retention = &CatchUpRetention{Leases: &startLeaser{starts: w.stores[m], holds: gcNoHolds{}, survey: w.survey}}
 	}

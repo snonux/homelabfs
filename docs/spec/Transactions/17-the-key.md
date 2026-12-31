@@ -20,12 +20,12 @@ Status: 2026-12-31. Built, off by default; three real daemons over real connecti
 
 3. **What it brings with it.** The retirement of `all_origin_retirement` over agreed starts in place of checkpoints
    ([part 15](15-memory-below-a-start.md)), and its ledger. So a volume takes more changes than A's view has claims
-   (`TestTransactionsGoOnOverAgreedStarts`: 192). Nothing is trimmed: no daemon sets a `startLeaser` yet, so the journals grow.
+   (`TestTransactionsGoOnOverAgreedStarts`: 192). Each node trims its journals below the agreed starts ([part 20](20-the-trim-in-a-daemon.md)).
    A full view answers a transaction with `AuthorityUnavailable`, not claimed, while the next start may still make room: ask again.
 
 4. **What it excludes.** Checkpoints, retirement and the end of nameless files, snapshots, and a resync or an inspection of a replica: no checkpoint holds a
    transaction yet (`errCutRuns`). Any mount: a cache domain has no barrier yet ([part 7](07-one-order-visible-cuts.md), T1), and Sync of another
-   origin excludes transactions. Transition, accepted loss, emergency, placement and trim: nobody tried them together. Nor a rollback (`all_origin_restored`).
+   origin excludes transactions. Transition, accepted loss, emergency, placement and `trim` (of the older store): nobody tried them together. Nor a rollback (`all_origin_restored`).
    `all_origin_takeover` goes with it, and then takes the place of `all_origin_retirement` ([part 16](16-the-takeover-of-a-daemon.md), item 10).
    The flags `--restart`, `--ordered-restart-port` and `--ordered-formation-dir` are refused too. `all_origin_readiness` alone is taken and leaves the volume
    closed, as it does without the key (`TestReviewKeyWithReadiness`).
@@ -35,7 +35,7 @@ Status: 2026-12-31. Built, off by default; three real daemons over real connecti
 
 6. **The end of B's pin needs no resync.** Part 6 and [part 9](09-one-order-own-writes-recovery.md) (item 4, P4) made the key wait until a checkpoint of A comes to B's
    disk. *Decided:* that condition fell away. A start that all nodes agree on ends the pin too (`pinEnds.withStart`,
-   `TestAnAgreedStartEndsBsPin`), and nothing is trimmed. The third reason, a disk that has to be replaced, stays open: in the first authority a
+   `TestAnAgreedStartEndsBsPin`), and a trim goes no further than such a start. The third reason, a disk that has to be replaced, stays open: in the first authority a
    new disk has no base to begin from ([part 14](14-a-start-for-another-node.md), item 5), so it means no later start and the end of the
    writing. *That is why the key is only for a volume whose data may go.*
    *What it costs:* while C is away the journals and B's pin (64 MiB) grow, and at a bound the writing stops ([part 18](18-one-node-away.md), item 5). A network outage heals. **A node that was

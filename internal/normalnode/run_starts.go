@@ -59,6 +59,7 @@ type startsConfig struct {
 	// ahead is the most bytes of A's own stream behind the last start that all nodes keep, aheadSlots the most slots, and stopSlots the
 	// most before a run is refused; 0: startsAhead, slotsAhead and slotsStop. Only tests set them.
 	ahead                 int64
+	disk                  int64 // of all journals and copies on A's disk; 0: diskAhead
 	aheadSlots, stopSlots uint64
 	// old is this node's own store of takeovers (keepstore.Takeovers). Nil: what is over stays there.
 	old interface {

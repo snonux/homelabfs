@@ -52,6 +52,17 @@ before and after a clean B stop, first on Linux, then on three disposable VMs.
 
 ## Suite runs since the handoff
 
+**31 December, `987329680`** (after PR 150), with the race detector and the same settings as below: all 126 Go packages
+with tests other than `internal/normalnode` and `internal/daemoncli`: 7,393 tests passed, 77 were skipped, three were red.
+The mount tests: all green. Eight modules of the tools' tests that the changes can affect: green. No fault in what the
+product does was found.
+
+| Red | Cause | State |
+|---|---|---|
+| `internal/fencebroker/filestore` `TestOnlyTestsOpenUnprivileged` | the broker's inventory (PR 148) had a constructor for tests that skips the check of the files' owner, open to product code, which did not use it | the tests hand over their reader, and the check finds such a call too, PR 160 |
+| `internal/fsservice` `TestPrefixCheckTrimOffMovesNothing` | a data race in the test only: it exchanged the source of a running service | repaired, PR 160 |
+| `internal/transport` `TestReview2PingBesideFrames` | the test called a loop that was just ending one that is left | it waits for the loops, PR 160 |
+
 **31 December, `1f64d883e`** (after PR 127), with the race detector and the same settings as below: the 108 Go packages
 that the changes since `858a9545d` touch or that depend on them, without `internal/normalnode` and
 `internal/daemoncli`: all green, 7,083 tests passed and 70 were skipped. The 39 slow tests of whole takeovers in

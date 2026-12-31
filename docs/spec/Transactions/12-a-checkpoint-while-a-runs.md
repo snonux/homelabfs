@@ -539,9 +539,8 @@ The rest is a plan.
     - *Two passes, one start.* A release is written in one pass and carried out in a later one, and both must
       name the same evidence. A busy A gets a new start agreed in between. So a pass goes on under the start that this node's
       latest release names, as long as frames of that release are here. It keeps the name alone and rests on the start of now.
-    - *B's pin* ends at the last agreed start too: no recovery asks for a slot below it. That has no effect beside a trim yet,
-      since `newCatchUp` refuses a trim together with the release of B's slots. Whoever lifts that has to pin what B's
-      role still holds in its RAM as well: once those frames are trimmed, B can never release the slot.
+    - *B's pin* ends at the last agreed start too: no recovery asks for a slot below it. What B's role still holds in its RAM counts as
+      held below such a start ([part 15](15-memory-below-a-start.md), item 4), so B can release a slot whose frames a trim took.
     - *While a takeover runs* a node trims nothing: a pass needs an installed authority, and a sealed or promised
       node has none. A start of an earlier authority lets nothing go under the next one.
     - *What else goes behind a start* (6e3): [part 13](13-what-goes-behind-a-start.md). *A start for a node
@@ -552,4 +551,4 @@ The rest is a plan.
     `TestTheNodesTrimBelowTheAgreedStarts` (two authorities), `TestPowerCutInATrimBelowAStart` (the power of one node or of all
     goes before each sync), `TestWhatHoldsATrimBelowAStart`, `TestATrimGoesOnUnderTheStartOfItsRelease`,
     `TestAnAgreedStartEndsBsPin`, and for the cut end `TestARecoveryLeavesOutTheCutEndOfACopy`, `TestASealInACopyShowsWhatItsOriginHad` and
-    `TestAnEndSetAsideShowsWhatItsOriginHad`. Attacks: `TestReview6e2…`. No daemon sets a `startLeaser`.
+    `TestAnEndSetAsideShowsWhatItsOriginHad`. Attacks: `TestReview6e2…`. In a daemon: [part 20](20-the-trim-in-a-daemon.md).

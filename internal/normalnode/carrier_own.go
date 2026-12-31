@@ -103,11 +103,11 @@ func (s *SessionCarrier) receiveOwn(ctx context.Context, m ownMessage) error {
 		}
 		return s.repl.ownRequest(ctx, c, p)
 	case record.RequestReply:
-		s.repl.ownRefused(c)
+		err := s.repl.ownRefused(c)
 		if s.observe != nil {
 			s.observe(c)
 		}
-		return nil
+		return err
 	}
 	return s.repl.ownControl(ctx, c)
 }

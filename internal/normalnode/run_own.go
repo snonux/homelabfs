@@ -20,12 +20,20 @@ import (
 // ownHeader is the header of a message of A to itself: from this launch to this launch, on
 // the session that A's origin is bound to, which is A's session with B. A node that is not
 // A with runs, or has no origin yet, has none.
+//
+// It does not take the lock of the node. A's Machine asks it inside the stream lock, and a stop, an install and each hello hold the
+// lock of the node, and a reset that of the roles too, while they wait for that stream (K1 of docs/todo-notes/r15.md). So the
+// header can be of a session that just ended, or of a node that is not ready any more: admitOwn asks both when the message arrives.
 func (r *Replication) ownHeader() (record.ControlHeader, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.ownHeaderLocked()
+	if r.roles != nil && r.serving.Load() != 0 && r.auth.Permitted(r.local) != 0 { // nobody waits for anything with the lock of auth
+		if h := r.roles.own.Load(); h != nil {
+			return *h, nil
+		}
+	}
+	return record.ControlHeader{}, fmt.Errorf("%w: this node hands nothing over to itself, or A has no origin of its own yet", ErrNotReady)
 }
 
+// ownHeaderLocked is the same with all that has to hold for a message that arrived.
 func (r *Replication) ownHeaderLocked() (record.ControlHeader, error) {
 	if err := r.readyLocked(); err != nil {
 		return record.ControlHeader{}, err
@@ -34,21 +42,19 @@ func (r *Replication) ownHeaderLocked() (record.ControlHeader, error) {
 	if s == nil || s.cfg.runs == nil || r.authority == nil || r.local != r.authority.Sequencer {
 		return record.ControlHeader{}, fmt.Errorf("%w: this node hands nothing over to itself", ErrNotReady)
 	}
-	session, ok := s.originSession(r.hash)
-	if !ok {
+	h := s.own.Load()
+	if h == nil || h.Authority != r.hash {
 		return record.ControlHeader{}, fmt.Errorf("%w: A has no origin of its own yet", ErrNotReady)
 	}
-	return record.ControlHeader{Authority: r.hash, Closure: r.authority.Closure, Sender: r.local, Receiver: r.local, Session: session}, nil
+	return *h, nil
 }
 
-// originSession is the session that this node's origin under hash is bound to.
-func (s *roleState) originSession(hash record.Hash) (fsapi.UUID, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.origin == nil || s.origin.hash != hash {
-		return fsapi.UUID{}, false
+// bindOwn keeps the header for the messages of A to itself, with the session that its origin is bound to now. The caller has s.mu.
+func (s *roleState) bindOwn(a record.NormalAuthority, hash record.Hash, session fsapi.UUID) {
+	if s.cfg.runs == nil || s.local != a.Sequencer {
+		return
 	}
-	return s.origin.session, true
+	s.own.Store(&record.ControlHeader{Authority: hash, Closure: a.Closure, Sender: s.local, Receiver: s.local, Session: session})
 }
 
 // errOwnStale refuses a handed-over message that was made in another session than the one
@@ -97,11 +103,13 @@ func (r *Replication) ownRequest(ctx context.Context, c record.NormalControl, p 
 	return err
 }
 
-// ownRefused tells A's origin that A denied its request.
-func (r *Replication) ownRefused(c record.NormalControl) {
-	if _, o, err := r.admitOwn(c.Header); err == nil {
+// ownRefused tells A's origin that A denied its request. If it cannot, the session has to end, so that the origin asks again.
+func (r *Replication) ownRefused(c record.NormalControl) error {
+	_, o, err := r.admitOwn(c.Header)
+	if err == nil {
 		o.Refused(c)
 	}
+	return err
 }
 
 // ownControl routes a handed-over control body other than a request or its reply: the
@@ -209,10 +217,11 @@ func (c *closure) ownAccepted(ctx context.Context, o *origin.Origin, accepted re
 		if err != nil {
 			return err
 		}
+		_, again := c.frames.Frame(accepted)
 		if err := c.frames.Retain(accepted, frame); err != nil {
 			return err
 		}
-		return c.stepOwn(ctx, a, accepted, target)
+		return c.stepOwn(ctx, a, accepted, target, again)
 	})
 }
 
@@ -224,12 +233,19 @@ const (
 
 // stepOwn gives A's Machine the choice or the result that B accepted, and publishes. It
 // runs inside c.sequence.
-func (c *closure) stepOwn(ctx context.Context, a record.MemoryAcceptance, accepted record.NormalRef, target []byte) (err error) {
+//
+// B gives its acceptance again on each new session, as what followed can be lost with the one before: the certificate or PUBLISHED of A to
+// itself is dropped when its session ends (handOwn). So A answers it again, as closure.repeat does for the write of another node.
+func (c *closure) stepOwn(ctx context.Context, a record.MemoryAcceptance, accepted record.NormalRef, target []byte, again bool) (err error) {
 	if a.Phase != acceptedChoice && a.Phase != acceptedResult {
 		return nil // PREPARED_ACCEPT: the origin chose, and the Machine waits for the choice
 	}
 	if target == nil { // the origin refuses such an acceptance before, so this is not reached
 		return fmt.Errorf("normalnode: B accepted a frame that A's origin does not hold: %w", fsapi.Invalid)
+	}
+	h, open := c.machine.Holder()
+	if done, err := c.published.again(ctx, a.Target.Creator, a, open && h.Slot == a.Slot); done || err != nil {
+		return err
 	}
 	sources := []record.SourceCoverage{{Stream: a.Target.Stream, Holder: a.Target.Creator, Through: a.Target.Sequence, Last: a.Target}}
 	switch a.Phase {
@@ -238,11 +254,53 @@ func (c *closure) stepOwn(ctx context.Context, a record.MemoryAcceptance, accept
 	case acceptedResult:
 		err = c.machine.Protect(ctx, sequencer.Protected{Result: target, ResultAccept: accepted, Sources: sources})
 	}
+	if err == nil && again {
+		err = c.machine.Resend(ctx)
+	}
 	if err != nil {
 		return err
 	}
 	_, err = c.pump(ctx, record.UUID{})
 	return err
+}
+
+// endsOwn gives A's own origin, on its new session, the answers of its writes that A published. The way of a write of another node, the
+// result once more and B's receipt for it, is not sure here: once all nodes agreed on a start above the slot, A forgot the frames before that
+// result and B its receipt (part 15 of the transactions), and PUBLISHED can be lost before that with a session. What A answers from it keeps
+// for the life of this launch. An origin that is stopped takes nothing, as in Resume.
+func (r *Replication) endsOwn(ctx context.Context, session fsapi.UUID, o *origin.Origin) error {
+	header, err := r.ownHeader()
+	if err != nil || header.Session != session {
+		return nil // not A with runs, or not the session of its origin with B: an answer that comes too late must not end that of another node
+	}
+	cl, err := r.roles.closureFor(header.Authority)
+	if err != nil {
+		return nil
+	}
+	for _, result := range o.Unanswered() {
+		a, err := cl.published.resultAt(result)
+		if err != nil {
+			return err
+		}
+		if a == nil {
+			continue // the slot is open, and B's receipt ends it (stepOwn)
+		}
+		accepted, err := a.acceptance()
+		if err != nil {
+			return err
+		}
+		err = o.HandleAcceptance(ctx, accepted)
+		if err == nil {
+			err = o.HandlePublished(ctx, record.NormalControl{Header: header, Payload: a.published(cl.published.generations())})
+		}
+		if err != nil {
+			if o.Blocked() != nil {
+				return nil
+			}
+			return err
+		}
+	}
+	return nil
 }
 
 // keepOwn retains the origin's own frames of one slot as evidence, and returns the one that

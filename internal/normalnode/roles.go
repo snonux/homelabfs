@@ -215,6 +215,7 @@ type roleState struct {
 	gone    map[record.Hash]bool // authorities whose released view had published: build refuses for good (errGone)
 	spent   map[record.Hash]bool // authorities whose released Machine gave out a slot (errSpent)
 	origin  *boundOrigin
+	own     atomic.Pointer[record.ControlHeader] // of the messages of A to itself, with the session of origin; written under mu (ownHeader)
 
 	rights map[record.Hash]servingRights // per authority, for the life of this launch (takeRights)
 

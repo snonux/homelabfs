@@ -203,6 +203,8 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"run_own.go closure.ownAccepted: c.sequence", // an own write of A: B's acceptance, kept and stepped in c.sequence, which has the right
 			"run_own.go closure.stepOwn: machine.Choose", // inside that c.sequence
 			"run_own.go closure.stepOwn: machine.Protect",
+			"run_own.go closure.stepOwn: machine.Holder",
+			"run_own.go closure.stepOwn: machine.Resend",
 			"inbound.go closure.asserted: machine.Protect",
 			"inbound.go closure.asserted: recipient.Choose",
 			"inbound.go closure.asserted: recipient.Result",
@@ -370,6 +372,10 @@ func TestWhoShowsACut(t *testing.T) {
 			"published.go PublishedLog.again: done.published",
 			"slot_holder.go closure.deny: published.Reply",
 			"slot_holder.go closure.repeat: published.again",
+			"run_own.go closure.stepOwn: published.again", // the same for A's own write
+			"run_own.go Replication.endsOwn: a.published", // A's own origin, which takes it only with its right
+			"run_own.go Replication.endsOwn: published.generations",
+			"run_own.go Replication.endsOwn: published.resultAt",
 			"snapshot_gate.go snapshotGate.refuse: published.Reply",
 		},
 		"a replica, and A's own rebuild of a view: how far A's view shows, in A's session manifest": {
