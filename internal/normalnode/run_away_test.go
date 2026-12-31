@@ -21,6 +21,7 @@ import (
 // leaves takes C off the network once the others have all that it wrote so far (else: TestANodeThatLeavesWithinItsWrite).
 func (w *cutWorld) leaves() {
 	w.t.Helper()
+	w.until("C to run", func() bool { return w.svc[roleC].current() != nil })
 	own := w.svc[roleC].current().own
 	most := lastOf(own.OriginSource)
 	w.until("C's frames at A and B", func() bool {
@@ -30,7 +31,7 @@ func (w *cutWorld) leaves() {
 				return true
 			}
 			src, err := r.receiver.Copy(own.Stream())
-			return err != nil || lastOf(src) < most
+			return most > 0 && (err != nil || lastOf(src) < most) // of nothing they have no copy
 		})
 	})
 	w.isCutOff()
