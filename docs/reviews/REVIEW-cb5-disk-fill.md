@@ -16,7 +16,7 @@ design names** (a picture of A from before C's stop, no copy that goes further, 
 | M3. Half a frame of C's last start refused the disk for good | It stays if nobody has more of it | `TestHalfAFrameOfTheLastStart` |
 | Own: a write of B, certified between the two pictures, refused a good disk of C now and then | What A and B say of each other does not count. It is printed | `TestAWriteOfBBetweenThePictures` |
 | Second look, M1. A disk from before two takeovers was filled, and can never start | Refused | `TestADiskFromBeforeTwoTakeovers` |
-| Second look, M2. The text sent the operator back to the last disk, which behind one start on the older one is refused too | Another text; the partner has no way back, which is open | `TestAPartnerIsNotFilled` |
+| Second look, M2. The text sent the operator back to the last disk, which behind one start on the older one is refused too | Another text. *Since then:* it comes back [behind a takeover without it](../design/Fill-an-older-disk.md#the-disk-of-the-partner-or-of-the-sequencer) | `TestAPartnerIsNotFilled` |
 | Second look, L3. The last disk died within a fill, and its frames that nobody was told of were asked for ever after | No mark for C's own journals | `TestTheLastDiskDiesInTheFill` |
 
 **Left as it is:** a promise of A or B to a takeover that C's disk does not know and that no answer followed. etcd has the reservation before any promise, and `D1` reads it.
