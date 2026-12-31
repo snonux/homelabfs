@@ -12,6 +12,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
 	"git.buetow.org/homelabfs/internal/transport"
 )
@@ -156,7 +157,7 @@ func TestTwoNodesGoOnWhileTheThirdIsAway(t *testing.T) {
 
 // The bounds of what A's journal may have behind the last start that all have. At each A's view gets no room any more, and says so. C ends it.
 func TestAStopsWhenANodeIsAwayForLong(t *testing.T) {
-	for _, bound := range []string{"bytes", "slots"} {
+	for _, bound := range []string{"bytes", "slots", "disk"} {
 		t.Run(bound, func(t *testing.T) { testAStopsAt(t, bound) })
 	}
 }
@@ -168,10 +169,22 @@ func testAStopsAt(t *testing.T, bound string) {
 	w.agreed(0)
 	starts := w.nodes[roleA].r.roles.cfg.runs.starts
 	r := w.svc[roleA].current()
-	if bound == "bytes" {
+	switch bound {
+	case "bytes":
 		starts.ahead = pinnedBytes(r.own.OriginSource, 1) + 64<<10
-	} else {
+	case "slots":
 		starts.aheadSlots = 20
+	case "disk":
+		at, _ := w.stores[roleA].Agreed()
+		own, all := r.behind(w.authority, at)
+		var every int64 // of all journals and copies here
+		for _, src := range []*segment.OriginSource{r.own.OriginSource, w.copyAt(roleA, roleB), w.copyAt(roleA, roleC)} {
+			every += pinnedBytes(src, 1) + int64(lastOf(src))*record.ReportFrameRoom //nolint:gosec // few
+		}
+		if _, whole := r.behind(w.authority, keepstore.KeptStart{}); own <= 0 || all <= own || all >= every || whole != every {
+			t.Fatalf("%d of %d bytes behind the agreed start are of A, and all have %d, not %d", own, all, whole, every)
+		}
+		starts.disk = all + 128<<10
 	}
 	w.leaves()
 	before, _ := w.stores[roleA].Agreed()
@@ -191,18 +204,16 @@ func testAStopsAt(t *testing.T, bound string) {
 	if at := last.Serial - before.Serial; bound == "slots" && (at < 20 || at > 40) {
 		t.Errorf("A stopped with its last start %d slots behind the agreed one", at)
 	}
-	denied := false
-	for n := 0; n < 40 && !denied; n++ {
-		denied = w.asks(fmt.Sprint("behind ", n)).status().Denied != nil
+	denied := 0 // in a row: the last start of A and B can still give its room back behind the first one, and no other does
+	for n := 0; n < 40 && denied < 4; n++ {
+		if w.asks(fmt.Sprint("behind ", n)).status().Denied == nil {
+			denied = -1
+		}
+		denied++
 		w.step2(5)
 	}
-	if !denied {
-		t.Fatal("the view is never full")
-	}
-	for n := range 3 {
-		if s := w.asks(fmt.Sprint("too much ", n)).status(); s.Denied == nil {
-			t.Fatalf("a write into a full view: %+v", s)
-		}
+	if denied < 4 {
+		t.Fatal("the view is never full for good")
 	}
 	if now, _ := w.stores[roleA].Last(); now.Digest != last.Digest {
 		t.Fatalf("a start at slot %d behind the bound", now.Serial)

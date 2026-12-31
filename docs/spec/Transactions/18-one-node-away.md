@@ -33,7 +33,7 @@ Status: 2026-12-31. Built, off by default ([the key](17-the-key.md)). *Decided u
    - *Which stores.* A's or B's says how far that is. With C's alone, and C behind, a recovery that has A's disk and only B's seal waits by name; before, C's could be enough. That takes the loss of both other stores beside whole journals.
    - *The takeover of a daemon* ([part 16](16-the-takeover-of-a-daemon.md)) goes by the reports, which have each frame of the copies, so nothing changes there.
 
-5. **The bound.** A makes no more starts once there are, behind the agreed one, 48 MiB of its own stream (B's pin of its copy, 64 MiB, begins there), or 2,688 slots (a takeover takes 3,584 behind the start at which it begins),
+5. **The bound.** A makes no more starts once there are, behind the agreed one, 48 MiB of its own stream (B's pin of its copy, 64 MiB, begins there), 128 MiB of all journals on its disk (part 20, item 4), or 2,688 slots (a takeover takes 3,584 behind the start at which it begins),
    or starts that take half of what the store has free beside those of before. Then A's view fills, and says `NO_SPACE`; the report `WAITING(start)` says why and what ends it. It ends when the node is back, or
    a takeover goes on without it. *Transactions stop too:* one without an effect takes slots and no room in the view, so no run begins that could end more than 3,200 slots
    behind the agreed start (`slotsStop`, `RunGateConfig.StopAt`). The writes that a view still takes then, some 60, fit below the 3,584. The store counts so for an authority that begins with the starts of one before in it: those go only once all nodes agree again.
@@ -41,7 +41,7 @@ Status: 2026-12-31. Built, off by default ([the key](17-the-key.md)). *Decided u
 
 6. **A takeover counts from the agreed start.** The plan took all slots since the authority began, as it knew only checkpoints, so it refused each volume with transactions behind 3,584 slots (`TOO_MANY_SLOTS`), also with all nodes there.
    Now it counts from the later one of the two nodes' agreed starts that is whole here (`planDisk.base`).
-   *Still open:* no daemon trims its journals, so a volume with more than 256 MiB of them on one node is refused a takeover (`REPORT`). That ends with the trim.
+   A volume with more than 256 MiB of journals on one node is refused a takeover (`REPORT`). The daemons trim them so that it does not come to that ([part 20](20-the-trim-in-a-daemon.md)).
 
 7. **What it does not cure.** B away: A's own work has no second copy then, so writing stops until B's network is back. A lost B ends the writing until a takeover, which then needs the disk of A ([part 19](19-the-disk-of-the-lost-node.md)). A node that was started again is no member of this authority any more (part 17, item 6): the volume goes on without it, up to the bound.
 

@@ -302,7 +302,11 @@ func (t *gcTrim) runCopy(ctx context.Context, in delivery.Input, p *gcPass) erro
 	if err != nil {
 		return err
 	}
-	d, err := t.decide(ctx, in, ev.Source, append([]retention.Pin{pin}, kept...), p)
+	last, err := t.certificatePin(ctx, ev.Source)
+	if err != nil {
+		return err
+	}
+	d, err := t.decide(ctx, in, ev.Source, slices.Concat([]retention.Pin{pin}, kept, last), p)
 	if err != nil || d.through == 0 {
 		return err
 	}

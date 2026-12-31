@@ -6,7 +6,8 @@ package daemoncli
 // keeps copies of every other node's streams, sends its own, and opens
 // sessions with every node instead of only the one it depends on. It unlinks
 // nothing: that needs a lease holder, which this daemon does not have
-// (serveOptions.retention).
+// (serveOptions.retention). Only with all_origin_transactions it trims, below the starts
+// that all nodes agree on (withTrim).
 
 import (
 	"context"
@@ -48,6 +49,7 @@ func (s *replicationServe) startCatchUp(c Config) (*normalnode.CatchUp, error) {
 		}
 	}
 	o := normalnode.CatchUpOptions{Dial: dial, Interval: s.opts.tick, Report: s.report, Retention: s.opts.retention, Space: s.journal.Space, Returns: s.returnsAbove()}
+	s.withTrim(c, &o)
 	if s.opts.restart {
 		s.returned = make(chan struct{})
 		o.After = s.returned
