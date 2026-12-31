@@ -95,9 +95,8 @@ func New(inventory, clusterFile string) Source {
 	return Source{inventory: inventory, clusterFile: clusterFile, read: filestore.ReadFile}
 }
 
-// NewForTest is New for tests and simulations, whose files are not root's: they name the
-// reader themselves. So no reader that checks no owner is named in this file, and a test of
-// filestore finds every file outside the tests that names one.
+// NewForTest is New for tests and simulations, whose files are not root's: they bring the
+// reader. A test of the package filestore refuses a call of it outside the tests.
 func NewForTest(inventory, clusterFile string, read func(string) ([]byte, error)) Source {
 	return Source{inventory: inventory, clusterFile: clusterFile, read: read}
 }
