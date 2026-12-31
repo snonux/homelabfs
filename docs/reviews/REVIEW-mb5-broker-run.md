@@ -1,7 +1,7 @@
 # Independent review: `broker-run` (task mb5)
 
 > **What:** the independent review of the command that answers the asks of a takeover on the host of the guests, with its findings, their cures and the verdict.
-> **When:** before curing a finding, or before `broker-run` is used on a real host. **Sections:** Findings; R1 to R7; The seven questions; Cures; Not checked. This summary is not normative; the text below decides.
+> **When:** before curing a finding, or before `broker-run` is used on a real host. **Sections:** Findings; R1 to R7; The seven questions; Cures; Not checked; Second look. This summary is not normative; the text below decides.
 
 2026-12-31, of `e45acb9e5` and `496c8fd2a`, against [part 11](../spec/Takeover/11-broker-process.md), [Looks and ends](../spec/Fence-store.md#looks-and-ends) and [runbook 06](../lab/Runbooks/06-takeover.md). My tests are `review_mb5_brokerrun_test.go` in `internal/fencebroker/brokerrun` and `internal/fencebroker/sshexec`.
 
@@ -92,3 +92,16 @@ Section 2, step 12, has one run of `broker-run` with nothing asked, before there
 ## Not checked
 
 No VM, no real helper on FreeBSD, no real `etcd`. I did not repeat the tests of the author, and read the changes under `fencehost` and `daemoncli` only as far as they show how the command is used. No race run.
+
+## Second look
+
+2026-12-31, of the cures alone (`c5ffd2b02`), by the same reviewer. **Verdict: PASS. Nothing is due before the merge;** one new finding, S1, is due before a real use.
+
+- **R1 holds.** `ErrOpen` can come together with a store that takes no write, and that is no loop: after the 120 s the look is not asked any more, and the failed write alone comes back, without `ErrOpen`. An accepted request without its plan is left, and `EndExpiredOf` ends its operation. As read, one loop stays that nothing can reach today: an accepted request of form 2 without its plan has no `Fail`, as only form 1 is decoded there. No command accepts form 2.
+- **R2 holds.** The digest is taken in the order of the file, so what `hfs-fence plan` wrote fits. All plans of the file are asked, also those of earlier runs. The check is in the command, not in `brokerrun.Run`: another caller has to do it.
+- **R3 holds.** Requests are the last asks of a round by their names, so ending it there keeps no question waiting, and the next look finds what is open.
+- **R4, R5 hold.** So does **R6:** `left` is made anew at each look, and what is in `tried` stays, so nothing swings between the two. The commands of the carrier, tried with GNU tar: cut in the middle, cut between two files, twice, and with nothing asked, `ask` never had a part of a file and no old one was replaced. **R7** is in the text.
+
+**S1, low, before a real use: an old ask can hold a new one up.** `TestReviewAnOldAskDoesNotHoldTheNewOneUp`, **red** in its second half. An operation ended, and the run was killed before the answer had its name. Then comes another run with its plan, for the same guest. The old ask is still there, and the broker refuses it, as its run is not in the plans. `watch.Fail` then leaves the guest alone, though nothing of the old request is under way. If the new request was accepted and killed before, and the old name comes first, no run ends or proves it as long as the old ask lies there: here a recorded exit without its proof. Nothing is lost, and the message names the old ask; to take it away helps. Without the kill the new request is answered (green). **Cure:** `Fail` only if the operation of this very request is still open (`StepOf` is neither completed nor `UNKNOWN`); `never` stays for both.
+
+Not checked: as above, and FreeBSD's own `tar` and `mv`.

@@ -21,6 +21,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion"
+	"git.buetow.org/homelabfs/internal/recovery/exclusion/approvals"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion/brokerfiles"
 	"git.buetow.org/homelabfs/internal/transport"
 )
@@ -278,3 +279,64 @@ func TestReviewASwappedApprovalOverKills(t *testing.T) {
 }
 
 func reviewName(n int) string { return fmt.Sprintf("%v-%d", record.UUID(id(5, 1)), n) }
+
+// The second look. An older request of the same guest lies there without its answer: its operation ended UNKNOWN, and its run is not in the plans any more.
+// The broker cannot say that again. But nothing of it is under way, so it is no reason to leave the guest alone: the new request, killed between the exit
+// and its proof, goes on.
+func TestReviewAnOldAskDoesNotHoldTheNewOneUp(t *testing.T) {
+	t.Parallel()
+	for _, killed := range []bool{false, true} {
+		t.Run(fmt.Sprint("killed ", killed), func(t *testing.T) {
+			t.Parallel()
+			b := newBench(t)
+			file, a := b.paper(0, 1, func(p *approvals.Approval) { p.Run = id(4, 9).String() })
+			b.papers[reviewName(1)] = file
+			req, err := codec.DecodeRequest(b.request(0, a), codec.Form1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Run = id(4, 9)
+			old, err := codec.EncodeRequest(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := b.plans
+			b.plans = []fencebroker.Plan{b.plan(id(4, 9), id(5, 1))}
+			b.Guests[0].Hangs = true
+			name := "submit-" + strings.Repeat("0", 32)
+			b.reviewCarry(old, name)
+			b.refuses(b.run(), "UNKNOWN")
+			ask, answer := filepath.Join(b.calls, "ask", name), filepath.Join(b.calls, "answer", name)
+			if err := errors.Join(os.Rename(ask, ask+".away"), os.Remove(answer)); err != nil { // killed before the answer had its name
+				t.Fatal(err)
+			}
+			b.Guests[0].Hangs = false
+			b.plans = now
+			raw := b.request(0, b.approve(0, 2))
+			second := "submit-" + strings.Repeat("f", 32)
+			b.reviewCarry(raw, second)
+			if killed {
+				for n := 1; ; n++ {
+					if n > 20 {
+						t.Fatal("no exit without its proof")
+					}
+					b.Store.CrashAfter(1 + n%2)
+					_ = b.run()
+					b.Store.Restart()
+					if open, _, err := fencebroker.OpenOperations(b.store(), b.Now()); err == nil && len(open) == 1 && open[0].Exit && !open[0].Proof {
+						break
+					}
+				}
+			}
+			if err := os.Rename(ask+".away", ask); err != nil {
+				t.Fatal(err)
+			}
+			for range 3 {
+				err = b.run()
+			}
+			if _, bad := os.Stat(filepath.Join(b.calls, "answer", second)); bad != nil {
+				t.Errorf("the new request has no answer after three runs: %v\n%s", err, b.out.String())
+			}
+		})
+	}
+}
