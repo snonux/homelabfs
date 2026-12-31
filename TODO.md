@@ -106,7 +106,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/mb5.md)
 
 - State: G1 and G2 merged; the guard is off. The variant `mb5-5c-on` is parked for good (needs a second disk, which f3 does not get).
-- Next: A real host with two storage devices, which Paul names. `broker-run`, which stops a guest for an approval, `grant`, which lets it start again for another one, and what tells each guest its launch at boot are built (2026-12-31), off by default, tried in VMs only. Not on f3.
+- Next: A real host with two storage devices, which Paul names. `broker-run`, which stops a guest for an approval, `grant`, which lets it start again for another one, and what tells each guest its launch at boot are built (2026-12-31), off by default, tried in VMs only. `store-check` now sees whether the two pools are on two disks. Not on f3. Nothing is left for VMs.
 
 ### 205: Native suite: failures, recovery and durability with three real nodes
 
@@ -245,15 +245,15 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/lv3.md) · needs `mb5`
 
-- State: Not started; its broker is `mb5`.
-- Next: After `mb5`.
+- State: Built by `mb5` and `ad5`, off by default: exact test guests, a signed proof before anything opens, no return without a grant; tried in VMs only.
+- Next: Nothing in VMs. A real host with two storage devices, as for `mb5`, by [runbook 06](docs/lab/Runbooks/06-takeover.md). It no longer holds `mv3` or `ov3`.
 
 ### mv3: Power-off and start of the whole cluster in order
 
 [notes](docs/todo-notes/mv3.md) · needs `lv3`, `tr3`
 
-- State: Not started.
-- Next: After `lv3` and `tr3`; three VMs will do for the harness.
+- State: The harness is built and tried in three VMs (2026-12-31): `hfs-lab power-off` and `power-on`, [its page](docs/Power-cycle-harness.md). It stops and starts nothing without a manifest.
+- Next: The run on real hosts ([runbook 08](docs/lab/Runbooks/08-power-off-and-on.md)). Not built: rolling maintenance of one node, several volumes on the same guests.
 
 ### ov3: Scripts for canary deployment, fencing, power and restore
 

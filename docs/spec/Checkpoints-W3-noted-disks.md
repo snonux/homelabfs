@@ -1,18 +1,18 @@
 # The proof that a cut frame was never secured, and its check (task cl5)
 
 Part of [W3 daemon retention](Checkpoints-W3-daemon-retention.md#a-disk-with-the-trace-of-a-loss-is-no-witness).
-Read this before changing `tornwitness.Scan`, `Result.Unproved`, the receiver's notes of
+Read before changing `tornwitness.Scan`, `Result.Unproved`, the receiver's notes of
 a loss or the plan of `journal-repair-tail`. 2026-12-25, task cl5-l1 (`REVIEW-cl5.md`,
-parts 2 to 5, and the owner's order of that day to turn the question round); **OPEN until
+parts 2 to 5, and the owner's order to turn the question round); **OPEN until
 reviewed**, and the repair stays for disposable data only.
 
-> **Summary (not normative; the text below decides).** What: the one rule by which
+> **Summary (not normative; the text below decides).** What: the rule by which
 > `journal-repair-tail` cuts a half frame, and why every other disk is refused.
 > When: before a change to the scan, the notes of a loss, the birth record or the plan.
 > Sections: the rule; the table of what a disk can hold; the loss without a trace (six
 > cases for the owner, the note of the ends, the price); the birth record; the places
 > that learn of a loss or of damage
-> (one table, checked by a test); the checks; the runs on FreeBSD's ZFS.
+> (a tested table); the checks; the runs on FreeBSD's ZFS.
 
 ## The rule
 
@@ -344,7 +344,7 @@ the copy takes no frame until the next start.
 | `normalnode.CatchUp.certified`, `normalnode.catchUpRound.framesOf` | an inspection of the replica or a start (r15) reads the journals: one is unknown (`readJournals` asks `doubt`), refused, gone or damaged | no answer, only the error; no write or trace. The receiver learns of it by `Holds` or at the next start |
 | `normalnode.CatchUp.planStreams`, `normalnode.CatchUp.lookUnopened`, `normalnode.CatchUp.compareWords`, `normalnode.Node.planDiskFrom`, `normalnode.Node.diskOfLook`, `normalnode.planDisk.all`, `normalnode.planDisk.doubt`, `normalnode.planDisk.onlyLate`, `normalnode.planDisk.ownDoubt`, `normalnode.planDisk.passesAbsent`, `normalnode.planDisk.readsOwn`, `normalnode.planDisk.readAside`, `normalnode.planDisk.beginCuts`, `normalnode.SharedJournals.cutEnd`, `normalnode.SharedJournals.cutEnds` | a takeover's plan, or a node's facts, cannot read or place a journal or copy, or finds the trace of a loss (`CatchUp.lostFrames`) or an end set aside | a wait or a block, never *no block*; a cut own end alone is none with a takeover's keys. No write, no trace. `begin` made that for what a round does not know; the receiver learns of it by `Holds` or the next open |
 | `normalnode.CatchUp.openEarlier`, `normalnode.catchUpRound.doubt`, `normalnode.CatchUp.noteLost`, `normalnode.SharedJournals.Damaged`, `normalnode.SharedJournals.Torn` | an earlier journal of this node does not open, or a closure checkpoint covers more than a copy has | the round: `NoteLost` for each short copy; `NoteDoubt` if the node's confirmations cannot be read, and if an own journal does not open and a look for its cut end fails twice with an error of the disk (Q1; a cut end, a journal without a frame, a limit and an error that is not the disk's are no damage: S4, U3, U4); all before the receiver is given to the round, so before a frame |
-| `normalnode.CatchUp.copyExtent`, `normalnode.CatchUp.holds`, `normalnode.CatchUp.refusedCopies`, `normalnode.retiredState.refusedCopies`, `normalnode.CatchUp.adminCopies`, `normalnode.CatchUp.refusals`, `normalnode.CatchUp.inventory` | the round does not know all that the node confirmed, or a copy lost frames | they refuse to release, retire or serve and show it in the status; the trace was made at `begin` |
+| `normalnode.CatchUp.copyExtent`, `normalnode.CatchUp.holds`, `normalnode.CatchUp.refusedCopies`, `normalnode.retiredState.refusedCopies`, `normalnode.CatchUp.adminCopies`, `normalnode.CatchUp.refusals`, `normalnode.CatchUp.AdminReplicationLag`, `normalnode.CatchUp.inventory` | the round does not know all that the node confirmed, or a copy lost frames | they refuse to release, retire or serve and show it in the status; the trace was made at `begin` |
 | `normalnode.closure.writeFirstSeal` | the just-synced seal differs on readback | no durable reply, installation or release. Only a test caller exists. It keeps the journal and makes no trace. A live caller needs durable damage reporting |
 | `normalnode.Node.gatedInventory`, `normalnode.CatchUp.checkGatedCopies` | a gated survey cannot establish a complete, usable inventory or read the covered ends | refuse capture. The receiver notes loss on open and repeats failed reads in `Holds`. An unreadable closure store alone stops the survey without a journal trace. No trim on this path |
 | `normalnode.CatchUp.trimAll`, `normalnode.CatchUp.holdBut`, `normalnode.heldRoom.release`, `normalnode.heldRoom.sparesTrim` | the same, asked by retention | nothing is trimmed and room is held; no own trace |

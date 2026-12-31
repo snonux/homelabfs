@@ -553,7 +553,7 @@ rebased link targets, into parts under a folder named after it, each under
 48 KiB is cut at a `###` or `####` heading). The index ends with a section map: an
 `<a id>` per old heading, so every old `DOC.md#anchor` link still lands, one
 click from the part. The parts table gives the old line ranges for line
-citations. The parts folder gets one indented line under the doc in
+citations. The parts folder is named on the line of the doc in
 `docs/Index.md` (`SPLITS` in `doc_index.py`), with the number of parts and
 their size classes; the doc's Parts table says what each part holds. The split's config is in
 `split_doc.py` (a doc that is mostly prose before its first `##` sets `keep`

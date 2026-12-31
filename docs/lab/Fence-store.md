@@ -17,7 +17,8 @@ attestation key.
 
 Decided 2026-12-25 by the owner: f3 gets no second storage device. The store and its copy need two pools, and that rule
 [is not loosened](../spec/Fence-store.md#a-host-with-one-device). So **do not begin** the window, the installation or the closed configurations below: with
-those configurations and no guard, no lab guest starts any more. Do not make a second pool on a partition or in a file of f3's disk, and not two datasets in `zroot`.
+those configurations and no guard, no lab guest starts any more. Do not make a second pool on a partition or in a file of f3's disk, and not two datasets in `zroot`: `store-check` refuses all three.
+It has to see the disk of each pool, so make both on plain names (`ada1`, `nda0p2`), not on a label (`gpt/…`), which it refuses too. Two names can still be one device (two paths, volumes of one RAID card, namespaces of one NVMe device): compare `diskinfo -s` of both. Tried on real pools in a VM on 2026-12-31.
 The steps stay here for a host that has two devices. The guard stays off, and `vms.sh` starts guests as before.
 
 **When a node must be known to be dead,** a person looks. For the lab guests `hfs-test0` to `hfs-test2` only:
@@ -108,7 +109,7 @@ The first and third line must be the noted `helper-sha256`, the second that of
 Steps 2 and 3 in the other order are safe too: until both are done no guest starts.
 For a second attempt begin at step 4 and leave out the second half of 6, and 7. The
 same two lines give the same file, so the allowlist still fits; if step 10 says
-that it does not, stop: a new allowlist needs a new store, which is an own slice.
+that it does not, stop: a new allowlist needs a new store, [in this order](../spec/Takeover/21-a-node-that-comes-back.md#a-lost-floor-and-a-new-key-of-the-broker).
 
 ## Install (once)
 
@@ -227,7 +228,7 @@ guests would not know which launches were revoked. So:
 - start none of the three guests again. One that still runs may keep running; if
   it must go down, shut it down from inside. That is no fence proof;
 - the three enrolled guests stay unavailable for this policy;
-- a way back is an own slice. The safe direction is new guests with new VM
+- a way back is an own slice ([the order for a store that is whole](../spec/Takeover/21-a-node-that-comes-back.md#a-lost-floor-and-a-new-key-of-the-broker) is not enough). The safe direction is new guests with new VM
   UUIDs, a new key, allowlist, store and copy, so that no old launch or
   attestation can match.
 

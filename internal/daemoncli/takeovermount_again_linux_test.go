@@ -239,22 +239,17 @@ func TestAMountGoesOnBesideANewB(t *testing.T) {
 	}
 }
 
-// Only the daemon of C ended, and its guest runs on. No takeover is possible beside that: the export stays closed until the guest was
-// stopped too.
-func TestNoMountComesBackInALivingGuest(t *testing.T) {
+// Only the daemon of C ended, twice, and its guest runs on. The daemon that runs says itself that the ones before it are over, so no guest
+// but that of A is stopped, no word of the operator is needed, and the mount at C goes on.
+func TestAMountComesBackInALivingGuest(t *testing.T) {
 	l := newAgainLab(t)
-	l.stopOne(2)
-	l.startsHere(2)
-	l.closed(2)
-	l.p.await("the refusal", func() bool {
-		r, _, err := l.give(2, "takeover-start", append(l.named(), "--stops-recorded")...)
-		return refusedWith(r, err, takeover.BlockCannotFence)
-	})
-	l.shut(2)
-	l.goesDown(2)
-	l.rises(2, 42)
-	l.closed(2)
-	l.takesOver("--stops-recorded")
+	for range 2 {
+		l.stopOne(2)
+		l.startsHere(2)
+		l.closed(2)
+	}
+	l.takesOver()
+	l.nowStops(1, 0, 0)
 	l.servesFiles()
 }
 

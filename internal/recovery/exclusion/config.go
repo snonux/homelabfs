@@ -108,6 +108,9 @@ type Config struct {
 	// to be one of Runs. An error if one cannot be read.
 	Creators func(context.Context, record.NormalAuthority) ([]record.Launch, error)
 	Orders   Orders
+	// Ended are the launches under the authority of a node of the pair that ended before the one that runs there now, in the same launch of
+	// its guest, as that node says (Takeover part 21, "A daemon that was started again in its guest"). Nil: no node says that of any.
+	Ended func(ctx context.Context, a record.NormalAuthority, node record.UUID) ([]Run, error)
 	// Floors gives those of a node of the pair.
 	Floors func(node record.UUID) (Floors, error)
 	Clock  transport.Clock
@@ -166,7 +169,7 @@ func New(cfg Config) (*Excluder, error) {
 
 // Exclusion is the whole of it for takeover.CloseConfig.
 func (e *Excluder) Exclusion() *takeover.Exclusion {
-	return &takeover.Exclusion{Step: e, Domains: e.Domains, Proofs: e.Proofs, Verifier: verifier{e}, Look: e.Look}
+	return &takeover.Exclusion{Step: e, Domains: e.Domains, Proofs: e.Proofs, Verifier: verifier{e}, Look: e.Look, Ended: e.Ended}
 }
 
 func (e *Excluder) enrolled(t codec.Target) bool {

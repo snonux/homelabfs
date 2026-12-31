@@ -10,18 +10,19 @@ import "unicode"
 // MaxFenceBytes is the most of FenceAsk.Bytes and FenceSaid.Bytes.
 const MaxFenceBytes = 512 << 10
 
-// What a FenceAsk wants. The first two are about the authority of the header.
+// What a FenceAsk wants. The first two and the last are about the authority of the header.
 const (
 	FenceJoin      uint8 = iota + 1 // keep this join record of the launch that asks
 	FenceJoins                      // the join records that the node has
 	FenceFloor                      // the floor of the guest VM
 	FenceKeepFloor                  // keep what the broker signed about the guest VM
+	FenceEnded                      // the join records of the launches of the node that ended before the one that answers, in the same launch of its guest
 )
 
 // FenceAsk is kind 56, node to node. Ask is as in StepAsk.
 type FenceAsk struct {
 	Ask   UUID
-	What  uint8 `wire:"enum=1:4"`
+	What  uint8 `wire:"enum=1:5"`
 	VM    *UUID
 	Bytes []byte `wire:"max=524288"`
 }

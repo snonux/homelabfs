@@ -17,7 +17,6 @@ Every row below has passed or is covered in VMs (`tools/cloud/takeover.sh`, `too
 | **A network from the guests to an etcd outside of their host** | An etcd on the host whose guest is stopped is no witness. The lab's switch `hfslab` has no uplink and no NAT, and the guests have no default route | A reviewed change of the lab's network. No route or NAT by hand for a run |
 
 The commands that run the broker and let a stopped guest start again, and what [gives each guest its launch file at each boot](../../spec/Takeover/11-broker-process.md#how-a-guest-learns-its-launch), are built since 2026-12-31: [`broker-run`](../../spec/Takeover/11-broker-process.md#broker-run-as-built) and [`grant`](../../spec/Takeover/11-broker-process.md#grant-as-built), tried in VMs only. A person carries `ask/` and `answer/`, [as it says there](../../spec/Takeover/11-broker-process.md#broker-run-as-built).
-And [two points](../../spec/Takeover/11-broker-process.md#c3-at-the-node) of the review of the broker's side that are due "before a real use": 3 and 6.
 
 **So an agent that comes here first checks this table.** If one line still holds, do section 1, write down which line, and stop.
 
@@ -56,8 +55,8 @@ Each line is a sheet of its own with a second reader. Do not begin one before th
    `authority-first-identity` and `authority-first` need `--disposable-validation`; the others do not know it. The formation directory is empty, 0700, and has the same new UUID as its name on all three. **Then carry the files between the nodes:** each node's
    `NODE.attestation.json`, and after that each node's `NODE.receipt.json`, unchanged into the directory of the other two, 0600, written under another name and then renamed
    ([ordered first launch](../../spec/Replication-protocol-W1-config.md#ordered-first-launch)). Without them it never ends. `status` says when it has formed.
-8. **`takeover-floors --config FILE --volume UUID --new-guests`, once on each node, while all three run.** Forgotten, no takeover is possible, and with A lost it is too late.
-   `--new-guests` only for a new cluster: it is a person's word that no broker ever stopped these guests.
+8. **`takeover-floors --config FILE --volume UUID --new-guests`, once on each node, while all three run.** Forgotten, no takeover is possible.
+   If the disk of one node is gone for good, `--node-gone NODE` settles it from the third one: [what that means](../../spec/Takeover/21-a-node-that-comes-back.md#a-lost-floor-and-a-new-key-of-the-broker). `--new-guests` only for a new cluster: it is a person's word that no broker ever stopped these guests.
 9. **`takeover-plan` on B and on C**, exit code 0 and no block. Give it with the three names: `--volume`, `--lost-node` (A's node), `--authority` (they stand under `found` if you leave them out). Under `not_known` is what it cannot see; it is never to be taken for fine.
 10. **The inventory, while all runs:** `homelabfs fence-statement` in each guest, the statements to the host at once, and there `hfs-fence inventory`, first as a trial and later with the run of the plan:
    [the steps](../../spec/Takeover/11-broker-process.md#who-writes-the-inventory). Again for each guest that started again, and behind each change of a configuration. Without it the broker stops nothing, and with A lost it is too late.

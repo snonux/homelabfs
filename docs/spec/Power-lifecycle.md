@@ -16,11 +16,15 @@
 
 All-origin lifecycle contract (`gz3`, 2026-10-31): shutdown and cold boot use
 [Takeover's complete source/issued-frontier recovery](Takeover.md#all-origin-transition-state-machine),
-not a fixed-owner prefix or placement majority. This protocol remains unimplemented
-and adds no VM/power permission or lab/test approval.
+not a fixed-owner prefix or placement majority. This protocol
+adds no VM/power permission or lab/test approval.
 
-Status: design contract for `hv3`, 2026-10-28. Lifecycle implementation and
-approved runtime evidence remain pending (`mv3`). This document authorizes no
+> **2026-12-31, `mv3`:** a full shutdown and cold start in order is built as a harness outside of the daemon,
+> tried in VMs, never on a real host: [what it does and where it differs from this text](../Power-cycle-harness.md).
+> Rolling maintenance and the runner's recovery of an interrupted takeover are not built.
+
+Status: design contract for `hv3`, 2026-10-28. Evidence from real hosts
+remains pending (`mv3`). This document authorizes no
 installation, test run, VM lifecycle window, mount operation or physical power
 action. It covers disposable lab/canary identities and synthetic data only.
 

@@ -112,7 +112,7 @@ func (m ShutMark) shutText() []byte {
 // Stopped holds the lifetime lock of a directory in which no daemon runs, whether it is shut or not. No launch comes from it.
 type Stopped struct {
 	dir  string
-	lock *os.File
+	lock *nodeLock
 	now  []byte // node.json as it is
 	mark *ShutMark
 	raw  []byte // of the mark
@@ -124,9 +124,9 @@ func HoldStopped(dir string, node fsapi.UUID) (_ *Stopped, retErr error) {
 		return nil, err
 	}
 	name := filepath.Join(dir, "node.json")
-	lock, err := openPrivate(name)
+	lock, err := lockNode(dir)
 	if err != nil {
-		return nil, nodeError(name, err)
+		return nil, err
 	}
 	s := &Stopped{dir: dir, lock: lock}
 	defer func() {
@@ -134,10 +134,7 @@ func HoldStopped(dir string, node fsapi.UUID) (_ *Stopped, retErr error) {
 			retErr = errors.Join(retErr, s.Close())
 		}
 	}()
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return nil, fmt.Errorf("exclusive node lifecycle: a daemon of this node runs, or another command: %w", err)
-	}
-	if err := sameFile(lock, name); err != nil {
+	if err := sameFile(lock.File, name); err != nil {
 		return nil, err
 	}
 	return s, s.read(node)

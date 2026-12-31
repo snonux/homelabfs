@@ -57,6 +57,9 @@ type Exclusion struct {
 	// Look says why C3 could never come to its end with this pair, as an error of WaitFor. It asks no broker. NoRecordedStop counts
 	// only before D2 (fences). Nil says nothing, and then no launch is held against the join records.
 	Look func(ctx context.Context, a record.NormalAuthority, pair [2]record.Launch) error
+	// Ended are the launches of the nodes of the pair that ended before the ones of the pair, in the same launch of their guest. The answer of
+	// the later launch to C2 closes them too. Nil: none.
+	Ended func(ctx context.Context, a record.NormalAuthority, pair [2]record.Launch) ([]record.Launch, error)
 }
 
 func (e *Exclusion) whole() bool {

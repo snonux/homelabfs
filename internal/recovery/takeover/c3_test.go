@@ -30,7 +30,8 @@ type whole struct {
 	t     *testing.T
 	rig   *exclusiontest.Rig
 	runs  []exclusion.Run
-	disks map[record.UUID]*vfstest.Cut // of the floors of C, for a seat at B, and the other way round
+	ended func(node record.UUID) ([]exclusion.Run, error) // of the nodes, nil: none is over
+	disks map[record.UUID]*vfstest.Cut                    // of the floors of C, for a seat at B, and the other way round
 	open  []func() error
 }
 
@@ -73,7 +74,13 @@ func (w *whole) excludes(self record.Launch, disk *vfstest.Cut, asks *participan
 			return slices.Clone(w.runs), nil
 		},
 		Creators: func(context.Context, record.NormalAuthority) ([]record.Launch, error) { return nil, nil },
-		Floors:   func(n record.UUID) (exclusion.Floors, error) { return floors[n], nil }})
+		Ended: func(_ context.Context, _ record.NormalAuthority, n record.UUID) ([]exclusion.Run, error) {
+			if w.ended == nil {
+				return nil, nil
+			}
+			return w.ended(n)
+		},
+		Floors: func(n record.UUID) (exclusion.Floors, error) { return floors[n], nil }})
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -389,6 +396,49 @@ func TestTheOperatorKnowsOfTheRecordedStops(t *testing.T) {
 		refused := new(Refused)
 		if !errors.As(err, &refused) || len(refused.Lines) != 1 || refused.Lines[0].Name != BlockCannotFence || !strings.Contains(refused.Lines[0].Needs, "--stops-recorded") {
 			t.Errorf("without a word: %v", err)
+		}
+	}
+}
+
+// A daemon of B and one of C from before the takeover ran in the guests in which the pair lives. The answer of the later launch to C2 closes the
+// earlier one too, once its node says that it is over: no guest of the pair is stopped, and each close is in the log as an answer. A node that
+// goes away before C4 is waited for.
+func TestALaunchThatEndedBeforeThePairIsClosedByIt(t *testing.T) {
+	for _, self := range []record.Launch{LaunchOf(NodeB, LifeB), LaunchOf(NodeC, LifeC)} {
+		w := newWhole(t)
+		olderB, olderC := LaunchOf(NodeB, 40), LaunchOf(NodeC, 41)
+		w.runs = append(w.runs, exclusion.Run{Daemon: olderB, Guest: w.runs[1].Guest, Generations: []record.UUID{IDOf(70)}},
+			exclusion.Run{Daemon: olderC, Guest: w.runs[2].Guest, Generations: []record.UUID{IDOf(71)}})
+		away := false
+		w.ended = func(n record.UUID) (out []exclusion.Run, _ error) {
+			if away {
+				return nil, errors.New("no answer")
+			}
+			for _, r := range w.runs[3:] {
+				if r.Daemon.Node == n {
+					out = append(out, r)
+				}
+			}
+			return out, nil
+		}
+		s := w.Sit(self, NewStageDisk(t, 2))
+		a, err := s.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		away = true
+		if got := s.Waits(a); got != "WAITING(discovery)" {
+			t.Fatal(got)
+		}
+		w.stops(0, 0, 0)
+		away = false
+		if got := s.Run(a); got != AtC4 {
+			t.Fatal(got)
+		}
+		w.stops(1, 0, 0)
+		f := s.Fenced(t, a)
+		if len(f) != 5 || !f[LaunchOf(NodeA, LifeA)] || f[olderB] || f[olderC] {
+			t.Fatal(f)
 		}
 	}
 }

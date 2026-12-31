@@ -62,8 +62,10 @@ const ReportLast = ReportServe
 // The eleventh one is that it takes the asks of an attempt in which the sequencer stays and the partner alone is replaced (trigger 7 of StepAsk),
 // and a report of the pair that gives the partner up: it would refuse D3 of one, with A already stopped.
 // The twelfth one is that it reads the word that the copies have all journals of the sequencer (SequencerJournals).
+// The thirteenth one is that it says which launches of its own ended before it (FenceEnded): found behind C1, a build that does not would
+// leave the attempt waiting for an end that the node knows.
 // Whoever changes what an ask means, or adds a record that a survey has to read, raises it.
-const AsksLast = ReportLast + 12
+const AsksLast = ReportLast + 13
 
 // ReportAsk is kind 54, controller to node. Ask is as in StepAsk. Promise is the SHA-256 of the promise that the node
 // gave the attempt, and its predecessor is the authority of the header. Digest and Total are of the whole of which Bytes
