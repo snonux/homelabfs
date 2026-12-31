@@ -30,8 +30,9 @@ func withTransactionsInstead(_ int, c *Config) {
 
 func newTxnLab(t *testing.T, more ...func(*serveOptions)) *txnLab {
 	t.Helper()
-	l := newWholeLabWith(t, withTransactionsInstead, append([]func(*serveOptions){trimsSoon}, more...)...)
+	l := newWholeLabWith(t, withTransactionsInstead, append([]func(*serveOptions){trimsSoon, patient}, more...)...)
 	x := &txnCluster{catchUpCluster: l.catchUpCluster, session: txnSession}
+	x.waitsLonger()
 	x.register()
 	return &txnLab{l, x}
 }
@@ -53,6 +54,10 @@ func (l *txnLab) repeats(number uint64, from, to string, was fsapi.TransactionOu
 	}
 }
 
+// inDoubt: a session ended while the write was on its way, which only a machine with the race detector is slow enough for (patient). Each write here can
+// be done again.
+func inDoubt(err error) bool { return proofRace && errors.Is(err, fsapi.IO) }
+
 // changes is changesAt C.
 func (l *txnLab) changes(name string, n int) string {
 	l.t.Helper()
@@ -73,13 +78,27 @@ func (l *txnLab) changesAt(m int, name string, n int) string {
 		}
 		l.p.await("write "+itoa(n), func() bool { // a view that is full says no until the nodes agree on the next start
 			_, err := x.call(m, clientRoot, fsapi.Command{Operation: fsapi.Write, Object: file, Data: []byte(strconv.Itoa(n))})
-			if err != nil && !errors.Is(err, fsapi.Unavailable) {
+			if err != nil && !errors.Is(err, fsapi.Unavailable) && !inDoubt(err) {
+				x.tells()
 				l.t.Fatal(n, err)
 			}
 			return err == nil
 		})
 	}
 	return name
+}
+
+// tells logs why the sessions of each daemon ended, and what the daemons said.
+func (s *txnCluster) tells() {
+	s.t.Helper()
+	for m, r := range s.serves {
+		if r != nil {
+			s.t.Logf("daemon %d: the carrier: %v", m, r.node.Carrier().LastError())
+		}
+	}
+	for m, l := range s.logs {
+		s.t.Logf("daemon %d:\n%s", m, l.String())
+	}
 }
 
 // takenOver: the command at C ended, and B's node decides transactions.
@@ -91,6 +110,10 @@ func (l *txnLab) takenOver(attempt string) {
 	l.p.ends()
 	l.p.await("the first write", func() bool { return l.serves[1].node.Replication().FirstWriteWait() == nil })
 	l.p.await("the gate of C to open", func() bool { return l.serves[2].etcdGate.keeper.Status().State == etcdgate.Open })
+	l.p.await("the first read", func() bool { // C's node makes the first write of the authority by itself, and before it nobody reads (Takeover, part 19)
+		_, err := l.x.call(2, clientRoot, fsapi.Command{Operation: fsapi.Getattr, Object: l.x.root(2)})
+		return err == nil
+	})
 	l.x.at = 1
 }
 

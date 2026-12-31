@@ -536,6 +536,7 @@ func TestWhoShowsACut(t *testing.T) {
 			"closure.go roleState.sequencer: m.Coverage",
 			"closure.go roleState.sequencer: published.base",
 			"closure.go roleState.sequencer: view.later",
+			"closure.go roleState.sequencer: view.starts",
 			"closure.go roleState.stream: c.published",
 			"closure.go roleState.stream: published.frames",
 			"run_roles.go roleState.machineWithRuns: c.published",
