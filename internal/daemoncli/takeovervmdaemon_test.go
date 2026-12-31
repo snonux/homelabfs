@@ -30,7 +30,7 @@ const (
 
 	vmFiles = 8 // that a client writes, one after the other
 	vmPause = 100 * time.Millisecond
-	vmPace  = 2 * time.Second // of a client with a steady pace
+	vmPace  = 5 * time.Second // of a client with a steady pace
 )
 
 func vmFile(client string, n int) string { return client + itoa(n%vmFiles) }

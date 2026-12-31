@@ -18,11 +18,12 @@ const rowStall = time.Minute
 
 // newThreeVolumes makes three volumes on the three nodes. Each has a daemon of its own on every node, with its own directories and port,
 // and another node as its A: volume s has it on host s, its B on the next host and its C on the one after. A node has one ID for all, and
-// one etcd, one cluster and one fence broker serve them all. Their clients write at a steady pace: each checkpoint of an A reads its
-// whole history, as nothing is trimmed, and in an hour of writes at full speed that grows beyond what nine daemons can read here.
+// one etcd, one cluster and one fence broker serve them all. Their clients write at a steady pace: at full speed nine
+// daemons fill the emulated processors, and each checkpoint of an A, which reads its whole history as nothing is trimmed, takes minutes.
 func newThreeVolumes(t *testing.T) (all [3]*takeoverVMs) {
 	t.Helper()
-	t.Setenv("MEM", "3072") // three daemons in a VM
+	t.Setenv("MEM", "3072") // three daemons in a VM, which leave it no free processor time if it is emulated
+	t.Setenv("SSH_PATIENCE", "30")
 	volumes := []record.UUID{uuidN(7), uuidN(8), uuidN(9)}
 	for s := range all {
 		x := &takeoverVMs{labVMs: newLabVMs(t, withVMTakeover), at: 2, lost: 0, next: 1, volumes: volumes, memory: "400MiB"}

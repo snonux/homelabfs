@@ -13,6 +13,7 @@
 #
 # HFS_VM_ARGS: more arguments for QEMU at a start, such as another disk. MEM and TB, both in MB: the
 # memory of the VM, and of QEMU's translated code, which else grows to 1 GB for each emulated VM.
+# SSH_PATIENCE: how many seconds a login may take (5); a VM with no free processor time needs more.
 #
 # Files: HFS_VMS (default ~/hfs-vms)/NAME. ssh listens on 127.0.0.1:PORT only. Every VM has a
 # second disk, data.img, 8 GB (DATA=16G for another size): FreeBSD's gets the pool `hfsdata0`, as the lab guests have. All VMs
@@ -140,7 +141,7 @@ on_vm() { # NAME [COMMAND...]
 
 ssh_to() { # NAME: sets SSH, the arguments of ssh for this VM
 	local dir=$VMS/$1
-	SSH=(-i "$dir/key" -o IdentitiesOnly=yes -o IdentityAgent=none -p "$(cat "$dir/port")" -o BatchMode=yes -o ConnectTimeout=5 -o LogLevel=ERROR \
+	SSH=(-i "$dir/key" -o IdentitiesOnly=yes -o IdentityAgent=none -p "$(cat "$dir/port")" -o BatchMode=yes -o ConnectTimeout="${SSH_PATIENCE:-5}" -o LogLevel=ERROR \
 		-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$dir/known_hosts" root@127.0.0.1)
 }
 
