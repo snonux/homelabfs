@@ -182,7 +182,7 @@ func (s *SuccessorFiles) installed() (record.NormalAuthority, record.Hash, error
 }
 
 func (s *SuccessorFiles) path(hash record.Hash) string {
-	return s.name + successorInfix + hex.EncodeToString(hash[:])
+	return SuccessorName(s.name, hash)
 }
 
 // load returns the stored successor of that hash. False with no error means that there is
@@ -297,4 +297,10 @@ func HasSuccessorFiles(name string) (bool, error) {
 	s := &SuccessorFiles{name: name}
 	err := s.each(successorInfix, 2*len(record.Hash{}), func(os.DirEntry) error { found = true; return nil })
 	return found, err
+}
+
+// SuccessorName is the file of the successor with that hash beside the installed authority file, whether it is there or not. For a reader that is no
+// daemon: it has to compare the hash itself.
+func SuccessorName(installed string, hash record.Hash) string {
+	return installed + successorInfix + hex.EncodeToString(hash[:])
 }

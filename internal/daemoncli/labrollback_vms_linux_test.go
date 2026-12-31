@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,9 +17,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
-	"git.buetow.org/homelabfs/internal/checkpoint/closure"
 	"git.buetow.org/homelabfs/internal/journal/record"
-	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
 )
 
@@ -95,29 +92,20 @@ func (r *vmRollback) mounts() {
 	r.mount()
 }
 
-// lays receives the held snapshots, as a backup does, and puts the set on A's VM.
+// lays packs the held snapshots on each VM while the daemons serve, and seals the set on A's VM.
 func (r *vmRollback) lays(set *evidenceSet) {
 	t := r.t
 	t.Helper()
-	limits := evidenceLimits
-	evidenceLimits = segment.OriginLimits{}
-	defer func() { evidenceLimits = limits }()
-	r.receive(set)
-	set.streams = r.streams()
-	target, in, err := set.received(0)
-	if err != nil {
-		t.Fatal(err)
+	packs, id := r.op+"/packs", set.id.String()
+	r.on(0, nil, "mkdir -m 700 "+packs)
+	for m, papers := range []string{" --papers", "", ""} {
+		began, own := time.Now(), r.op+"/own"
+		out := r.on(m, nil, "mkdir -m 700 "+own+" && "+r.program()+"snapshot pack --config "+r.dir+"/config.json --set "+id+" --allowlist "+r.dir+"/allow.json --entries "+r.dir+"/set-"+id+" --out "+own+papers)
+		t.Logf("%s packed in %v: %s", r.names[m], time.Since(began).Round(time.Second), out)
+		r.on(0, bytes.NewReader(r.on(m, nil, "tar -C "+own+" -cf - .")), "tar -C "+packs+" -xf -")
 	}
-	in.Checkpoint, in.CheckpointInputs = nil, closure.Inputs{Authority: set.auth}
-	laysOut(t, target, in)
-	r.signer = hex.EncodeToString(in.Signer)
-	pack := exec.CommandContext(t.Context(), "tar", "-C", target, "-cf", "-", ".") //nolint:gosec // a folder of this test
-	raw, err := pack.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.on(0, bytes.NewReader(raw), "mkdir -m 700 "+r.op+"/set && tar -C "+r.op+"/set -xf -")
-	t.Logf("the set has %d KiB", len(raw)>>10)
+	r.signer = r.says(0, "snapshot key --out "+r.op+"/signer")["signer"].(string)
+	t.Logf("sealed: %v", r.says(0, "snapshot seal --set "+id+" --packs "+packs+" --key "+r.op+"/signer --destination "+r.names[0]+" --out "+r.op+"/set"))
 }
 
 // carries brings a file of the operator from one VM to another one.

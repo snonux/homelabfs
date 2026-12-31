@@ -374,13 +374,12 @@ uses the file, so the daemon must be able to read that directory.
 `homelabfs snapshot COMMAND --config FILE --set UUID` (ab5) sends one
 [barrier operation](Backup-policy.md#admin-barrier-operations) to the
 `replication-serve` socket of that node, which must be the sequencer, and
-prints the barrier's state as JSON. `barrier` also takes `--closure`,
+prints its state as JSON. `barrier` also takes `--closure`,
 `--allowlist FILE`, `--plan-sha256`, `--expected-authority-sha256` and
 optional `--gate-ms`, `--cut-ms`, `--hold-ms`; `hold-ack` takes `--ack FILE`;
 `release` takes `--abort` and then fails unless the set is `ABORTED`; `status`
-nothing more. No command waits. `hold` runs on each storage host and snapshots and holds its datasets ([the hold tool](Backup-policy/05-hold-tool.md)). `rollback-preview` takes only `--config` and
-[always fails today](Backup-policy/03-stale-clients-restore-sn09-sn10.md#rollback-preview-today),
-naming what a preview still lacks. There is no client for `backup-release`.
+nothing more. No command waits. `hold` runs on each storage host ([the hold tool](Backup-policy/05-hold-tool.md)). `pack`, `seal`, `key`: [a set to keep](Backup-policy/06-pack-and-seal.md). `rollback-preview` takes only `--config` and
+[always fails today](Backup-policy/03-stale-clients-restore-sn09-sn10.md#rollback-preview-today). There is no client for `backup-release`.
 
 Static normal-node membership and the durable node-lifetime API use a separate
 [static cluster configuration](Static-cluster.md); they are not wired into this

@@ -23,8 +23,7 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// The files of a directory with a received set, beside the components themselves. No tool of this repository exports a set yet, so whoever received
-// one puts them there.
+// The files of a directory with a received set, beside the components themselves. SealSet writes them.
 const (
 	SetComponents   = "components.json" // SetComponent of each dataset
 	SetAllowlist    = "allowlist.json"
