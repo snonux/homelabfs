@@ -34,7 +34,7 @@ func TestReview6dALaggingNodeMakesTheSameStartOrWaits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in, _, err := p[0].evidence(t.Context(), w.authority, hash, record.Hash{})
+	in, _, err := p[0].evidence(t.Context(), w.authority, hash, record.Hash{}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,8 +131,8 @@ func TestReview6dMakeSaysThatAFrameIsMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	full, gone := p.frames, 0
-	p.frames = func(ctx context.Context, a record.NormalAuthority, start *origintxn.Start) (streamFrames, error) {
-		all, err := full(ctx, a, start)
+	p.frames = func(ctx context.Context, a record.NormalAuthority, start *origintxn.Start, through uint64) (streamFrames, error) {
+		all, err := full(ctx, a, start, through)
 		own := all.journals
 		for i := range own {
 			own[i].Frames = slices.DeleteFunc(own[i].Frames, func(raw []byte) bool {

@@ -55,18 +55,18 @@ func review6d3OneStreamCut(t *testing.T, w *startsWorld) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	full, _, err := p.evidence(t.Context(), a, hash, record.Hash{})
+	full, _, err := p.evidence(t.Context(), a, hash, record.Hash{}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	newest, made := newestSlot(full.Evidence.Journals, hash), map[uint64]int{}
 	for limit := 100; limit < 16<<10; limit += 900 {
-		p.frames = func(ctx context.Context, a record.NormalAuthority, start *origintxn.Start) (streamFrames, error) {
-			all, err := r.framesOf(ctx, a, hash, start, 32<<20)
+		p.frames = func(ctx context.Context, a record.NormalAuthority, start *origintxn.Start, _ uint64) (streamFrames, error) {
+			all, err := r.framesOf(ctx, a, hash, start, 32<<20, 0)
 			if err != nil {
 				return all, err
 			}
-			frames, end, upTo, err := framesBehind(ctx, r.own.OriginSource, hash, start.At(r.own.Stream()), 0, limit)
+			frames, end, upTo, err := framesBehind(ctx, r.own.OriginSource, hash, start.At(r.own.Stream()), 0, limit, 0)
 			if end > 0 {
 				all.ends, all.upTo = map[record.OriginStream]uint64{r.own.Stream(): end}, upTo
 			}
@@ -112,7 +112,7 @@ func review6d3AnyBound(t *testing.T, w *startsWorld) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		full, _, err := p.evidence(ctx, a, hash, base)
+		full, _, err := p.evidence(ctx, a, hash, base, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -139,7 +139,7 @@ func review6d3AnyBound(t *testing.T, w *startsWorld) {
 			}
 		}
 		for limit := 200; limit < 80<<10; limit += 3000 + limit/6 {
-			cut, err := w.svc[roleC].current().framesOf(ctx, a, hash, full.Evidence.Start, limit)
+			cut, err := w.svc[roleC].current().framesOf(ctx, a, hash, full.Evidence.Start, limit, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -177,8 +177,8 @@ func review6d3AnyBound(t *testing.T, w *startsWorld) {
 				t.Fatal(err)
 			}
 			q.starts = review6d3Store(t, disk, full)
-			q.frames = func(ctx context.Context, a record.NormalAuthority, start *origintxn.Start) (streamFrames, error) {
-				return w.svc[roleC].current().framesOf(ctx, a, hash, start, limit)
+			q.frames = func(ctx context.Context, a record.NormalAuthority, start *origintxn.Start, _ uint64) (streamFrames, error) {
+				return w.svc[roleC].current().framesOf(ctx, a, hash, start, limit, 0)
 			}
 			from := record.Hash{}
 			if s := full.Evidence.Start; s != nil {
@@ -208,7 +208,7 @@ func TestReview6d3NoPlaceWithinAWindowIsSaid(t *testing.T) {
 		t.Fatal("dark")
 	}
 	p := w.provers(newTakeoverDisks(w))[0]
-	in, _, err := p.evidence(t.Context(), w.authority, review6bHash(t, w.authority), record.Hash{})
+	in, _, err := p.evidence(t.Context(), w.authority, review6bHash(t, w.authority), record.Hash{}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

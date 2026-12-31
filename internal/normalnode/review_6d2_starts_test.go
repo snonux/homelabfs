@@ -69,7 +69,7 @@ func TestReview6d2FrontiersAndLag(t *testing.T) {
 	}
 	w.spin(30)
 	a, hash := w.authority, review6bHash(t, w.authority)
-	full, err := w.svc[roleC].current().framesOf(t.Context(), a, hash, nil, 32<<20)
+	full, err := w.svc[roleC].current().framesOf(t.Context(), a, hash, nil, 32<<20, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestReview6d2FrontiersAndLag(t *testing.T) {
 	tally := map[string]int{}
 	base := record.Hash{}
 	for range 2 { // from the first baseline, and then from a start in the middle
-		in, _, err := p.evidence(t.Context(), a, hash, base)
+		in, _, err := p.evidence(t.Context(), a, hash, base, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -173,7 +173,7 @@ func TestReview6d2AStreamWithoutSlotsDoesNotStopTheStarts(t *testing.T) {
 		}
 	}
 	t.Logf("C's stream: %d frames, %d bytes, after %d writes of A", frames, size, n)
-	own, err := c.framesOf(t.Context(), w.authority, review6bHash(t, w.authority), nil, bound)
+	own, err := c.framesOf(t.Context(), w.authority, review6bHash(t, w.authority), nil, bound, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
