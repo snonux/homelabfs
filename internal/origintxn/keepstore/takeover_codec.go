@@ -1,8 +1,10 @@
 package keepstore
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 
@@ -55,6 +57,19 @@ type takeoverCodec struct {
 	raw   []byte
 	reads bool
 	err   error
+
+	// in is what a scan reads instead of raw, of which left bytes are left. It drops every frame, and each gets it first (scanTakeover).
+	in      io.Reader
+	left    int64
+	each    func([]byte) error
+	frameAt []byte
+}
+
+func (c *takeoverCodec) rest() int64 {
+	if c.in != nil {
+		return c.left
+	}
+	return int64(len(c.raw))
 }
 
 func (c *takeoverCodec) fail(err error) {
@@ -68,8 +83,13 @@ func (c *takeoverCodec) fixed(b []byte) {
 	case c.err != nil:
 	case !c.reads:
 		c.raw = append(c.raw, b...)
-	case len(c.raw) < len(b):
+	case c.rest() < int64(len(b)):
 		c.fail(errForm)
+	case c.in != nil:
+		n, err := io.ReadFull(c.in, b)
+		if c.left -= int64(n); err != nil {
+			c.fail(fmt.Errorf("%w: %w", errForm, err)) // of a disk scanTakeover says it itself
+		}
 	default:
 		c.raw = c.raw[copy(b, c.raw):]
 	}
@@ -86,17 +106,26 @@ func (c *takeoverCodec) number(n *uint64) {
 // length is that of a list or a run of bytes, each of whose elements has at least one byte.
 func (c *takeoverCodec) length(n int) int {
 	x := uint64(n) //nolint:gosec // a length
-	if c.number(&x); c.reads && x > uint64(len(c.raw)) {
+	if c.number(&x); c.reads && x > uint64(c.rest()) {
 		c.fail(errForm)
 	}
 	if c.err != nil {
 		return 0
 	}
-	return int(x) //nolint:gosec // at most len(c.raw)
+	return int(x) //nolint:gosec // at most what is left
 }
 
 func (c *takeoverCodec) bytes(b *[]byte) {
 	n := c.length(len(*b))
+	if c.reads && c.in != nil && n > record.MaxFrame { // that much only once it is there
+		var all bytes.Buffer
+		got, err := io.CopyN(&all, c.in, int64(n))
+		if c.left -= got; err != nil {
+			c.fail(fmt.Errorf("%w: %w", errForm, err))
+		}
+		*b = all.Bytes()
+		return
+	}
 	if c.reads {
 		*b = make([]byte, n)
 	}
@@ -159,11 +188,31 @@ func (c *takeoverCodec) takeover(t *origintxn.Takeover) {
 	c.fixed(t.Start[:])
 	each(c, &t.Journals, func(j *origintxn.Journal) {
 		c.fixed(j.Node[:])
+		if c.in != nil {
+			check := t.FrameCheck()
+			c.scans(func(raw []byte) error {
+				if err := check(raw); err != nil || c.each == nil {
+					return err
+				}
+				return c.each(raw)
+			})
+			return
+		}
 		each(c, &j.Frames, c.frame)
 	})
-	each(c, &t.Equivalents, func(e *origintxn.Equivalent) { with(c, e, encode, decode) })
+	each(c, &t.Equivalents, func(e *origintxn.Equivalent) {
+		if c.in != nil {
+			c.scansEquivalent(e)
+			return
+		}
+		with(c, e, encode, decode)
+	})
 	each(c, &t.Gone, c.launch)
 	each(c, &t.Witnesses, func(w *origintxn.Witness) {
+		if c.in != nil {
+			c.scansWitness(w)
+			return
+		}
 		c.fixed(w.Authority[:])
 		c.disk(&w.Disk)
 		each(c, &w.Ledger, c.frame)

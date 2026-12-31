@@ -14,7 +14,6 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
-	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
 )
 
@@ -56,30 +55,30 @@ func (n *Node) saveRuns(ctx context.Context, hash record.Hash) ([]string, error)
 	return []string{s.path(hash), s.BasePath(hash)}, s.syncNames(filepath.Dir(s.name))
 }
 
-// brought takes the base that a person put beside the authority file, and gives the evidence in it. ok is false if there is none.
-func (n *Node) brought(ctx context.Context, hash record.Hash) (t origintxn.Takeover, ok bool, err error) {
+// brought takes the base that a person put beside the authority file into the stores of this node. ok is false if there is none.
+func (n *Node) brought(ctx context.Context, hash record.Hash) (ok bool, err error) {
 	s := n.takeover.successors
 	if s == nil {
-		return t, false, nil
+		return false, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	f, _, err := openBase(s.BasePath(hash))
 	if err != nil || f == nil {
-		return t, false, err
+		return false, err
 	}
 	defer func() { _ = f.Close() }()
 	kept, starts, err := n.repl.roles.cfg.runs.ownStores()
 	if err != nil {
-		return t, false, err
+		return false, err
 	}
 	switch err := keepstore.Take(ctx, f, hash, kept, starts); {
 	case errors.Is(err, keepstore.ErrHandover) || errors.Is(err, keepstore.ErrDiffer): // nothing of the file is kept
-		return t, false, fmt.Errorf("%w: %s: %w", ErrBaseFile, s.BasePath(hash), err)
+		return false, fmt.Errorf("%w: %s: %w", ErrBaseFile, s.BasePath(hash), err)
 	case errors.Is(err, keepstore.ErrNotNext):
-		return t, false, fmt.Errorf("normalnode: the base %s has a start that does not go on from those here. Put the store of starts of this node aside while it is stopped, and keep it: %w", s.BasePath(hash), err)
+		return false, fmt.Errorf("normalnode: the base %s has a start that does not go on from those here. Put the store of starts of this node aside while it is stopped, and keep it: %w", s.BasePath(hash), err)
 	case err != nil: // of the store: the file can be good, and another copy of it would not help
-		return t, false, fmt.Errorf("normalnode: take the base %s into the store of this node: %w", s.BasePath(hash), err)
+		return false, fmt.Errorf("normalnode: take the base %s into the store of this node: %w", s.BasePath(hash), err)
 	}
-	return kept.Load(ctx, hash)
+	return true, nil
 }

@@ -18,8 +18,10 @@ Status: 2026-12-30. Built, off by default, in Go only. A daemon gives and takes 
    that has the same. In it is the evidence and one start with its table, images and payloads, and a SHA-256
    at the end. The start is the last agreed one of this authority if there is one, else the one that the evidence names. Of
    the first authority there is no evidence, and of a takeover from the first baseline no start.
-   - *Read whole first.* Nothing is written before the sum, the authority, the authorities before, the start's own digest and each of its files
+   - *Read whole first.* Nothing counts before the sum, the authority, the authorities before, the start's own digest and each of its files
      were right, and the store of takeovers would take the evidence. What the form does not need is refused.
+   - *A part at a time.* The evidence can have 256 MiB, and a node serves beside this. So it goes from disk to disk with a buffer of 1 MiB, and one frame at a time is checked. What comes waits
+     in a file of its own beside the store (`arriving.tmp`), and a rename makes it a record. What a power cut leaves of it is never read, and goes at the next opening. The files of a start are in memory, as everywhere.
    - *The start, then the evidence.* So a store with the evidence has the start too. The same bytes again end what a power cut left.
    - *Agreed.* A start of this authority is noted as agreed, since nothing else is given. The one that the evidence
      names is noted by whoever proves the next one, as on each node (part 12, item 15). So the rule of

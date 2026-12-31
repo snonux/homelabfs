@@ -73,6 +73,7 @@ Status: 2026-12-31. Design; the steps in item 9 say what is built. No daemon run
 8. **The third node** gets the evidence and one start as a file (`keepstore.Give`, part 14), with the name, the place and the command of [the base](../Takeover/21-a-node-that-comes-back.md#the-base) without transactions:
    `takeover-base` at A or B writes it beside the authority file from the stores of the running daemon, a person copies it, and the node takes it into its own stores, at its start or up to a minute after the file came (`successor_runs_base.go`).
    - Until then the node keeps copies, and a plan there says `NO_BASE`. A file that is cut, damaged, of another authority or not private is refused by name and stays, and nothing of it is kept.
+   - Neither the command nor the node has the evidence in memory (part 14, item 2), and a node that starts again brings it from beside the seals into its store in the same way. `L1` and `V1` do have it whole.
    - Behind that the node needs the file no more, and can be of the next pair. If it began from other evidence, `L1` of the next takeover finds another digest than at the other node.
    - A node that has the evidence, but neither the start that it names nor an agreed one of the authority, as its store of starts alone is gone, lacks its base too: the plan says `NO_BASE`, and the node looks for the file. With the start it never reads the file, so a damaged one costs it nothing.
 

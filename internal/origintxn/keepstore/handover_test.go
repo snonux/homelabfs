@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"path"
 	"slices"
 	"strings"
@@ -374,12 +375,16 @@ func TestAStartThatIsNotOfItsEvidence(t *testing.T) {
 	for _, p := range parts {
 		size += int64(len(p.raw))
 	}
+	scan := func(r io.Reader, size int64) (origintxn.Takeover, error) {
+		x, _, err := scanTakeover(r, size, nil)
+		return x, err
+	}
 	starts := &Starts{files: files{limits: Limits{Bytes: size - 1}}} // each file has room, and not all of them
-	if _, err := readHandover(t.Context(), bytes.NewReader(raw), hashOf(t, authority(2)), 1<<20, starts); !errors.Is(err, ErrFull) || !strings.Contains(err.Error(), "room for") {
+	if _, err := readHandover(t.Context(), bytes.NewReader(raw), hashOf(t, authority(2)), scan, starts); !errors.Is(err, ErrFull) || !strings.Contains(err.Error(), "room for") {
 		t.Errorf("no room for the last file: %v", err)
 	}
 	starts.limits.Bytes = max(size, int64(len(parts))*fileCost)
-	if _, err := readHandover(t.Context(), bytes.NewReader(raw), hashOf(t, authority(2)), 1<<20, starts); err != nil {
+	if _, err := readHandover(t.Context(), bytes.NewReader(raw), hashOf(t, authority(2)), scan, starts); err != nil {
 		t.Error(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -413,7 +418,7 @@ func TestAPowerCutWhileAStartIsTaken(t *testing.T) {
 					b := newKeeper(t, f)
 					f.at, f.ops = at, 0
 					err := b.take(t, 2, x.raw)
-					if err != nil && !errors.Is(err, ErrUncertain) {
+					if err != nil && !errors.Is(err, ErrUncertain) && !errors.Is(err, errCut) { // what lies beside the store makes nothing uncertain
 						t.Fatal(err)
 					}
 					d.Crash()
