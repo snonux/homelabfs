@@ -66,3 +66,30 @@ My tests, plain; those for `S2`, the gaps and the odd answers also with `-race`.
 the directory of the fence (`all_origin_takeover_fence_dir`), which nobody asks for its space, and whole packages.
 
 **Verdict: the seal PASS, the room PASS with conditions (1, with 2 and 4; 3 before a real use).**
+
+## Second look: the cures of the room
+
+2026-12-31, by an independent reviewer who wrote neither the change nor its cures. Object: `ad5-all...ad5-next-b`, in the joined tree `319fa8c82`. Tests: `TestReviewSecondLook*`, `review_ad5_secondlook_test.go` in `normalnode`,
+`recovery/takeover` and `journal/record`. One with `Shows` in its name holds a gap, and its cure turns it round. No product code changed.
+
+**Verdict: PASS with conditions.** Nothing is due before the merge. The cures of 1 to 6 hold. I found no healthy node that is refused for good, and no sum that comes round.
+
+| # | Severity | Finding | Due | Cure |
+| --- | --- | --- | --- | --- |
+| 7 | Low, a wrong word | **The advice sends the person to the wrong node.** The controller now adds `NeedsRoom` to a line about the other node too: "make room at this node". It is read at the node of the controller. The reason names the right one (`TestReviewSecondLookShowsTheWrongNodeInTheAdvice`). At `D5` both nodes are stopped while the person looks for room on the wrong disk | before T16 | "make room at the node that the reason names"; in a plan it is this node |
+| 8 | Low | **Two plans at the same moment block each other.** A person is told to make the plan at both nodes. Each now has the other one look at its disk, and a node makes one look at a time. So a plan can say `BLOCKED` with `DISK_HANGS` of a disk that is well (`TestReviewSecondLookShowsTwoPlansMeet`). With long journals a look takes up to 12 s. It passes, and the text says to make the plan again | before T16 | the plan waits for the look that runs, within its own time. Or it says `WAITING(other-look)`, as `takeover-start` does |
+| 9 | Low | **A plan can disturb a takeover that runs.** At the node of the controller it dials the other node and so ends the session of the controller there (`TestReviewSecondLookShowsAPlanEndsTheSessionOfAController`). The ask is sent again; seldom the work of minutes is lost ([finding 9 of the long look](REVIEW-ad5-long-look.md#second-look)). Its look also makes the next `recheck` wait (`other-look`). Neither ends an attempt. "It reads and does nothing else" (part 15) is a little too much | with 7 | a plan asks nobody while an attempt of this node runs, and says so under `FREE_SPACE`; and the cure there |
+| 10 | Low, text | **`planOther` has two wrong words.** If the other node has another authority, as between the two halves of `V1`, the error is wrapped although it is nil, and the person reads `%!w(<nil>)`. A node of an older build says no space, and the plan says that it "does not know all of its journals now" | with 7 | two texts; look at `Asks` for the second |
+
+**What I attacked.**
+
+- **Refused for good: no.** All that is counted can be given: room or a quota, and the same command goes on, also at `D5`. A small control directory is asked for its own part only. What grows with failed attempts (reports, seals) has the limit of a look, 64 MiB.
+- **`D1` passes, `D5` refuses:** not by what the nodes write themselves. Tried with 1 to 2,881 starts, 1 to 200 launches that wrote, one more journal since `D1`, and all 24 MiB of work in frames of 270 bytes, 4 KiB and 1 MiB, at the node that wrote it and at the
+  one that lacks it (`TestReviewSecondLookD5BehindD1`). Somebody else's file on that disk can still do it, and the text says so.
+- **Numbers of the other node:** each has a limit of 2^50 and there are 1,024 journals at the most, so no sum overflows (`TestReviewSecondLookNoSumComesRound`). Too high a number refuses, too low a one passes: an admitted node is trusted with that, as with its journals.
+- **The bytes:** 200,000 changed answers; whatever was taken has one form (`TestReviewSecondLookFactsHaveOneForm`).
+- **Builds:** a node without `FactsSpace` is refused by `AsksLast`. An older controller cannot decode the answer of this build, by reading. So unlike the text above it now stops at `D1`, but as if the partner did not answer.
+- **The plan at the other node** reads only: no right, no log, no audit line. It takes the one look there for as long as that lasts. It cannot hang the plan here: 12 s, and then `FREE_SPACE` is not known.
+- **One or several file systems:** two datasets of one pool have two device numbers, and then the first place is asked for all. Two directories with a quota of their own on *one* device (project quotas of XFS or ext4) are asked once, for the journals: a full control directory passes there. ZFS and UFS have no such thing.
+
+**Not checked:** real daemons and VMs, a disk that really fills, ZFS and UFS, two builds together, whole packages.
