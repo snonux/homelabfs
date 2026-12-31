@@ -57,6 +57,7 @@ type planFacts struct {
 	barred    error
 	noBase    bool   // the authority came of a takeover, and this node lacks what it began with
 	nameless  bool   // the key all_origin_nameless_end here
+	runs      bool   // whether this node is set for transactions
 	noServer  error  // why this launch can serve no successor; only with PlanOptions.Whole
 	retires   bool   // the key all_origin_retirement here, which brings the permanent ledger
 	registry  uint64 // the revision of this node's registry
@@ -103,7 +104,7 @@ func (n *Node) planNode(ask admin.TakeoverPlanRequest, o PlanOptions) planFacts 
 		f.authority, f.hash, f.known = n.triedAuthority()
 	}
 	if r := n.repl.roles; r != nil {
-		f.nameless, f.retires = r.cfg.NamelessEnd, r.cfg.Limits.Ledger > 0
+		f.nameless, f.retires, f.runs = r.cfg.NamelessEnd, r.cfg.Limits.Ledger > 0, r.cfg.runs != nil
 	}
 	f.noBase = f.known && !takeover.First(f.authority) && n.repl.roles.succeeds(f.hash) == nil
 	if o.Whole {

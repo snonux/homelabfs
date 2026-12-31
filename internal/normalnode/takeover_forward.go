@@ -92,6 +92,7 @@ type reportMemory struct {
 
 	parts    transfers
 	choice   *keptChoice                                   // nil: none
+	kept     *keptOf                                       // see nodeReport.keptWord
 	sources  map[record.OriginStream]*segment.OriginSource // of the last look for frames
 	receiver *receiver.Receiver                            // of a node whose catch-up has none
 }

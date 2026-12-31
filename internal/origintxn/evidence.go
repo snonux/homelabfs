@@ -195,7 +195,7 @@ func (e *evidence) complete(x Equivalent, held map[record.Hash]bool) (Equivalent
 	for _, d := range e.later {
 		p, ok := d.rec.Payload.(record.NormalResult)
 		if ok && p.Selected.Slot.Authority == x.Authority && d.ref.Stream.Origin == x.Missing && !held[c.chosen[p.Grant].SHA256] {
-			return x, fmt.Errorf("%w: a copy for origin %x without the choice of a result: its holder lost it, or it is not whole", ErrWaiting, x.Missing[:4])
+			return x, fmt.Errorf("%w: a copy for origin %x without the choice of a result: its holder lost it or gave it up below a start that was not handed in, or it is not whole", ErrWaiting, x.Missing[:4])
 		}
 	}
 	x.Frames = slices.Clone(x.Frames)

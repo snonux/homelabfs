@@ -13,6 +13,7 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/fence"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/selection"
+	"git.buetow.org/homelabfs/internal/recovery/survey"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -115,7 +116,7 @@ func TestEquivalentsOfAColdStart(t *testing.T) {
 		d.papers[id(nodeB)].noRAM = true
 		d.close.Survey.Equivalents = func(ctx context.Context, s Survey) ([]selection.Equivalent, error) {
 			s.Cold = r.cold
-			return Equivalents(r.word)(ctx, s)
+			return Equivalents(r.word, nil)(ctx, s)
 		}
 		s := d.sit(self, newDisk(t, 1, vfs.Lose, vfs.Lose))
 		a := s.start(cmd)
@@ -129,4 +130,56 @@ func TestEquivalentsOfAColdStart(t *testing.T) {
 			t.Errorf("%+v: %s", r, got)
 		}
 	}
+}
+
+// Under an authority with transactions the word that no sequencer has clients is never taken, also at a cold start: a transaction is a
+// work of the sequencer's own. There S4 rests on the set that B wrote, and nobody asks for that under another authority.
+func TestEquivalentsWithTransactions(t *testing.T) {
+	for _, r := range []struct {
+		runs, cold bool
+		kept       survey.KeptWord
+		want       selection.OwnWrites // unknown is a wait
+	}{
+		{true, true, survey.KeptWord{}, selection.OwnUnknown},
+		{true, false, survey.KeptWord{}, selection.OwnUnknown},
+		{true, true, survey.KeptWord{Whole: true, Frames: 2}, selection.OwnKept},
+		{true, false, survey.KeptWord{Whole: true}, selection.OwnKept},
+		{false, true, survey.KeptWord{}, selection.OwnNone},
+		{false, false, survey.KeptWord{}, selection.OwnUnknown},
+	} {
+		s, asked := withoutB(t), 0
+		if s.Cold = r.cold; r.runs {
+			s.Authority.ManifestSHA256 = record.RunsManifest()
+		}
+		out, err := Equivalents(true, func(context.Context, Survey) (survey.KeptWord, error) { asked++; return r.kept, nil })(t.Context(), s)
+		if (asked > 0) != r.runs {
+			t.Errorf("%+v: asked %d times for the set", r, asked)
+		}
+		if r.want == selection.OwnUnknown {
+			if WaitReason(err) != "own-writes:"+s.Authority.Sequencer.Incarnation.String() {
+				t.Errorf("%+v: %+v, %v", r, out, err)
+			}
+			continue
+		}
+		if err != nil || len(out) != 1 || out[0].Own != r.want {
+			t.Errorf("%+v: %+v, %v", r, out, err)
+		}
+	}
+	s := withoutB(t)
+	s.Authority.ManifestSHA256 = record.RunsManifest()
+	broken := errors.New("broken")
+	if _, err := Equivalents(true, func(context.Context, Survey) (survey.KeptWord, error) { return survey.KeptWord{Whole: true}, broken })(t.Context(), s); !errors.Is(err, broken) {
+		t.Error("a set that cannot be read is taken")
+	}
+}
+
+// withoutB is what S4 has if A is gone, and B and C are other launches than under the authority.
+func withoutB(t *testing.T) Survey {
+	t.Helper()
+	a := record.NormalAuthority{Sequencer: launch(nodeA, lifeA), OwnerPartner: launch(nodeB, lifeA), Admitted: []record.UUID{id(nodeA), id(nodeB), id(nodeC)}}
+	s := Survey{Authority: a, Excluded: []record.Launch{a.Sequencer}, Missing: []record.Launch{a.Sequencer}}
+	for _, l := range []record.Launch{launch(nodeB, lifeB), launch(nodeC, lifeC)} {
+		s.Sets = append(s.Sets, survey.Set{Records: []record.OriginCloseReport{{Origin: l, Reporter: l, State: 3, LostRAM: true}}})
+	}
+	return s
 }

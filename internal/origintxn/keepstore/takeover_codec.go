@@ -17,6 +17,13 @@ import (
 // their numbers. So there is one encoding of a takeover, and its hash names it on every node.
 const takeoverMagic = "HFSTAKE\x02"
 
+// EncodeTakeover gives the one encoding of t, for a node that keeps it with its attempt before the authority is sure to come
+// (Takeovers takes only authorities of one line). Its SHA-256 is what Takeovers.Digest gives.
+func EncodeTakeover(t origintxn.Takeover) ([]byte, error) { return encodeTakeover(t) }
+
+// DecodeTakeover takes exactly one.
+func DecodeTakeover(raw []byte) (origintxn.Takeover, error) { return decodeTakeover(raw) }
+
 func encodeTakeover(t origintxn.Takeover) ([]byte, error) {
 	if err := t.Check(); err != nil {
 		return nil, err

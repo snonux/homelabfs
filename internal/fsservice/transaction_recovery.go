@@ -14,6 +14,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/recovery/selection"
 	"git.buetow.org/homelabfs/internal/storage"
 )
 
@@ -78,6 +79,11 @@ func (h *TransactionHistory) OwnWrites() []origintxn.OwnWrite { return h.recover
 // OthersWrites lists the chosen ordinary writes of the other origins that the history has,
 // see origintxn.Recovered.OthersWrites: the images have each COMMIT of them.
 func (h *TransactionHistory) OthersWrites() []origintxn.OwnWrite { return h.recovered.OthersWrites() }
+
+// LastDecided is every slot of the last authority before the successor, see origintxn.Recovered.LastDecided.
+func (h *TransactionHistory) LastDecided() (selection.Input, []selection.Slot) {
+	return h.recovered.LastDecided()
+}
 
 // Unledgered lists the authorities of which nobody had the sequencer's ledger, see
 // origintxn.Recovered.Unledgered: the operator must hear of each.

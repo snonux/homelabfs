@@ -122,7 +122,7 @@ func newRig(t testing.TB, bug Bug) *rig {
 		lc: record.Launch{Node: id(0x88), Incarnation: id(0x89)}, lw: record.Launch{Node: id(0xaa), Incarnation: id(0xab)},
 		v: []record.UUID{id(0x11), id(0x12)}, mem: map[record.Launch]*Memory{}, org: map[record.Launch]*Origin{}, logs: map[record.Launch]*memLog{}, autoAck: true}
 	replicas := []record.UUID{r.la.Node, r.lb.Node, r.lc.Node}
-	r.a = record.NormalAuthority{Cluster: id(1), Registry: id(2), RegistryRevision: 1, RecoveryGeneration: id(3), Closure: id(4), ManifestVersion: 1,
+	r.a = record.NormalAuthority{Cluster: id(1), Registry: id(2), RegistryRevision: 2, RecoveryGeneration: id(3), Closure: id(4), ManifestVersion: 1,
 		Admitted: []record.UUID{r.la.Node, r.lb.Node, r.lc.Node, r.lw.Node},
 		Volumes: []record.NormalVolume{{Volume: r.v[0], Generation: id(0x22), Configuration: id(0x33), Epoch: 7, Replicas: replicas},
 			{Volume: r.v[1], Generation: id(0x23), Configuration: id(0x34), Epoch: 7, Replicas: replicas}},

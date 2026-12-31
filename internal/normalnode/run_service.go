@@ -46,6 +46,9 @@ type runsConfig struct {
 	// cuts is what the current checkpoint of the installed closure on this node's disk covers
 	// of each stream, for the ends of the pin; nil: it is read from the disk (closureCuts).
 	cuts func(context.Context) ([]record.SourceCut, error)
+	// takeovers is this node's store of what the authorities behind a takeover began from. Nil: it has none, and no takeover goes on
+	// from one.
+	takeovers takeovers
 	// starts makes and proves the starts of a recovery while A runs (run_starts.go). Nil: none.
 	starts *startsConfig
 }
