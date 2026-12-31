@@ -15,7 +15,7 @@ import (
 
 // The pin of B's copy of A's stream (r15 slice 4d-4g, part 3, slice 3c;
 // docs/spec/Transactions/09-one-order-own-writes-recovery.md, item 4, P3). Only
-// RoleConfig.runs reaches it, which no daemon sets.
+// RoleConfig.runs reaches it.
 //
 // A slot that B's ordinary role released is its choice in B's RAM and its grant, fragment
 // and result in B's copy of A's stream on B's disk. That copy is the second disk of the

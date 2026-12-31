@@ -245,6 +245,9 @@ func (opts *serveOptions) checkStart(c Config) error {
 	if opts.restart && !c.AllOriginReadiness {
 		return fmt.Errorf("replication-serve --restart requires all_origin_readiness")
 	}
+	if opts.restart && c.AllOriginTransactions {
+		return errors.New("--restart excludes all_origin_transactions: with nothing to restart the copies of the other nodes would never begin, and no start would be agreed")
+	}
 	if opts.restart && opts.orderLaunches && (c.AllOriginClientIO && !c.AllOriginNFSLabRestart || c.AllOriginSnapshotHolder != "" || opts.retention != nil || opts.assemble != nil) {
 		return errors.New("ordered restart requires a replica without clients, snapshots, trim or a custom assembly")
 	}
@@ -348,7 +351,7 @@ func (s *replicationServe) prepareReplication(ctx context.Context, c Config) (bo
 		clientRoles(s.roles, s.registry.Cluster())
 		s.roles.ExactRequests = c.AllOriginSnapshotCheckpoints // with clients it is always so
 	}
-	if err == nil && c.AllOriginRetirement {
+	if err == nil && (c.AllOriginRetirement || c.AllOriginTransactions) {
 		err = retirementRoles(s.roles)
 		s.roles.NamelessEnd, s.roles.Resync = c.AllOriginNamelessEnd, c.AllOriginReplicaResync
 	}

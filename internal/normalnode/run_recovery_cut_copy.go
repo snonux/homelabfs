@@ -3,6 +3,7 @@ package normalnode
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"path"
 	"slices"
@@ -45,7 +46,7 @@ type cutEnd struct {
 func (l *diskLook) setAside(ctx context.Context, scan *earlierScan, name string, size int64, hashes []record.Hash) error {
 	at, ok := segment.AsidePlace(path.Base(name))
 	if !ok || at == math.MaxUint64 || !strings.HasSuffix(name, ".partial") {
-		return nil // a cut seal, which says nothing of a frame that the copy does not have, or a note
+		return nil // a cut seal (sealedCopies), or a note
 	}
 	stream, hash, ok := l.copyIn("replica-v3/"+strings.TrimPrefix(path.Dir(name), replicaAside), hashes)
 	if !ok {
@@ -176,6 +177,54 @@ func (l *diskLook) neverConfirmed(ctx context.Context, limits segment.OriginLimi
 		}
 	}
 	l.ends = append(l.ends, cutEnd{l.node, stream, hash, end.Sequence, end.Bytes})
+	return nil
+}
+
+// sealedCopies takes the copies that end in a seal, or in the beginning of one, also one that an open set aside. The receiver seals only with the
+// next frame in its hand (segment.SealedFor). So the origin had that frame, as if its empty beginning were here.
+func (l *diskLook) sealedCopies(ctx context.Context, limits segment.OriginLimits) error {
+	hashes, err := l.hashes()
+	if err != nil {
+		return err
+	}
+	copied := map[record.OriginStream]*segment.OriginSource{}
+	for _, dir := range slices.Sorted(maps.Keys(l.copyIns)) {
+		stream, hash, ok := l.copyIn(dir, hashes)
+		if !ok {
+			continue // walk says what is not known
+		}
+		src, end, err := receiver.LookAtCopy(ctx, l.root, stream, limits)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			l.doubt(dir, fmt.Errorf("whether it ends in a seal is not known: %w", err))
+			continue
+		}
+		copied[stream] = src
+		next, sealed, err := src.SealedFor(ctx)
+		if err != nil {
+			return err
+		}
+		if sealed || end != nil && end.Seal {
+			l.ends = append(l.ends, cutEnd{l.node, stream, hash, next, nil})
+		}
+	}
+	for i, a := range l.authorities {
+		if l.skips(hashes[i]) {
+			continue
+		}
+		begun, err := receiver.BegunAside(ctx, l.root, a, l.node, func(s record.OriginStream) *segment.OriginSource { return copied[s] })
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			l.doubt(replicaAside, err)
+		}
+		for _, f := range begun { // the beginnings of frames are here once more, which asks for no more than setAside
+			l.ends = append(l.ends, cutEnd{l.node, f.Stream, hashes[i], f.Sequence, nil})
+		}
+	}
 	return nil
 }
 

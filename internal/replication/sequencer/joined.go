@@ -49,8 +49,7 @@ func (h Held) PlaceFrame(volume record.UUID, encode origintxn.Encode) error {
 // nobody else has it before NewWithRuns returns. So a successor's first run, which its
 // constructor submits, is queued before any other request, and it goes first.
 //
-// Runs begin only after B's word (PartnerSays). normalnode's RoleConfig.runs is the one caller,
-// which no daemon sets.
+// Runs begin only after B's word (PartnerSays). normalnode's RoleConfig.runs is the one caller.
 //
 // If over fails, whatever it may have kept is over a poisoned Machine, which grants nothing.
 func NewWithRuns(ctx context.Context, c Config, in RunInputs, over func(*Machine) error) (*Machine, error) {

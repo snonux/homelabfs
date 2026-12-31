@@ -197,6 +197,7 @@ func TestReview6e4ANewDiskWithinAnAuthorityWithoutAStart(t *testing.T) {
 				w.more()
 			}
 			w.until("word that C lacks something", func() bool { return w.reported(roleC, "WAITING(start)") })
+			old := w.svc[roleC].current().own.Stream()
 			w.aside(roleC)
 			_ = w.svc[roleC].Close()
 			_ = w.stores[roleC].Close()
@@ -215,7 +216,8 @@ func TestReview6e4ANewDiskWithinAnAuthorityWithoutAStart(t *testing.T) {
 					svc.step(t.Context())
 				}
 				w.carry()
-				if at, _ := w.stores[roleA].Agreed(); at.Authority == hash {
+				// A start at the transaction before C's first write has no frame of C, so C can prove it without its old disk.
+				if at, _ := w.stores[roleA].Agreed(); at.Authority == hash && (!disk || at.At(old) != nil) {
 					if disk {
 						t.Fatal("a start is agreed that C cannot have proved")
 					}
@@ -243,7 +245,9 @@ func TestReview6e4ANewDiskWithinAnAuthorityWithoutAStart(t *testing.T) {
 			}
 			if got, err := w.find(func(*runEvidence) {}); err == nil {
 				sameHistory(t, "the next takeover", got, whole)
-				t.Error("part 14, item 5 says that it waits")
+				if at, _ := w.stores[roleA].Agreed(); at.Authority != hash { // behind that early start it needs no more of C
+					t.Error("part 14, item 5 says that it waits")
+				}
 			} else if !errors.Is(err, fsapi.Unavailable) {
 				t.Error(err)
 			}

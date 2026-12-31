@@ -60,8 +60,8 @@ type ReplicationLag struct {
 	MarkedUnread  string          `json:"marked_journals_unread,omitempty"`
 	// Takeover is there with all_origin_takeover, also at a node that serves.
 	Takeover *Takeover `json:"takeover,omitempty"`
-	// Transactions is there on a node that joins transactions and writes in one order, which no
-	// configuration key switches on yet.
+	// Transactions is there on a node that joins transactions and writes in one order
+	// (all_origin_transactions).
 	Transactions *Transactions `json:"transactions,omitempty"`
 }
 

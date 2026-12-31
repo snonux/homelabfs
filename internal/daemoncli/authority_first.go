@@ -198,10 +198,11 @@ type firstTerms struct {
 	namelessEnd     bool // the authority says it for all three (record.SettingsManifest)
 	takeover, gate  bool
 	restored        bool
+	transactions    bool // the authority says it for all three too (record.RunsManifest)
 }
 
 func firstTermsOf(c Config) firstTerms {
-	return firstTerms{volume: c.VolumeID, promise: c.AllOriginPromiseGeneration, port: uint64(c.AllOriginPort), nfsLab: c.AllOriginNFSLab, large: c.AllOriginNFSLabLarge, retires: c.AllOriginRetirement, namelessEnd: c.AllOriginNamelessEnd, takeover: c.AllOriginTakeover, gate: c.AllOriginEtcdGate, restored: c.AllOriginRestored} //nolint:gosec // checkAllOrigin bounds the port
+	return firstTerms{volume: c.VolumeID, promise: c.AllOriginPromiseGeneration, port: uint64(c.AllOriginPort), nfsLab: c.AllOriginNFSLab, large: c.AllOriginNFSLabLarge, retires: c.AllOriginRetirement, namelessEnd: c.AllOriginNamelessEnd, takeover: c.AllOriginTakeover, gate: c.AllOriginEtcdGate, restored: c.AllOriginRestored, transactions: c.AllOriginTransactions} //nolint:gosec // checkAllOrigin bounds the port
 }
 
 func (t firstTerms) agree(first firstTerms) error {
@@ -222,6 +223,9 @@ func (t firstTerms) agree(first firstTerms) error {
 	}
 	if t.restored != first.restored {
 		return errors.New("authority-first needs all_origin_restored on every node or on none")
+	}
+	if t.transactions != first.transactions {
+		return errors.New("authority-first needs all_origin_transactions on every node or on none")
 	}
 	if t != first {
 		return errors.New("authority-first needs a common volume, promise generation and replication port")
@@ -365,6 +369,9 @@ func newFirstAuthority(c Config, m cluster.Config, launches [3]record.Launch) (r
 	a := record.NormalAuthority{Cluster: m.Cluster, RegistryRevision: m.Revision, RecoveryGeneration: recovery, ManifestVersion: 1, ManifestSHA256: record.SettingsManifest(c.AllOriginNamelessEnd),
 		Admitted: ids, Sequencer: launches[0], OwnerPartner: launches[1], FenceLineage: []record.Hash{sha256.Sum256(seed)},
 		Volumes: []record.NormalVolume{{Volume: volume, Epoch: 1, Replicas: ids}}}
+	if c.AllOriginTransactions {
+		a.ManifestSHA256 = record.RunsManifest()
+	}
 	for _, dst := range []*fsapi.UUID{&a.Registry, &a.Closure, &a.Volumes[0].Generation, &a.Volumes[0].Configuration} {
 		id, err := freshID()
 		if err != nil {
