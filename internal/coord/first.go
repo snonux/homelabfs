@@ -56,6 +56,12 @@ func RegisterFirst(ctx context.Context, operator, controller *Client, p Policy, 
 		return Observation{}, err
 	}
 	if o, err := controller.first(ctx, g, a); !errors.Is(err, ErrNotFound) {
+		if err == nil && len(p.Registry.Volumes) > 1 { // it is there, but the caller also asks for a policy with others
+			s, failed := operator.GetPolicy(ctx)
+			if _, err = covering(s, failed, p); err != nil {
+				return Observation{}, err
+			}
+		}
 		return o, err
 	}
 	s, err := operator.ensurePolicy(ctx, p)

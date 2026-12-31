@@ -112,11 +112,13 @@ func (load *vmLoad) rows(ctx context.Context) {
 			if _, err := x.call(ctx, fsapi.Command{Operation: fsapi.Write, Object: file, Offset: rowPlace(k), Data: []byte(rowRecord(x.name, k))}); err == nil {
 				fmt.Println("log!", x.name, k)
 			}
+			x.paces(ctx)
 		}
 		fmt.Println("name?", x.name, n)
 		if x.renames(ctx, n) {
 			fmt.Println("name!", x.name, n)
 		}
+		x.paces(ctx)
 	}
 }
 
@@ -142,7 +144,7 @@ func (x *rowClient) renames(ctx context.Context, n int) bool {
 			_, err := x.call(ctx, fsapi.Command{Operation: fsapi.Lookup, Parent: root, Name: name, Unreferenced: true})
 			return err
 		}
-		if _, err = x.call(ctx, fsapi.Command{Operation: fsapi.RenameOp, Parent: root, Name: rowName(x.name, n-1), Destination: root, DestinationMount: uuidN(7), NewName: rowName(x.name, n), NoReplace: true}); err == nil {
+		if _, err = x.call(ctx, fsapi.Command{Operation: fsapi.RenameOp, Parent: root, Name: rowName(x.name, n-1), Destination: root, DestinationMount: x.volume, NewName: rowName(x.name, n), NoReplace: true}); err == nil {
 			return true
 		}
 		if first && errors.Is(err, fsapi.NotFound) {

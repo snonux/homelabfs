@@ -98,21 +98,21 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/8r3.md) · needs `hb5`
 
 - State: Its parts are the tasks `hb5` and `rc5`.
-- Next: Close it when `hb5` is done; check its goal in the notes first.
+- Next: Close it when `hb5` is done; check its goal in the notes first. Open: a checkpoint of A reads the whole history, so on a long journal it takes longer than the view has room for, and writes are refused meanwhile (newest note).
 
 ### mb5: Launch guard: a VM starts only where its volume is allowed
 
 [notes](docs/todo-notes/mb5.md)
 
 - State: G1 and G2 merged; the guard is off. The variant `mb5-5c-on` is parked for good (needs a second disk, which f3 does not get).
-- Next: Takeover side and broker process (slices 6 to 9), after `ad5` has a real caller.
+- Next: The broker process (slices 6 to 9) with a command that writes its inventory, which takes all-origin volumes since 2026-12-31. Not on f3.
 
 ### 205: Native suite: failures, recovery and durability with three real nodes
 
 **lab** · [notes](docs/todo-notes/205.md) · needs `9d5`, `ad5`, `hb5`
 
-- State: Driver and judge done ([run sheet](docs/lab/Native-suite.md)); its 8 parts held on three FreeBSD VMs. With writing clients, a takeover and a resync, fifteen rows have tests that run in VMs (`tools/cloud/rows.sh`): all of R, F and D04 and D05 but R06 and F01's own (`tools/cloud/takeover.sh`), each within the limits that the run sheet names.
-- Next: R06 (several volumes). Of F05 a fourth node is left (`nr3`). The last step is the lab, once Paul decides how lab work goes on.
+- State: Driver and judge done ([run sheet](docs/lab/Native-suite.md)); its 8 parts held on three FreeBSD VMs. With writing clients, a takeover and a resync, seventeen rows have tests that run in VMs (`tools/cloud/rows.sh`): all of R, F and D04 and D05 but F01's own (`tools/cloud/takeover.sh`), each within the limits that the run sheet names.
+- Next: Of F05 a fourth node is left (`nr3`). The last step is the lab, once Paul decides how lab work goes on.
 
 ## 2. One server: features that are built and wait for their last proof
 
