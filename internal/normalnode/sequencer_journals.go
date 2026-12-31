@@ -401,17 +401,20 @@ func (r *nodeReport) mayTake(ctx context.Context, d planDisk) error {
 	case ended:
 		return errOwnReport
 	case len(d.chose) > 0 && (!r.promised.Valid() || slices.Contains(d.chose, r.promised)):
-		return fmt.Errorf("normalnode: takeover %s goes by what this node had before this file came, and may be done already. If it is not, start another one in its place, and start the daemon of this node again", cmp.Or(r.promised, d.chose[0]))
+		return fmt.Errorf("normalnode: takeover %s goes by what this node had before this file came, and may be done already. If it is not, start another one in its place, and do not approve that before the log of this node says that it has all journals of the lost node", cmp.Or(r.promised, d.chose[0]))
 	}
 	return nil
 }
 
-var errOwnReport = fmt.Errorf("normalnode: this daemon made its report for a takeover already, so it takes no journals of the lost node any more. Start it again: %w", segment.ErrWorkEnded)
+var errOwnReport = fmt.Errorf("normalnode: this daemon made its report for a takeover already, or began to, so it takes no journals of the lost node any more. Start it again: %w", segment.ErrWorkEnded)
 
 // checkJournals reads all of it, and gives the ends and the work of the frames that the copies here lack.
 func (r *nodeReport) checkJournals(ctx context.Context, f io.Reader, size int64, hash record.Hash, d planDisk) (ends []record.NormalRef, work int64, err error) {
 	has, seen := map[record.OriginStream]uint64{}, map[record.OriginStream]bool{}
 	for _, s := range d.streams {
+		if s.stream.Origin == r.self.Node && !onlyErrors(s.err, errOwnUnknown) && !onlyErrors(s.err, errOwnCut) { // the look has to know all of it (mayTake)
+			return nil, 0, fmt.Errorf("%w: journal %s: %w", ErrReportDisk, s.stream.Journal, s.err)
+		}
 		if s.stream.Origin != r.authority.Sequencer.Node || !s.stream.Journal.Valid() {
 			continue
 		}

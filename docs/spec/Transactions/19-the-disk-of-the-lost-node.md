@@ -34,7 +34,9 @@ Status: 2026-12-31. Built, off by default, behind the keys of [part 17](17-the-k
      If something here says that `A` had more, the file is of a disk that was set back. Of a file that does not fit nothing is kept, and the log and the next try say why.
    - *Another file in its place* is taken at once, also behind one that was good: the right one can still come. One that has less than the record says is refused.
      *Never under an attempt that can be done already:* `S5` and all behind it stand on the copies as they were. So nothing of a longer file is kept once this launch made its report, or once this node has the recovery of the attempt that has its promise (`M4`; `chose`, `mayTake`).
-     A person starts another attempt in its place first, and then the daemon of `B` again.
+     *The way out:* start the daemon of `B` again, then another attempt in the place of the old one, and **do not approve it before the log of `B` says that it has all journals of the lost node**; that can take a little over a minute.
+     An attempt that is approved before that goes by the older file, and nothing tells that a write is missing (`TestReview8cTwoAttemptsChose`).
+     A `B` that is started again between `S5` and `M4` takes the longer file, and the attempt ends by name, as its launch of `B` is over.
    - Until it is through, a long file can take minutes, and this node makes no report and opens no session. It has no role then.
    - Only a launch of `B`'s node behind the named one takes it. One that lives has its memory. A disk that lost frames once takes nothing.
    - *Room:* with what the file brings the work on this disk has to stay below the limit of a report, else nothing is taken: no later report could be made either.
@@ -52,5 +54,5 @@ Status: 2026-12-31. Built, off by default, behind the keys of [part 17](17-the-k
    - Only the beginning of a frame of `A` in a copy at `C` can show that `A`'s disk was set back by exactly that frame. `B` looks for it in its own copies, and nobody at `C`.
    - Whole frames at `C` that a set back disk of `A` lacks are found behind `S5`, so with the volume closed. The right file helps then too, as such an attempt chose nothing: `B` takes it when it is started again, and another attempt goes on (`TestReview8bTheRightFileAndAnotherAttempt`).
 
-9. **Shown by** `TestThePairBeginsWithTheJournalsOfA` (the power of all three goes at any sync of `A`, and what was not synced is lost, kept or torn: each answered write and transaction is there), `TestADiskOfAThatWasSetBack`, `TestTheRightFileComesSecond`, `TestWhatIsNoFileOfTheJournals`, `TestTheRightFileBehindAnAttemptThatWasGivenUp`, `review_8a_*_test.go` and `review_8b_*_test.go` (also behind trims, and beside a part of a set),
+9. **Shown by** `TestThePairBeginsWithTheJournalsOfA` (the power of all three goes at any sync of `A`, and what was not synced is lost, kept or torn: each answered write and transaction is there), `TestADiskOfAThatWasSetBack`, `TestTheRightFileComesSecond`, `TestWhatIsNoFileOfTheJournals`, `TestTheRightFileBehindAnAttemptThatWasGivenUp`, `review_8a_*_test.go` to `review_8c_*_test.go` (also behind trims, and beside a part of a set),
    and with three real daemons and etcd (`daemoncli/takeoverjournals_linux_test.go`): a power cut of all three; a restart of `B` alone, before a takeover and within one; and the same behind a takeover, where the first node is the `B` of before.
