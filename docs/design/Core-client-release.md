@@ -59,7 +59,7 @@ claims that no checkpoint has yet; the bound of about 460 for the volume fell wi
 
 **The order in a pass.** Checkpoint published, or healed if it was damaged; read back whole; copies and A's own stream read; claims and files
 compared; the memory role's release; the turn under A's stream lock, in memory only. Healing never comes after a turn: a claim that is gone heals nothing.
-What one pass read counts for no other: the next one starts from nothing.
+What one pass read of the store, or behind a claim, counts for no other.
 
 **What was decided while building.**
 

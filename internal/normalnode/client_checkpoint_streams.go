@@ -111,6 +111,9 @@ func (r *streamReader) copy(ctx context.Context, s CheckpointStream) (ckpt.Strea
 	if err != nil {
 		return out, fmt.Errorf("normalnode: copy of origin %s: %w", s.Stream.Origin, err)
 	}
+	if w.bytes > r.left { // also if nothing is new
+		return out, fmt.Errorf("normalnode: copy of origin %s: the copies exceed %d bytes", s.Stream.Origin, maxSnapshotOwnBytes)
+	}
 	err = w.each(ctx, func(raw []byte, ref record.NormalRef) (bool, error) {
 		slot, named, err := r.slot(ref, raw)
 		if err != nil {

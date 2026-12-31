@@ -291,7 +291,7 @@ func TestTheLimitOfAStreamCountsAllOfIt(t *testing.T) {
 }
 
 // The floor of C's return is the same from a mark as from the first frame: its digest is that
-// of C's journal up to there, also with a return below it.
+// of C's journal up to there.
 func TestFloorFromAMark(t *testing.T) {
 	w, f := newReturnMount(t, 87360, 0)
 	w.p.seen = streamsSeen{every: 5, again: 3}

@@ -208,9 +208,9 @@ streams what is new and a part of the rest (8r3, 2026-12-31). It does not hold t
   loses its proof, the log names file and slots, and the bytes are never decoded. A change after the read of a pass is found by the next one.
 - **The order.** The old artifacts are read before anything is written, by the look for the checkpoint to build on. The new one is read
   back after it was written, with the baseline, both manifests and `CURRENT`.
-- **The streams.** Read whole once in a lifetime; then a pass begins behind a *mark* (each 128 frames, the last 32) before all it needs: frames after the checkpoint before,
+- **The streams.** Read whole first (also by a new authority, or after a trim); then a pass begins behind a *mark* (each 128 frames, the last 32) before all it needs: frames after the checkpoint before,
   its unresolved grants, and frames of claims that leave the view or that A's memory forgets. Without such a mark, or if its frame cannot be read, it reads the whole stream. In
-  memory stay only the frames that a manifest can name, and each end. Of the older frames each pass reads the next 512 (4 MiB) again: a damaged one still fails it, only later.
+  memory stay only the frames that a manifest can name, and each end. Of the older frames each pass reads the next 512 (4 MiB) again, or twice what was new if that is more: a damaged or exchanged one still fails it, only later.
 - **Cost:** known claims come at about 460 MB/s, decoded ones at 95: this part, the smaller one, still grows with the history. The frames that a pass reads do not.
 - **The lease** (`VerifyArchive`) takes a baseline of version 2 only with all its claim artifacts, each decoded.
 

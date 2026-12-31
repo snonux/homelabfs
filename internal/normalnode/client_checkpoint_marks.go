@@ -14,6 +14,7 @@ package normalnode
 // always did; only the time until then grows with the history.
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"fmt"
@@ -32,8 +33,8 @@ const (
 	// still be needed, those of a full view and of one checkpoint, have a few hundred.
 	marksKept  = 32
 	markFrames = 128
-	// again* is how much of the older frames of a stream one pass reads: several times what a
-	// checkpoint adds, so the reading catches up with a journal that grows.
+	// again* is how much of the older frames of a stream one pass reads at least. It is twice
+	// what the pass before took, if that is more: so the reading gets through under any load.
 	againFrames = 512
 	againBytes  = 4 << 20
 )
@@ -51,10 +52,16 @@ type streamSeen struct {
 	marks         []streamMark
 	reports       map[record.NormalRef]bool // the reports of returns among the frames
 	missed        map[record.NormalRef]bool // frames of A's memory that the disk does not have
-	// The reading of the older frames is behind at, or at the start if that is zero, and began then.
-	// whole is when the last one began that ended.
+	// The reading of the older frames is behind at, or at the start if that is zero, and began
+	// then. sums are of what it read. whole is when the last one began that ended well, and
+	// differs says that the last one found other frames than there were.
 	at           record.NormalRef
+	sums         hash.Hash
 	began, whole time.Time
+	differs      bool
+	// took and tookBytes are what the last pass read behind its mark.
+	took      uint64
+	tookBytes int
 }
 
 // streamMark is a place behind the frame last, and all that the frames up to there say.
@@ -74,7 +81,8 @@ type streamWalk struct {
 	every  uint64
 	from   uint64 // the frame before the first one of this reading, 0 if it is a whole one
 	cursor *segment.OriginCursor
-	bytes  int // of all frames up to here, also of those before from
+	bytes  int // of all frames up to here, also of those up to from
+	before int // of those alone
 	sums   hash.Hash
 	marks  []streamMark
 }
@@ -90,9 +98,6 @@ func (r *streamReader) walk(ctx context.Context, s CheckpointStream, out *ckpt.S
 		return w, err
 	}
 	w.seen = &streamSeen{first: firstOf(s), reports: map[record.NormalRef]bool{}, whole: time.Now()}
-	if r.seen != nil {
-		delete(r.seen.streams, s.Stream)
-	}
 	var err error
 	w.cursor, err = s.Source.Cursor(ctx, nil)
 	return w, err
@@ -121,7 +126,7 @@ func (w *streamWalk) behindMark(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, ctx.Err()
 	}
-	if err := seen.readAgain(ctx, w.s.Source, m.last.Sequence, w.r.seen.again); err != nil {
+	if err := seen.readAgain(ctx, w.s.Source, m, w.r.seen.again); err != nil {
 		return false, err
 	}
 	sums, err := m.sums.(hash.Cloner).Clone()
@@ -129,6 +134,7 @@ func (w *streamWalk) behindMark(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	w.seen, w.cursor, w.from, w.bytes, w.sums, w.marks = seen, cursor, m.last.Sequence, m.bytes, sums, slices.Clone(seen.marks[:i+1])
+	w.before = m.bytes
 	w.out.Anchor, w.out.Read = seen.anchor, ckpt.Before(seen.anchor, m.last, m.phase)
 	w.r.floor.behind(m.last, w)
 	return true, nil
@@ -192,7 +198,13 @@ func (w *streamWalk) took(raw []byte, ref record.NormalRef, keep bool) error {
 		return err
 	}
 	w.marks = append(w.marks, streamMark{last: ref, bytes: w.bytes, phase: w.out.Read.Phase(), sums: sums})
-	w.marks = w.marks[max(0, len(w.marks)-marksKept):]
+	if len(w.marks) > marksKept {
+		oldest := 0
+		if w.marks[0].last.Sequence == w.from {
+			oldest = 1 // what this pass needed first, the next one can need
+		}
+		w.marks = slices.Delete(w.marks, oldest, oldest+1)
+	}
 	return nil
 }
 
@@ -204,6 +216,8 @@ func (w *streamWalk) end() {
 	}
 	if w.from == 0 {
 		w.seen.anchor = w.out.Anchor
+	} else {
+		w.seen.took, w.seen.tookBytes = w.out.Through()-w.from, w.bytes-w.before
 	}
 	w.seen.marks = slices.Clone(w.marks)
 	if w.r.old != nil {
@@ -221,16 +235,20 @@ func (w *streamWalk) end() {
 	all.streams[w.s.Stream] = w.seen
 }
 
-// readAgain reads the next part of the frames up to until, which earlier passes read.
-func (s *streamSeen) readAgain(ctx context.Context, src CheckpointSource, until, frames uint64) error {
+// readAgain reads the next part of the frames up to m, which earlier passes read: at least so
+// many frames, or 0 for the usual number. Once it is through they must be the same as then. If
+// not, each pass reads all of them, and fails until they are.
+func (s *streamSeen) readAgain(ctx context.Context, src CheckpointSource, m streamMark, frames uint64) error {
 	if frames == 0 {
 		frames = againFrames
 	}
+	frames, most, until := max(frames, 2*s.took), max(againBytes, 2*s.tookBytes), m.last.Sequence
 	var after *record.NormalRef
 	if s.at.Sequence == 0 {
-		s.began = time.Now()
+		s.began, s.sums = time.Now(), sha256.New()
 	} else {
-		after = &s.at
+		at := s.at
+		after = &at
 	}
 	if s.at.Sequence < until {
 		cursor, err := src.Cursor(ctx, after)
@@ -238,7 +256,7 @@ func (s *streamSeen) readAgain(ctx context.Context, src CheckpointSource, until,
 			return err
 		}
 		size := 0
-		for n := uint64(0); n < frames && size < againBytes && s.at.Sequence < until; n++ {
+		for n := uint64(0); (s.differs || n < frames && size < most) && s.at.Sequence < until; n++ {
 			raw, ref, err := cursor.Next(ctx)
 			if err == io.EOF {
 				err = fmt.Errorf("it ends at %d, and had frame %d", s.at.Sequence, until)
@@ -248,11 +266,19 @@ func (s *streamSeen) readAgain(ctx context.Context, src CheckpointSource, until,
 			}
 			size += len(raw)
 			s.at = ref
+			_, _ = s.sums.Write(ref.SHA256[:])
 		}
 	}
-	if s.at.Sequence >= until {
-		s.whole, s.at = s.began, record.NormalRef{}
+	if s.at.Sequence < until {
+		return nil
 	}
+	// The mark can lie before the end of the last part: then nothing is there to compare with.
+	same := s.at.Sequence > until || bytes.Equal(s.sums.Sum(nil), m.sums.Sum(nil))
+	s.at, s.differs = record.NormalRef{}, !same
+	if !same {
+		return fmt.Errorf("its frames up to %d are others than those read before", until)
+	}
+	s.whole = s.began
 	return nil
 }
 
