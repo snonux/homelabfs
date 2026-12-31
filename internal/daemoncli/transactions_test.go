@@ -22,6 +22,19 @@ type txnCluster struct {
 	at      int // the daemon that is A
 }
 
+// tells logs why the sessions of each daemon ended, and what the daemons said.
+func (s *txnCluster) tells() {
+	s.t.Helper()
+	for m, r := range s.serves {
+		if r != nil {
+			s.t.Logf("daemon %d: the carrier: %v", m, r.node.Carrier().LastError())
+		}
+	}
+	for m, l := range s.logs {
+		s.t.Logf("daemon %d:\n%s", m, l.String())
+	}
+}
+
 var txnSession = fsapi.SessionID{Principal: record.Principal{Realm: uuidN(21), Subject: "u"}, Anchor: uuidN(7), Nonce: uuidN(22)}
 
 func withTransactions(c *Config) {

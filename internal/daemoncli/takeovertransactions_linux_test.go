@@ -88,19 +88,6 @@ func (l *txnLab) changesAt(m int, name string, n int) string {
 	return name
 }
 
-// tells logs why the sessions of each daemon ended, and what the daemons said.
-func (s *txnCluster) tells() {
-	s.t.Helper()
-	for m, r := range s.serves {
-		if r != nil {
-			s.t.Logf("daemon %d: the carrier: %v", m, r.node.Carrier().LastError())
-		}
-	}
-	for m, l := range s.logs {
-		s.t.Logf("daemon %d:\n%s", m, l.String())
-	}
-}
-
 // takenOver: the command at C ended, and B's node decides transactions.
 func (l *txnLab) takenOver(attempt string) {
 	l.t.Helper()
