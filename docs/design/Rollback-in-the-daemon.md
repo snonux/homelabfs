@@ -113,7 +113,7 @@ old grant, take it for another lineage and be quarantined for the rest of its li
 
 The runbook. Everything goes into private directories (mode 0700), and each path is absolute. No command writes over a file. On any refusal stop and read it; before `L2` nothing has changed.
 
-1. **Receive the set** on one host into new directories, and lay out one directory `SET` ([its files](#as-built-with-r6)). If wanted, look at it while the volume still serves:
+1. **Lay out the set** in one directory `SET` on one host, by `homelabfs snapshot pack` and `seal` ([how](../spec/Backup-policy/06-pack-and-seal.md)), best right behind the capture and long before it is needed. If wanted, look at it while the volume still serves:
    `homelabfs rollback-check --content --set-dir SET --signer KEY --view-out LOOK/view --report-out LOOK/report`. No plan takes these two files.
 2. **Stop the three daemons.** On each old host run `homelabfs rollback-state --config OLD --set ID --out STATEMENT`, with the configuration of the old daemon, and carry the three statements to the host of step 5.
 3. **Check:** `homelabfs rollback-check --set-dir SET --signer KEY --statement S1 --statement S2 --statement S3 --view-out VIEW --report-out REPORT`, with `--live DIR` for each directory
@@ -154,7 +154,7 @@ statement of the last time (an abandoned new directory needs none), and `rollbac
 
 Where the text above was silent, *decided under the owner's delegation, the safest default each time; the owner may override*:
 
-- **The directory of a set.** No tool exports a set yet, so this fixes what `--set-dir` has: `components.json` (for each dataset its node, name, received directory, both ZFS GUIDs and publication),
+- **The directory of a set.** `--set-dir` has, as [`snapshot seal`](../spec/Backup-policy/06-pack-and-seal.md) makes it: `components.json` (for each dataset its node, name, received directory, both ZFS GUIDs and publication),
   `allowlist.json`, `manifest.json`, `seal.json`, `inventory/` (the records of the chain in the order of their names) and `coordination` (the export of etcd). `records/` and `authority` are only for what no statement has.
 - **The report of the check** has the set's digest, the checkpoint, the cut and the digests of the statements. The plan takes only a whole one, and wants exactly the statements that the check had, none less and none more.
 - **Sizes.** The set does not say how large its volume could be, so the check has the limits of a large one. The plan refuses files that do not fit into the volume of the new daemons (`NoSpace`).
@@ -323,6 +323,7 @@ Openly, with the slice that builds it (M7):
 | R5 | `rollback-state`, `rollback-shut`, `rollback-retire` | starts of a daemon on a shut directory, also one that had opened the file; a crash at each write. *Built 2026-12-31* (`internal/recovery/rollback/olddir`, `internal/cluster/shut.go`) |
 | R6 | plan with terms, approve, run, install; the machine | every step cut in two; the whole way with three real daemons; begin again before and behind the commit. *Built 2026-12-31*: [the commands](#the-commands-in-order), `internal/recovery/rollback`, `internal/daemoncli/rollback_plan.go` and `rollback_run.go` |
 | R7 | S01 step 5 and S02 in VMs with real ZFS and a Linux client | *Passed 2026-12-31* on three FreeBSD VMs with a Rocky client: [what was seen](#seen-in-vms) |
+| R8 | [`snapshot pack`, `seal` and `key`](../spec/Backup-policy/06-pack-and-seal.md): from the held snapshots to `SET` by commands | three real daemons and a real etcd in one process, with a model of ZFS, to a volume that is back; damaged and foreign archives. *Built 2026-12-31* |
 
 ## Seen in VMs
 

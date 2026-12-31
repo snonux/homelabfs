@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -210,4 +211,49 @@ func (h Host) readBack(ctx context.Context, e admin.SnapshotAllowlistEntry, name
 	return snapshot.StorageEntry{Node: e.Node, Host: e.Host, Role: e.Role, Volume: e.Volume, Dataset: e.Dataset, DatasetGUID: e.DatasetGUID,
 		Snapshot: name, SnapshotGUID: p["guid"].value, CreateTXG: p["createtxg"].value, HoldTag: tag, Children: []snapshot.StorageChild{},
 		EncryptionRoot: e.EncryptionRoot, KeyID: e.KeyID, ReferencedBytes: p["referenced"].value, WrittenBytes: p["written"].value}, nil
+}
+
+// Kept gives the place of dir in the held snapshot that e describes, for a reader. dir is where the daemon keeps that role; its dataset is mounted. It
+// changes nothing. ZFS mounts a snapshot on the first look, and may let go of it again, so a reader asks once more when it is done.
+func (h Host) Kept(ctx context.Context, e snapshot.StorageEntry, dir string) (string, error) {
+	if e.Snapshot != e.Dataset+"@"+e.HoldTag || len(e.Children) != 0 {
+		return "", fmt.Errorf("the entry of %s is none of the hold tool", e.Dataset)
+	}
+	ok, err := h.held(ctx, e.Snapshot, e.HoldTag)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", fmt.Errorf("%s has no hold %s any more", e.Snapshot, e.HoldTag)
+	}
+	p, err := h.get(ctx, e.Snapshot, "guid", "createtxg")
+	if err != nil {
+		return "", err
+	}
+	if p["guid"].value != e.SnapshotGUID || p["createtxg"].value != e.CreateTXG {
+		return "", fmt.Errorf("%s has guid %s, the entry names %s: it is another snapshot", e.Snapshot, p["guid"].value, e.SnapshotGUID)
+	}
+	at, err := h.MountOf(dir)
+	if err != nil {
+		return "", err
+	}
+	if at.Dataset != e.Dataset {
+		return "", fmt.Errorf("%s is on %q, not on %s", dir, at.Dataset, e.Dataset)
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(at.Root, real)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", fmt.Errorf("%s is not below its mount %s", dir, at.Root)
+	}
+	kept := filepath.Join(at.Snapshots, e.HoldTag, rel)
+	if _, err := os.ReadDir(kept); err != nil {
+		return "", err
+	}
+	if at, err = h.MountOf(kept); err == nil && at.Dataset != e.Snapshot {
+		err = fmt.Errorf("%s shows %q, not %s", kept, at.Dataset, e.Snapshot)
+	}
+	return kept, err
 }

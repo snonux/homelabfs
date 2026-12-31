@@ -1,4 +1,4 @@
-# Review of or3: a volume goes back to a snapshot set (R1 to R6)
+# Review of or3: a volume goes back to a snapshot set (R1 to R6, and R8)
 
 2026-12-31, by two independent reviewers who changed no product code: the first over R1 and R2, the second over R4, then over R5 and R6, then a second
 look at all cures on the merge 81fa225d7. The design is [Rollback in the daemon](../design/Rollback-in-the-daemon.md). The reviewers' tests are part of
@@ -25,3 +25,17 @@ what was found; each test says what it holds.
 
 **Limits that stay:** 31 predecessors, 48 ended generations, 32 superseded names; two nodes lost behind `L2`; what only a lost disk knew is not in the
 count of lost writes. Real ZFS and a kernel client came with [R7](../design/Rollback-in-the-daemon.md#seen-in-vms). **Not checked:** a power cut in the middle of a rollback; a set with transactions, which is refused.
+
+## R8: pack and seal
+
+2026-12-31, an independent review of `10152ad29` and a second look at `a7a6f4b30`: "agreed". No way was found to seal a set whose volume would not come back.
+Tests: `review_or3_r8_linux_test.go`, `review_or3_r8b_linux_test.go`.
+
+| Finding | Severity | Cured by |
+| --- | --- | --- |
+| Behind a takeover no set of the successor could be packed: only the installed authority was read | High, failed closed | the successor's file beside it is found by the hash in the `CUT` |
+| A damaged export of etcd was sealed as `RECEIVED_VERIFIED` | Medium | a sum in the papers; the export is decoded and compared |
+| The text promised that changed archives would not fit the records | Medium | "What `seal` cannot see" |
+| `pack` called an archive good whose slip was there, though it was gone or cut | Low | it is read again |
+| A wrong allowlist was noticed only at `seal`; an equal end written twice was refused; the directory got its name though its sync had failed; leftovers | Low | each cured |
+| A full pool under a daemon that serves; a seal in `SET.part` after a crash; GUIDs that nothing received | Low | said in the text |

@@ -329,3 +329,58 @@ func TestHoldWithoutItsStore(t *testing.T) {
 		t.Fatalf("%v %v", got, err)
 	}
 }
+
+// A reader gets only the snapshot that the entry describes, held and mounted.
+func TestKeptIsTheHeldSnapshotOfTheEntry(t *testing.T) {
+	b := newBench(t)
+	got, err := b.hold()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := snapshot.DecodeStorageEntry(got[0].Entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := b.r.Dirs[e.Role]
+	d := b.pool.Datasets[e.Dataset]
+	if _, err := b.host.Kept(t.Context(), e, live); err == nil {
+		t.Error("a snapshot that cannot be read passed")
+	}
+	d.Snapshots = filepath.Join(t.TempDir(), "snapshot")
+	kept := filepath.Join(d.Snapshots, tag)
+	if err := os.MkdirAll(kept, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if dir, err := b.host.Kept(t.Context(), e, live); err != nil || dir != kept {
+		t.Fatalf("%s, %v", dir, err)
+	}
+	refused := func(what, says string, e snapshot.StorageEntry, h zfshold.Host) {
+		t.Helper()
+		if _, err := h.Kept(t.Context(), e, live); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	other := e
+	other.SnapshotGUID = "1"
+	refused("another snapshot of that name", "another snapshot", other, b.host)
+	other = e
+	other.CreateTXG += "1"
+	refused("another txg", "another snapshot", other, b.host)
+	other = e
+	other.Snapshot = e.Dataset + "@daily"
+	refused("another name", "none of the hold tool", other, b.host)
+	refused("no mount of it", "shows", e, zfshold.Host{ZFS: b.pool.Run, MountOf: func(dir string) (zfshold.Mount, error) {
+		if dir == kept {
+			return zfshold.Mount{Dataset: e.Dataset}, nil
+		}
+		return b.pool.MountOf(dir)
+	}})
+	refused("no hold", "no hold", e, zfshold.Host{MountOf: b.pool.MountOf, ZFS: func(ctx context.Context, args ...string) ([]byte, error) {
+		if args[0] == "holds" {
+			return nil, nil
+		}
+		return b.pool.Run(ctx, args...)
+	}})
+	d.Dir = ""
+	refused("an unmounted dataset", "not on", e, b.host)
+}

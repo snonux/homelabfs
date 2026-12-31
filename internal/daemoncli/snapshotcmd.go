@@ -21,6 +21,7 @@ import (
 // sends one operation to the replication-serve socket of the configured node
 // and prints the barrier's state. They touch no dataset and wait for nothing.
 // "hold" is the hold tool of a storage host (snapshothold.go).
+// "pack", "seal" and "key" make a set to keep out of a held one (snapshotpack.go).
 // "rollback-preview" prints no preview yet: the daemon refuses and says why.
 
 // snapshotFlags are the flags of all commands; each registers its own.
@@ -32,11 +33,16 @@ type snapshotFlags struct {
 	abort                               bool
 }
 
-const snapshotUsage = "snapshot requires barrier, status, hold, hold-ack, release or rollback-preview (see docs/spec/Configuration.md)"
+const snapshotUsage = "snapshot requires barrier, status, hold, hold-ack, release, pack, seal, key or rollback-preview (see docs/spec/Configuration.md)"
 
 func runSnapshotCommand(ctx context.Context, args []string, output, stderr io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(snapshotUsage)
+	}
+	for name, run := range map[string]func(context.Context, []string, io.Writer, io.Writer) error{"pack": runSnapshotPack, "seal": runSnapshotSeal, "key": runSnapshotKey} {
+		if args[0] == name {
+			return run(ctx, args[1:], output, stderr)
+		}
 	}
 	v, err := parseSnapshotFlags(args[0], args[1:], stderr)
 	if err != nil {
