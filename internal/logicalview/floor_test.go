@@ -336,3 +336,70 @@ func TestHalfFullOfReceipts(t *testing.T) {
 		t.Fatal("one change behind the retirement")
 	}
 }
+
+// A change that would fit without the receipts of earlier ones is refused by another name than one that never fits, and a start is due from then on,
+// also far below half of the bytes. A transaction is told the same before it begins. Behind the retirement both go.
+func TestRoomThatOnlyReceiptsTake(t *testing.T) {
+	c, root, file := viewConfig(t)
+	c.Limits.Ledger, c.Limits.Claims, c.Limits.Versions = 64, 64, 64
+	view, err := logicalview.New(t.Context(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty, _ := view.UsedBytes()
+	if err := view.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c.Limits.MaxSnapshotBytes = int64(empty) + 1200 //nolint:gosec // small
+	if view, err = logicalview.New(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	f := &viewFixture{config: c, view: view, root: root, file: file}
+	f.publish(t, 50, "x")
+	cut := f.publish(t, 51, "x")
+	if err := view.RoomForTransaction(); err != nil || view.HalfFull() {
+		t.Fatalf("two changes, and there is no room: %v", err)
+	}
+	const only = 900 // too much beside two receipts and its own
+	s := f.stage(t, 90, bytes.Repeat([]byte("y"), only))
+	if _, err := view.Stage(t.Context(), f.stage(t, 90, bytes.Repeat([]byte("y"), 1300))); !errors.Is(err, fsapi.NoSpace) || errors.Is(err, logicalview.ErrReceipts) || view.HalfFull() {
+		t.Fatalf("a change that never fits: %v, half full %v", err, view.HalfFull())
+	}
+	if _, err := view.Stage(t.Context(), s); !errors.Is(err, logicalview.ErrReceipts) || !errors.Is(err, fsapi.NoSpace) {
+		t.Fatalf("a change that only the receipts keep out: %v", err)
+	}
+	if !view.HalfFull() {
+		t.Fatal("no start is due")
+	}
+	f.retire(t, cut, 50, 51)
+	if view.HalfFull() {
+		t.Fatal("a start is due behind the retirement")
+	}
+	if err := view.Publish(t.Context(), f.selectStage(t, s)); err != nil { // the change goes behind the retirement
+		t.Fatal(err)
+	}
+
+	// Now little is left, and most of what is taken are the data. A transaction still waits for the receipts.
+	f.publish(t, 91, "x")
+	used, _ := view.UsedBytes()
+	wants := c.Limits.MaxSnapshotBytes / 8
+	if free := c.Limits.MaxSnapshotBytes - int64(used); free > wants { //nolint:gosec // small
+		t.Fatalf("%d bytes are free, and a transaction wants %d", free, wants)
+	}
+	if err := view.RoomForTransaction(); !errors.Is(err, logicalview.ErrReceipts) || !view.HalfFull() {
+		t.Fatalf("a transaction beside the receipts, %d of %d bytes used, half full %v: %v", used, c.Limits.MaxSnapshotBytes, view.HalfFull(), err)
+	}
+	f.retire(t, *view.Frontiers().Visible, 90, 91)
+	f.publish(t, 92, "x") // another client writes on, so there is a receipt again: it waits for one retirement only
+	if err := view.RoomForTransaction(); err != nil {
+		t.Fatalf("a transaction behind the retirement, %d of %d bytes used: %v", used, c.Limits.MaxSnapshotBytes, err)
+	}
+	r := prepared(t, f, 93)
+	r.Discard()
+	if err := r.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if err := view.RoomForTransaction(); !errors.Is(err, logicalview.ErrReceipts) {
+		t.Fatalf("the next transaction: %v", err)
+	}
+}

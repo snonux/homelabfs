@@ -29,6 +29,28 @@ func withTransactions(c *Config) {
 	c.AllOriginClientIO, c.AllOriginTransactions = true, true
 }
 
+// patient gives the sessions more time with the race detector. The nodes take many times longer to agree on a start then, and a full view refuses each write
+// meanwhile, so one of the two connections of a session carries nothing. A session ends when that takes too long, and the client of a write that is just
+// on its way hears IO: nobody knows what became of it (docs/spec/Transport.md).
+func patient(o *serveOptions) {
+	if proofRace {
+		o.timeout = time.Minute
+	}
+}
+
+// waitsLonger is patient for the test itself.
+func (s *catchUpCluster) waitsLonger() {
+	if proofRace {
+		s.limit = max(s.limit, 2*time.Minute)
+	}
+}
+
+func txnServeOptions() serveOptions {
+	o := retentionServeOptions
+	patient(&o)
+	return o
+}
+
 func newTxnCluster(t *testing.T) *txnCluster {
 	t.Helper()
 	s := newCatchUpCluster(t)
@@ -44,6 +66,7 @@ func newTxnCluster(t *testing.T) *txnCluster {
 		}
 	})
 	s.published, s.settings = true, record.RunsManifest()
+	s.waitsLonger()
 	return &txnCluster{catchUpCluster: s, session: txnSession}
 }
 
@@ -107,7 +130,7 @@ func (s *txnCluster) request(number uint64, from, to string) fsapi.ExecuteReques
 func (s *txnCluster) asks(number uint64, from, to string) fsapi.TransactionOutcome {
 	s.t.Helper()
 	q := s.request(number, from, to)
-	for end := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(max(s.limit, 20*time.Second)); ; time.Sleep(20 * time.Millisecond) {
 		out := waitFor(s, s.service().Execute(q))
 		if again := !out.Claimed && out.Code == fsapi.AuthorityUnavailable; !again || time.Now().After(end) {
 			return out
@@ -134,7 +157,7 @@ func (s *txnCluster) shows(m int, name, body string) {
 // C read what they did. (A takes no client calls yet, with the key or without.)
 func TestThreeDaemonsDecideTransactions(t *testing.T) {
 	s := newTxnCluster(t)
-	s.run(retentionServeOptions)
+	s.run(txnServeOptions())
 	s.register()
 	for round := range 4 {
 		writer, n := 1+round%2, strconv.Itoa(round)
@@ -164,7 +187,7 @@ func TestThreeDaemonsDecideTransactions(t *testing.T) {
 // More changes than A's view holds claims: what the nodes agreed on lets it give them up.
 func TestTransactionsGoOnOverAgreedStarts(t *testing.T) {
 	s := newTxnCluster(t)
-	s.run(retentionServeOptions)
+	s.run(txnServeOptions())
 	s.register()
 	s.file(1, "a", "x")
 	name := "a"
@@ -178,7 +201,14 @@ func TestTransactionsGoOnOverAgreedStarts(t *testing.T) {
 			}
 			name = to
 		} else {
-			s.must(1+n%2, fsapi.Command{Operation: fsapi.Write, Object: file, Data: []byte(strconv.Itoa(n))})
+			s.await("write "+itoa(n), func() bool { // a view that is full before the nodes agreed on the next start says "not yet"; with -race it is
+				_, err := s.call(1+n%2, clientRoot, fsapi.Command{Operation: fsapi.Write, Object: file, Data: []byte(strconv.Itoa(n))})
+				if err != nil && !errors.Is(err, fsapi.Unavailable) {
+					s.tells()
+					t.Fatal(n, err)
+				}
+				return err == nil
+			})
 		}
 		if d := time.Since(began); d > time.Second {
 			t.Logf("change %d took %v", n, d)
@@ -192,7 +222,7 @@ func TestTransactionsGoOnOverAgreedStarts(t *testing.T) {
 // view gives them up, so the changes go on.
 func TestTransactionsGoOnWithManyFiles(t *testing.T) {
 	s := newTxnCluster(t)
-	s.run(retentionServeOptions)
+	s.run(txnServeOptions())
 	s.register()
 	again := func(m int, c fsapi.Command) (r fsapi.Result) { // the receipts since the last start take room until the next one
 		s.t.Helper()
@@ -221,7 +251,7 @@ func TestTransactionsGoOnWithManyFiles(t *testing.T) {
 // A before the next authority, with the key or without: A keeps to C's first launch.)
 func TestTransactionsWithoutNodeC(t *testing.T) {
 	s := newTxnCluster(t)
-	s.run(retentionServeOptions)
+	s.run(txnServeOptions())
 	s.register()
 	s.file(2, "one", "1")
 	s.stopOne(2)

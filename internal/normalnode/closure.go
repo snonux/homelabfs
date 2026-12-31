@@ -262,7 +262,7 @@ func (s *roleState) sequencer(a record.NormalAuthority, c *closure, baseline rec
 	if c.trust != nil {
 		view.later = func() bool { return s.makesRoom(c) }
 		if c.runs != nil {
-			view.later = func() bool { return s.order.repl.roomBelowStarts(c.hash) }
+			view.starts, view.later = true, func() bool { return s.order.repl.roomBelowStarts(c.hash) }
 			c.runs.later = view.later
 			c.runs.stopAt = func() uint64 { return s.order.repl.lastSlot(c.hash) }
 		}

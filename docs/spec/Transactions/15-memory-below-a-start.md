@@ -38,8 +38,10 @@ Status: 2026-12-30. Items 1 to 6 and 8 are built, off by default ([the key](17-t
 5. **When a start is due.** Also when half of the view's claims or versions are taken, or of the bytes that the files leave (the receipts of the changes
    take them, `Store.HalfFull`), and something was published behind the last start, however little A's stream grew. A full view says "not yet" (`UNAVAILABLE`) and not `NO_SPACE`, to a write and to a transaction, while a start may still come. It says `NO_SPACE`
    once the last step failed: B has not answered for a minute, the bound of part 18 is reached, frames are missing, the start cannot be read, or something kept the claims for a minute. Any other error of the turn says it at once; damage to the frames of a later slot is only reported.
-   *Not yet so for bytes:* if only the receipts are in the way, the answer is `NO_SPACE` at once, and a transaction is refused for good under its number, though a start gives
-   the room back within about a second (`TestReviewTxBrim`, `TestReviewTxBrimRename`).
+   The same holds if only the receipts are in the way (`logicalview.ErrReceipts`): a write that would fit without them hears "not yet", and a start is due from then on. A transaction keeps its
+   answer for good under its number, so it is not begun while less than 4 KiB are free (an eighth of a smaller limit) and a start would give some back. It waits for one start only: beside a client that writes on, some receipts are always there.
+   A large write has no such right, so near the limit it can hear "not yet" for as long as others write. What does not fit without any receipt is `NO_SPACE` at once.
+   A volume without transactions makes no start, and says `NO_SPACE` as before (`TestReviewTxBrim`, `TestReviewTxBrimRename`, `TestRoomThatOnlyReceiptsTake`).
    Each start writes the images anew where they changed, so a view with room for few claims makes many. A daemon's 64 give one for each 32 writes.
 
 6. **The phases of transactions, and B's receipts** (`origintxn/forget.go`, `CatchUp.forgetPhases`, `Replication.partnerForget`). Below the agreed start's slot K, and never K itself:
