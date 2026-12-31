@@ -30,8 +30,8 @@ func (x *takeoverVMs) comesUp(m int) {
 	}
 }
 
-// restsWell is rests, and waits until the last frames of m are on A's disk too: they come with the next delivery. Without them no
-// checkpoint takes in what comes after, and A's view is full 63 changes later, until the next takeover.
+// restsWell is rests, and waits until the last frames of m are on A's disk too: they come with the next delivery. TestLabRowPartnerStopsThreeVMs
+// is the test for a node that goes before that.
 func (x *takeoverVMs) restsWell(m int) {
 	x.t.Helper()
 	x.rests(m)
