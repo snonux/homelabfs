@@ -118,6 +118,16 @@ func (v vmRecords) nextStart(a AuditRecord) (AuditRecord, bool) {
 	return behind[i], true
 }
 
+// endedByStart: a later start says that t is over for good. That a question gets this as a proof needs more (succession).
+func (v vmRecords) endedByStart(t codec.Target) bool {
+	a, err := v.startOf(t)
+	if err != nil {
+		return false
+	}
+	_, later := v.nextStart(a)
+	return later
+}
+
 // succession proves that the launch of q is over because this machine, or the guest in another launch, started again since, as far as q takes that.
 // ErrNotFound is the word that it can still run, or that nothing is known; every other error is something that a person has to
 // see to. A question that takes no restart hears ErrNotFound of the last launch whatever else is wrong: that one can still be stopped.

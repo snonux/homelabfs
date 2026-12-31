@@ -120,6 +120,31 @@ func TestAStoredRequestIsOvertakenByAStart(t *testing.T) {
 	}
 }
 
+// The broker refuses such a request before it revokes anything. So the guest that runs keeps its permission, and the end of the one before is proven in the
+// same try.
+func TestAnOvertakenRequestRevokesNothing(t *testing.T) {
+	b := newBench(t)
+	was := target(b, nodeA)
+	c := b.attempt(9)
+	b.waits(c, 1, waitA, "is stored")
+	newA := launch(nodeA, 42)
+	b.endsAndRises(nodeA, 12, newA)
+	b.rig.Refuse = errAway
+	c = b.request(9, newA)
+	if _, err := b.step(c); err == nil || !b.provenIn(c, was) {
+		t.Fatal(err)
+	}
+	now := target(b, nodeA)
+	if err := b.rig.Broker.CheckLaunch(now.VM, now.Launch); err != nil || b.rig.Stops(id(nodeA)) != 0 {
+		t.Fatal(err)
+	}
+	b.rig.Refuse = nil
+	b.finish(c)
+	if len(b.rig.Sent) != 2 || b.rig.Stops(id(nodeA)) != 1 {
+		t.Fatal(len(b.rig.Sent), "requests")
+	}
+}
+
 // What the records do not say is not proven: with an older guard no stop proves both launches of A, and one of the pair waits for a recorded stop.
 func TestALaterStartThatProvesNothing(t *testing.T) {
 	for name, x := range map[string]struct {

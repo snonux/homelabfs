@@ -463,7 +463,7 @@ a person has to resolve.
 
 **A recovery launch waits for the proof** (F1). While no stop of the launch that was revoked last
 is COMPLETED, whatever the reason, `AuthorizeRecoveryLaunch` refuses with `ErrUnproven`, because the
-grant would lose that proof for good. Two things end this:
+grant would lose that proof for good. A [later start](Takeover/04-rc14-rc15-rc04-accept-loss.md#a-later-start-of-the-guest) of kind 12 is a proof too, and no grant loses it. Else two things end this:
 
 - a new request about that launch, with the right documents, that ends COMPLETED;
 - `GiveUpProof`: a person gives the proof up by name. The audit gets the record *proof given up* with

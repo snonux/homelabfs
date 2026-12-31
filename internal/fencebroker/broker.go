@@ -246,7 +246,14 @@ func (b *Broker) admit(ctx context.Context, raw []byte, d record.Hash) (codec.Re
 	if err != nil {
 		return req, pt, err
 	}
-	return req, pt, checkConflicts(v.ops, req, d)
+	if err := checkConflicts(v.ops, req, d); err != nil {
+		return req, pt, err
+	}
+	// A stop would prove nothing about a launch that is over by a later start, and its tombstone would revoke the permission of the one that runs.
+	if err := v.overtaken(req.Target.VM, req.Target.Launch); err != nil {
+		return req, pt, fmt.Errorf("no stop of a launch that is over, ask for the recorded one: %w", err)
+	}
+	return req, pt, nil
 }
 
 // look asks the inventory and the Authorizer whether the target may be stopped now,

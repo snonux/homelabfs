@@ -333,7 +333,7 @@ forward (`kern.boottime` moved), and another boot of the same machine after a po
 Task ad5, 2026-12-31, in the same files: a guest that ended by itself (a panic, a power button) and was started again before the broker recorded its end. *Decided as above.*
 **The proof.** The launch guard holds the locks of the helper and of the store, takes the old permit away, sees that the guest is stopped, with no process and no vmm context, and only then records the start of launch M. So when that
 record is synced no run of an earlier launch L is there, and without a permit none can come up. **From then on the guard refuses L for good** (`ErrInhibited`), as it does every launch that shares an identity with a start behind which another launch of
-that guest was started, and the broker refuses a grant for it. Whether M ever came up does not matter. A guard that is killed before the record proves nothing, and L may start again.
+that guest was started. The broker refuses a grant for it, and a request to stop it, before anything is revoked: the tombstone would only take the permission from the guest that runs. Whether M ever came up does not matter. A guard that is killed before the record proves nothing, and L may start again.
 
 **The record is audit kind 12,** `started-in-turn`, with the bytes of kind 11. *Why a new kind:* a guard from before that rule could start L again behind the proof. It refuses a store with this record as newer. A start of kind 11 can be the earlier one, never the later one.
 
