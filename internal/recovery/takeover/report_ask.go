@@ -112,6 +112,9 @@ type reportSays struct {
 }
 
 func (e *reportSays) Error() string {
+	if e.part.State == record.ReportBusy && e.part.Detail != "" { // not always work: it can be that etcd is away
+		return fmt.Sprintf("node %s is busy: %s", e.node, reasonText(e.part.Detail))
+	}
 	what := map[uint8]string{record.ReportBusy: "is at work", record.ReportRefused: "does not take this launch for the controller of the attempt", record.ReportNotSaid: "cannot say it now",
 		record.ReportTooLarge: "says that it does not fit", record.ReportPerson: "needs a person"}[e.part.State]
 	return fmt.Sprintf("node %s %s: %s", e.node, what, reasonText(e.part.Detail))
@@ -128,8 +131,24 @@ type Courier struct {
 	Ask   func(context.Context, ReportCall) (record.ReportPart, error)
 	NewID func() (record.UUID, error)
 	Wait  func(context.Context, time.Duration) error
-	Busy  func(node record.UUID, err error) // hears it once if a node is at work on one ask for some seconds, or is nil
+	// Busy hears it once if a node is busy with one ask for some seconds, as the wait that the step would come to, and with nil each time
+	// that a node gives another answer. It may be nil.
+	Busy  func(node record.UUID, err error)
+	Looks Looks // of the step that runs; nil keeps none, and each question has a new name
 	Call  ReportCall
+	names func(error) error // an error of the ask that runs, by the name of its wait. Nil is asks, of the launch that is asked
+}
+
+// waitsAs has the waits of an ask at a launch begin with what.
+func (c Courier) waitsAs(what string, at record.Launch) Courier {
+	c.names = func(err error) error {
+		err = asks(at.Node, at, err)
+		if why := WaitReason(err); why != "" && why != noAnswerOf+at.Node.String() {
+			return &passing{what + at.Node.String(), err}
+		}
+		return err
+	}
+	return c
 }
 
 // Report is the whole report of the launch from, sealed now if it is not yet. It is checked to be one, and nothing more.
@@ -150,9 +169,10 @@ func (c Courier) Report(ctx context.Context, a record.NormalAuthority, p record.
 
 // Keep has the node of to keep s, and gives the frames in which it does.
 func (c Courier) Keep(ctx context.Context, s survey.Set, to record.Launch) ([]record.NormalRef, error) {
+	c.names = func(err error) error { return asks(to.Node, s.Reporter(), err) }
 	left, err := c.push(ctx, to, record.ReportAsk{What: record.ReportKeep}, framed(s.Frames))
 	if err != nil {
-		return nil, asks(to.Node, s.Reporter(), err)
+		return nil, c.names(err)
 	}
 	refs, err := keptRefs(left, to.Node, len(s.Frames))
 	if err != nil {
@@ -195,13 +215,16 @@ func (c Courier) once(ctx context.Context, to record.Launch, q record.ReportAsk)
 			return part, &handedOn{to.Node}
 		}
 		if part.State != record.ReportBusy {
+			if c.Busy != nil {
+				c.Busy(to.Node, nil)
+			}
 			break
 		}
 		if err = c.Wait(ctx, pause); err != nil {
 			return part, err
 		}
 		if 2*pause >= mostBusy && pause < mostBusy && c.Busy != nil {
-			c.Busy(to.Node, asks(to.Node, to, &reportSays{to.Node, part}))
+			c.Busy(to.Node, c.busyWith(to, part))
 		}
 		pause = min(2*pause, mostBusy)
 	}
@@ -209,6 +232,14 @@ func (c Courier) once(ctx context.Context, to record.Launch, q record.ReportAsk)
 		return part, &reportSays{to.Node, part}
 	}
 	return part, nil
+}
+
+func (c Courier) busyWith(at record.Launch, part record.ReportPart) error {
+	says := &reportSays{at.Node, part}
+	if c.names != nil {
+		return c.names(says)
+	}
+	return asks(at.Node, at, says)
 }
 
 // handedOn: another launch of the node answers than the one of the pair.
