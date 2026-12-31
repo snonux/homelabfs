@@ -505,6 +505,18 @@ func testPlacementReserves(t *testing.T, f fixture) {
 	if _, err := f.controller.Activate(ctx, activateRequest(y)); err != nil {
 		t.Fatalf("PLACEMENT activation: %v", err)
 	}
+	replace := reserveRequest(43, s.Revision, closureVolumes...)
+	replace.Supersedes = []fsapi.UUID{id(42)}
+	if replace.Trigger = TriggerRollback; replace.validate() == nil {
+		t.Fatal("a rollback is reserved here")
+	}
+	replace.Trigger = TriggerReplace
+	if _, err := f.controller.Reserve(ctx, replace); err != nil {
+		t.Fatalf("a new partner beside its sequencer: %v", err)
+	}
+	if got, err := f.controller.GetAttempt(ctx, id(43)); err != nil || got.Attempt.Trigger != TriggerReplace {
+		t.Fatalf("read back: %v %+v", err, got.Attempt)
+	}
 }
 
 // The evidence of D2 is made from the decoded records. It has to be of the very bytes that are stored

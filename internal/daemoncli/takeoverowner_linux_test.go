@@ -354,7 +354,12 @@ func TestAMountGoesOnWhileAnOwnerStays(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 	before := one.count()
-	l.p.await("changes behind it", func() bool { if one.t.Failed() { t.FailNow() }; return one.count() > before+3 })
+	l.p.await("changes behind it", func() bool {
+		if one.t.Failed() {
+			t.FailNow()
+		}
+		return one.count() > before+3
+	})
 	close(stop)
 	clients.Wait()
 	for _, c := range []*mountClient{ofA, one} {

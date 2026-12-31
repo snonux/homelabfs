@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -81,6 +82,23 @@ func TestDoorShut(t *testing.T) {
 		again, err := askDoor(t, door, ask)
 		if installed != errors.Is(err, ErrNoSteps) || !installed && (err != nil || string(again.Answer) != string(first.Answer)) {
 			t.Fatalf("installed %v: %v", installed, err)
+		}
+	}
+}
+
+// Only the sequencer that stays may ask in an attempt that replaces the partner alone, and nothing is stopped for anybody else.
+func TestDoorOfANewPartner(t *testing.T) {
+	for _, owner := range []bool{false, true} {
+		_, d, door := behindDoor(t, noEmergency)
+		ask := requestTo(t, StepGate, launch(nodeA, life1))
+		ask.Trigger = transition.TriggerReplace
+		if owner {
+			c := d.node.closures[ask.Closes[0].Predecessor]
+			c.Authority.Sequencer = controller
+			d.node.closures[ask.Closes[0].Predecessor] = c
+		}
+		if _, err := askDoor(t, door, ask); owner == errors.Is(err, ErrInvalid) { // the etcd of this test has another attempt, so more than that is not answered here
+			t.Errorf("asked by the sequencer %v: %v", owner, err)
 		}
 	}
 }
