@@ -25,6 +25,7 @@ var ErrPaper = errors.New("rollback: not a whole file of this kind")
 type Statement struct {
 	Cluster, Node record.UUID
 	Launches      []record.UUID // each incarnation that ever ran there, ascending
+	Joined        []StatedJoin  // each launch, of any node, that a record of joining an authority there names
 	Authorities   [][]byte      // record.EncodeNormalAuthority of each that is there: installed, kept, or a stored successor
 	Streams       []StatedStream
 	Generations   []record.UUID // each recovery generation that anything there names, ascending
@@ -36,8 +37,25 @@ type Statement struct {
 	Set           *StatedSet    // of the set that the command was asked about
 	Emergency     bool          // there is any record of an emergency
 	Files         record.Hash   // of all files but the promise store and the mark, with node.json as it was before a shut
+	Promises      record.Hash   // of the promise store without the retirements
 	Shut          []record.UUID // the transitions whose mark or retirement is there
 	LeftOut       []string      // names that are no files, as the socket of a killed daemon
+}
+
+// Digest is what an order names. The same directory has the same one before and behind a shut and a retirement, with the socket of a killed
+// daemon and without it, and whichever set the command was asked about. So it leaves out Set, Shut and LeftOut, and what the loss of a retirement
+// can raise: Generations, Slot, Epoch and Serial. All else that these four come from is in Files and Promises.
+func (s Statement) Digest() (record.Hash, error) {
+	s.Set, s.Shut, s.LeftOut = nil, nil, nil
+	s.Generations, s.Slot, s.Epoch, s.Serial = nil, 0, 0, 0
+	raw, err := seal(digestMagic, s)
+	return sha256.Sum256(raw), err
+}
+
+// StatedJoin is one launch that joined an authority.
+type StatedJoin struct {
+	Authority record.Hash
+	Launch    record.Launch
 }
 
 // StatedStream is one journal or copy.
@@ -77,7 +95,7 @@ type Order struct {
 	Node        record.UUID
 	Incarnation record.UUID // of the new daemon; zero at an old directory
 	Plan, Terms record.Hash
-	Statement   record.Hash   // SHA-256 of the statement of that old directory; else zero
+	Statement   record.Hash   // Statement.Digest of that old directory; else zero
 	Supersedes  []record.UUID // a mark or a retirement by one of these counts as done
 	Authority   []byte        // the new one; at an old directory nothing
 	Start       []byte        // Start.Encode, from StepRecord on
@@ -95,13 +113,15 @@ type Answer struct {
 
 const (
 	statementMagic = "HOMELABFS-ROLLBACK-STATEMENT/1\n"
+	digestMagic    = "HOMELABFS-ROLLBACK-STATEMENT-DIGEST/1\n"
 	orderMagic     = "HOMELABFS-ROLLBACK-ORDER/1\n"
 	answerMagic    = "HOMELABFS-ROLLBACK-ANSWER/1\n"
 )
 
 func (s Statement) Encode() ([]byte, error) { return seal(statementMagic, s) }
-func (o Order) Encode() ([]byte, error)     { return seal(orderMagic, o) }
-func (a Answer) Encode() ([]byte, error)    { return seal(answerMagic, a) }
+
+func (o Order) Encode() ([]byte, error)  { return seal(orderMagic, o) }
+func (a Answer) Encode() ([]byte, error) { return seal(answerMagic, a) }
 
 // DecodeStatement reads what Encode wrote. Whether it is true only the directory can show.
 func DecodeStatement(raw []byte) (s Statement, err error) { return s, unseal(statementMagic, raw, &s) }

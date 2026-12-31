@@ -29,6 +29,18 @@ type Plan struct {
 	Former                           []Former
 	A, B                             record.Launch
 	ObservedMaxSerial                uint64
+	Terms                            record.Hash // of a rollback, which always has them; zero for accept-loss
+}
+
+// Rollback says whether p takes the closure back to a snapshot set. L4 and L7 differ then (Machine).
+func (p Plan) Rollback() bool { return p.Terms != record.Hash{} }
+
+// action is the one that an approval of p has to name.
+func (p Plan) action() string {
+	if p.Rollback() {
+		return admin.ActionRestoreBaseline
+	}
+	return admin.OpAcceptLoss
 }
 
 // Preserve is one holder's old stream copy to preserve at L3.
@@ -199,6 +211,9 @@ func (p Plan) wire() admin.LossPlan {
 		Closure: p.Closure.String(), Transition: p.Transition.String(), ExpectedRegistryRevision: u64(p.RegistryRevision),
 		ExpectedPolicyRevision: u64(p.PolicyRevision), Emergency: admin.LossEmergency{Revision: u64(p.EmergencyRevision)},
 		Prospective: admin.LossPair{A: launchOf(p.A), B: launchOf(p.B)}, ObservedMaxSerial: u64(p.ObservedMaxSerial)}
+	if p.Rollback() {
+		w.Terms = hexOf(p.Terms)
+	}
 	for _, h := range p.Predecessors {
 		w.Predecessors = append(w.Predecessors, hexOf(h))
 	}
@@ -246,6 +261,9 @@ func planFromWire(w admin.LossPlan) (Plan, error) {
 	p.ObservedMaxSerial, errs = parseU64(w.ObservedMaxSerial, errs)
 	p.A, errs = parseLaunch(w.Prospective.A, errs)
 	p.B, errs = parseLaunch(w.Prospective.B, errs)
+	if w.Terms != "" {
+		p.Terms, errs = parseHash(w.Terms, errs)
+	}
 	for _, s := range w.Predecessors {
 		var h record.Hash
 		h, errs = parseHash(s, errs)

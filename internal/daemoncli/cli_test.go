@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -374,5 +375,23 @@ func TestVolumeInitRequiresDisposableValidation(t *testing.T) {
 	}
 	if _, err := os.Lstat(c.VolumeDir); !os.IsNotExist(err) || out.Len() != 0 {
 		t.Fatalf("refused volume-init created the volume: %v %q", err, out.String())
+	}
+}
+
+// A new directory of a node that has an ID already (rollback): never one that is there, and never another ID than the one that was asked for.
+func TestNodeInitWithAnID(t *testing.T) {
+	dir, id := filepath.Join(shortBase(t), "control"), uuidN(0x21).String()
+	var out bytes.Buffer
+	if err := Run(t.Context(), []string{"node-init", "--control", dir, "--node-id", "x"}, &out, io.Discard); err == nil || present(dir) {
+		t.Fatalf("no ID: %v", err)
+	}
+	if err := Run(t.Context(), []string{"node-init", "--control", dir, "--node-id", id}, &out, io.Discard); err != nil || !strings.Contains(out.String(), id) {
+		t.Fatalf("%v, %s", err, out.String())
+	}
+	if err := checkNode(Config{ControlDir: dir, NodeID: id}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(t.Context(), []string{"node-init", "--control", dir, "--node-id", id}, &out, io.Discard); err == nil {
+		t.Fatal("a directory was used twice")
 	}
 }

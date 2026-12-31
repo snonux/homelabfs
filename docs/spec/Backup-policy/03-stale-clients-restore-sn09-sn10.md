@@ -169,7 +169,9 @@ Option 1 works like this:
    `restore-baseline <closure-uuid> <first 16 hex of plan_sha256>`. The token
    has `action` `"restore-baseline"`.
 5. **Run.** `accept-loss`, `loss-status` and `loss-resume` then run
-   `L1`–`L7` unchanged, accepting either `action`.
+   `L1`–`L7`, accepting either `action`. *Changed with `or3`:* a rollback
+   brings its generation to `L2`, shuts the old directories in place in `L3`
+   and stores no promise in `L4`.
 
 **Source of `excluded_slots`** (decided 2026-12-13 under the owner's
 delegation; the owner may override). Options: (i) the exact count in the
@@ -196,7 +198,7 @@ gives the pre-SN10 locations):
 | `EvidenceChoice`, `internal/admin/evidence_codec.go:210-218` and its one-field shape check at `:580` (a `RESTORE_BASELINE` has only `artifact`) | Add `checkpoint` and `excluded_slots` to the `RESTORE_BASELINE` shape. |
 | `evidence.go:288-290` (one `RESTORE_BASELINE` per baseline input) | Offer it only under the two conditions of step 2, with the count. |
 
-`L1`–`L7`, `verifyApproval` and kind 19 do not change.
+`verifyApproval` and kind 19 do not change; `L1`–`L7` but for step 5.
 If `L2` holds with `registry-rollback`, the closure reports `BLOCKED` with
 that reason, as for accept-loss; it was already stopped in step 1, so
 nothing serves while it waits. Kind 19's `UnknownOutcomes` stays 1:
@@ -212,7 +214,10 @@ approve the loss. These parts are missing in the daemon:
 | Restore validation of the set | that the set restores; its checkpoint and cuts | the validator (SN10) runs in tests only |
 | Survey for a rollback | present cuts, the suffixes above the set's floors, registry and configuration revisions, the new A and B | not built; the survey of fb5 serves the checkpoints and retention |
 
-Until then `homelabfs snapshot rollback-preview --config FILE` and the admin
+For a volume of the all-origin core whose daemons are stopped, the `rollback-*`
+commands do all of this offline (`or3`):
+[the commands in order](../../design/Rollback-in-the-daemon.md#the-commands-in-order).
+For a running daemon `homelabfs snapshot rollback-preview --config FILE` and the admin
 operation (Read, no fields, not audited) answer every request with the refusal
 `preview-unavailable`, which names these parts. The command prints no plan and
 exits non-zero. Nothing is inspected, written or changed. Without

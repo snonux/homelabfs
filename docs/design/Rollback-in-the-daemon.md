@@ -3,7 +3,7 @@
 > **What:** how a volume of the all-origin core goes back to a captured recovery set on purpose: which steps an operator
 > takes, what each of `L1` to `L7` does with real disks and a real etcd, what stays shut for good, what is refused.
 > **When:** before work on `or3`, the restore of a set, an authority that begins with files, or S01 step 5 and S02 of `cb5`.
-> **Sections:** The short version; Why a new first authority; The steps; The restored authority; What keeps the old history out;
+> **Sections:** The short version; Why a new first authority; The steps; The commands in order (the runbook); As built with R6; The restored authority; What keeps the old history out;
 > Crashes; What is refused; What changes in the spec; Slices; Decisions. This summary is not normative; the text below decides, and above it
 > [the rollback rules](../spec/Backup-policy/03-stale-clients-restore-sn09-sn10.md#rollback-through-restore_baseline) and
 > [`L1` to `L7`](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md#accept-loss-command).
@@ -40,8 +40,8 @@ So `L3` renames nothing: the old directories can be mount points, which no progr
 | `rollback-check --content` there, if wanted before the stop | all of the check below but the state of the nodes. It says so; nothing takes its report for the whole one |
 | operator | stops the three daemons |
 | `rollback-state` on each node | takes the lifetime lock of the old control directory, changes nothing there, and writes a **statement** (below) |
-| `rollback-check` | the [validator](../spec/Backup-policy/03-stale-clients-restore-sn09-sn10.md#sn10-implementation-decisions) over the manifest, its seal and inventory, the records of the set, the checkpoint and the journals, with the statements as the state of the nodes. Then it reads the checkpoint back whole and writes the **restored view**: files, IDs, the answer of each write that the checkpoint keeps, the cut. It writes only that one new file |
-| operator | makes a new recovery generation (a random ID) and starts three daemons with it (`all_origin_promise_generation`), with new, empty control directories of the same node IDs (`node-init` gets a flag for the ID, with R6), `--ordered-formation-dir` and `all_origin_restored`; `authority-first-identity --ordered` on each |
+| `rollback-check` | the [validator](../spec/Backup-policy/03-stale-clients-restore-sn09-sn10.md#sn10-implementation-decisions) over the manifest, its seal and inventory, the records of the set, the checkpoint and the journals, with the statements as the state of the nodes. Then it reads the checkpoint back whole and writes the **restored view**: files, IDs, the answer of each write that the checkpoint keeps, the cut. It writes only that new file and a small **report** for `rollback-plan` |
+| operator | makes a new recovery generation (a random ID) and starts three daemons with it (`all_origin_promise_generation`), with new, empty control directories of the same node IDs (`node-init --node-id`), `--ordered-formation-dir` and `all_origin_restored`; `authority-first-identity --ordered` on each |
 | `rollback-plan` | `L0`: the evidence report with the `RESTORE_BASELINE` offer, the **terms** and the plan |
 | `rollback-approve` | the operator types `restore-baseline <closure> <16 hex of the plan>`; the token |
 | `rollback-run` | `L1` to `L7`. It stops when it waits for an answer of a node, says which, and goes on when it is called again |
@@ -57,6 +57,21 @@ are listed and left out (N6). Every one of these commands works on a directory t
 **The terms** are what kind 19 and the plan format of today have no place for: the digest of the restored view, the new generation, the three new launches, the
 epoch, and with them the whole authority but for its plan digest. The plan gets one optional field, the SHA-256 of the terms, which only a rollback has
 and needs. So the approval binds them, and a run that goes on with other terms is refused (M4).
+
+**The statement, as built with R5** (`internal/recovery/rollback/olddir`), where this text was silent:
+
+- **What an order binds** is `Statement.Digest`: all of the statement but the named set, the shut, the dead sockets, and the three numbers and the generations that a retirement
+  may raise. What raises them otherwise is in the files or in the promises, and those are bound. So a statement made again behind the shut, for another set, or after a dead socket went, compares equal.
+- **Two more fields:** the launch that each authority here joined with (`Joined`), and the hash of the promises without the retirements (`Promises`), so that a promise between statement and shut shows.
+- **It fails closed.** A name that nobody knows, a link, a damaged file, a hole, no journal root, a journal shorter than its note or its checkpoint, and a launch that `incarnations` lacks are errors
+  that name the file. What a cut write leaves is none: the last frame of a journal, the last entry of the book, a temporary file.
+- **Not in the digest:** the files that the configuration names (keys, certificates, the policy, the configuration itself), which are not read either, and empty directories.
+- **An emergency** is any file of that format, or a registry past its enrolment, also when the emergency has ended.
+
+**The shut** makes `node.json` a JSON object with one unknown key that names the mark, and the transition as its value. A `node.json` behind a mark that is the whole identity of another node is refused, and
+anything else there is a half write, which the shut goes on from. A build of before (tried with that of `b816da43c`) refuses the text at its start too, but advises to restore `node.json` from a snapshot: do not. **The retirement** needs a finished shut. A retirement names a frame and no transition, so
+`rollback-retire` first keeps the frame beside the mark, as `rolled-back-<transition>.hfsn`; it is out of the digest like the mark. A retirement that no kept frame explains is refused, by the statement too.
+What an answer names is the hash of the mark, or of all retirements there.
 
 The commands do not reach each other's hosts. As at the first formation the operator carries small files; the restored view is the only large one.
 `rollback-run` writes an **order** for each node and each step: the plan, the transition, what has to be there. The command on that node takes the order, does it, reads it back
@@ -87,6 +102,66 @@ also if the plan names it: end it first. `L2` marks the ended generations as use
 
 **A new daemon does not touch its promise store for a restored authority before etcd's activation names exactly that authority** (B3). Else it would meet the
 old grant, take it for another lineage and be quarantined for the rest of its life. Until then it says that it waits for the rollback.
+
+## The commands in order
+
+The runbook. Everything goes into private directories (mode 0700), and each path is absolute. No command writes over a file. On any refusal stop and read it; before `L2` nothing has changed.
+
+1. **Receive the set** on one host into new directories, and lay out one directory `SET` ([its files](#as-built-with-r6)). If wanted, look at it while the volume still serves:
+   `homelabfs rollback-check --content --set-dir SET --signer KEY --view-out LOOK/view --report-out LOOK/report`. No plan takes these two files.
+2. **Stop the three daemons.** On each old host run `homelabfs rollback-state --config OLD --set ID --out STATEMENT`, with the configuration of the old daemon, and carry the three statements to the host of step 5.
+3. **Check:** `homelabfs rollback-check --set-dir SET --signer KEY --statement S1 --statement S2 --statement S3 --view-out VIEW --report-out REPORT`, with `--live DIR` for each directory
+   of a daemon on that host. `KEY` is the public key of the capture's signer in hex, from the operator's own records and not from the set.
+4. **Start three new daemons.** Make one new random UUID as `all_origin_promise_generation`. On each host:
+   `homelabfs node-init --control NEW --node-id ID`, with the ID that the node had; a configuration as before, but with the new directories, the new generation and `all_origin_restored`;
+   `homelabfs replication-serve --config CONFIG --ordered-formation-dir FORMATION`, and beside it
+   `homelabfs authority-first-identity --disposable-validation --ordered --config CONFIG --output IDENTITY`. **Do not restart them from here on:** the plan names these three launches.
+5. **Plan**, on the host of one new daemon, with the certificate of an etcd user who has the operator's and the controller's role:
+   `homelabfs rollback-plan --config CONFIG --etcd-cert CERT --etcd-key KEYFILE --view VIEW --checked REPORT --statement S1 --statement S2 --statement S3 --a IDENTITY_A --b IDENTITY_B --c IDENTITY_C --out PLAN`.
+   A is the sequencer from now on, B its partner. It writes nothing to etcd.
+6. **Approve:** `homelabfs rollback-approve --plan PLAN` prints what is lost and the text to type. The same command with `--confirm "restore-baseline ..."` writes the approval.
+7. **Run:** `homelabfs rollback-run --config CONFIG --etcd-cert CERT --etcd-key KEYFILE --plan PLAN --view VIEW --dir RUN`. It prints `reached` and, in `waits_for`, one order for each node with the command that takes it.
+   Carry each order there, run the command, carry the answer back, and run the same line again with `--answer FILE` for each answer. The rounds are:
+
+   | Orders | Where | Command |
+   | --- | --- | --- |
+   | `shut` | each old directory | `homelabfs rollback-shut --config OLD --order ORDER --out ANSWER` |
+   | `view` | new A and B | `homelabfs rollback-install --config CONFIG --view --order ORDER --view-file VIEW --out ANSWER` |
+   | `record` | new A and B | `homelabfs rollback-install --config CONFIG --record --order ORDER --out ANSWER` |
+   | `retire` | each old directory | `homelabfs rollback-retire --config OLD --order ORDER --out ANSWER` |
+   | `authority` | all three new nodes | `homelabfs rollback-install --config CONFIG --authority --order ORDER --out ANSWER`, at C with `--view-file VIEW` |
+
+   `"committed": true` is the end of the rollback: etcd names the new authority. A run that died is called again with the same line.
+8. **Let them form:** carry the attestations and then the receipts between the three formation directories, as at an [ordered first launch](../spec/Replication-protocol-W1-config.md#ordered-first-launch).
+   `status` says when the volume has formed. Mount it anew at every client; an old mount only gets `ESTALE`. Keep the old directories, `SET`, `PLAN` and `RUN`.
+
+**Begin again** if `rollback-run` says so, if `RUN` is lost, or if a new daemon stopped before the commit: stop the new daemons, run `rollback-state` on the old *and* the abandoned new directories, and
+go through steps 3 to 7 with all these statements, new directories, a new generation and new names for all files. Give `rollback-plan` `--supersede TRANSITION` for the last rollback.
+
+## As built with R6
+
+Where the text above was silent, *decided under the owner's delegation, the safest default each time; the owner may override*:
+
+- **The directory of a set.** No tool exports a set yet, so this fixes what `--set-dir` has: `components.json` (for each dataset its node, name, received directory, both ZFS GUIDs and publication),
+  `allowlist.json`, `manifest.json`, `seal.json`, `inventory/` (the records of the chain in the order of their names) and `coordination` (the export of etcd). `records/` and `authority` are only for what no statement has.
+- **The report of the check** has the set's digest, the checkpoint, the cut and the digests of the statements. The plan takes only a whole one, and wants exactly the statements that the check had.
+- **Sizes.** The set does not say how large its volume could be, so the check has the limits of a large one. The plan refuses files that do not fit into the volume of the new daemons (`NoSpace`).
+- **The terms file** also has what the run has to know of the old side: directories, predecessors, superseded transitions, ended generations and the revisions in etcd. So one hash in the plan, and one approval, bind all of it.
+- **Predecessors** are all authorities in the statements, also stored successors that never served, and at most 31. More is refused.
+- **An authority that served** is without a word only the one that etcd's activation names, one of its lineage, or that of the set. For a `committed.json` of any other, and of every restored one, `rollback-plan` wants
+  `--served HASH` (B4).
+- **Another rollback** that etcd's hold or a mark names has to be named with `--supersede`; those that it superseded itself come along. A name that nothing knows is refused. With `n` superseded rollbacks each node needs
+  at least `n + 1` statements.
+- **The slots that are lost** are the highest stated slot less the cut. That can be too many and never too few. Streams of an epoch before that of the set are not listed one by one.
+- **Emergency:** the policy's mode decides, and the plan's emergency revision is 0. **Transactions:** the plan sees them in the last frames, and the check of the checkpoint refuses all others.
+- **The proofs in the plan:** the attestation of a former launch is the digest of its statement, and at `L4` that of the shut answer. The holder of an old directory is the first launch that ran there, and its manifest the digest of all its files.
+- **The log** of `rollback-run` is one file for each entry, and each has the hash of the one before. Another plan, approval, view or answer in its directory is refused. Orders for all nodes of a step are written at once. Each call behind `L2` asks
+  etcd for the hold first, and says "begin again" if it is gone or superseded. Once etcd has the commit, a call only says so.
+- **`rollback-install`** needs the daemon to run, on a directory with exactly the one launch that the order names. View, record and authority are never replaced: the same bytes are fine, others are refused. The authority comes by a rename, so
+  a crash leaves no second name.
+- **`all_origin_restored` in the identity files** of format 2, required, and the same on all three: a forgotten key is seen before `L2` and not behind it.
+- **A lost disk stays in the way.** A node that lost its disk and came back by a takeover has a launch that journals and authorities still name and that no statement covers. This version refuses such a rollback, for as long as they name it, also
+  though decision 5 sends a volume with a lost node this way. It needs the broker's proof.
 
 ## The restored authority
 
@@ -181,9 +256,9 @@ Openly, with the slice that builds it (M7):
 | R1 | the restored view: a checkpoint as a base file with all its answers; `rollback-check` | a set of three real daemons, checked and read back; each fault of the validator |
 | R2 | `RestoredAuthority`; a daemon that installs one, starts again under it, and is taken over | in process: files, IDs, checkpoints and trims over a kind 19, a takeover, also right behind the formation (N3), a cold start; a missing or another view; an authority that etcd does not name yet |
 | R3 | handles with the generation. *Built 2026-12-31: [Lab mount](Lab-mount.md#file-handles)* | the server; an old handle after a rollback, and after a takeover behind it |
-| R4 | etcd: `L2`, `L7`, supersede, the refusals under a hold | contract tests over memory and a real etcd, races with a takeover before and behind `L2`. *Built 2026-12-31* (`internal/coord/rollback.go`), nothing calls it yet |
-| R5 | `rollback-state`, `rollback-shut`, `rollback-retire` | starts of a daemon on a shut directory, also one that had opened the file; a crash at each write |
-| R6 | plan with terms, approve, run, install; the machine | every step cut in two; the whole way with three real daemons; begin again before and behind the commit |
+| R4 | etcd: `L2`, `L7`, supersede, the refusals under a hold | contract tests over memory and a real etcd, races with a takeover before and behind `L2`. *Built 2026-12-31* (`internal/coord/rollback.go`); `rollback-plan` and `rollback-run` use it |
+| R5 | `rollback-state`, `rollback-shut`, `rollback-retire` | starts of a daemon on a shut directory, also one that had opened the file; a crash at each write. *Built 2026-12-31* (`internal/recovery/rollback/olddir`, `internal/cluster/shut.go`) |
+| R6 | plan with terms, approve, run, install; the machine | every step cut in two; the whole way with three real daemons; begin again before and behind the commit. *Built 2026-12-31*: [the commands](#the-commands-in-order), `internal/recovery/rollback`, `internal/daemoncli/rollback_plan.go` and `rollback_run.go` |
 | R7 | S01 step 5 and S02 in VMs with real ZFS and a Linux client | `cb5` |
 
 Each slice is off by itself: nothing calls it, or a key that is off by default. R3 is the exception: it is on for the lab mount of all-origin volumes, which is
@@ -195,4 +270,5 @@ off by default itself. R2, R4, R5 and R6 get an independent review.
 2. **Shut in place instead of a rename.** The digest of all files in the statement is what a rename with a manifest would have shown.
 3. **Nothing on the old disks changes before the approval,** so there is no way back to build, and none to get wrong.
 4. **The commit is etcd's,** and the nodes have everything on disk before it, as at `I3` and `I4` of a takeover.
-5. **No node may be missing.** A rollback is no emergency; a volume with a lost node is taken over first and its third node brought back.
+5. **No node may be missing.** A rollback is no emergency; a volume with a lost node is taken over first and its third node brought back. (As built that is not enough while
+   the old journals name the lost launch: [the last point there](#as-built-with-r6).)

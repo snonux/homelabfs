@@ -28,18 +28,21 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
 	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/recovery/rollback"
+	"git.buetow.org/homelabfs/internal/snapshot/restore"
 	"git.buetow.org/homelabfs/internal/testport"
 )
 
 // rolling is a volume that is rolled back.
 type rolling struct {
 	*snapshotLab
-	view    *nextview.View
-	terms   rollback.Terms
-	next    record.NormalAuthority
-	before  record.NormalAuthority
-	frames  rollback.Start
-	ordered bool // the daemons form by the records of an operator, as in a real first start
+	view     *nextview.View
+	terms    rollback.Terms
+	next     record.NormalAuthority
+	before   record.NormalAuthority
+	frames   rollback.Start
+	received restore.Input // the received set, whose components are in target
+	target   string
+	ordered  bool // the daemons form by the records of an operator, as in a real first start
 }
 
 // newRolling is a volume with a captured set, files that the set does not have, and all daemons down.
@@ -50,7 +53,7 @@ func newRolling(t *testing.T) *rolling {
 	kept := maps.Clone(l.want)
 	set := l.s.set(0xc1)
 	set.captured()
-	_, in := set.toCheck()
+	target, in := set.toCheck()
 	l.makes(5, 1, 2)
 	l.stop()
 	limits := serveViewLimits
@@ -60,7 +63,7 @@ func newRolling(t *testing.T) *rolling {
 		t.Fatal(err)
 	}
 	l.limit = 30 * time.Second
-	x := &rolling{snapshotLab: l, view: v, before: l.auth}
+	x := &rolling{snapshotLab: l, view: v, before: l.auth, received: in, target: target}
 	x.want = kept
 	return x
 }
@@ -70,9 +73,7 @@ func (x *rolling) fresh(generation byte, set func(m int, c *Config)) {
 	x.t.Helper()
 	for m := range x.configs {
 		dir := filepath.Join(shortBase(x.t), "control")
-		if err := errors.Join(createPrivate(dir), writeNewJSON(x.t.Context(), filepath.Join(dir, "node.json"), nodeIdentity{FormatVersion: formatVersion, NodeID: x.configs[m].NodeID})); err != nil {
-			x.t.Fatal(err)
-		}
+		x.says("node-init", "--control", dir, "--node-id", x.configs[m].NodeID)
 		x.set(m, func(c *Config) {
 			c.ControlDir, c.VolumeDir, c.AllOriginAuthority = dir, filepath.Join(filepath.Dir(dir), "volume"), filepath.Join(dir, "authority")
 			c.AllOriginPromiseGeneration, c.AllOriginRestored = uuidN(generation).String(), true

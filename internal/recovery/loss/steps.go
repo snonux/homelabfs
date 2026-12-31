@@ -58,7 +58,8 @@ func (m *Machine) preserve(ctx context.Context, f *Facts) error {
 // fence is L4: re-verify positive exclusion of every former launch, close
 // every former domain through the RC08 close machine with those
 // attestations, then persist the new promise at the prospective A and B
-// before any acknowledgement. Missing exclusion holds here.
+// before any acknowledgement. Missing exclusion holds here. The promises of a
+// rollback stay in memory.
 func (m *Machine) fence(ctx context.Context, f *Facts) (Hold, error) {
 	res := *f.Reservation
 	proofs := map[record.Launch]record.Hash{}
@@ -80,8 +81,10 @@ func (m *Machine) fence(ctx context.Context, f *Facts) (Hold, error) {
 	if hold, err := m.close(ctx, promises, proofs); hold != HoldNone || err != nil {
 		return hold, err
 	}
-	if err := m.persistPromises(ctx, promises); err != nil {
-		return HoldNone, err
+	if !m.plan.Rollback() {
+		if err := m.persistPromises(ctx, promises); err != nil {
+			return HoldNone, err
+		}
 	}
 	f.Attestations = nil
 	for _, l := range m.plan.formerLaunches() {
@@ -201,8 +204,9 @@ func (m *Machine) recordLoss(ctx context.Context, f *Facts) error {
 	return nil
 }
 
-// install is L7: new authority, namespace set and rejection mapping, then
-// the loss_hold leaves the policy by CAS.
+// install is L7: a rollback first has the old promises retired; then new
+// authority, namespace set and rejection mapping; then the loss_hold leaves the
+// policy by CAS.
 func (m *Machine) install(ctx context.Context) error {
 	_, loss, err := m.lossFrames(m.facts)
 	if err != nil {
@@ -212,6 +216,11 @@ func (m *Machine) install(ctx context.Context) error {
 		return errors.New("loss: rebuilt kind-19 record differs from the recorded one")
 	}
 	res := *m.facts.Reservation
+	if m.plan.Rollback() {
+		if err := m.fx.Retirer.Retire(ctx, loss); err != nil {
+			return err
+		}
+	}
 	in := Install{Authority: m.fx.Lineage.Successor(res), Namespaces: AfterLoss(m.plan.Cluster, res.Namespace),
 		Rejected: slices.Clone(m.plan.Suffixes), Loss: loss}
 	if err := m.fx.Installer.Install(ctx, in); err != nil {

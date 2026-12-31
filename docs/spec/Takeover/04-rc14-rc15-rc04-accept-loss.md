@@ -414,15 +414,18 @@ uncertain grants, every holder and stream to preserve, every former launch
 with its exclusion route, the prospective A and B launches, and
 `observed_max_serial`: the largest identity-namespace serial found in the
 surveyed storage evidence (promise stores, transition manifests, kind-19
-records), `0` if none. The namespace itself is allocated at `L2`.
+records), `0` if none. The namespace itself is allocated at `L2`. A rollback, and nothing
+else, also has `terms_sha256`: the SHA-256 of the [terms](../../design/Rollback-in-the-daemon.md#the-steps)
+with the new authority. Its registry revision is that of etcd's policy, as a volume
+without a takeover has no reservation.
 
 **Approval token.** Canonical JSON `homelabfs.loss-approval/1`: `action`
-(exactly `"accept-loss"`), `plan_sha256`, `closure`, `transition`,
+(`"accept-loss"`, or `"restore-baseline"` for a rollback), `plan_sha256`, `closure`, `transition`,
 `expected_registry_revision`, `evidence_sha256`, `acknowledged`
 (`excluded_slots` count, `unknown_outcomes: true`, `excluded_suffixes` count),
 the kernel-observed approver peer (UID, GID, PID), and a fresh nonce. The
 approval digest is the SHA-256 of these bytes. `--confirm` must equal
-`accept-loss <closure-uuid> <first 16 hex of plan_sha256>`. A generic `--yes`,
+`<action> <closure-uuid> <first 16 hex of plan_sha256>`. A generic `--yes`,
 `--approved-run`, an emergency approval or a normal-mode approval never
 substitutes. An approval binds one plan. Any change of cut, holders,
 exclusions, prospective pair or registry revision needs a new plan and a new
@@ -519,11 +522,11 @@ completion after it. A crash at any point resumes the same transition.
 | `L0 PLANNED` | Preview only. No durable change. |
 | `L1 APPROVED` | Verify the token against the exact plan bytes, the current evidence digest and the expected registry revision; persist intent. A mismatch refuses with no change. |
 | `L2 RESERVED` | One coordination transaction (RC10) compares the policy revision and requires a normal policy (no emergency policy installed, [Coordination](../Coordination.md)); puts a `loss_hold{closure, transition}` into that policy, which bumps its revision; reserves the closure and registers the transition; allocates a fresh random recovery-generation UUID linked to the predecessors (a rollback brings it, and `L2` [claims it](../Coordination.md#rollback), create-only); and allocates the next identity-namespace serial. The controller then refuses to continue, with `registry-rollback`, unless the serial is above `observed_max_serial`; the reservation stays and the closure stays `BLOCKED`. Last, it re-reads the emergency registry (see below). From here the old generation can never be reopened. |
-| `L3 PRESERVED` | Emergency recheck, then preserve every listed holder's old streams, replica copies and control roots: rename into a `loss-preserved/<transition>/` tree on the same pool, sync, and record a manifest of exact file hashes. Re-verify the hashes. Nothing is deleted or rewritten. |
-| `L4 FENCED` | Re-verify positive exclusion of every former launch and serving generation in the plan. Persist the new promise (RC07) at the prospective A and B before any acknowledgement. Missing exclusion stops here, waiting. |
+| `L3 PRESERVED` | Emergency recheck, then preserve every listed holder's old streams, replica copies and control roots: rename into a `loss-preserved/<transition>/` tree on the same pool, sync, and record a manifest of exact file hashes. Re-verify the hashes. Nothing is deleted or rewritten. A rollback [shuts them in place](../../design/Rollback-in-the-daemon.md#l1-to-l7) instead: the digest of all files is that of the statement, the mark `rolled-back.json` keeps `node.json`, and `node.json` alone is written over. |
+| `L4 FENCED` | Re-verify positive exclusion of every former launch and serving generation in the plan. Persist the new promise (RC07) at the prospective A and B before any acknowledgement. A rollback stores none: a new store of another generation cannot hold one about the old. Missing exclusion stops here, waiting. |
 | `L5 MATERIALIZED` | Install the baseline plus the selected cut into fresh private roots on prospective A and B; verify both durable receipts. |
 | `L6 RECORDED` | New A writes the kind-19 loss record as the record directly after the first `OriginOpen` (kind 1, `NormalOpen`) of its new-generation stream; B holds a verified durable copy. |
-| `L7 INSTALLED` | Retire the predecessor authorities' volumes in every installing node's promise store ([P1d](07-rc09-rc12-rc01-promise-store.md#where-a-participant-persists-its-promise-p1)), then install the new authority (new generation), the identity namespace set and the rejection mapping; verify cache barriers; remove `loss_hold` from the policy by CAS; then `SERVING`. |
+| `L7 INSTALLED` | First of all retire the predecessor authorities' volumes in every installing node's promise store ([P1d](07-rc09-rc12-rc01-promise-store.md#where-a-participant-persists-its-promise-p1); a rollback at the old directories), then install the new authority (new generation), the identity namespace set and the rejection mapping; verify cache barriers; remove `loss_hold` from the policy by CAS; then `SERVING`. |
 
 **Emergency recheck.** After the `L2` transaction commits, and again before
 each of `L3`–`L7`, the controller reads the emergency registry. If it cannot

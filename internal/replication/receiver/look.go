@@ -81,6 +81,11 @@ func LookAtCopies(ctx context.Context, b segment.Backend, a record.NormalAuthori
 	return out, nil
 }
 
+// LookAtCopy is segment.LookAtOriginSource for the copy of s, whichever authority it is of.
+func LookAtCopy(ctx context.Context, b segment.Backend, s record.OriginStream, limits segment.OriginLimits) (*segment.OriginSource, *segment.OwnCutEnd, error) {
+	return segment.LookAtOriginSource(ctx, replicaBackend{b}, s, limits)
+}
+
 func (c *LookedCopy) look(ctx context.Context, b segment.Backend, limits segment.OriginLimits, looks *segment.OriginLooks) {
 	if c.Source, c.Cut, c.Err = looks.Look(ctx, replicaBackend{b}, c.Stream, limits); c.Err != nil {
 		c.Left = looks.Left(c.Stream)

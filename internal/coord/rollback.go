@@ -265,6 +265,26 @@ func (c *Client) BeginRollback(ctx context.Context, req RollbackRequest) (Rollba
 	return Rollback{State: RollbackHeld, Loss: l, Attempt: a, Revision: revision}, nil
 }
 
+// CheckRollback is for the plan: it reads what BeginRollback reads, refuses what that would refuse now, and writes nothing. A user who may
+// only read passes it, and is denied at L2.
+func (c *Client) CheckRollback(ctx context.Context, req RollbackRequest) error {
+	if err := c.check(); err != nil {
+		return err
+	}
+	l, a, err := c.rollbackRecords(req)
+	if err != nil {
+		return err
+	}
+	switch _, err := c.GetRollback(ctx, req.Transition); {
+	case err == nil:
+		return fmt.Errorf("%w: etcd has transition %s already", ErrConflict, req.Transition)
+	case !errors.Is(err, ErrNotFound):
+		return err
+	}
+	_, _, err = c.beginTxn(ctx, req, &l, a)
+	return err
+}
+
 // begun finds what an earlier call for the same records wrote. The serial is the only thing that etcd added.
 func (c *Client) begun(ctx context.Context, l Loss, a Attempt) (Rollback, error) {
 	r, err := c.GetRollback(ctx, l.Transition)

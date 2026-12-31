@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,7 +21,6 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/sockpath"
-	"git.buetow.org/homelabfs/internal/vfs"
 	"golang.org/x/sys/unix"
 )
 
@@ -551,17 +549,7 @@ func writeNewJSON(ctx context.Context, name string, value any) error {
 	if err != nil {
 		return err
 	}
-	if _, err := os.Lstat(name); err == nil {
-		return fmt.Errorf("write %s: %w", name, fs.ErrExist)
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	dir, err := vfs.NewOS(ctx, filepath.Dir(name))
-	if err != nil {
-		return err
-	}
-	base := filepath.Base(name)
-	return errors.Join(vfs.PublishFile(ctx, dir, base+".tmp", base, append(raw, '\n'), nil), dir.Close())
+	return writeNew(ctx, name, append(raw, '\n'))
 }
 
 // syncDir makes the entries of a directory durable (a variable so a test can see

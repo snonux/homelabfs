@@ -75,6 +75,38 @@ func TestLossPlanCanonicalRoundTrip(t *testing.T) {
 	}
 }
 
+// The terms are of a rollback alone. A plan without them has the bytes that it had before there were any.
+func TestLossPlanTerms(t *testing.T) {
+	old, err := EncodeLossPlan(tPlan())
+	if err != nil || bytes.Contains(old, []byte("terms")) {
+		t.Fatalf("%s, %v", old, err)
+	}
+	p := tPlan()
+	p.Baselines, p.Terms = []string{tHash}, tHash
+	b, err := EncodeLossPlan(p)
+	if err != nil || !bytes.Contains(b, []byte(`"terms_sha256":"`+tHash+`"`)) {
+		t.Fatalf("%s, %v", b, err)
+	}
+	if back, err := DecodeLossPlan(b); err != nil || back.Terms != tHash {
+		t.Fatalf("%+v, %v", back, err)
+	}
+	for name, bad := range map[string]func(*LossPlan){
+		"no hash": func(p *LossPlan) { p.Terms = "x" }, "zero": func(p *LossPlan) { p.Terms = strings.Repeat("0", 64) },
+		"no baseline": func(p *LossPlan) { p.Baselines = nil },
+	} {
+		q := p
+		bad(&q)
+		if _, err := EncodeLossPlan(q); err == nil {
+			t.Errorf("%s was taken", name)
+		}
+	}
+	for name, raw := range map[string][]byte{"null": bytes.Replace(b, []byte(`"`+tHash+`","transition"`), []byte(`null,"transition"`), 1), "empty": bytes.Replace(old, []byte(`"transition"`), []byte(`"terms_sha256":"","transition"`), 1)} {
+		if _, err := DecodeLossPlan(raw); err == nil || bytes.Equal(raw, b) || bytes.Equal(raw, old) {
+			t.Errorf("%s was taken: %v", name, err)
+		}
+	}
+}
+
 func TestLossPlanValidation(t *testing.T) {
 	for _, test := range []struct {
 		name   string

@@ -448,6 +448,11 @@ The old lifetime's rights end only with all four of these facts:
    [takeover session](12-participant-messages.md#the-takeover-session) is another
    one and confirms no revocation.
 
+   **A rollback** ([design](../../design/Rollback-in-the-daemon.md#what-keeps-the-old-history-out)) shows the four facts so:
+   (1) `rollback-shut` holds the lock of the old directory, and no later start gets past its mark; (2, 3) no handle of
+   before opens anything at the new volume; (4) all three old directories are shut, so no sequencer is left to
+   revoke at. A launch that no statement names has no proof.
+
    **Whom `EXCLUDING` waits for.** The successor knows A only after discovery,
    so before full exclusion it narrows the peer set from **hints that do not
    come from the old journal**. Both are verified in `STARTING`:

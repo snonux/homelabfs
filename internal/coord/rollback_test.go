@@ -19,6 +19,7 @@ func runRollbackContract(t *testing.T, newFixture factory) {
 	t.Helper()
 	for name, test := range map[string]func(*testing.T, fixture){
 		"BeginAndCommit":     testRollback,
+		"Check":              testRollbackCheck,
 		"HoldRefuses":        testRollbackHoldRefuses,
 		"OtherClosure":       testRollbackOtherClosure,
 		"Refused":            testRollbackRefused,
@@ -261,6 +262,40 @@ func testRollback(t *testing.T, f fixture) {
 	check("behind a takeover")
 	if at(t, f) != before {
 		t.Fatal("a repeat wrote")
+	}
+}
+
+// The check for the plan says what L2 would say now, and writes nothing.
+func testRollbackCheck(t *testing.T, f fixture) {
+	ctx := t.Context()
+	registered(t, f)
+	good := planned(t, f, 41, 51)
+	before := at(t, f)
+	if err := f.both.CheckRollback(ctx, good); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*RollbackRequest){
+		"another policy":      func(r *RollbackRequest) { r.PolicyRevision-- },
+		"another grant":       func(r *RollbackRequest) { r.GrantRevision-- },
+		"another activation":  func(r *RollbackRequest) { r.ActivationRevision-- },
+		"a used generation":   func(r *RollbackRequest) { r.History.Generation = r.Ended[0] },
+		"no predecessor":      func(r *RollbackRequest) { r.Predecessors = []string{hash(0x55)} },
+		"an epoch from below": func(r *RollbackRequest) { r.History.Epoch = 1 },
+	} {
+		bad := planned(t, f, 41, 51)
+		change(&bad)
+		if err := f.both.CheckRollback(ctx, bad); err == nil {
+			t.Errorf("%s: L2 would refuse it", name)
+		}
+	}
+	if at(t, f) != before {
+		t.Fatal("the check wrote")
+	}
+	must[Rollback](t)(f.both.BeginRollback(ctx, good))
+	wants(t, "a transition that etcd has", f.both.CheckRollback(ctx, good), ErrConflict)
+	wants(t, "beside a hold", f.both.CheckRollback(ctx, planned(t, f, 42, 52)), ErrLossHold)
+	if err := f.both.CheckRollback(ctx, planned(t, f, 42, 52, 41)); err != nil {
+		t.Fatal(err)
 	}
 }
 

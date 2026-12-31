@@ -4,7 +4,7 @@
 > durable node lifetimes in internal/cluster. **When:** Before changing
 > cluster configuration or node identity. **Sections:** Configuration version
 > 1; Configuration version 2 (EM20 addendum); Exclusive durable local
-> lifetime, including first formation on one host, across three and ordered, and the first authority in etcd, and Local verification and remaining gates. This summary is not
+> lifetime, including a directory that a rollback has shut, first formation on one host, across three and ordered, and the first authority in etcd, and Local verification and remaining gates. This summary is not
 > normative; the text below decides.
 
 Task `0r3` implements `internal/cluster`: an immutable, default-deny registry,
@@ -194,6 +194,21 @@ and creator authority as well as the current forwarder's permitted transfer;
 it must not compare them for unconditional equality, rewrite an old header or
 turn a historical ACCEPT into fresh current-incarnation retention evidence.
 
+### A directory that a rollback has shut
+
+A [rollback](../design/Rollback-in-the-daemon.md) of an all-origin volume leaves each old control directory where it is and shuts it for good. Beside
+`node.json` lies `rolled-back.json` with the transition, the plan and the old text of `node.json`; `node.json` itself is written over
+in place and is no identity any more, for a build of any age. Every start and every command that opens such a directory refuses at once and names the
+mark, `node-init` too. A start that had opened `node.json` before the shut reads it again behind its lock and refuses as well. Three offline
+commands work there. Each takes the lifetime lock and the journals' lock, so a daemon that runs refuses it, and writes one new private file outside of the directory:
+
+- `homelabfs rollback-state --config FILE [--set UUID] --out FILE`: the statement of all that the directory has, before or behind a shut. It changes nothing
+  there. What it cannot read whole is an error that names the file.
+- `homelabfs rollback-shut --config FILE --order FILE --out FILE`: shuts it, if its statement is still the one that the order names. Again after a crash it goes on.
+- `homelabfs rollback-retire --config FILE --order FILE --out FILE`: retires the promises of each authority that the loss record of the order names, in a directory that is shut.
+
+Keep the configuration, with the files that it names, for as long as the old directory: all three commands need it.
+
 ### First formation on one host (M1)
 
 For a disposable validation run, start three fresh `replication-serve`
@@ -270,6 +285,9 @@ The daemons of an [ordered first launch](Replication-protocol-W1-config.md#order
 
 `status` of each daemon says whether it has formed, and else what it waits for (`ordered_formation`).
 
+For a volume that goes back to a snapshot set, `rollback-check`, `rollback-plan`, `rollback-approve`, `rollback-run` and `rollback-install` stand
+in the place of steps 2 to 4, and `node-init --node-id` gives the new directories the old IDs: [the commands in order](../design/Rollback-in-the-daemon.md#the-commands-in-order).
+
 Instead of the keys for a client path the flag requires readiness, promises, the etcd keys, no trim, and what a
 daemon requires of its keys to start in this way. It also requires the record that this one launch is an ordered one, and that
 its status names a formation that still waits, the same one on every node: a daemon without the directory, with one of another
@@ -278,7 +296,7 @@ installed authority, a journal that is more than a fresh birth record, or the bi
 not run, a registry with other nodes or volumes.
 
 An identity file for an ordered formation is of format 2, any other of format 1, and neither is taken for the other. Both say
-`all_origin_retirement` and `all_origin_nameless_end`, format 2 also `all_origin_takeover`, `all_origin_etcd_gate` and the ID of the
+`all_origin_retirement` and `all_origin_nameless_end`, format 2 also `all_origin_takeover`, `all_origin_etcd_gate`, `all_origin_restored` and the ID of the
 formation. All three nodes need the same of each, and the authority says whether a file ends with its last name
 ([the setting](Takeover/19-the-successor.md#the-setting-in-the-authority)). A file without one of its fields, of a build that was
 never released, says nothing of the setting and is refused: write it again.

@@ -41,3 +41,32 @@ func TestAPaperReadsBackAndNothingElseDoes(t *testing.T) {
 		t.Errorf("a statement as an order: %v", err)
 	}
 }
+
+// Each field of a statement is either bound by its digest or named here, so a new one is not forgotten.
+func TestTheDigestOfAStatement(t *testing.T) {
+	first, err := Statement{}.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	free := map[string]bool{"Set": true, "Shut": true, "LeftOut": true, "Generations": true, "Slot": true, "Epoch": true, "Serial": true}
+	for i := range reflect.TypeFor[Statement]().NumField() {
+		var s Statement
+		name, f := reflect.TypeFor[Statement]().Field(i).Name, reflect.ValueOf(&s).Elem().Field(i)
+		switch f.Kind() {
+		case reflect.Slice:
+			f.Set(reflect.MakeSlice(f.Type(), 1, 1))
+		case reflect.Pointer:
+			f.Set(reflect.New(f.Type().Elem()))
+		case reflect.Uint64:
+			f.SetUint(1)
+		case reflect.Bool:
+			f.SetBool(true)
+		default:
+			f.Index(0).SetUint(1)
+		}
+		got, err := s.Digest()
+		if err != nil || (got == first) != free[name] {
+			t.Errorf("%s: the digest is another: %t, %v", name, got != first, err)
+		}
+	}
+}

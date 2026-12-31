@@ -398,7 +398,7 @@ the launch, the authority's hash and the ordinals of the `FENCE_REQUESTED` and o
 
 ## Rollback
 
-Status: implemented by slice R4 of `or3` (`internal/coord/rollback.go`); nothing calls it yet. It is the etcd side of `L2` and `L7` of a
+Status: implemented by slice R4 of `or3` (`internal/coord/rollback.go`). `rollback-plan` asks `CheckRollback`, which writes nothing, and `rollback-run` makes both transactions. It is the etcd side of `L2` and `L7` of a
 [rollback to a snapshot set](../design/Rollback-in-the-daemon.md#l1-to-l7), for a closure of one volume. *Decided under the owner's
 delegation, the safest default each time; the owner may override.*
 

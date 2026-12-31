@@ -392,6 +392,10 @@ func TestWhoShowsACut(t *testing.T) {
 			"successor_serve.go nodeReport.inherits: view.Digest",
 			"successor_serve.go nodeReport.inherits: view.Through",
 		},
+		"the disk of a new node before it has an authority: the view of a snapshot set, which the operator approved, as its base": {
+			"restored_install.go SuccessorFiles.InstallRestored: view.Digest",
+			"restored_install.go SuccessorFiles.putBase: view.WriteBase",
+		},
 		"takeover-plan and the controller of a takeover: the number of the last slot of the authority before, and nothing of a file": {
 			"takeover_plan_disk.go Node.planMemory: k.view",
 			"takeover_plan_disk.go Node.planMemory: view.Began",

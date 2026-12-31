@@ -11,6 +11,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal"
 	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // Run parses a complete invocation and runs foreground until ctx is canceled.
@@ -22,7 +23,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("usage: homelabfs -version | node-init --control DIR | authority-first-identity --disposable-validation [--ordered] --config FILE --output FILE | authority-first --disposable-validation [--ordered] [--from-identities] --a FILE --b FILE --c FILE --output FILE | authority-install --config FILE --authority FILE --cluster UUID | authority-register --config FILE --authority FILE --cluster UUID --etcd-cert FILE --etcd-key FILE | replication-serve --config FILE [--restart] | emergency --config FILE --status|--request FILE | snapshot barrier|status|hold|hold-ack|release|rollback-preview --config FILE [options] | volume-init|inspect|status|mount|serve|nfs-serve|nfs-supervise|nfs-status|nfs-csi-init --config FILE | volume-repair-tail --config FILE --disposable-validation [--confirm DIGEST] | journal-repair-tail --config FILE --disposable-validation [--journal UUID] [--witness FILE]... [--confirm DIGEST] | journal-witness --config FILE --disposable-validation --stream NAME --sequence N | replica-inspect --config FILE --volume UUID --slot N | replica-resync --config FILE --volume UUID --replica NODE | takeover-plan --config FILE [--volume UUID --lost-node UUID --authority HASH] | takeover-start --config FILE --volume UUID --lost-node UUID --authority HASH [--supersede UUID]... [--node-gone UUID]... [--on-b] | takeover-end --config FILE --volume UUID --attempt UUID | takeover-floors --config FILE --volume UUID [--new-guests] | takeover-base --config FILE --volume UUID | etcd-accept --config FILE --volume UUID --etcd ID --revision N | metrics --config FILE --textfile DIR | health --config FILE [--probe live|ready] | behavior --disposable-validation [options] (see docs/spec/Configuration.md)")
+		return fmt.Errorf("usage: homelabfs -version | node-init --control DIR [--node-id UUID] | authority-first-identity --disposable-validation [--ordered] --config FILE --output FILE | authority-first --disposable-validation [--ordered] [--from-identities] --a FILE --b FILE --c FILE --output FILE | authority-install --config FILE --authority FILE --cluster UUID | authority-register --config FILE --authority FILE --cluster UUID --etcd-cert FILE --etcd-key FILE | replication-serve --config FILE [--restart] | emergency --config FILE --status|--request FILE | snapshot barrier|status|hold|hold-ack|release|rollback-preview --config FILE [options] | volume-init|inspect|status|mount|serve|nfs-serve|nfs-supervise|nfs-status|nfs-csi-init --config FILE | volume-repair-tail --config FILE --disposable-validation [--confirm DIGEST] | journal-repair-tail --config FILE --disposable-validation [--journal UUID] [--witness FILE]... [--confirm DIGEST] | journal-witness --config FILE --disposable-validation --stream NAME --sequence N | replica-inspect --config FILE --volume UUID --slot N | replica-resync --config FILE --volume UUID --replica NODE | takeover-plan --config FILE [--volume UUID --lost-node UUID --authority HASH] | takeover-start --config FILE --volume UUID --lost-node UUID --authority HASH [--supersede UUID]... [--node-gone UUID]... [--on-b] | takeover-end --config FILE --volume UUID --attempt UUID | takeover-floors --config FILE --volume UUID [--new-guests] | takeover-base --config FILE --volume UUID | etcd-accept --config FILE --volume UUID --etcd ID --revision N | rollback-state --config FILE [--set UUID] --out FILE | rollback-shut|rollback-retire --config FILE --order FILE --out FILE | rollback-check [--content] --set-dir DIR --signer KEY [--statement FILE]... [--live DIR]... --view-out FILE --report-out FILE | rollback-plan --config FILE --etcd-cert FILE --etcd-key FILE --view FILE --checked FILE --statement FILE... --a FILE --b FILE --c FILE [--served HASH]... [--supersede UUID]... --out DIR | rollback-approve --plan DIR [--confirm TEXT] | rollback-run --config FILE --etcd-cert FILE --etcd-key FILE --plan DIR --view FILE --dir DIR [--answer FILE]... | rollback-install --config FILE --view|--record|--authority --order FILE [--view-file FILE] --out FILE | metrics --config FILE --textfile DIR | health --config FILE [--probe live|ready] | behavior --disposable-validation [options] (see docs/spec/Configuration.md)")
 	}
 	if args[0] == "behavior" {
 		return runBehaviorCommand(ctx, args[1:], stdout, stderr)
@@ -87,6 +88,30 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if args[0] == "etcd-accept" {
 		return runEtcdAccept(ctx, args[1:], stdout, stderr)
 	}
+	if args[0] == "rollback-state" {
+		return runRollbackState(ctx, args[1:], stdout, stderr)
+	}
+	if args[0] == "rollback-shut" {
+		return runRollbackShut(ctx, args[1:], stdout, stderr)
+	}
+	if args[0] == "rollback-retire" {
+		return runRollbackRetire(ctx, args[1:], stdout, stderr)
+	}
+	if args[0] == "rollback-check" {
+		return runRollbackCheck(ctx, args[1:], stdout, stderr)
+	}
+	if args[0] == "rollback-plan" {
+		return runRollbackPlan(ctx, args[1:], stdout, stderr)
+	}
+	if args[0] == "rollback-approve" {
+		return runRollbackApprove(ctx, args[1:], stdout, stderr)
+	}
+	if args[0] == "rollback-run" {
+		return runRollbackRun(ctx, args[1:], stdout, stderr)
+	}
+	if args[0] == "rollback-install" {
+		return runRollbackInstall(ctx, args[1:], stdout, stderr)
+	}
 	if args[0] == "metrics" {
 		return runMetrics(ctx, args[1:], stderr)
 	}
@@ -109,16 +134,25 @@ func runNodeInit(ctx context.Context, args []string, output, stderr io.Writer) e
 	f := flag.NewFlagSet("node-init", flag.ContinueOnError)
 	f.SetOutput(stderr)
 	dir := f.String("control", "", "new private control directory (parent must exist)")
+	node := f.String("node-id", "", "the ID that this node had before; only for the new directories of a rollback, as two directories of one node must never both run")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
 	if *dir == "" || f.NArg() != 0 {
 		return fmt.Errorf("node-init requires --control DIR and no positional arguments")
 	}
+	init := initNode
+	if *node != "" {
+		id, err := fsapi.ParseUUID(*node)
+		if err != nil {
+			return fmt.Errorf("node-init --node-id: %w", err)
+		}
+		init = func(ctx context.Context, dir string) (nodeIdentity, error) { return initNodeAs(ctx, dir, id) }
+	}
 	if _, err := io.WriteString(stderr, nodeSocketWarning(*dir)); err != nil {
 		return err
 	}
-	n, err := initNode(ctx, *dir)
+	n, err := init(ctx, *dir)
 	if err != nil {
 		return err
 	}
