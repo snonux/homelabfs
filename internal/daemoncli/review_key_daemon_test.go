@@ -157,6 +157,29 @@ func TestReviewKeyStopsWhileTransactionsRun(t *testing.T) {
 	}
 }
 
+// delivered waits until the others have all that daemon m wrote so far. One that leaves with a part of a write of its own keeps them from
+// every later start (part 18, item 8).
+func (s *txnCluster) delivered(m int) {
+	s.t.Helper()
+	stream, most := s.own(m), uint64(0)
+	s.await("the frames of a daemon at the others", func() bool {
+		o, ok := s.serves[m].catchUp.DeliveryObservation()
+		n := 0
+		for _, l := range o.Lag {
+			if l.Stream != stream {
+				continue
+			}
+			if most == 0 {
+				most = l.OwedTail
+			}
+			if l.Through >= most {
+				n++
+			}
+		}
+		return ok && most > 0 && n == 2
+	})
+}
+
 // C is cut off from the others until A takes no more, and comes back in the same launch. What was refused is nowhere, what was
 // answered is everywhere once, and the volume goes on. A takes no more once its journal has 48 MB that C lacks: each write here
 // has 16 KiB, so that this comes soon.
@@ -175,6 +198,7 @@ func TestReviewKeyCAwayAndBack(t *testing.T) {
 	s.run(o)
 	s.register()
 	file := s.must(2, createCommand(s.root(2), "moves")).Attr.Object
+	s.delivered(2)
 	if err := os.WriteFile(mark, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}

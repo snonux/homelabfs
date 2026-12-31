@@ -1,6 +1,7 @@
 # Cross-volume transactions, part 18: writing goes on while one node is away (r15)
 
 > **What:** what A and B may forget once both keep a start, what waits until every node keeps it, and what a recovery then reads.
+> The gap that is left: a third node that leaves within a write of its own (item 8).
 > **When:** before changing `normalnode/run_starts_voices.go`, `keepstore/drop.go`, `diskCopies.proven` or a bound of the starts.
 
 Status: 2026-12-31. Built, off by default ([the key](17-the-key.md)). *Decided under the owner's delegation; the owner may override.*
@@ -43,6 +44,11 @@ Status: 2026-12-31. Built, off by default ([the key](17-the-key.md)). *Decided u
    *Still open:* no daemon trims its journals, so a volume with more than 256 MiB of them on one node is refused a takeover (`REPORT`). That ends with the trim.
 
 7. **What it does not cure.** B away: A's own work has no second copy then, so writing stops until B's network is back. A lost B ends the volume (part 17, item 6). A node that was started again is no member of this authority any more (part 17, item 6): the volume goes on without it, up to the bound.
+
+8. **Open: a third node that leaves within a write of its own.** A start needs the choice and the result of each of its slots from the origin's journal. If C is cut off before A and B have the last frames of a write that A already gave a slot, A and B
+   agree on no start behind that slot: *then it is as before this part*, about 60 changes and then `NO_SPACE`, with the report `no start for want of frames`, until C is back. Nothing is lost, and all goes on by itself then (`TestANodeThatLeavesWithinItsWrite`).
+   A C that writes all the time will mostly leave so. It does not concern a volume behind a takeover: the lost node wrote nothing in the new authority. *The way to cure it:* A has these frames in memory, so it could write them into its own journal,
+   from where each node has the same ones; a start then has to name them, as C's journal has them too, behind the start's cut. That changes the form of a start, so it is a slice of its own.
 
 Checked with three real daemons: `TestTransactionsWithoutNodeC`, `TestReviewKeyCAwayAndBack` (up to the 48 MiB), `TestATakeoverWithANodeThatIsFarBehind`, `TestASecondTakeoverWithTransactions`. Over simulated
 disks: `TestTwoNodesGoOnWhileTheThirdIsAway`, `TestAThirdNodeComesAndGoes` (at random, with power cuts), `TestAStopsWhenANodeIsAwayForLong`, `TestAStartIsAgreedOnceAllNotedTheOneBefore`. Attacks: `TestReviewAway…`.

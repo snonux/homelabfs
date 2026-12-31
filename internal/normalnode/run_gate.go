@@ -177,6 +177,7 @@ func (g *RunGate) enter(r origintxn.RunRequest) error {
 }
 
 // stops refuses a run that could end more slots behind the last agreed start than a takeover takes.
+// A successor's first run comes before any slot of its authority: there is no head then, and it has to go through, however large it is.
 func (g *RunGate) stops(r origintxn.RunRequest) error {
 	head := g.c.Machine.Head()
 	if g.c.StopAt == nil || head == nil {

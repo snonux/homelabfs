@@ -442,11 +442,18 @@ func TestReviewAwayLateContradiction(t *testing.T) {
 	w.open()
 	w.mixes(4)
 	w.agreed(0)
+	c := w.nodes[roleC].launch.Node
+	s := w.svc[roleA].current().starts
+	w.until("C's word that it noted the start", func() bool { // else A asks for that first, by a start that C has
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		at, _ := w.stores[roleA].Agreed()
+		return s.voices[c] != nil && s.voices[c].noted == at.Digest
+	})
 	w.leaves()
 	w.mixes(15)
 	w.trims(roleA, roleB)
-	c, hash := w.nodes[roleC].launch.Node, review6bHash(t, w.authority)
-	s := w.svc[roleA].current().starts
+	hash := review6bHash(t, w.authority)
 	w.until("a question for C", func() bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()

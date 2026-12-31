@@ -138,6 +138,7 @@ func TestATakeoverWithANodeThatIsFarBehind(t *testing.T) {
 	x.file(1, "one", "of B")
 	x.shows(2, "one", "of B")
 	first := l.moves("one", "three")
+	x.delivered(2)
 	if err := os.WriteFile(mark, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}

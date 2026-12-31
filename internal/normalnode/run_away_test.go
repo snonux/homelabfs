@@ -18,8 +18,26 @@ import (
 
 // C is away while A and B go on (docs/spec/Transactions/18-one-node-away.md).
 
-// leaves takes C off the network: nobody hears it, no frame comes or goes, and it takes no step.
+// leaves takes C off the network once the others have all that it wrote so far (else: TestANodeThatLeavesWithinItsWrite).
 func (w *cutWorld) leaves() {
+	w.t.Helper()
+	own := w.svc[roleC].current().own
+	most := lastOf(own.OriginSource)
+	w.until("C's frames at A and B", func() bool {
+		return !slices.ContainsFunc([]int{roleA, roleB}, func(m int) bool {
+			r := w.svc[m].current()
+			if r == nil {
+				return true
+			}
+			src, err := r.receiver.Copy(own.Stream())
+			return err != nil || lastOf(src) < most
+		})
+	})
+	w.isCutOff()
+}
+
+// isCutOff: nobody hears C, no frame comes or goes, and it takes no step.
+func (w *cutWorld) isCutOff() {
 	w.t.Helper()
 	c := w.nodes[roleC].launch.Node
 	w.net.lose.set(func(f transport.Frame) bool { return f.Source == c || f.Destination == c })
@@ -317,4 +335,35 @@ func TestTheWordOfANoteNeedsNoLaterStart(t *testing.T) {
 	if ask, _ = s.question(b, x, time.Now(), time.Minute); ask == nil || ask.Serial != 4 {
 		t.Fatalf("then A asks for %+v", ask)
 	}
+}
+
+// C is cut off right behind the answer to a write of its own, before the others have its last frames. A start needs them, so A and B agree on
+// none behind that slot, and A says so by name: it takes what its view has room for, and no more until C is back. Nothing is lost. (Part 18, item 8.)
+func TestANodeThatLeavesWithinItsWrite(t *testing.T) {
+	w := newForgetWorld(t, 7920, 0)
+	w.writes(4)
+	w.open()
+	w.agreed(0)
+	if _, ok := w.toldC(w.asksOfC("the last of C")); !ok {
+		t.Fatal("no answer at C")
+	}
+	at := w.head()
+	w.isCutOff()
+	n, denied := 0, false
+	w.until("a full view", func() bool {
+		if n++; n%3 == 0 {
+			denied = w.asks(fmt.Sprint("filling ", n)).status().Denied != nil
+		}
+		return denied && w.reported(roleA, "no start for want of frames")
+	})
+	if last, _ := w.stores[roleA].Last(); last.Serial >= at {
+		t.Fatalf("a start at slot %d, and C's last write has slot %d", last.Serial, at)
+	}
+	w.returns()
+	w.roomy()
+	w.writes(3)
+	w.agreed(at)
+	w.stop2()
+	w.cut(false)
+	(&mix6f2{mix6f1: w}).checks(false)
 }
