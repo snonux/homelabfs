@@ -26,6 +26,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
+	"git.buetow.org/homelabfs/internal/recovery/survey"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
@@ -77,11 +78,12 @@ type keptFacts struct {
 
 // frameFacts is what some frames without a gap say. Each at is the frame that says it.
 type frameFacts struct {
-	slot, selected uint64 // the highest of the authority
-	slotAt         uint64 // the last frame that names a slot of it; 0 for none
-	transaction    uint64 // the last frame of one
-	keptWhole      bool   // see planDisk
-	acted          uint64 // the last frame that serving a client needs, or that this does not know (idleKind)
+	slot, selected uint64             // the highest of the authority
+	slotAt         uint64             // the last frame that names a slot of it; 0 for none
+	transaction    uint64             // the last frame of one
+	keptWhole      bool               // see planDisk
+	said           []record.NormalRef // of record.SequencerJournals, the ends that go furthest
+	acted          uint64             // the last frame that serving a client needs, or that this does not know (idleKind)
 	dependencies   []factDependency
 	words          []factWord // of an own journal (planDisk.words)
 	launches       []record.UUID
@@ -109,6 +111,9 @@ func (f *frameFacts) then(older frameFacts) {
 	f.slot, f.selected, f.work = max(f.slot, older.slot), max(f.selected, older.selected), f.work+older.work
 	f.disk += older.disk
 	f.keptWhole = f.keptWhole || older.keptWhole
+	if survey.EndsCover(older.said, f.said) {
+		f.said = older.said
+	}
 	if f.slotAt == 0 {
 		f.slotAt = older.slotAt
 	}
@@ -382,7 +387,9 @@ func (d *planDisk) factsOf(s *planStream, raw []byte, n record.NamedFrame, hash 
 	case record.PartnerKept:
 		f.keptWhole = p.Closes() && p.Authority == hash
 	case record.SequencerJournals:
-		f.keptWhole = p.Authority == hash // its copies are held against it behind S2 (survey.Journals)
+		if p.Authority == hash {
+			f.said = p.Ends
+		}
 	}
 	if f.denials, err = d.deniesCuts(raw); err != nil {
 		return f, err
@@ -431,6 +438,9 @@ func (d *planDisk) gather() {
 		s := &d.streams[i]
 		d.slot, d.selected, d.work = max(d.slot, s.facts.slot), max(d.selected, s.facts.selected), d.work+int64(s.work) //nolint:gosec // bytes of one disk
 		d.keptWhole = d.keptWhole || s.facts.keptWhole
+		if survey.EndsCover(s.facts.said, d.said) {
+			d.said = s.facts.said
+		}
 		for _, l := range s.facts.launches {
 			if d.wrote == nil {
 				d.wrote = map[record.UUID]bool{}

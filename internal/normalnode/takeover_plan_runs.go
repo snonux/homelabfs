@@ -71,7 +71,7 @@ func (n *Node) planRuns(ctx context.Context, a record.NormalAuthority, hash reco
 		p.err = err
 	}
 	// A launch that the authority names and that never had B's roles accepted nothing, and says so (KeptPartners.never).
-	p.lost = err == nil && !has && !d.keptWhole && (n.repl.local != a.OwnerPartner || roles.partners.of(hash) != nil)
+	p.lost = err == nil && !has && !d.keptWhole && !d.hasJournals() && (n.repl.local != a.OwnerPartner || roles.partners.of(hash) != nil)
 	return p
 }
 

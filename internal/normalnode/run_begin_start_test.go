@@ -3,6 +3,7 @@ package normalnode
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -270,7 +271,8 @@ func (w *begunWorld) put(disk *vfs.Simulator, name string, data []byte) {
 	}
 }
 
-// copied gives the disk of role to a copy of stream, with its seals, as a replica has it.
+// copied gives the disk of role to a copy of stream, with its seals, as a replica has it: that one seals only with the next frame in its
+// hand, and the origin can have been cut off before that frame.
 func (w *begunWorld) copied(role int, stream record.OriginStream, from int) {
 	w.t.Helper()
 	ctx, at := w.t.Context(), ""
@@ -294,6 +296,11 @@ func (w *begunWorld) copied(role int, stream record.OriginStream, from int) {
 			w.t.Fatal(err)
 		}
 		_ = f.Close()
+		if strings.HasSuffix(e.Name, ".seal") && !slices.ContainsFunc(entries, func(o vfs.Entry) bool {
+			return strings.HasSuffix(o.Name, ".hfsn") && fileNumber(o.Name) > binary.BigEndian.Uint64(raw[32:])
+		}) {
+			continue
+		}
 		w.put(w.disks[role], at+"/"+e.Name, raw)
 	}
 }

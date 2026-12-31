@@ -21,7 +21,8 @@ const takeoverJournalsHelp = `usage: homelabfs takeover-journals --config FILE -
 
 At the node that the takeover replaces (the first one of the authority), with its replication
 stopped: writes the journals of this node beside its authority file, under a name of their own.
-It changes nothing else. HASH is the authority, as takeover-plan prints it.
+It changes nothing else, but if a journal is shorter than its last clean stop noted, that
+is recorded as a loss, as at a start. HASH is the authority, as takeover-plan prints it.
 
 A takeover with all_origin_transactions needs this if the daemon of the second node was started
 again since the authority was installed, for example after a power cut of all nodes. The plan

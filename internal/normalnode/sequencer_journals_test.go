@@ -279,3 +279,63 @@ func TestADiskOfAThatWasSetBack(t *testing.T) {
 		}
 	}
 }
+
+// The file of an older state of A's disk came first. As long as the copies do not have what the right one brings, or go further than what B
+// said, the plan asks for it. Behind the right one the old one is refused.
+func TestTheRightFileComesSecond(t *testing.T) {
+	k := lives(t, 9760, 2)
+	k.allDown()
+	right, err := k.saves()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(right.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, frames := k.ofA7b()
+	last := uint64(len(frames)) - 3
+	for n := last + 1; n <= uint64(len(frames)); n++ {
+		if err := k.disks[roleA].Unlink(t.Context(), fmt.Sprintf("%s/s%020d.hfsn", segment.OriginDirectory(stream), n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old, err := k.saves()
+	if err != nil {
+		t.Fatal(err)
+	}
+	launch := byte(212)
+	again := func() {
+		k.boot(roleB)
+		k.nodes[roleB].r.roles.cfg.Journal = id(launch)
+		launch++
+	}
+	again()
+	if err := k.takes(old.File); err != nil || k.looksAt(roleB, k.old).runs.lost {
+		t.Fatal(err)
+	}
+	again()
+	k.puts7b(roleB, stream, frames[:last+1]) // a launch that was cut off as it took the right one
+	if !k.looksAt(roleB, k.old).runs.lost {
+		t.Fatal("the plan goes by a word that the copies are ahead of")
+	}
+	if err := k.takes(old.File); !errors.Is(err, ErrSequencerFile) {
+		t.Fatalf("the old file again: %v", err)
+	}
+	file := filepath.Join(t.TempDir(), "right")
+	if err := os.WriteFile(file, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		again()
+		if err := k.takes(file); err != nil || k.looksAt(roleB, k.old).runs.lost {
+			t.Fatal(err)
+		}
+	}
+	if err := k.takes(old.File); !errors.Is(err, ErrSequencerFile) || k.looksAt(roleB, k.old).runs.lost {
+		t.Fatalf("the old file behind the right one: %v", err)
+	}
+	if b, err := k.both(); err != nil || b.Basis.Own != selection.OwnKept {
+		t.Fatalf("%v, %+v", err, b.Basis)
+	}
+}

@@ -69,7 +69,7 @@ func SaveSequencerJournals(ctx context.Context, installed string, a record.Norma
 	if err != nil {
 		return out, err
 	}
-	journals, err := sequencerJournals(ctx, a, segment.ReadOnly(backend), limits)
+	journals, err := sequencerJournals(ctx, a, backend, limits)
 	if err != nil {
 		return out, err
 	}
@@ -104,6 +104,10 @@ func sequencerJournals(ctx context.Context, a record.NormalAuthority, backend se
 		return nil, err
 	}
 	for _, stream := range streams {
+		// What was written there and not synced may not be there behind a power cut, and nobody may have it from a file only.
+		if err := segment.SyncDirectory(ctx, backend, segment.OriginDirectory(stream)); err != nil {
+			return nil, err
+		}
 		for _, dir := range evidenceOf(stream) {
 			if names, err := namesIn(ctx, backend, dir); err != nil || len(names) > 0 {
 				return nil, errors.Join(fmt.Errorf("%w: an end of journal %s was set aside, and somebody can have been told of it", ErrSequencerDisk, stream.Journal), err)
@@ -277,14 +281,28 @@ func (n *Node) TakeSequencerJournals(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	file := SequencerFile(t.successors.name, hash)
-	if _, err := os.Lstat(file); errors.Is(err, os.ErrNotExist) {
+	st, err := os.Lstat(file)
+	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	is := fileState{st.Size(), st.ModTime()}
+	if t.ofLostFile != is { // another one than the last try had
+		t.ofLost, t.ofLostFile = lateRuns{}, is
 	}
 	if t.ofLost.hash == hash && t.ofLost.err == nil {
 		return true, nil // it was taken, or was not needed
 	}
-	err := t.ofLost.takes(hash, time.Now(), func() error { return n.takeJournals(ctx, a, hash, file) })
+	err = t.ofLost.takes(hash, time.Now(), func() error { return n.takeJournals(ctx, a, hash, file) })
 	return err == nil, err
+}
+
+// fileState tells one file from the next one that a person puts in its place.
+type fileState struct {
+	size     int64
+	modified time.Time
 }
 
 func (n *Node) takeJournals(ctx context.Context, a record.NormalAuthority, hash record.Hash, file string) error {
@@ -299,7 +317,8 @@ func (n *Node) takeJournals(ctx context.Context, a record.NormalAuthority, hash 
 	if err := n.barred(); err != nil {
 		return err
 	}
-	r := &nodeReport{authority: a, self: n.repl.local, current: c.roles.Journal, journals: c.journals, now: time.Now, remembers: &n.takeover.reports,
+	r := &nodeReport{authority: a, promise: record.TransitionPromise{PredecessorAuthority: hash}, self: n.repl.local, current: c.roles.Journal, journals: c.journals,
+		seals: reportSeals{root: n.takeover.root}, settings: settingsOf(c.roles), roles: n.repl.roles, now: time.Now, remembers: &n.takeover.reports,
 		look: func(ctx context.Context) planDisk { return n.planDisk(ctx, a, hash) }}
 	r.takesCopiesOf(c)
 	return r.takeJournals(ctx, hash, file)
@@ -338,15 +357,25 @@ func (r *nodeReport) takeJournals(ctx context.Context, hash record.Hash, file st
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
+	disk, err := r.read(ctx) // as for a report: all that this disk says, also what a launch that was cut off kept of its memory
+	if err != nil {
+		return err
+	}
+	if err := survey.JournalsFit(r.authority, ends, disk.disk); err != nil {
+		return fmt.Errorf("%w: %s: %w", ErrSequencerFile, file, err)
+	}
 	if err := r.bringJournals(ctx, f, hash, d); err != nil {
 		return err
+	}
+	if slices.Equal(ends, d.said) {
+		return nil
 	}
 	return r.sayJournals(ctx, record.SequencerJournals{Authority: hash, Ends: ends})
 }
 
 // checkJournals reads all of it, and gives the ends and the work of the frames that the copies here lack.
 func (r *nodeReport) checkJournals(ctx context.Context, f io.Reader, size int64, hash record.Hash, d planDisk) (ends []record.NormalRef, work int64, err error) {
-	has, began := map[record.OriginStream]uint64{}, map[record.OriginStream]bool{}
+	has, seen := map[record.OriginStream]uint64{}, map[record.OriginStream]bool{}
 	for _, s := range d.streams {
 		if s.stream.Origin != r.authority.Sequencer.Node || !s.stream.Journal.Valid() {
 			continue
@@ -371,31 +400,30 @@ func (r *nodeReport) checkJournals(ctx context.Context, f io.Reader, size int64,
 		if err != nil {
 			return nil, 0, err
 		}
-		if first := !began[ref.Stream]; first && ref.Sequence > has[ref.Stream]+1 {
+		if first := !seen[ref.Stream]; first && ref.Sequence > has[ref.Stream]+1 {
 			return nil, 0, fmt.Errorf("journal %s begins at frame %d there, and the copy here ends at frame %d", ref.Stream.Journal, ref.Sequence, has[ref.Stream])
 		}
-		if began[ref.Stream] = true; ref.Sequence > has[ref.Stream] {
+		if seen[ref.Stream] = true; ref.Sequence > has[ref.Stream] {
 			work += record.WorkOf(raw)
 		}
 	}
-	for _, s := range d.streams {
-		if _, copied := has[s.stream]; copied && s.begun != nil && !s.begun.Seal { // its beginning was sent, so it was on that disk
-			has[s.stream] = max(has[s.stream], s.begun.Sequence)
-		}
+	began, err := r.began(ctx, d.streams)
+	if err != nil {
+		return nil, 0, err
 	}
-	for stream, through := range has {
-		at := slices.IndexFunc(j.ends, func(e record.NormalRef) bool { return e.Stream == stream })
-		if at >= 0 && j.ends[at].Sequence < through || at < 0 && r.wroteBySequencer(d, stream) {
-			return nil, 0, fmt.Errorf("the copy here has journal %s up to frame %d, and the disk of the lost node had less: it was set back, so what it did last is not known", stream.Journal, through)
+	for _, b := range began { // it was sent, so it was on that disk; what the whole frames say comes with the rest of this disk
+		if slices.ContainsFunc(j.ends, func(e record.NormalRef) bool { return e.Stream == b.Stream && e.Sequence < b.Sequence }) {
+			return nil, 0, fmt.Errorf("the copy here has the beginning of frame %d of journal %s, and the disk of the lost node had less: it was set back, so what it did last is not known", b.Sequence, b.Stream.Journal)
 		}
 	}
 	return j.ends, work, nil
 }
 
-// wroteBySequencer is whether the copy of stream has a frame of the launch that the authority names.
-func (r *nodeReport) wroteBySequencer(d planDisk, stream record.OriginStream) bool {
-	i := slices.IndexFunc(d.streams, func(s planStream) bool { return s.stream == stream })
-	return slices.Contains(d.streams[i].facts.creators, r.authority.Sequencer)
+// hasJournals is whether the copies have what this node said of the journals of the sequencer, and nothing behind that.
+func (d *planDisk) hasJournals() bool {
+	return len(d.said) > 0 && !slices.ContainsFunc(d.said, func(e record.NormalRef) bool {
+		return !slices.ContainsFunc(d.streams, func(s planStream) bool { return s.stream == e.Stream && s.end == e.Sequence })
+	})
 }
 
 // bringJournals puts the frames behind the ends of the copies into them. The first of them that a copy has goes too, as the receiver holds it
