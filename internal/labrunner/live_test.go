@@ -322,7 +322,7 @@ func TestLiveCleanupHistoricalFailureStillPreservesData(t *testing.T) {
 	// historical failure still makes acceptance unsuccessful.
 	state.Aborted = false
 	state.History = append(state.History, Result{ID: "L10-0", Phase: "cleanup", Status: "failed", Category: "cleanup"})
-	if err := replaceJSON(path, state); err != nil {
+	if err := ReplaceJSON(path, state); err != nil {
 		t.Fatal(err)
 	}
 	f := &fakeSmokeAdapter{receipt: preservedReceipt(t, p)}

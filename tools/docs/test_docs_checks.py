@@ -492,9 +492,9 @@ class IndexTests(unittest.TestCase):
             text = idx.render(root)
             (root / idx.INDEX).write_text(text)
             self.assertEqual(idx.problems(root), [])
-            # One line per parts folder, not one per part (task v55 round 2).
-            self.assertIn("- [docs/A.md](A.md) (S): a.\n"
-                          "  - [docs/A/](A/) (2 parts, S to M): " + idx.PARTS_LINE + "\n\n", text)
+            # The parts folder is named on the line of its doc, and no part has one.
+            self.assertIn("- [docs/A.md](A.md) (S): a. [2 parts](A/), S to M.\n\n", text)
+            self.assertIn(idx.PARTS_LINE, text)
             self.assertNotIn("01-x.md", text)
             (root / "docs/A/01-x.md").unlink()
             (root / "docs/A/02-y.md").unlink()

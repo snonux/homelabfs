@@ -127,7 +127,7 @@ func uncertainReconciliationFixture(t *testing.T, step, status string) (Plan, Ap
 			result.Category, result.Message = "", ""
 			state.Results[i] = result
 			state.History = state.History[:len(state.History)-1]
-			if err := replaceJSON(path, state); err != nil {
+			if err := ReplaceJSON(path, state); err != nil {
 				t.Fatal(err)
 			}
 		}

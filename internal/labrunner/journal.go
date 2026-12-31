@@ -122,10 +122,11 @@ func WriteJSON(path string, value any) error {
 	return syncDirectory(filepath.Dir(path))
 }
 
-func (j *journal) save() error  { return replaceJSON(filepath.Join(j.dir, "journal.json"), j.state) }
+func (j *journal) save() error  { return ReplaceJSON(filepath.Join(j.dir, "journal.json"), j.state) }
 func (j *journal) close() error { return j.lock.Close() }
 
-func replaceJSON(path string, value any) error {
+// ReplaceJSON puts value at path durably, in place of what is there.
+func ReplaceJSON(path string, value any) error {
 	b, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
 		return err
