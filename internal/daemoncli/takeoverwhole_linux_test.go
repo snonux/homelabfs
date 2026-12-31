@@ -236,7 +236,7 @@ func (l *wholeLab) isOver() (c *admin.TakeoverController) {
 	for end := time.Now().Add(5 * time.Minute); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 		c = l.controller(l.at)
 		if now := c.State + " " + c.Detail + c.LastError; now != said {
-			said = now
+			said, end = now, time.Now().Add(5*time.Minute) // for each step: how many there are says nothing about one that hangs
 			l.t.Logf("%s: %s", c.Step, now)
 		}
 		if c.Over && !c.Runs { // it is over a moment before its work ends

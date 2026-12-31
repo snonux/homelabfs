@@ -146,14 +146,18 @@ func (l *commandLab) controller(m int) *admin.TakeoverController {
 func (l *commandLab) comesTo(m int, what string, is func(*admin.TakeoverController) bool) *admin.TakeoverController {
 	l.t.Helper()
 	var c *admin.TakeoverController
-	eventually(l.t, what, func() error {
-		if c = l.controller(m); !is(c) {
-			raw, _ := json.Marshal(c)
-			return errors.New(string(raw))
+	said := ""
+	for end := time.Now().Add(5 * time.Minute); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if c = l.controller(m); is(c) {
+			return c
 		}
-		return nil
-	})
-	return c
+		if now := c.Step + " " + c.State; now != said { // the time is for each step: how many there are says nothing about one that hangs
+			said, end = now, time.Now().Add(5*time.Minute)
+		}
+	}
+	raw, _ := json.Marshal(c)
+	l.t.Fatalf("%s: %s", what, raw)
+	return nil
 }
 
 func refusedWith(r admin.TakeoverReply, err error, names ...string) bool {

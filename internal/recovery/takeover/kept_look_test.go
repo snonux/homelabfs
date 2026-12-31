@@ -23,7 +23,7 @@ type slowDisks struct {
 	long int
 	runs map[record.UUID]*slowWork
 	left map[record.UUID][]record.Hash // the last eight of each, as a node has them (transfers.left)
-	made int // works that began
+	made int                           // works that began
 }
 
 type slowWork struct {

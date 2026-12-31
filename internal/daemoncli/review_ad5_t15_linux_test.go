@@ -147,7 +147,7 @@ func TestReviewT15DownBehindEachStep(t *testing.T) {
 			l.settled(0, 1, 2)
 			first := l.cold(2)
 			done := map[int]bool{}
-			for end := time.Now().Add(5 * time.Minute); !dead.Load(); time.Sleep(5 * time.Millisecond) { // the race detector makes a look long
+			for end := time.Now().Add(20 * time.Minute); !dead.Load(); time.Sleep(5 * time.Millisecond) { // the race detector makes a look long
 				if c := l.controller(2); c.Approval != nil && !done[int(c.Approval.Number)] {
 					done[int(c.Approval.Number)] = true
 					l.approves(c.Approval, first)

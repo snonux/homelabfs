@@ -156,7 +156,7 @@ func TestReviewT15bDownBehindEachStep(t *testing.T) {
 				return err == nil
 			})
 			done := map[int]bool{}
-			for end := time.Now().Add(5 * time.Minute); !dead.Load(); time.Sleep(5 * time.Millisecond) {
+			for end := time.Now().Add(20 * time.Minute); !dead.Load(); time.Sleep(5 * time.Millisecond) {
 				if c := l.controller(x.at); c.Approval != nil && !done[int(c.Approval.Number)] {
 					done[int(c.Approval.Number)] = true
 					l.approves(c.Approval, first)
