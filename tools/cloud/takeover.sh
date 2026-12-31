@@ -51,5 +51,5 @@ $VM ssh r0 'command -v mount.nfs >/dev/null || dnf -y -q install nfs-utils'
 
 log=$(mktemp "${TMPDIR:-/tmp}/takeover.XXXX")
 HFS_M1_VMS="n0 n1 n2 r0" go test -count=1 -timeout 510m -v -run '^TestLab(Takeover(CutOff|Twice|ControllerDies|Mount|MountBack|MountDaemonsBack|Cold|HostCut|SuccessorCold|Set|Commit)?|Rollback|OlderDisk|OlderPartnerDisk)ThreeVMs$' "$@" ./internal/daemoncli 2>&1 7>&- | tee "$log"
-[ "$(grep -cE '^--- PASS: TestLab(Takeover(CutOff|Twice|ControllerDies|Mount|MountBack|MountDaemonsBack|Cold|HostCut|SuccessorCold|Set|Commit)?|Rollback|OlderDisk|OlderPartnerDisk)ThreeVMs' "$log")" = 14 ] || { echo "NOT GREEN, log $log"; exit 1; }
+[ "$(grep -cE '^--- PASS: TestLab(Takeover(CutOff|Twice|ControllerDies|Mount|MountBack|MountDaemonsBack|Cold|HostCut|SuccessorCold|Set|Commit)?|Rollback|OlderDisk|OlderPartnerDisk)ThreeVMs' "$log")" = 15 ] || { echo "NOT GREEN, log $log"; exit 1; }
 echo "PASS, log $log"
