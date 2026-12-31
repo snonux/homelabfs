@@ -16,6 +16,7 @@ import (
 	"git.buetow.org/homelabfs/internal/ctxlock"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/vfs"
+	"git.buetow.org/homelabfs/internal/workstats"
 )
 
 // OriginSource is a bounded immutable v3 source-fragment store. Each complete
@@ -356,15 +357,11 @@ func (s *OriginSource) LastFrame(ctx context.Context) (*record.NormalRef, error)
 	if first == next {
 		return nil, nil
 	}
-	data, err := s.readFrame(ctx, next-1)
+	_, f, err := s.readNamed(ctx, next-1)
 	if err != nil {
 		return nil, err
 	}
-	ref, err := record.NormalReference(data)
-	if err != nil {
-		return nil, err
-	}
-	return &ref, nil
+	return &f.Ref, nil
 }
 
 // Err returns the failure after which this source refuses every append, or
@@ -495,6 +492,9 @@ func (s *OriginSource) readFile(ctx context.Context, name string, lo, hi int64) 
 	n, err := f.ReadAt(ctx, b, 0)
 	if err != nil || n != len(b) {
 		return nil, errors.Join(io.ErrUnexpectedEOF, err)
+	}
+	if hi == record.MaxFrame {
+		workstats.FrameRead()
 	}
 	return b, nil
 }

@@ -191,11 +191,11 @@ func (r *nodeReport) keptSet(d survey.Disk) (none survey.Set, err error) {
 			continue
 		}
 		for _, raw := range j.Frames {
-			ref, err := record.NormalReference(raw)
+			at, err := record.PlaceOf(raw) // read decoded it
 			if err != nil {
 				return none, err
 			}
-			if ref.Kind != record.NormalForwardedReportKind {
+			if at.Kind != record.NormalForwardedReportKind {
 				continue
 			}
 			f, err := record.DecodeNormal(raw)

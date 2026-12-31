@@ -142,19 +142,26 @@ func (s Set) check(c scope) error {
 }
 
 // Find gives the whole sets under p in the frames of one journal, in order. What is there of a set that a crash
-// ended is passed over.
+// ended is passed over. Of the other frames it reads the headers alone: they come from a reader that decoded each one.
 func Find(a record.NormalAuthority, p record.TransitionPromise, frames [][]byte) ([]Set, error) {
 	var out []Set
 	begin, before, by := -1, uint64(0), record.Launch{}
 	for i, raw := range frames {
-		r, ref, err := decode(raw)
+		at, err := record.PlaceOf(raw)
 		if err != nil {
 			return nil, err
 		}
-		if ref.Sequence != before+1 { // what lay between is not here (Journal.Left)
+		if at.Sequence != before+1 { // what lay between is not here (Journal.Left)
 			begin = -1
 		}
-		before = ref.Sequence
+		if before = at.Sequence; at.Kind != record.NormalCloseKind {
+			begin = -1
+			continue
+		}
+		r, err := record.DecodeNormal(raw)
+		if err != nil {
+			return nil, err
+		}
 		c, ok := r.Payload.(record.OriginCloseReport)
 		if !ok || c.Promise.Transition != p.Transition {
 			begin = -1
@@ -179,16 +186,10 @@ func Find(a record.NormalAuthority, p record.TransitionPromise, frames [][]byte)
 // disk has to have exactly what the set says, its cut ends too, and behind it nothing but what a recovery writes. d.Mark is of
 // now: a set that was sealed without one does not stand beside it.
 func (s Set) Confirm(a record.NormalAuthority, d Disk) (Report, error) {
-	sealed := Disk{Reporter: s.Reporter(), LostRAM: s.lostRAM(), Unread: d.Unread, Mark: d.Mark, Statements: d.Statements, Selected: d.Selected, Cuts: d.Cuts}
-	if s.Unknown() && d.Mark == "" {
-		sealed.Mark = "the report was sealed with a mark"
-	}
-	for _, r := range s.Records {
-		sealed.Lifetimes = append(sealed.Lifetimes, r.Origin)
-	}
+	var journals []Journal
 	for _, j := range d.Journals {
 		if j.Stream.Origin != s.Reporter().Node {
-			sealed.Journals = append(sealed.Journals, j)
+			journals = append(journals, j)
 			continue
 		}
 		cut, named, err := s.cut(j)
@@ -196,10 +197,32 @@ func (s Set) Confirm(a record.NormalAuthority, d Disk) (Report, error) {
 			return Report{}, err
 		}
 		if named {
-			sealed.Journals = append(sealed.Journals, cut)
+			journals = append(journals, cut)
 		}
 	}
-	r, err := Seal(a, s.Records[0].Promise, sealed)
+	r, err := s.resealer(a, d, journals)
+	if err != nil {
+		return Report{}, err
+	}
+	readFor(journals, r)
+	return s.same(r, d)
+}
+
+// resealer seals s once more, of d with journals, which have nothing of its reporter behind the set (cut).
+func (s Set) resealer(a record.NormalAuthority, d Disk, journals []Journal) (*sealer, error) {
+	sealed := Disk{Reporter: s.Reporter(), LostRAM: s.lostRAM(), Unread: d.Unread, Mark: d.Mark, Statements: d.Statements, Selected: d.Selected, Cuts: d.Cuts, Journals: journals}
+	if s.Unknown() && d.Mark == "" {
+		sealed.Mark = "the report was sealed with a mark"
+	}
+	for _, r := range s.Records {
+		sealed.Lifetimes = append(sealed.Lifetimes, r.Origin)
+	}
+	return sealerOf(a, s.Records[0].Promise, sealed)
+}
+
+// same is the report that again makes, if it is s byte for byte.
+func (s Set) same(again *sealer, d Disk) (Report, error) {
+	r, err := again.report(s.Records[0].Promise)
 	if err != nil {
 		return Report{}, err
 	}
@@ -207,22 +230,23 @@ func (s Set) Confirm(a record.NormalAuthority, d Disk) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	again, err := Encode(s.Stream, s.First, first.Observed, r)
+	now, err := Encode(s.Stream, s.First, first.Observed, r)
 	if err != nil {
 		return Report{}, err
 	}
-	if !slices.EqualFunc(again.Frames, s.Frames, bytes.Equal) {
+	if !slices.EqualFunc(now.Frames, s.Frames, bytes.Equal) {
 		return Report{}, fmt.Errorf("%w: sealed again it is another report. The disk was set back, lost frames or got others (now: %s%s)", ErrBroken, r.Disk.Unread, d.Mark)
 	}
 	return r, nil
 }
 
-// cut is j as it was when the set was sealed. named is false for a journal that was empty, or not there yet.
+// cut is j as it was when the set was sealed. named is false for a journal that was empty, or not there yet. It reads the
+// headers alone: what stays in j is decoded by the seal, and what does not was decoded by the reader of the disk.
 func (s Set) cut(j Journal) (out Journal, named bool, err error) {
 	through, named := s.Through(j.Stream)
 	out.Stream = j.Stream
 	for _, raw := range j.Frames {
-		ref, err := record.NormalReference(raw)
+		ref, err := record.PlaceOf(raw)
 		if err != nil {
 			return out, named, err
 		}
