@@ -49,14 +49,21 @@ func (n *Node) WriteBase(ctx context.Context, w io.Writer) error {
 // SaveBase puts the base of the installed authority beside its file again, and names what a node needs that comes back: the file of the
 // authority and this one. It has been there since I3 (preparation).
 func (n *Node) SaveBase(ctx context.Context) ([]string, error) {
-	hash, ok := n.repl.installedHash()
+	a, hash, ok := n.repl.installed()
 	switch {
 	case n.takeover == nil:
 		return nil, ErrNoTakeover
 	case n.takeover.successors == nil:
 		return nil, n.takeover.noSuccessor
-	case !ok || n.repl.roles.succeeds(hash) == nil || n.repl.roles.succeeds(hash).view == nil:
-		return nil, fmt.Errorf("%w, or it came of no takeover, or it has transactions", ErrNoBase)
+	}
+	if k := n.repl.roles.keptRunsOf(); ok && k != nil && *k == hash {
+		return n.saveRuns(ctx, hash)
+	}
+	if on, _ := a.Runs(); ok && on && !record.FirstAuthority(a) {
+		return nil, fmt.Errorf("%w in its store. If it was of the takeover, the log of its daemon says why. The other node that serves since the takeover can write it", ErrNoBase)
+	}
+	if !ok || n.repl.roles.succeeds(hash) == nil || n.repl.roles.succeeds(hash).view == nil {
+		return nil, fmt.Errorf("%w, or it came of no takeover", ErrNoBase)
 	}
 	return n.saveBase(ctx, hash, n.repl.roles.succeeds(hash))
 }

@@ -141,7 +141,8 @@ func (r *nodeReport) evidenceThere(ctx context.Context) error {
 }
 
 // takesRuns puts what the authority hash began with into the store of takeovers, if it is not there yet and this node has it beside the
-// seals of the attempt. Only the two nodes of the pair ever have it there. Without it a node keeps copies all the same.
+// seals of the attempt, which only the two nodes of the pair ever have, or if a person brought it beside the authority file (successor_runs_base.go).
+// Without it a node keeps copies all the same.
 func (n *Node) takesRuns(ctx context.Context, hash record.Hash) error {
 	roles := n.repl.roles
 	if roles.cfg.runs == nil || roles.cfg.runs.takeovers == nil {
@@ -156,11 +157,24 @@ func (n *Node) takesRuns(ctx context.Context, hash record.Hash) error {
 		return fmt.Errorf("%w: %w", errStoreUnread, err)
 	}
 	if !ok {
-		if t, ok, err = n.besideSeals(ctx, hash); err != nil || !ok {
+		switch t, ok, err = n.besideSeals(ctx, hash); {
+		case errors.Is(err, errEvidenceDamaged): // a base that a person brought is as good, and L1 of the next takeover compares it
+			damaged := err
+			if t, ok, err = n.brought(ctx, hash); err != nil || !ok {
+				err = errors.Join(damaged, err)
+			}
+		case err != nil:
 			return err
+		case ok:
+			err = kept.Keep(ctx, t)
+		default:
+			t, ok, err = n.brought(ctx, hash)
 		}
-		if err := kept.Keep(ctx, t); err != nil {
+		if err != nil {
 			return fmt.Errorf("normalnode: keep what authority %x began from: %w", hash[:6], err)
+		}
+		if !ok {
+			return nil
 		}
 	}
 	if roles.succeeds(hash) == nil {
