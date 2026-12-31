@@ -77,6 +77,8 @@ type RunGateConfig struct {
 	CleanLimit time.Duration
 	// Later says whether a full view will soon have room (publishingView). Nil: it will not.
 	Later func() bool
+	// StopAt is the last slot that a run may take before all nodes agree on a later start, or 0 (slotsStop). Nil: there is none.
+	StopAt func() uint64
 }
 
 // RunDomain is one cache domain's word before a transaction: Clean is nil only if the
@@ -156,6 +158,9 @@ func (g *RunGate) enter(r origintxn.RunRequest) error {
 		}
 		return fmt.Errorf("node B holds %d bytes of phases and the run needs %d more: %w", held, r.Bytes, why)
 	}
+	if err := g.stops(r); err != nil {
+		return err
+	}
 	if r.Transaction {
 		if err := g.c.View.RoomForTransaction(); errors.Is(err, logicalview.ErrFull) && g.c.Later != nil && g.c.Later() {
 			return fmt.Errorf("the view has no room yet: %w", fsapi.Unavailable)
@@ -169,6 +174,23 @@ func (g *RunGate) enter(r origintxn.RunRequest) error {
 		}
 	}
 	return g.disk.holdRun(context.Background(), r.Slots*sequencer.FramesPerSlot, r.Bytes)
+}
+
+// stops refuses a run that could end more slots behind the last agreed start than a takeover takes.
+func (g *RunGate) stops(r origintxn.RunRequest) error {
+	head := g.c.Machine.Head()
+	if g.c.StopAt == nil || head == nil {
+		return nil
+	}
+	at := g.c.StopAt()
+	if at == 0 || head.Slot.Serial+uint64(r.Slots) <= at { //nolint:gosec // a count
+		return nil
+	}
+	why := fsapi.NoSpace
+	if g.c.Later != nil && g.c.Later() {
+		why = fsapi.Unavailable
+	}
+	return fmt.Errorf("the run needs up to %d slots behind slot %d, and before all nodes agree on a later start slot %d is the last one that a takeover would take: %w", r.Slots, head.Slot.Serial, at, why)
 }
 
 // measure is what B may hold of phases. The caller has A's stream lock, here and in tighten.

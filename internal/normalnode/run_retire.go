@@ -228,6 +228,19 @@ func (r *Replication) roomBelowStarts(hash record.Hash) bool {
 	return s != nil && s.hash == hash && !s.stuck.Load()
 }
 
+// lastSlot is RunGateConfig.StopAt, asked under the same lock.
+func (r *Replication) lastSlot(hash record.Hash) uint64 {
+	starts := r.roles.cfg.runs.starts
+	if starts == nil {
+		return 0
+	}
+	s := starts.round.Load()
+	if s == nil || s.hash != hash {
+		return 0
+	}
+	return s.stopAt.Load()
+}
+
 // beyondStart are those of frames, all of one stream, that a memory role may not forget by the start which
 // all nodes keep: all but the ones below its cut that a trim took. Nobody can compare those with what the role
 // holds, but no recovery reads below that start. One that is there still is read, as it may be another one.

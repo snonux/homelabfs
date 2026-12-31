@@ -56,10 +56,10 @@ type startsConfig struct {
 	frames uint64
 	pause  time.Duration
 	bytes  int
-	// ahead is the most bytes of A's own stream behind the last start that all nodes keep, aheadSlots the most slots; 0: startsAhead and
-	// slotsAhead. Only tests set them.
-	ahead      int64
-	aheadSlots uint64
+	// ahead is the most bytes of A's own stream behind the last start that all nodes keep, aheadSlots the most slots, and stopSlots the
+	// most before a run is refused; 0: startsAhead, slotsAhead and slotsStop. Only tests set them.
+	ahead                 int64
+	aheadSlots, stopSlots uint64
 	// old is this node's own store of takeovers (keepstore.Takeovers). Nil: what is over stays there.
 	old interface {
 		DropOld(ctx context.Context, successor record.Hash) error
@@ -116,9 +116,10 @@ type startRound struct {
 	again   time.Time
 	keeps   time.Time // since when each try left something
 	broken  error
-	made    time.Time   // when A last tried to make one
-	counted uint64      // of let, what A's Machine knows
-	stuck   atomic.Bool // the last step to a start, or below one, failed: a full view may expect no room
+	made    time.Time     // when A last tried to make one
+	counted uint64        // of let, what A's Machine knows
+	stuck   atomic.Bool   // the last step to a start, or below one, failed: a full view may expect no room
+	stopAt  atomic.Uint64 // no run of A goes beyond this slot, 0: not known yet (RunGateConfig.StopAt)
 
 	mu     sync.Mutex
 	asked  *record.OrderStart     // at a node that is not A: what A last asked for

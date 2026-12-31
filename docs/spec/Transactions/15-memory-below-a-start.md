@@ -6,7 +6,7 @@
 Status: 2026-12-30. Items 1 to 6 and 8 are built, off by default ([the key](17-the-key.md)).
 [Part 12](12-a-checkpoint-while-a-runs.md), items 15 to 17, has what this rests on.
 *Since 2026-12-31* "agreed" is more than this part needs: all of it goes by the last start that **A and B** keep, while a third node may be away
-([part 18](18-one-node-away.md)). Only what is on a disk waits for all nodes. Where the text below says that all agree, read: A and B.
+([part 18](18-one-node-away.md)). Only what is on a disk waits for all nodes. Where the text below says that all agree, read: A and B. *Item 4 is the exception:* a frame that a trim took counts as held only below a start that **all** agree on (`beyondStart`), as only that lets a frame go.
 
 1. **Why.** A's view keeps a claim for each write and a version for each write and transaction. It has room for few, and then
    takes no write any more (`NO_SPACE`). Without transactions a published checkpoint lets them go

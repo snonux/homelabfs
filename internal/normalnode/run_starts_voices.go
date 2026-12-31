@@ -29,6 +29,10 @@ const startsAhead = partnerPinDefault / 4 * 3
 // slotsAhead bounds the slots of it. The takeover that goes on without the third node begins at that start, and takes planSlots.
 const slotsAhead = (planSlots - planSlotsLeft) / 4 * 3
 
+// slotsStop ends the runs. Behind slotsAhead no start gives A's view room any more, and that ends the writes; but a transaction without an effect
+// takes slots and no room there. A last start can be maxStartSlots beyond slotsAhead, and the writes that a view still takes come behind it.
+const slotsStop = planSlots - planSlotsLeft - 384
+
 // voice is what A knows of the starts of one other node.
 type voice struct {
 	at    uint64              // the slot of the last start that it keeps; it has those before too
@@ -69,6 +73,14 @@ func (x startState) last() keepstore.KeptStart {
 		return keepstore.KeptStart{}
 	}
 	return x.kept[len(x.kept)-1]
+}
+
+// agreedIn is the slot of the agreed start in the authority hash, or zero.
+func (x startState) agreedIn(hash record.Hash) uint64 {
+	if x.agreed.Authority != hash {
+		return 0
+	}
+	return x.agreed.Serial
 }
 
 // upTo is the last start at or before serial, or zero.
@@ -183,6 +195,7 @@ func (c *CatchUp) stepStarts(ctx context.Context, r *catchUpRound, a record.Norm
 		c.o.Report("start of a recovery", record.UUID{}, err)
 		return
 	}
+	s.stopAt.Store(x.agreedIn(hash) + cmp.Or(cfg.stopSlots, slotsStop))
 	pair, all := s.pair(a, x)
 	if err := c.partnerLet(ctx, s, pair); err != nil {
 		c.o.Report("start of a recovery", record.UUID{}, err)
@@ -268,9 +281,7 @@ func (c *CatchUp) tooFarAhead(r *catchUpRound, hash record.Hash, x startState) e
 		return nil
 	}
 	from, slots := uint64(1), x.last().Serial
-	if x.agreed.Authority == hash {
-		slots -= min(slots, x.agreed.Serial)
-	}
+	slots -= min(slots, x.agreedIn(hash))
 	if at := x.agreed.At(r.own.Stream()); at != nil {
 		from = at.Sequence
 	}

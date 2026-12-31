@@ -796,3 +796,52 @@ func TestReviewAwayANodeIsGone(t *testing.T) {
 		}
 	}
 }
+
+// Behind the bound of slots A makes no more starts, and then its view is to fill. A transaction that is refused takes slots and no place in the
+// view, so those go on: how many slots come behind the last start, against what a takeover leaves (planSlots)?
+func TestReviewAwaySlotsBehindTheBound(t *testing.T) {
+	w := newAwayWorld(t, 1000)
+	w.open()
+	w.mixes(3)
+	w.agreed(0)
+	from := w.head()
+	w.move(0)
+	t.Logf("a transaction that took effect has %d slots", w.head()-from)
+	starts := w.nodes[roleA].r.roles.cfg.runs.starts
+	starts.aheadSlots, starts.stopSlots = 20, 200
+	w.leaves()
+	n := 0
+	w.until("word that C is away for too long", func() bool {
+		n++
+		w.asks(fmt.Sprint("filling ", n))
+		return w.reported(roleA, "not every node has the starts")
+	})
+	last, _ := w.stores[roleA].Last()
+	_, _, _, before := w.phases()
+	refused, x := 0, &w.sessions[0]
+	w.session = x.id
+	for range 150 {
+		x.issued++
+		out, ok := ask(w.powerWorld, w.rename(x.issued, "nothing", "at all"))
+		if !ok || out.State != fsapi.Rejected || out.Code == fsapi.AuthorityUnavailable {
+			t.Logf("stopped by %+v", out)
+			break
+		}
+		refused++
+	}
+	w.step2(20)
+	now, _ := w.stores[roleA].Last()
+	_, _, _, bytes := w.phases()
+	behind := w.head() - last.Serial
+	t.Logf("%d refused transactions behind the bound, %d slots behind the last start %d (now %d), %d bytes of the room at B, which is %d", refused, behind, last.Serial, now.Serial, bytes-before, 64<<20)
+	if refused > 0 {
+		t.Logf("the room at B would take about %d slots", uint64(64<<20)*(w.head()-last.Serial)/uint64(max(bytes, 1)))
+	}
+	agreed, _ := w.stores[roleA].Agreed()
+	if at := w.head() - agreed.Serial; at > 200 || at < 80 {
+		t.Errorf("the runs ended %d slots behind the agreed start", at)
+	}
+	if refused == 150 {
+		t.Errorf("nothing stops them: %d slots behind the last start, and a takeover leaves %d behind the bound", behind, planSlots-planSlotsLeft-slotsAhead)
+	}
+}
