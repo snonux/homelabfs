@@ -50,7 +50,7 @@ Beside those of part 01:
 ## Stage 1: the suites with KVM
 
 All scripts use the VMs `n0`, `n1`, `n2` (FreeBSD) and `r0` (Rocky) of `tools/cloud/vm.sh` below `~/hfs-vms`, and one lock: only one runs at a time. Another one
-says `another run uses these VMs`. Work from a tree of its own, because a script that is edited while it runs breaks:
+says `another run uses these VMs` or `another run of a suite has the VMs`. Work from a tree of its own, because a script that is edited while it runs breaks:
 
 ```sh
 git worktree add --detach ../hfs-run COMMIT && cd ../hfs-run
@@ -68,7 +68,7 @@ Then in this order. The minutes are those of an emulated machine; with KVM nobod
 | 3 | `tools/cloud/mixed-versions.sh` | any | 22 min | exit 0, the parts `etcd` and `upgrade` `HELD` |
 | 4 | `tools/cloud/security-suite.sh` | any | 60 min | exit 0, each of the 8 parts `HELD`. A line `FINDING` is no fault |
 | 5 | `for v in n0 n1 n2 r0; do tools/cloud/vm.sh stop $v; done` | | 2 min | `NAME is off` four times |
-| 6 | `tools/cloud/takeover.sh` | **n0 to n2 off** | 12 tests, about 20 min each | last line `PASS, log FILE`, exit 0 |
+| 6 | `tools/cloud/takeover.sh` | **n0 to n2 off** | 13 tests, about 20 min each | last line `PASS, log FILE`, exit 0 |
 | 7 | `tools/cloud/rows.sh $ROWS` (below) | **all four off** | 6 to 7 hours | last line `PASS, log FILE`, exit 0 |
 | 8 | `MEM=3072 tools/cloud/rows.sh ThreeVolumes` | **all four off** | 62 min | the same |
 | 9 | `package-vm.sh` (below) | two new ones | 30 min | last line `RESULT ALL STEPS PASS`, exit 0 |
@@ -82,7 +82,7 @@ ROWS="EtcdAndLinks LostHistory PartnerDies SlowReplica ResyncInterrupted Lagging
   do step 5 again. The log is in `/tmp`, so copy it. Each test leaves its folder `/hfsdata0/m1-TIME` on every VM.
 - **Exit codes of steps 2 to 4:** 1 a part failed; 4 a part was inconclusive or did not run; 2 refused, nothing was done; 3 all held, but the undo failed; 130 interrupted.
   Look into `verdict.txt` in the evidence folder: `~/hfs-vms/native-suite/RUN` or `~/hfs-vms/security-suite/RUN`. The keys are beside it in `RUN.private` and never leave the machine.
-  One part again: `--parts routes,etcd,kill`.
+  One part again: `--parts routes,etcd,kill`; the security suite has the parts `mesh outsiders tunnel-loss routes-moved interface-key locked-key replay family-six`.
 - **The limits of time** in the tests were set for emulation. A test that passes there and fails with KVM has found a race, which is the point of this stage: report it, change no limit.
 - `TestLabMountTwoGuestsThreeVMs` is in no script. It needs a fifth VM; the header of `three-nodes.sh` has the commands.
 
@@ -134,6 +134,8 @@ $N plan --run $R --bin "$B/homelabfs" --guest-bin "$B/homelabfs.freebsd" --tool 
 It must print `plan .../plan.sha256sums sha256 ...` and exit 0. It contacts no host. `REFUSED ... a run number and its folder are never reused` (exit 2): take the next number.
 The evidence is in `docs/lab/results/YYYYMMDD-native-suite-rN`, keys and binaries in `~/hfs-RUN`, which is never committed.
 
+**That folder is raw and lies in the checkout.** Put it into `.git/info/exclude` before `plan`, as [part 01](01-before-every-run.md#10-evidence) says.
+
 **4. What is owed.** `$N owed` must say `none of the N runs in ... owes a finish` (exit 0). `OWES ...` or `A DRIVER LIVES ...`: that run comes first. `NO RECORD of a driver ...`
 is normal on a new workstation until step 5 has run once. It also means that runs of another workstation are not visible here: ask.
 
@@ -143,11 +145,10 @@ is normal on a new workstation until step 5 has run once. It also means that run
 $N facts --run $R
 ```
 
-Every line must be `OK`, the last one `RESULT PASS facts` (exit 0). `RESULT STOP facts` (exit 1): read the lines `FAIL`, put the cause right only if it is yours, and run it again.
+Every line of a check must begin with `PASS`, the last one is `RESULT PASS facts` (exit 0). `RESULT STOP facts` (exit 1): read the lines `FAIL`, put the cause right only if it is yours, and run it again.
 Nothing has changed on the lab. They hold for one hour.
 
 **6. The dry window.** `$N window --run $R` must end with `RESULT DRY RUN window: nothing was done` and exit **3**. Read what it would do. With `... and a check FAILED` (exit 1) do not go on.
-`REFUSED window needs install passed` means that the facts have not passed; this driver has no step `install`.
 
 **7. The window.** In `tmux` or `screen`, on a workstation that stays on:
 
@@ -157,11 +158,12 @@ $N window --run $R --apply
 
 It stops Rocky cleanly, proves that it is down, starts the guests, runs `routes etcd sessions delivery catch-up partition kill pause`, stops the guests, starts Rocky, compares its health with
 the facts, and reads the replication. The good end is `RESULT PASS window: it ran and Rocky is back. This is no PASS of a row; the verdicts are in verdict.txt` and exit 0.
-A part that fails does not end the window. Go to step 9.
+A part that fails does not end the window, but its last line is then `RESULT STOP window` (exit 1), also when Rocky is back.
+`REFUSED window needs install passed` means that the facts have not passed or are too old; this driver has no step `install`. Go to step 9.
 
 Fewer parts: `--parts etcd,sessions,kill`. `partition` needs `routes`, and all with daemons need `etcd` in the same window.
 
-**8. If it ended otherwise**: [the way back](#when-it-stops-and-the-way-back), now, before anything else.
+**8. If it ended otherwise**: `$N owed`. Exit 0: `finish` has passed already, go to step 9. If it names this run: [the way back](#when-it-stops-and-the-way-back), now, before anything else.
 
 **9. The end.** `$N owed` must exit 0. Then look at the lab with your own eyes, as part 01 says: Rocky runs, three guests `Stopped`.
 
@@ -173,12 +175,13 @@ Exit 0: all 8 parts `HELD`. 1: one `FAILED`. 4: one is `INCONCLUSIVE` or `NOT RU
 
 ## When it stops, and the way back
 
-There is one way back for all: `$N finish --run $R --apply`. The window calls it by itself at its end, and it can be repeated as often as needed. It stops what still runs, starts Rocky, checks it, and must end with
+There is one way back for all: `$N finish --run $R --apply`. The window calls it by itself at its end, and it can be repeated until it has passed; after that it says `REFUSED finish passed already`, which is fine. It stops what still runs, starts Rocky, checks it, and must end with
 `RESULT PASS finish`. Without `--apply` it only says what it would do. It never forces a VM.
 
 | The driver says | What it means | What to do |
 |---|---|---|
 | `CANCELLED: Rocky was not asked to stop; no guest is started` | A last look failed; Rocky never stopped | `finish --apply`, then find the cause. New run number |
+| `CANCELLED: Rocky was asked to stop once, and no stop was seen in time; no guest is started` | **Rocky may still go down** | Do not ask it again and do not start it. Look at `vm list`, then `$N owed`, then `finish --apply` if it owes |
 | `STOP: Rocky is not proven down` | Rocky was asked and still runs, or f3 gives no answer | Wait and look at `vm list`. No force. `finish --apply` |
 | `STOP: a guest is not down` | A guest ran before the window's own start | Find out whose it is. `finish --apply` |
 | `STOP: not every guest gives ssh after 180 s`, `STOP: guest N: ...` | A guest does not boot, or its setup failed | `finish` runs by itself; the guest's disk stays for the review |
@@ -198,7 +201,7 @@ There is one way back for all: `$N finish --run $R --apply`. The window calls it
 ## Evidence and report
 
 - Stage 1: commit, machine (CPU, memory, disk, kernel; no name), a table with each step, its last line, its minutes, and the logs. No key and no `RUN.private`.
-- Stage 2: the evidence folder has `driver.log`, `verdict.txt`, `facts/`, and `parts/PART/nodeN`. Copy it, then scrub it as in part 01 before the commit. `~/hfs-RUN` stays on the workstation.
+- Stage 2: the evidence folder has `driver.log`, `verdict.txt`, `facts/`, and `parts/PART/nodeN`. **It is raw:** clean it by [part 01, section 10](01-before-every-run.md#10-evidence), and only then add it to git. `~/hfs-RUN` stays on the workstation.
 - `docs/todo-notes/205.md`: one dated line with run, commit, verdict of each part, the measured minutes of Rocky's downtime beside the 65 that were guessed, and each STOP.
   For stage 1 one line each in the notes of `m15`, `n15`, `cb5`, `ad5`, `o15` and `tr3`: "with KVM, COMMIT, passed or failed at ...".
 - `TODO.md`, `205`: change the state only to what ran. **`205` is not done after window 1**: windows 2 and 3 are not built, and no row has passed.
@@ -213,7 +216,7 @@ Each line needs a driver with a review first. A takeover on the lab is [runbook 
 | `205`, windows 2 and 3; the rows with clients | `tools/cloud/rows.sh`, `takeover.sh` | The parts of windows 2 and 3; clients in the lab's window driver; for F01, R08 and others a takeover |
 | `m15`, M03 | `tools/cloud/mixed-versions.sh`, 2026-12-29: old and new build in one cluster, node after node, all three daemons stopped at each step | The part `upgrade` in `native-suite-window.sh`; client I/O during it; an upgrade without a full stop; a proven way back to the old build |
 | `n15`, a new partner | `tools/cloud/rows.sh NewPartner`, 2026-12-31 | The program that stops a real host (as in runbook 06). The move to a fourth node is not wired (`nr3`), and there is no fourth guest |
-| `cb5`, S01 | Steps 1 to 3 and 7: `TestSnapshotThreeVMs` (`three-nodes.sh`). 7 with a crash of A: `TestLabTakeoverSetThreeVMs`. 5: `TestLabRollbackThreeVMs` (both `takeover.sh`) | Any driver. Step 4 has no way back for a C with an older disk (`hb5`, `8r3`). Step 6 and the refusals of step 5 ran in one process only |
+| `cb5`, S01 | Steps 1 to 3 and 7: `TestSnapshotThreeVMs` (`three-nodes.sh`). 7 with a crash of A: `TestLabTakeoverSetThreeVMs`. 5: `TestLabRollbackThreeVMs` (both `takeover.sh`) | Any driver. Step 4: `TestLabOlderDiskThreeVMs` (`takeover.sh`), by `disk-fill`; open is an older disk of the partner. Step 6 and the refusals of step 5 ran in one process only |
 | `cb5`, S02 | `TestLabRollbackThreeVMs` (`takeover.sh`) | Any driver, and the takeover of runbook 06 |
 | `br3`, owners on different guests | Not started. Nearest: `MEM=3072 tools/cloud/rows.sh ThreeVolumes` | `8r3` first, then the test itself |
 | `jr3`, R and F as one suite | Not started. Nearest: `tools/cloud/rows.sh` | `205` and `br3` first |

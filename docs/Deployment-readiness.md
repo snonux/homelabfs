@@ -43,8 +43,8 @@ nobody notices. HomelabFS neither sets nor checks them. [Why, and what was seen]
 
 **By [runbook 05](lab/Runbooks/05-mesh.md),** which loads the rules with a way back that comes by itself. In short:
 
-1. Add these to `/etc/pf.conf`, before any `pass quick`. `TUNNEL4` and `TUNNEL6` are the networks of the
-   real mesh, `wg0` its interface; without IPv6 in the tunnel leave the `inet6` lines out:
+1. Add these to `/etc/pf.conf`, behind `set` and NAT lines and before any `anchor` and any `pass` or `block` with `quick`.
+   `TUNNEL4` and `TUNNEL6` are the networks that hold the addresses of all nodes (not the `/32` that `ifconfig wg0` shows), `wg0` its interface; without IPv6 in the tunnel leave the `inet6` lines out:
 
    ```
    set skip on lo0
@@ -59,13 +59,14 @@ nobody notices. HomelabFS neither sets nor checks them. [Why, and what was seen]
    **The `pass` lines are needed where the host's other rules keep state**, as f3's do: without them an open
    connection goes on by any card, whatever the `block` lines say ([seen in a VM](lab/Runbooks/05-mesh.md#what-was-tried-in-a-vm) on 2026-12-31).
    They allow everything between tunnel addresses on `wg0`. On a host with narrower rules for `wg0` leave them
-   out, and write `(if-bound)` behind `keep state` in those rules.
+   out, and give each rule that passes traffic by `wg0` `keep state (if-bound)`, also where `keep state` is not
+   written. A rule without a card, such as `pass out quick all`, needs such a copy `on wg0` before it.
 
 2. Look first whether anything on the host uses these addresses by another interface on purpose, such as a
    bridge to a VM: the rules would cut it. Test with `pfctl -nf /etc/pf.conf`, and load it only with a way
    onto the host that does not go through the tunnel.
 3. `pfctl -sr` shows the rules, and `sysrc pf_enable` says `YES`, so they come back after a boot.
-4. `pfctl -sn` shows no NAT into `wg0`, and `wg show wg0 allowed-ips` one address (`/32`, `/128`) for each peer.
+4. `pfctl -a '*' -sn` and `pfctl -a '*' -sr` show no NAT into `wg0`, and `wg show wg0 allowed-ips` one address (`/32`, `/128`) for each peer.
 5. In the daemon's configuration set `all_origin_replication_interface` to `wg0`, the
    [second line](Security.md#the-interface-of-the-replication) behind the filter, and
    `all_origin_security_log` to `true`.

@@ -26,7 +26,7 @@ They are written from the code, the scripts and the runs in VMs. **None of them 
 | 5 | Filter rules on the real mesh | `o15` | [05](Runbooks/05-mesh.md) | by hand | Waits for Paul's word, for each host by name: it changes a production host |
 | 6 | Two hosts and two k3s workers | `ya5`, a part of `8m5` | [03, stage B](Runbooks/03-csi.md#stage-b-what-the-lab-run-needs) | by hand | Waits for two hosts |
 | 7 | Three guests, window 1 of the native suite | `205` | [02, stage 2](Runbooks/02-three-nodes.md#stage-2-window-1-on-the-lab) | driver | Blocked: f3, and the driver wants a replication to f2 that has no target |
-| 8 | A takeover | `ad5`, T16 | [06](Runbooks/06-takeover.md) | - | Blocked: a host with two storage devices, and the broker's command, which is not built |
+| 8 | A takeover | `ad5`, T16 | [06](Runbooks/06-takeover.md) | - | Blocked by four things: a host with two storage devices, a network to an etcd outside of it, and two commands of the broker, which are not built |
 | 9 | Windows 2 and 3 of `205`, and the lab steps of `m15`, `n15`, `cb5`, `br3`, `jr3`, `aw3`, `u15`, `sr3` | the same | [02, stage 3](Runbooks/02-three-nodes.md#stage-3-what-has-no-lab-driver): what is missing for each | - | No driver for the lab; some tasks are not started |
 | 10 | The first canary, 24 hours | `zk5`, `qc5` | [04, D and E](Runbooks/04-one-server.md), then [Canary-run](Canary-run.md) | driver | At the very end, on the final commit. Only Paul starts the 24 hours |
 | 11 | The later canary | `pv3` | none yet | - | Needs `ov3`, `sr3` and `zk5` first |

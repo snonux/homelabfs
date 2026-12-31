@@ -63,7 +63,8 @@ pass quick on wg0 inet6 from fd78::/64 to fd78::/64 keep state (if-bound)
 lines are enough. A host whose rules keep state (`pass` does so by default) needs them: pf looks for a state before it
 reads a rule, and a state holds on every card. Without them 15 of 15 packets of an open connection left in clear beside
 the `block` lines ([one VM, 2026-12-31](Runbooks/05-mesh.md#what-was-tried-in-a-vm)). They allow everything between tunnel
-addresses on `wg0`; on a host with narrower rules put `(if-bound)` into those instead. How to load all of it: [runbook 05](Runbooks/05-mesh.md).
+addresses on `wg0`; on a host with narrower rules leave them out and give each rule that passes
+traffic by `wg0` `keep state (if-bound)`; one without a card (`pass out quick all`) needs such a copy `on wg0` before it. How to load all of it: [runbook 05](Runbooks/05-mesh.md).
 
 The sysctl `net.inet.ip.rfc1122_strong_es=1` alone is not enough: no session came up over the wrong
 route, but packets still went out in clear. None had data in that run; what an open connection still

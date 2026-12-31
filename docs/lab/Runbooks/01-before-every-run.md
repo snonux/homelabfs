@@ -15,7 +15,7 @@ Read [AGENTS.md](../../../AGENTS.md) whole. What stops most runs:
 
 - Disposable volumes only. No production data, volume, consumer or NFS export, also not to look whether it works.
 - `r2` is never stopped, started or changed. Rocky is never forced off, and never runs beside the three guests. The received copy of zrepl and everything of iormesh stay untouched.
-- Never read or print a key, a token or a WireGuard configuration.
+- Never read or print a key, a token or a WireGuard configuration. **`da0` on f3 is Paul's stick with keys:** never list, read, mount or write it.
 - What failed stays as it is until its files are copied and the cause is known. No test is weakened, no refusal of a tool is worked around.
 - The repository is public.
 
@@ -27,7 +27,7 @@ Nothing heavy on Paul's own laptop: suites belong on a machine with many CPUs or
 ```sh
 git clone https://github.com/snonux/homelabfs.git && cd homelabfs      # a full clone
 git status --short; git rev-parse HEAD                                 # the first prints nothing
-umask 077; mkdir -p ~/hfs-evidence                                     # raw evidence stays outside the repository
+umask 077; mkdir -p ~/hfs-evidence                                     # raw evidence stays outside the repository: a folder RUN for each run
 ```
 
 ## 3. Access
@@ -40,6 +40,8 @@ Access is set up by Paul, not by you. The tools expect it exactly so:
 | Rocky, a VM on f3 | `ssh -o UserKnownHostsFile=docs/lab/rocky-known_hosts -o HostKeyAlias=rocky -o StrictHostKeyChecking=yes root@rocky.lan` (`10.20.0.123`) | [rocky-known_hosts](../rocky-known_hosts) |
 | `hfs-test0`, `1`, `2` on f3 | `ssh -o UserKnownHostsFile=docs/lab/f3-known_hosts -o StrictHostKeyChecking=yes -J paul@f3 root@172.31.253.11` (`.12`, `.13`) | [f3-known_hosts](../f3-known_hosts) |
 
+- **`ssh f3` takes its key from `~/.ssh/config`,** not from the file here, and so do all drivers and `-J paul@f3`. `ssh -G f3 | grep -i hostkey` must show the absolute path of `docs/lab/f3-host-known_hosts`
+  as `userknownhostsfile`, and `stricthostkeychecking` as `true`. If not: stop, Paul sets it up.
 - **A host key that does not fit is a stop**, not something to repair: no `accept-new`, no `ssh-keyscan`, no removed line. Paul gives the new key by another way, and it goes into the file by a change with a review.
 - A host without a file here has no pinned key yet. Paul gives its key the same way, before the first login.
 - **The lab tools know only f3.** Names, addresses, pools and the free memory they ask for are written into `tools/lab/`. For another host a run by hand (runbooks 03 to 05) is possible; a driver needs a change with a review first. Do not edit one for a run.
@@ -52,6 +54,7 @@ Only reading, and only on the host that Paul has named. Keep the output with the
 H=f3                                                 # the host
 ssh "$H" 'hostname; date -u; doas -n vm list; swapinfo -k; sysctl -n kern.boottime hw.physmem; uptime'
 ssh "$H" 'ps -ax -ww -o pid,rss,args | grep -v "\]$" | sort -k2 -rn | head -20; zpool list; zpool status -x'
+ssh "$H" 'who; service -e; jls; doas -n showmount -a; doas -n sockstat -4l'      # who is on it, k3s, Garage, clients of NFS
 ssh "$H" 'doas -n zrepl status --mode dump >/dev/null 2>&1 && echo "zrepl answers" || echo "zrepl does not answer"'
 ```
 
@@ -69,7 +72,7 @@ Look again right before the first step that changes something, and after the run
 
 Two blocks that stand today (2026-12-31), beside `r2` on f3:
 
-- The drivers `fence-window.sh`, `nfs7-window.sh` and `native-suite-window.sh` want zrepl's job `f3_to_f2_freebsd` done. f2 is out, so their `facts` and `finish` fail. **It needs a target again, or a change with a review.**
+- The drivers want zrepl's job `f3_to_f2_freebsd` done: `fence-window.sh`, `native-suite-window.sh`, `power-cut-window.sh` and `guest-vm-window.sh` in `facts` and `finish`, `nfs7-window.sh` in `preflight`. f2 is out, so these fail. **It needs a target again, or a change with a review.**
 - The lab's datasets have [no second copy](../../Lab-replication.md) for the same reason. What a run destroys is gone.
 
 ## 5. The commit
@@ -84,7 +87,7 @@ Two blocks that stand today (2026-12-31), beside `r2` on f3:
 
 A run follows a filled sheet that a second reader has read. The second reader is a person or another agent that did not fill it. For a runbook that is:
 
-- a copy of the runbook's steps in `~/hfs-evidence/RUN/sheet.md`, with every word in capitals (`POOL`, `RUN`, `HOST`) replaced by its value, and every step that does not apply crossed out with its reason;
+- a copy (`mkdir -p ~/hfs-evidence/RUN` first) of the runbook's steps in `~/hfs-evidence/RUN/sheet.md`, with every word in capitals (`POOL`, `RUN`, `HOST`) replaced by its value, and every step that does not apply crossed out with its reason;
 - the hashes, the commit and Paul's word (date and what it covers) at its top.
 
 The reader checks: does each value belong to this host; is every path below the run's own folder or dataset; does a command remove anything that the run did not make; is the way back complete. Without a second reader there is no run.
@@ -95,9 +98,13 @@ Run names have the form `NAME-YYYYMMDD-rN`. A second try is a new number.
 The drivers take one lock on the workstation, `~/.hfs-fence.lock`; a second one is refused. **A run by hand takes it too**, in a shell that stays open for the whole run:
 
 ```sh
-exec 9>>~/.hfs-fence.lock && flock -n 9 && echo mine     # no "mine": another run is on. Never delete the file
-tools/lab/fence-window.sh owed                          # must name no run that may have left Rocky down
+tools/lab/fence-window.sh owed                                    # first, before you hold the lock
+[ -s ~/.hfs-fence.lock ] || echo 'no run yet' >~/.hfs-fence.lock  # only if owed said NO RECORD: an empty file counts as damaged
+exec 9<>~/.hfs-fence.lock && flock -n 9 && echo mine              # no "mine": another run is on. Never delete the file
 ```
+
+`owed` must say `none of the N runs in ... owes a finish` (exit 0), or `NO RECORD of a driver ...` (exit 1) on a workstation where no driver has run. `OWES ...` or `A DRIVER LIVES ...`: stop.
+While you hold the lock, `owed` says `A DRIVER LIVES`: that is you.
 
 Give the lock back (`exec 9>&-`) before you call a driver, as it takes the lock itself. The lock knows only this workstation: ask Paul whether anybody works from another one.
 
@@ -128,10 +135,16 @@ Raw evidence stays on the workstation. Only a cleaned copy goes into the reposit
 
 ```sh
 cp -a ~/hfs-evidence/RUN /tmp/RUN-clean
-python3 -I tools/lab/evidence_scrub.py /tmp/RUN-clean            # --keep-from FILE keeps the UUIDs of the run's own volumes
-python3 -I tools/lab/evidence_scrub.py --check /tmp/RUN-clean    # exit 0; 1 means: a person looks at the lines it names
+python3 -B tools/lab/evidence_scrub.py /tmp/RUN-clean            # --keep-from FILE keeps the UUIDs of the run's own volumes
+python3 -B tools/lab/evidence_scrub.py --check /tmp/RUN-clean    # with the same --keep-from. Exit 0; 1: a person looks at the lines it names
 grep -rnIiE 'PRIVATE KEY|token|password|secret|@[a-z0-9-]+\.[a-z]' /tmp/RUN-clean   # read every hit
 ```
+
+**Exit 2 means that nothing was cleaned.** Do not go on then.
+
+**The drivers write their raw evidence into the checkout,** to `docs/lab/results/YYYYMMDD-NAME-rN`, the very place of the clean copy. So before `plan`:
+`echo 'docs/lab/results/YYYYMMDD-NAME-rN/' >>.git/info/exclude`, and never `git add -A` or `-f` before the end. Once `finish` has passed and `owed` is 0: copy the folder to `~/hfs-evidence/RUN`, compare (`diff -r`),
+scrub and read a second copy as above, put that in the folder's place, and take the line out of `exclude`. Keep the files `run` and `state` in it: `owed` reads them.
 
 The tool does **not** see names of hosts and users, keys, public addresses and more; `--help` lists it. So read what you commit, all of it. Leave out what the verdict does not need: whole boot logs, `ps` of other programs, configurations.
 

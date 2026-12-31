@@ -150,7 +150,7 @@ before, the builds, each answer and the way back. Today `facts` and `finish` can
 ```sh
 N=tools/lab/native-suite-window.sh; R=native-suite-YYYYMMDD-r1
 $N plan --run $R --bin HOMELABFS --guest-bin HOMELABFS-FREEBSD --tool HFS-NATIVE --guest-tool HFS-NATIVE-FREEBSD
-$N facts --run $R             # read-only; every line OK
+$N facts --run $R             # read-only; every line PASS
 $N window --run $R            # dry run, exit 3: read it
 $N window --run $R --apply    # Rocky stops, parts, guests stop, Rocky starts
 $N owed                       # nothing may be owed at the end

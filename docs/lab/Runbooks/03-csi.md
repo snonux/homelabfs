@@ -34,10 +34,11 @@ but bhyve and a real disk, and it proves the commit. Do it before stage B, on th
 3. `git status --short` must be empty. `python3 tools/cloud/test_csi_vms.py` must end with `OK`.
 4. `python3 tools/cloud/csi_vms.py up`, then `... deploy`. The last line is `deployed`. If `deploy` breaks off, read the error and call it again: it goes on
    where it was.
-5. `python3 tools/cloud/csi_vms.py run`. It must end with `total: 19 PASS, 0 FAIL, 0 SKIP, 0 UNTESTED, of 19 cases` and exit code 0. Without KVM: 20 minutes
+5. `python3 tools/cloud/csi_vms.py run`, or in the parts of step 6. It must end with `total: 19 PASS, 0 FAIL, 0 SKIP, 0 UNTESTED, of 19 cases` and exit code 0. Without KVM: 20 minutes
    for step 4, 80 for the 17 older cases. With KVM nobody has measured it: write it down. Anything else: keep the VMs, read
    `~/hfs-vms/csi-run/runs/TIME/CASE/log.txt`, and do not start stage B.
-6. Take the umount counters of both workers before the end, for the [table](#g8-the-times). For `csi-w1` (`csi-w0`: port 2420):
+6. The umount counters of both workers, for the [table](#g8-the-times), begin at 0 with each new driver, and the last case boots `csi-w1`. So give `run` the names of the cases in parts, in
+   [their order](../../design/Canary-plan/10-csi-cases.md#order) (`run CERT-issue K01-pod`, then the next), and read them before `K01-driver`, `CERT-refuse`, `CERT-renew` and `K01-guest-cut`. For `csi-w1` (`csi-w0`: port 2420):
    `ssh -i ~/hfs-vms/csi-w1/key -p 2421 -o UserKnownHostsFile=~/hfs-vms/csi-w1/known_hosts root@127.0.0.1 'cat /var/lib/node_exporter/textfile_collector/*.prom'`
 7. Copy `runs/TIME` only, never the rest of `csi-run` (it has keys and a token), then go to [Evidence](#evidence-and-report). `result.txt` must say `KVM yes`.
    Then `python3 tools/cloud/csi_vms.py down --delete`.
@@ -56,7 +57,8 @@ All of this must be true first. If one line is not, stop and say which in `TODO.
 2. Stage A passed on exactly this commit, all but `K01-guest-cut` at least; the full suite is green on it.
 3. The two worker VMs exist. No script here makes them on a lab host (**not built**). Each: Rocky 9, 2 GiB (`csi-w0` 3), SELinux enforcing, the hostname
    `csi-w0` or `csi-w1`, and **three** interfaces: management (ssh for root by key), storage (a bridge of its host without an uplink, nothing else on it) and
-   cluster (between the two workers). K02 cuts the last two, so ssh must not use them. Have the console ready.
+   cluster (between the two workers). The storage addresses have the prefix **/24**, since the filter rules are written for that, and no other interface of the
+   worker is in that network; else every stage ends with `guest-filter-missing`. `systemctl is-active firewalld` says `inactive`. K02 cuts the last two, so ssh must not use them. Have the console ready.
 4. A third machine, "here", Linux on amd64, with this checkout, `go`, `crane`, `openssl`, `curl` and `python3`. The hosts reach it at one RFC 1918 address on
    port 2379, and the workers on 5000, not over the storage bridge. The registry has no sign-in, so that network must be closed to others.
 5. On each host a pool with 10 GiB free and no `/hfs` (the paths are fixed). No replication or snapshot job may take the new dataset in: look at the
@@ -92,7 +94,8 @@ Besides [the common rules](01-before-every-run.md):
    F new && F store                                                          # no output; some minutes
    claims; echo $?                                                           # nothing, then 0
    ```
-   `store` fails with "the claim store: not within 60 s": read `$RUN/csi-run/etcd.log`. Behind a proxy, `no_proxy` must have the address.
+   **Never call `F store` twice:** it would give the claim store a new CA under a running etcd, so `fill.py` refuses. If only the images failed, `F services`. If the claim store failed
+   ("not within 60 s"), read `$RUN/csi-run/etcd.log`, stop it, and begin with a new `RUN`. Behind a proxy, `no_proxy` must have the address.
 2. **The hosts.** `POOL` is the host's own. `failmode` must be `wait`; if it is not, **do not change it**: leave out both probe cases (`UNTESTED`).
 
    ```sh
@@ -184,7 +187,7 @@ not here. The exact looks of the tool are in the function of the same name in `t
 | ROX-two-workers | Pods `read`; `claims` for the readers |
 | ROX-no-writer | `F text mutate \| on csi-w1 'python3 - TARGET'` must print six refusals. For the wrong kinds delete the PVC `shared` and the PV `$NS-shared`, then `F pv wrong-rwo shared ReadWriteOnce \| k apply -f -`; likewise `wrong-rox rwo-a ReadOnlyMany`; put the right ones back with `F pv shared shared ReadOnlyMany` and `F pv rwo-a rwo-a ReadWriteOnce` |
 | CERT-refuse | Save `/etc/homelabfs-csi/UUID` of `rwo-b` at `csi-w1` with `cp -a`. A request with the present key: `openssl req -new -key node.key -subj /CN=csi-w1`, into `$RUN/req/wrong`. Then `F wrong KIND; send csi-w1` and delete the driver pod, for `other-ca`, `same-key`, `other-name`, `expired`, `foreign-ca`, `foreign-signer`. Put the saved set back after each |
-| CERT-renew | End all pods; label both nodes `canary=false`; SIGTERM to all six supervisors, each must end; step 5 of the set-up with `second` for `first`; `supervise` all; label `true` |
+| CERT-renew | End all pods; label both nodes `canary=false`; SIGTERM to all six supervisors, each must end; step 5 of the set-up with `second` for `first`; `supervise` all; label `true`, both with `--overwrite`. Part 10's step 6: the whole old set with `F ask csi-w1 rwo-a \| sed 's\|"credentials": "[^"]*"\|"credentials": "/root/old-credentials/second/rwo-a"\|' \| on csi-w1 'python3 /root/csi_ask.py'` gives `CERTIFICATE_VERIFY_FAILED`; the same with a folder of the old `node.*` and the new `host-ca.crt` gives `TLSV1_ALERT_UNKNOWN_CA` |
 | K02-partition | `F cut 78 CLUSTER_IF \| on csi-w1 'nft -f -'`; later `F cut 77 STORAGE_IF`. Back: `nft delete table inet cut77`, then `cut78`. At `csi-w1` read the old pod with `said`, not through the API |
 | K01-guest-cut | **Optional; the default is to leave it out: `UNTESTED`.** It means a power-off of `csi-w1` without a shutdown, and its volumes stay blocked until `qc5`. Only as the very last, only with Paul's word, never on another VM |
 
@@ -238,8 +241,8 @@ each one.
 3. SIGTERM to each supervisor. It must end; its last log line has "no stage is recorded". "stop refused: a stage is recorded": go back to 1.
 4. On the workers `systemctl disable --now k3s`, and last `nft delete table inet homelabfs_csi`. Here: end the ssh tunnel, and etcd and the registry by the
    PIDs in `$RUN/csi-run/*.pid`.
-5. **Keep** the datasets, the workers and `$RUN` until the evidence is reviewed. Then, on each host: `zfs list -r POOL/hfs-csi`, read it,
-   `zfs destroy -r POOL/hfs-csi` and nothing above it. The two VMs go the way they were made. Delete `$RUN` with its keys.
+5. **Keep** the datasets, the workers and `$RUN` until the evidence is reviewed. Then, on each host: `zfs destroy -rnv POOL/hfs-csi`, read
+   every name, also of snapshots, and only then the same without `n`; nothing above it. The two VMs go the way they were made. Delete `$RUN` with its keys.
 6. `doas vm list` on both hosts is as at the first look.
 
 If "here" was started anew in between: `F services` starts the claim store and the registry again and pushes the images again, because the registry forgets
@@ -268,12 +271,12 @@ send() { (cd "$RUN/files/$1" && find . -type f | tar -T - -cf -) | on "$1" 'tar 
 k() { "$B/kubectl" --kubeconfig="$RUN/kubeconfig" --request-timeout=60s "$@"; }
 claims() { "$B/etcdctl" --endpoints="https://$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["store"])' "$RUN/values.json"):2379" --cacert="$T/ca.crt" \
   --cert="$T/reader.crt" --key="$T/reader.key" get --prefix "/homelabfs/v1/clusters/$(of cluster)/claims/"; }
-supervise() { on "$1" "nohup /hfs/bin/homelabfs nfs-supervise --config /hfs/$2/config.json --disposable-validation >>/hfs/$2/out.jsonl 2>>/hfs/$2/log </dev/null & echo \$! >/hfs/$2/pid"; }
+supervise() { on "$1" "nohup /hfs/bin/homelabfs nfs-supervise --config /hfs/$2/config.json --disposable-validation ${3:+--textfile $3} >>/hfs/$2/out.jsonl 2>>/hfs/$2/log </dev/null & echo \$! >/hfs/$2/pid"; }
 ask() { F ask "$@" | on "$1" 'python3 /root/csi_ask.py'; }
 mounts() { on "$1" 'grep " - nfs" /proc/1/mountinfo'; }
 pod() { NS=$(of namespace); F pod "$@" | k create -f -; }
 uid() { k -n "$NS" get pod "$1" -o 'jsonpath={.metadata.uid}'; }
-said() { on "$1" "cat /var/log/pods/*_$2/c/*.log"; }
+said() { on "$1" "cat /var/log/pods/*_$2/c/*.log" | cut -d' ' -f4-; }
 why() { k -n "$NS" get events --field-selector "involvedObject.uid=$(uid "$1"),reason=FailedMount" -o 'jsonpath={range .items[*]}{.count} {.lastTimestamp} {.message}{"\n"}{end}'; }
 state() { local n v; claims; for n in 0 1; do for v in $VOLS; do on csi-h$n "tail -n 1 /hfs/$v/out.jsonl"; ask csi-w$n $v; done; mounts csi-w$n
   on csi-w$n "systemctl list-units --plain --no-legend --state=active 'homelabfs-csi-node-*'"; done; }
@@ -328,9 +331,12 @@ if what == 'new':
     lab.save()
     csi_vms.build(lab)
     csi_vms.make_fixture(lab.dir / 'fixture.tar')
+    lab.save()  # the commit, from build
 lab.load()
 vol, both = lab.volumes, [(w, csi_lab.host_of(w)) for w in csi_lab.WORKERS]
 if what == 'store':
+    if (lab.dir / 'etcd-tls').exists():
+        sys.exit('the claim store is there: F services starts it again and pushes the images')
     csi_vms.claim_store(lab)
     csi_vms.images(lab)
 elif what == 'services':

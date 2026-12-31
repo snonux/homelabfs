@@ -24,12 +24,13 @@ out by any card, before any rule is read. Step 3 has the line that closes it, an
 
 ## What you need
 
-- **Paul's word for each host by name.** These are production hosts, and `/etc/pf.conf` is production configuration. The steps 1 and 3 need no word. Step 2 only reads.
-  Steps 4 to 7 change a host: Paul does them, or an agent to whom Paul has said "load the rules on HOST". The standing approval in [AGENTS.md](../../../AGENTS.md) does not cover it.
+- **Paul's word for each host by name.** These are production hosts, and `/etc/pf.conf` is production configuration. Step 1 needs no word.
+  Steps 2 and 3 need the host named by Paul: step 2 only reads, step 3 writes two files into `/root` and loads nothing. Steps 4 to 7 change a host: Paul does them, or an agent to whom Paul has said "load the rules on HOST". The standing approval in [AGENTS.md](../../../AGENTS.md) does not cover it.
 - **f3 stays closed** while it carries `r2`, for step 2 as well, until Paul has decided. f2 is out. One host after the other, never two at once.
-- Root on the host by a way that does **not** go through `wg0`: its LAN address or a console. Check it with `echo $SSH_CONNECTION`: the third field, the host's own address, must not be a tunnel address.
+- Root on the host by a way that does **not** go through `wg0`: its LAN address or a console. Check it with `echo $SSH_CONNECTION` in the login shell, **before** `doas` or `su`, which clear it: four fields must appear (empty is no pass), and the third, the host's own address, must not be a tunnel address.
   A second login open beside it, and Paul reachable.
-- `TUNNEL4`, and `TUNNEL6` if `wg0` has IPv6: the networks of the mesh, from step 2.
+- `TUNNEL4`, and `TUNNEL6` if `wg0` has IPv6: the one network that holds the tunnel addresses of **all** nodes. **It is not the mask that `ifconfig wg0` shows:** on f3 that is a `/32`, the host's own address,
+  and with it the rules of step 3 would match no peer and close nothing. Read the peers' addresses in step 2, and let Paul confirm the network and which peer is a storage node.
 
 ## Never
 
@@ -52,11 +53,15 @@ Another exit code is explained in [runbook 02](02-three-nodes.md#stage-1-the-sui
 On the host as root. It changes nothing. Keep the output outside the repository: it has the addresses of the whole site.
 
 ```sh
-ifconfig wg0; ifconfig -l                            # TUNNEL4, TUNNEL6; the other cards
-wg show wg0 allowed-ips                              # each storage peer: one address, /32 (and one /128)
-netstat -rn | grep -v wg0                            # no tunnel address goes by another card
+ifconfig wg0; ifconfig -l                            # the own tunnel address; the other cards
+wg show wg0 allowed-ips                              # each storage peer: one address, /32 (and one /128). All of them lie in TUNNEL4, TUNNEL6
+netstat -rn | grep -v wg0                            # no tunnel address goes by another card, but the host's own one by lo0
 pfctl -s info | head -1; sysrc pf_enable             # "Status: Enabled ..." and "pf_enable: YES"
-pfctl -sr; pfctl -sn; pfctl -v -s Interfaces         # rules; NAT; a card with "(skip)" is not filtered at all
+sysrc -n pf_rules                                    # /etc/pf.conf
+pfctl -nf /etc/pf.conf; echo $?                      # 0: the file can be loaded
+pfctl -nvf /etc/pf.conf; pfctl -sr; pfctl -sn        # the file says what is loaded, rule by rule
+pfctl -a '*' -sr; pfctl -a '*' -sn                   # the same with the rules inside of anchors
+pfctl -v -s Interfaces                               # a card with "(skip)" is not filtered at all
 sysctl net.inet.ip.forwarding; ifconfig -g bridge    # does it forward, and which bridges does it have
 head -20 /etc/pf.conf                                # does a tool write this file?
 ```
@@ -66,6 +71,9 @@ head -20 /etc/pf.conf                                # does a tool write this fi
 | pf is off, or `pf_enable` is not `YES` | **Stop.** To switch pf on is a change of its own: it also cuts open connections that have no state. Tell Paul |
 | `(skip)` beside a card other than `lo0` | The rules would not hold on that card. **Stop** and tell Paul |
 | No `(skip)` beside `lo0` | The line `set skip on lo0` of step 3 is new for this host and lifts every rule on `lo0`. Tell Paul before you go on |
+| `pf_rules` names another file, `/etc/pf.conf` cannot be loaded, or it says something else than what is loaded | **Stop.** The way back of step 4 would load something that did not run before, or nothing. Tell Paul |
+| `nat-to`, `rdr-to`, `binat-to`, `route-to` or `reply-to` in a rule, or `nat pass`, `rdr pass`, `binat pass`, that can touch a tunnel address | **Stop.** Such a rule goes past the lines of step 3 or sends by a card of its own choice |
+| `net.inet.ip.forwarding` is 1 | A mesh peer that reaches the LAN through this host without NAT is cut by the rules, and a quiet one is not seen by the listening below. Ask Paul whether there is one |
 | A NAT rule in `pfctl -sn` into `wg0` | **Stop.** Whoever is behind it is this node for the others |
 | A peer that is a storage node has a network instead of one address | **Stop.** The identity of a node rests on it |
 | A bridge, a VM or a jail that has a tunnel address, or a route to one by another card | The rules would cut it. Find out what it is, and ask Paul |
@@ -74,7 +82,7 @@ head -20 /etc/pf.conf                                # does a tool write this fi
 Then listen for one minute on each card but `wg0` and `lo0`, for traffic that the rules would cut:
 
 ```sh
-timeout 60 tcpdump -n -c 20 -i CARD net TUNNEL4      # and once more with: net TUNNEL6
+timeout 60 tcpdump -p -n -c 20 -i CARD net TUNNEL4      # and once more with: net TUNNEL6
 ```
 
 It must end with `0 packets captured`. Any packet there is either a use that the rules would break or a leak that exists already. **Stop** and find out which.
@@ -84,9 +92,10 @@ It must end with `0 packets captured`. Any packet there is either a use that the
 ```sh
 cp -p /etc/pf.conf /root/pf.conf.before
 cp -p /etc/pf.conf /root/pf.conf.hfs
+pfctl -nf /root/pf.conf.before; echo $?              # 0: this file is the way back
 ```
 
-Edit only `/root/pf.conf.hfs`. The lines go behind the tables, `set`, `nat` and `rdr` lines, and **before the first line `pass` or `block` with `quick`**. `set skip on lo0` goes to the other `set` lines, if it is not there.
+Edit only `/root/pf.conf.hfs`. The lines go behind the tables, `set`, `nat` and `rdr` lines, and **before the first line `pass` or `block` with `quick` and before the first `anchor`**. `set skip on lo0` goes to the other `set` lines, if it is not there.
 Leave the lines `inet6` out if `wg0` has no IPv6:
 
 ```
@@ -100,7 +109,7 @@ pass quick on wg0 inet6 from TUNNEL6 to TUNNEL6 keep state (if-bound)
 ```
 
 **The two `pass` lines** bind the state of a connection to `wg0`. They are right only where the host lets everything in and out by `wg0` already, as f3 did (`pass in quick on wg0 all`, `pass out quick all`). On a host with narrower
-rules for `wg0` they would open it: leave them out, and write `(if-bound)` behind `keep state` in each rule that passes traffic by `wg0`, in both directions. A rule without a card, such as `pass out quick all`,
+rules for `wg0` they would open it: leave them out, and give each rule that passes traffic by `wg0`, in both directions, `keep state (if-bound)`, also where the words `keep state` are not written: pf adds them by itself. A rule without a card, such as `pass out quick all`,
 needs a copy `on wg0` with `(if-bound)` before it.
 
 ```sh
@@ -119,8 +128,10 @@ cat > /root/pf-back.sh <<'S'
 #!/bin/sh
 sleep "$1"
 [ -e /root/pf-keep ] && exit 0
-pfctl -f /root/pf.conf.before
-logger -t pf-back "the old pf rules are back"
+if pfctl -f /root/pf.conf.before
+then logger -t pf-back "the old pf rules are back"
+else logger -t pf-back "THE OLD PF RULES DID NOT LOAD"
+fi
 S
 rm -f /root/pf-keep
 daemon -f -p /var/run/pf-back.pid sh /root/pf-back.sh 600
@@ -137,7 +148,9 @@ An error of `pfctl -f` loads nothing: the old rules stay. Repair the file and be
 3. `ping -c 3 PEER` to the tunnel address of each storage peer: no loss.
 4. What the host does for others still works, by a **new** connection each. Ask Paul for the list. The mesh carries at least etcd or k3s traffic, NFS and zrepl on some hosts: look at each that this host has.
    `pfctl -s info` with a fast growing `state-mismatch` is a bad sign.
-5. `pfctl -vsr | grep -A1 '! wg0'`: `Evaluations` grows, `Packets` stays 0. Any packet was cut by your rules: find out what it was, with step 2's `tcpdump`, before you keep them.
+5. **New connections are bound to `wg0`.** `nc -z ADDRESS_OF_PEER PORT` to a port that is open there (22 often is), then at once `pfctl -ss | grep ADDRESS_OF_PEER`. The new line begins with `wg0`. If it begins with `all`,
+   the state floats and the rules close nothing: a wrong `TUNNEL4`, or a rule that comes first. Let the way back run. Lines with `all` from before the load are the old connections.
+6. `pfctl -vsr | grep -A1 '! wg0'`: `Evaluations` grows, `Packets` stays 0. Any packet was cut by your rules: find out what it was, with step 2's `tcpdump`, before you keep them.
 
 All good: `touch /root/pf-keep`. The way back then ends by itself and changes nothing. Anything bad or unclear: let it run out, or load the old rules at once with `pfctl -f /root/pf.conf.before`.
 
@@ -173,7 +186,7 @@ They belong to the configuration of a daemon that replicates, so they wait until
 
 ## The way back
 
-At any time later, with the same care, since this changes the filter too: start `pf-back.sh` as in step 4, but with the **present** rules in `/root/pf.conf.before`. Take the lines out of a copy, test it with `pfctl -nf`, load it, and do steps 5 and 6.
+At any time later, with the same care, since this changes the filter too: first `cp -p /root/pf.conf.before /root/pf.conf.original`, so that the file from before all this stays. Then start `pf-back.sh` as in step 4, but with the **present** rules in `/root/pf.conf.before`. Take the lines out of a copy, test it with `pfctl -nf`, load it, and do steps 5 and 6; in step 5 your lines are now **gone**, and its points 5 and 6 do not apply.
 Stop the daemons of HomelabFS on this host first: without the rules replication can leave in clear. `pfctl -f` keeps the states, so nobody loses a connection by it.
 
 ## Evidence and report

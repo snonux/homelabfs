@@ -88,7 +88,7 @@ default it is 120 s. **With S over 55 s the default is too short for this host:*
 more than 120 s.
 
 **A3. The removal on a full ZFS dataset,** 24 cases, first without a snapshot. The dataset must not be under a snapshot job, or the step must fall between two
-snapshots (look with `zfs list -t snapshot -r POOL/hfs-RUN` before and after it). It needs 4 GiB free:
+snapshots (look with `zfs list -t snapshot -r POOL/hfs-RUN` before and after it; `@full` below `run-TIME` is the test's own). It needs 4 GiB free:
 
 ```sh
 zfs create POOL/hfs-RUN/el5
@@ -128,11 +128,12 @@ cat >$D/config.json <<E
 E
 $H volume-init --config $D/config.json --disposable-validation                    # NEW_UUID is from uuidgen
 $H nfs-serve --config $D/config.json --disposable-validation >>$D/out 2>>$D/log & P=$!
+until $H nfs-status --config $D/config.json >/dev/null 2>&1; do kill -0 $P || break; sleep 1; done    # it fails until the start is done
 $H nfs-status --config $D/config.json                                             # "serving":true
 kill -TERM $P; wait $P; echo "exit $?"                                            # 0
 ```
 
-Repeat the last three lines six times over at least two snapshots of the job, the fourth time with `kill -9` (exit 137). The sixth start then
+Repeat the last four lines six times over at least two snapshots of the job, the fourth time with `kill -9` (exit 137). The sixth start then
 removes two, the killed one with `marker=WORKSPACE`. The log must say:
 
 | At | Line in `log` | `nfs-status` |
@@ -180,13 +181,14 @@ A 1 is a STOP for K5: the worker could panic while it waits for the daemon. Whoe
 `nfs-supervise` started with `--textfile DIR`. `CONF` is its configuration, `LOG` the supervisor's log, `VOLUME` its `volume_id`. With [the service
 script](../../../deploy/nfs-supervise/homelabfs_supervise) `DIR` is `homelabfs_supervise_textfile`. `DIR` must exist, must overlap no directory of the daemon,
 and node_exporter reads it. Part 3 starts its supervisors by hand **without** `--textfile`: for this volume (there `CONF` is `/hfs/VOLUME_NAME/config.json`,
-`LOG` `/hfs/VOLUME_NAME/log`) end the pod, end the supervisor with SIGTERM, start it again with the flag, then the pod. Its case K01-probe-restart sets the
+`LOG` `/hfs/VOLUME_NAME/log`) end the pod, end the supervisor with SIGTERM, start it again with `supervise HOST VOLUME_NAME DIR`, then the pod. Its case K01-probe-restart sets the
 same key; do K5 on another volume.
 
 1. In the place where the supervisor runs, so in its jail if it has one: `/sbin/zpool get -H -o value failmode POOL` says `wait`, for each pool of the volume.
    An error or `no such pool available`: the jail lacks [three things](../Restart-pair.md#a-jail-and-its-pool), and every restart would be refused. `continue`
    or `panic`: STOP, this pool is not made for the key; do not change it for the test.
-2. `nfs_ready_timeout_ms` in `CONF` is absent or at most 120000. Above that the supervisor never restarts by itself.
+2. `nfs_ready_timeout_ms` in `CONF` is absent or at most 120000. Above that the supervisor never restarts by itself. **Part 3 writes 600000:** put 120000 there together with
+   the key in B4, and both back afterwards.
 3. The largest `all` of A2 is well below 120 s.
 4. The alarm: Prometheus has loaded [homelabfs.rules.yml](../../ops/alerts/homelabfs.rules.yml) and knows `HomelabFSDaemonKilled`. **It is installed in no
    Prometheus today:** a precondition for the owner of Prometheus. Without it do the rest, read the series by hand, and report K5 as "alarm not shown".
@@ -250,8 +252,9 @@ zfs list -r -o name,mounted hfsdata0/pc-power-cut-20261225-r6     # all yes
 cd /pc-power-cut-20261225-r6/vol && ls r??-daemon/daemon.log | wc -l      # 12
 for f in r??-daemon/daemon.log; do echo "== $f"; grep 'fsservice: start: reuse' $f | tail -n 2; done
 grep -hE 'level":"ERROR"|panic|incomplete journal|damaged' r??-daemon/daemon.log | sort | uniq -c
-tar -czf - r??-daemon/daemon.log                                  # to a private folder on your machine, for the reviewer
 ```
+
+The logs for the reviewer, from your machine and into the private folder: `GUEST_SSH 'cd /pc-power-cut-20261225-r6/vol && tar -czf - r??-daemon/daemon.log' >~/hfs-evidence/RUN/r6-logs.tgz`.
 
 The last two start lines of each log are the two starts after the cut. Compare their time with `boot_after` in that round's `cut.json` in the evidence (mind
 the two time zones). A good line, from a run here:
