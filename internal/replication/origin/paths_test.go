@@ -76,6 +76,9 @@ func TestWhoChoosesAndWhoTells(t *testing.T) {
 		"internal/normalnode/client_sync.go syncBarrier: SubmitBarrier",
 		"internal/normalnode/client_sync.go syncBarrier: WaitBarrier",
 		"internal/normalnode/closure.go buildOrigin: New",               // the one origin of a daemon, with its right
+		"internal/normalnode/lab_mount_takeover.go becameOf: Outcome",   // only under the authority that the call was sent under; behind a takeover the successor's answer counts
+		"internal/normalnode/lab_mount_takeover.go becameOf: Status",    // the same: settle makes the answer, and one without an outcome waits on or says IO
+		"internal/normalnode/lab_mount_takeover.go doubts: Outcome",     // whether there is one: without it the call is noted as in doubt, and tells nothing
 		"internal/normalnode/readiness.go Submit: Submit",               // LocalGate: hands the Status on; nobody calls it for a write
 		"internal/normalnode/readiness_admin.go AdminReadiness: Status", // of the readiness gate, no origin
 		"internal/normalnode/slot_holder.go resumeOrigin: Resume",       // gives an error only
