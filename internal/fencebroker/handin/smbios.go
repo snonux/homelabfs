@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 // Where a BIOS puts the entry point of its tables. A guest that boots by UEFI has it elsewhere, and is not read.
@@ -37,13 +39,18 @@ func Read(memory io.ReaderAt) (codec.Target, error) {
 		if n, err := memory.ReadAt(table, address); n != len(table) {
 			return codec.Target{}, fmt.Errorf("handin: the firmware table at %#x: %w", address, err)
 		}
-		serial, sku, err := system(table)
+		s, err := systemOf(table)
 		if err != nil {
 			return codec.Target{}, err
 		}
-		t, err := parse(serial, sku)
+		t, err := parse(s.serial, s.sku)
 		if err != nil {
 			return codec.Target{}, err
+		}
+		// "vm clone" keeps the options of bhyve, and with them the permit of the guest that was cloned, but draws a UUID. Started beside that
+		// permit, the clone would run in the launch of the other guest, and the proof of its end sees no clone.
+		if s.machine != t.VM {
+			return codec.Target{}, fmt.Errorf("%w: it is one of VM %v, and this is VM %v", ErrNone, t.VM, s.machine)
 		}
 		found = append(found, t)
 	}
@@ -85,23 +92,28 @@ func sound(b []byte, n int) bool {
 
 var errTable = errors.New("handin: a firmware table that is cut or damaged")
 
-// system finds the serial number and the SKU of the one system information structure (type 1).
-func system(table []byte) (serial, sku string, err error) {
+// system is what the one system information structure (type 1) says.
+type system struct {
+	machine     record.UUID
+	serial, sku string
+}
+
+func systemOf(table []byte) (s system, err error) {
 	for seen := false; ; {
 		if len(table) < 4 || table[0] == 127 { // the end; the room behind it is no structure
 			if !seen {
-				return "", "", fmt.Errorf("%w: no system information", ErrNone)
+				return system{}, fmt.Errorf("%w: no system information", ErrNone)
 			}
-			return serial, sku, nil
+			return s, nil
 		}
 		kind, n := table[0], int(table[1])
 		if n < 4 || n > len(table) {
-			return "", "", errTable
+			return system{}, errTable
 		}
 		fields, rest := table[:n], table[n:]
 		end := bytes.Index(rest, []byte{0, 0})
 		if end < 0 {
-			return "", "", errTable
+			return system{}, errTable
 		}
 		texts := bytes.Split(rest[:end], []byte{0})
 		table = rest[end+2:]
@@ -109,7 +121,7 @@ func system(table []byte) (serial, sku string, err error) {
 			continue
 		}
 		if seen {
-			return "", "", fmt.Errorf("%w: two system information structures", ErrNone)
+			return system{}, fmt.Errorf("%w: two system information structures", ErrNone)
 		}
 		seen = true
 		text := func(field int) string { // a structure of an older form ends before it
@@ -118,6 +130,12 @@ func system(table []byte) (serial, sku string, err error) {
 			}
 			return ""
 		}
-		serial, sku = text(7), text(25)
+		s.serial, s.sku = text(7), text(25)
+		if n >= 24 { // from SMBIOS 2.6 on, as bhyve and QEMU have it, the first three fields are little endian
+			s.machine = record.UUID(fields[8:24])
+			slices.Reverse(s.machine[:4])
+			slices.Reverse(s.machine[4:6])
+			slices.Reverse(s.machine[6:8])
+		}
 	}
 }

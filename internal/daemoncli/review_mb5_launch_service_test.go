@@ -30,7 +30,7 @@ homelabfs() { echo new >"$3"; }`, "/sbin/mount", "mount", "/usr/local/bin/homela
 	return string(b), err
 }
 
-// L2, red until the cure. No tmpfs at this boot: what lies on the disk below is of an earlier launch, and the daemon, which only asks for a file,
+// L2. No tmpfs at this boot: what lies on the disk below is of an earlier launch, and the daemon, which only asks for a file,
 // believes it.
 func TestReviewNoOldLaunchWithoutATmpfs(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "guest", "launch")
@@ -48,7 +48,7 @@ func TestReviewNoOldLaunchWithoutATmpfs(t *testing.T) {
 	}
 }
 
-// L3, red until the cure. A FILE right in a directory that others use, as /var/run or /var/db: the tmpfs hides all that is in it.
+// L3. A FILE right in a directory that others use, as /var/run or /var/db: the tmpfs hides all that is in it.
 func TestReviewNothingIsHiddenByTheTmpfs(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "devd.pid"), []byte("1"), 0o600); err != nil {

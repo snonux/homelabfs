@@ -26,6 +26,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/fencebroker/filestore"
 	"git.buetow.org/homelabfs/internal/fencebroker/grantrun"
+	"git.buetow.org/homelabfs/internal/fencebroker/handin"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion"
@@ -193,8 +194,10 @@ func (x *takeoverVMs) handsIn(m int) {
 	x.on(m, nil, "mount -t tmpfs tmpfs "+x.dir+"/guest")
 	target, err := x.fences.Target(x.names[m])
 	raw, err2 := exclusion.EncodeGuest(target)
-	if err = errors.Join(err, err2); err != nil {
-		x.t.Error(err)
+	serial, _ := handin.Text(target)
+	is := strings.Fields(string(x.on(m, nil, "kenv smbios.system.serial; kenv smbios.system.uuid")))
+	if err = errors.Join(err, err2); err != nil || !slices.Equal(is, []string{serial, target.VM.String()}) {
+		x.t.Errorf("%s says that it is %q, and the host started %+v: %v", x.names[m], is, target, err)
 		return
 	}
 	x.put(m, "guest/launch", bytes.NewReader(raw))

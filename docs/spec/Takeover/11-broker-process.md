@@ -149,12 +149,14 @@ Built 2026-12-31 (mb5), `internal/fencebroker/handin`. The [launch file](#the-jo
 1. **The host.** The [permit file](../Fence-store.md#closing-the-open-paths) that `hfs-fence launch` makes for one start, and that bhyve reads as a configuration file, has two lines: `system.serial_number=INCARNATION.LAUNCH` and `system.sku=VM.NODE`, each UUID as 32 hex digits.
    bhyve puts both into the firmware tables (SMBIOS) of the machine that it makes.
 2. **The guest.** The rc service `homelabfs_launch` of the [package](../../Packaging-and-rollout.md#boot-order-and-refusal) (`homelabfs_launch_enable=NO`) runs `homelabfs guest-launch --out FILE` before `homelabfs`, as root: it reads the tables and writes the file, by default `/var/db/homelabfs-guest/launch`, in a tmpfs that it mounts there.
-   The directory has to be root's, writable by nobody else, and in memory.
-3. **If the tables name no launch, there is no file,** and an old one is removed. That is so after a start by hand, also with an empty permit, after one with the guard off, and with half a text or two different ones. A daemon with the key `all_origin_takeover_guest_launch` does not start then.
-4. **It permits nothing.** Whether a guest may start is decided before the permit is written, by the records alone, and a fenced guest gets none without its [grant](#grant-as-built). The text comes with the machine and is on no disk, so a clone, a snapshot or a restored disk of a guest does not carry the launch of another start.
+   The directory has to be root's, writable by nobody else, and in memory; the service mounts only over an empty one.
+3. **If the tables name no launch, there is no file,** and the service removes an old one before anything else. That is so after a start by hand, also with an empty permit, after one with the guard off, and with half a text or two different ones, **and if the text is for another machine**: the VM in it has to be the UUID in the same tables. A daemon with the key `all_origin_takeover_guest_launch` does not start then.
+4. **It permits nothing.** Whether a guest may start is decided before the permit is written, by the records alone, and a fenced guest gets none without its [grant](#grant-as-built). The text comes with the machine and is on no disk, so a snapshot or a restored disk of a guest does not carry the launch of another start.
+   A `vm clone` of a guest has the options of the first one, with its permit, but a UUID of its own: started beside that permit it finds the launch of another machine, and gets no file. The proof of a stop could not see such a clone.
    So this is stricter than the file by hand: that one could be of another start.
 5. **What it changes:** if a guard is killed and its permit stays, a start by hand with it is a second run of the *same* launch, and now that guest knows its launch too. Before, its daemon would not have started. No proof is given meanwhile: `arm`, `stop` and `observe` refuse beside a permit, and the next guard removes it first.
    It is the case of [one grant that starts its launch again](../Fence-store.md#limits).
+6. **What stays open:** root who copies the configuration of a guest by hand **with its UUID** and starts it under another name beside that permit. Nobody may do that, [as with any start by hand](../Fence-store.md#closing-the-open-paths).
 
 **Not in it:** a guest that boots by UEFI (its tables lie elsewhere: no file), and one that is not FreeBSD. The daemon of a guest that comes back [is still started by a person](21-a-node-that-comes-back.md#the-return).
 

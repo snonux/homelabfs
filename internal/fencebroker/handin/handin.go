@@ -21,7 +21,7 @@ import (
 var ErrNone = errors.New("handin: the host handed in no launch")
 
 // Text is what the system information of the firmware says for t: the serial number names the launch, the SKU the machine and its node.
-// A serial number of this form is what the guests of the takeover tests had before there was a SKU.
+// The guest takes them only if its firmware also has the UUID of that machine.
 func Text(t codec.Target) (serial, sku string) {
 	return pair(t.Launch.Incarnation, t.Launch.Launch), pair(t.VM, t.Launch.Node)
 }

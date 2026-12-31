@@ -35,11 +35,11 @@ Each line is a sheet of its own with a second reader. Do not begin one before th
    The pages name f3. For another host the tools and the enrolment need a reviewed change first.
 3. **etcd with roles**, reachable from all three guests, on a machine that is **not** the host whose guest will be stopped, with access control on: [the first authority in etcd](../../spec/Static-cluster.md#the-first-authority-in-etcd). The daemon, the controller and the operator have different users and certificates.
 4. **The guests**: 2 GiB of memory each, a pool each with 145 MiB free or more at B and C behind everything that they hold; that is for a small volume, and [up to 401 MiB](../../spec/Takeover/21-a-node-that-comes-back.md#the-free-space) at the limits. All three clocks right.
-5. **What the host hands into each guest**, before the first start of its daemon, for the daemon's user alone (0700, files 0600):
-   - `FENCE/allowlist`, the exact bytes of the broker's allowlist. `FENCE` lies outside of `control_dir`. The daemon makes `ask`, `answer` and `approval` itself.
-   - the launch file comes by itself: `sysrc homelabfs_launch_enable=YES` in each guest, `all_origin_takeover_guest_launch` is `/var/db/homelabfs-guest/launch`, and the guest is started by `hfs-fence launch`, never otherwise.
+5. **What the host hands into each guest**, before the first start of its daemon:
+   - `FENCE/allowlist`, for the daemon's user alone (0700, the file 0600), the exact bytes of the broker's allowlist. `FENCE` lies outside of `control_dir`. The daemon makes `ask`, `answer` and `approval` itself.
+   - the launch file comes by itself, root's and readable for all: the [package](../../Packaging-and-rollout.md#boot-order-and-refusal) is installed in each guest, for its service `homelabfs_launch`, with `sysrc homelabfs_launch_enable=YES`, `all_origin_takeover_guest_launch` is `/var/db/homelabfs-guest/launch`, and the guest is started by `hfs-fence launch`, never otherwise.
      **Nobody has seen this on a real bhyve yet. So look first, in each guest behind its first start by the guard:** `service homelabfs_launch onestart`, then `cat /var/db/homelabfs-guest/launch`. It must have the `launch` and `incarnation` that `hfs-fence launch` printed.
-     *The host handed in no launch*: stop here, start no daemon, and note what it says and the output of `kenv | grep smbios`. Do not write the file by hand for a run that is to count.
+     *The host handed in no launch*: stop here, start no daemon, and note what it says and what `dd if=/dev/mem bs=4096 skip=241 count=2 | strings` shows (`kenv` has nothing of it in such a guest, also if all is well). Do not write the file by hand for a run that is to count.
 6. **The configuration, the same keys on all three, from the first start on.** They cannot be added later:
 
    ```

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -40,9 +41,13 @@ func structure(kind byte, body []byte, texts ...string) []byte {
 	return append(b, 0)
 }
 
-// systemInformation is type 1 of bhyve: manufacturer, product, version, serial number, UUID, wake-up, SKU, family.
+// systemInformation is type 1 of bhyve in the machine of target: manufacturer, product, version, serial number, UUID, wake-up, SKU, family.
 func systemInformation(serial, sku string) []byte {
-	return structure(1, append(append([]byte{1, 2, 3, 4}, make([]byte, 16)...), 6, 5, 6), "FreeBSD", "BHYVE", "1.0", serial, sku, "Virtual Machine")
+	u := target.VM
+	slices.Reverse(u[:4])
+	slices.Reverse(u[4:6])
+	slices.Reverse(u[6:8])
+	return structure(1, append(append([]byte{1, 2, 3, 4}, u[:]...), 6, 5, 6), "FreeBSD", "BHYVE", "1.0", serial, sku, "Virtual Machine")
 }
 
 func table(more ...[]byte) []byte {

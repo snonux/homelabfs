@@ -95,6 +95,7 @@ class Launch(unittest.TestCase):
 load_rc_config() { [ -z "$given" ] || homelabfs_launch_enable=YES; }
 warn() { echo "$@" >&2; }
 mkdir() { :; }
+rm() { :; }
 run_rc_command() { [ "$homelabfs_launch_enable" = YES ] || { echo off; return; }; if "$start_cmd"; then echo fine; else echo failed; fi; }
 ''').replace('/sbin/mount -p', 'echo tmpfs /var/db/homelabfs-guest').replace('/usr/local/bin/homelabfs guest-launch', '[ "$given" = yes ] && echo')
             with self.subTest(answer):

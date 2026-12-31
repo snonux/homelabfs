@@ -20,7 +20,7 @@ func withUUID(vm record.UUID, serial, sku string) []byte {
 	return b
 }
 
-// L1, red until the cure. "vm clone" keeps bhyve_options, with the permit of the guest that was cloned, and draws a new UUID. Started
+// L1. "vm clone" keeps bhyve_options, with the permit of the guest that was cloned, and draws a new UUID. Started
 // while that permit is there, the clone gets the launch of the other guest. The firmware tells it that it is another machine.
 func TestReviewTheTextIsForThisMachine(t *testing.T) {
 	serial, sku := Text(target)

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -504,6 +505,9 @@ func TestRealVM(t *testing.T) {
 			r.start(0)
 		}
 		g := r.target(0)
+		if is := strings.Fields(on(nil, "kenv smbios.system.serial; kenv smbios.system.uuid")); !slices.Equal(is, []string{r.guests[0].serial(), g.VM.String()}) {
+			t.Fatalf("the machine says %q for %+v", is, g)
+		}
 		if end == "cut" {
 			want, err := exclusion.EncodeGuest(g)
 			if said := on(nil, "cat /var/db/homelabfs-guest/launch"); err != nil || said != string(want) {

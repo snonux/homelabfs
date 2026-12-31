@@ -24,14 +24,23 @@ stop_cmd=:
 
 homelabfs_launch_start()
 {
-    dir=${homelabfs_launch_out%/*}
-    # In memory, so that no boot finds the file of an earlier one. The command refuses any other place.
-    mkdir -p "$dir" || return 1
-    /sbin/mount -p -t tmpfs | awk -v d="$dir" '$2 == d { f = 1 } END { exit !f }' ||
-        /sbin/mount -t tmpfs -o mode=755,size=1m tmpfs "$dir" || return 1
-    /usr/local/bin/homelabfs guest-launch --out "$homelabfs_launch_out" && return 0
+    # First, whatever fails behind it: a daemon would believe the file of an earlier launch.
+    rm -f "$homelabfs_launch_out" && homelabfs_launch_place "${homelabfs_launch_out%/*}" &&
+        /usr/local/bin/homelabfs guest-launch --out "$homelabfs_launch_out" && return 0
     warn "This guest does not know its launch. A daemon with all_origin_takeover_guest_launch will not start."
     return 1
+}
+
+# In memory, so that no boot finds the file of an earlier one. The command refuses any other place.
+homelabfs_launch_place()
+{
+    mkdir -p "$1" || return 1
+    /sbin/mount -p -t tmpfs | awk -v d="$1" '$2 == d { f = 1 } END { exit !f }' && return 0
+    if [ -n "$(ls -A "$1")" ]; then
+        warn "$1 has other files, which a tmpfs would hide. Give homelabfs_launch_out a directory of its own."
+        return 1
+    fi
+    /sbin/mount -t tmpfs -o mode=755,size=1m tmpfs "$1"
 }
 
 run_rc_command "$1"

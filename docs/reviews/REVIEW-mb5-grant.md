@@ -111,12 +111,12 @@ Not checked: as above; the takeovers in VMs run beside this.
 Its disk has the node's identity, so its daemon starts as node A in launch L. Then the permit goes, the broker stops the guest itself, and the helper looks for processes and contexts of that name only: it proves that L ended, while a daemon in L runs on in the clone and can serve what is stale. Before this change such a daemon found no launch file and did not start.
 So points 4 (*a clone … does not carry the launch*) and 5 (*no proof is given meanwhile*) of part 11 are not true. The firmware says which machine it is: type 1 has the UUID of `-U`, and the old VM test compared just that; `system` in `smbios.go` reads over it.
 **Cure:** take the UUID at offset 8 (the first three fields little endian), and refuse with `ErrNone` if it is not the VM of the SKU. A configuration that was copied by hand with its UUID stays open: say so in the limits.
-Tests: `TestReviewTheTextIsForThisMachine` (**red** until the cure), `TestReviewACloneIsNotSeenByTheProof` (the host's side as it is).
+Tests: `TestReviewTheTextIsForThisMachine` (was **red**), `TestReviewACloneIsNotSeenByTheProof` (the host's side as it is).
 
 **L2.** If the mount fails, the service ends before the command. If the command refuses the directory, or cannot open `/dev/mem`, it leaves the file as well. A file that a person once put on the disk below, as the grant still prints it, is then there; the daemon looks at owner and mode only, not at the file system, and rc starts it in any case.
-It joins with an earlier launch, whose end may be proven. Point 3 of part 11 promises that there is no file. **Cure:** the service removes FILE before it mounts, and again on each failure. Safer still: the daemon refuses a file for which `EmptiedByBoot` says no. Test: `TestReviewNoOldLaunchWithoutATmpfs` (**red**).
+It joins with an earlier launch, whose end may be proven. Point 3 of part 11 promises that there is no file. **Cure:** the service removes FILE before it mounts, and again on each failure. Safer still: the daemon refuses a file for which `EmptiedByBoot` says no. Test: `TestReviewNoOldLaunchWithoutATmpfs` (was **red**).
 
-**L3.** The service mounts over the directory of `homelabfs_launch_out`, whatever is in it. `/var/run/launch` hides the pid files and sockets of the boot, `/var/db/launch` the package database, `/etc/launch` all of `/etc`. **Cure:** mount only over an empty directory, else warn and fail. Test: `TestReviewNothingIsHiddenByTheTmpfs` (**red**).
+**L3.** The service mounts over the directory of `homelabfs_launch_out`, whatever is in it. `/var/run/launch` hides the pid files and sockets of the boot, `/var/db/launch` the package database, `/etc/launch` all of `/etc`. **Cure:** mount only over an empty directory, else warn and fail. Test: `TestReviewNothingIsHiddenByTheTmpfs` (was **red**).
 
 **L4.** `handsIn` writes the first launch from what the test knows, and `TestRealVM` looks at its first launch only for the refusal. Before, both compared the serial number, and `handsIn` the UUID, with what the machine says. **Cure:** compare `kenv smbios.system.serial` and `.uuid` there again; the missing node does not hinder that.
 
@@ -133,3 +133,6 @@ It joins with an earlier launch, whose end may be proven. Point 3 of part 11 pro
 - **The file** is replaced by a rename, so a daemon that reads sees the old or the new one, and within one boot both are the same.
 
 **Not checked:** a real bhyve, FreeBSD, any VM, the whole packages, lint. I read vm-bhyve in its branch `master`, not in the 1.7.5 of a host, so look there too that `vm clone` removes the UUID.
+
+**The author's cures.** L1: the command takes a launch only in the machine whose UUID stands in the same tables; part 11, points 3 to 6, says it, with what stays open. L2: the service removes the file before anything else, so each failure leaves none.
+The daemon itself does not ask for a tmpfs: a file that a person writes by hand stays possible, and then that person answers for it. L3: only over an empty directory. L4: both compare the serial number and the UUID again. L5: the four sentences.
