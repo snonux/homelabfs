@@ -21,16 +21,22 @@ Leave the 24-hour canary until the end. No production migration or NFS retiremen
 open is in [TODO.md](../TODO.md) under `9d5`. The rest of this page is the state at the handoff.
 
 **Race run of `internal/normalnode` and `internal/daemoncli` only**, 31 December, on the one commit
-`858a9545d`, main after PR 107 (4 CPUs, `HFS_CL5_LONG=1 HFS_ALL_KILLS=1`): of 3,801 tests 3,714 passed,
-65 were skipped and 22 were red at least once. No red test showed a lost write. Most of the red ones have a time
-limit that is too short for the race detector on a busy machine.
-- One showed a fault of the product: `TestProofCheckpointsBehindATakeover` ran for an hour without an end,
-  as a node began long work anew at each try of the takeover. PR 122 cures it.
-- Repaired: `TestProofSurveyWithAKill` (PR 117), three of the transactions (PR 118), three of the lab mount
-  and the return of C (PR 121), nine more of takeovers and cold starts (limits, PR 122),
-  `TestReviewT13RollingRestartOfEtcd` (PR 110), and `TestAFloorBesideAnUnreadableJournal` (PR 122 and the change with this note).
-- Open (`hb5`), red only on a busy machine: `TestLabMountResync`, `TestReviewHB5Part6bWritesDuringALongReadbackAtC`
-  (40 s for all writes) and `TestReviewTransferBusyInTheMiddle` (2 s for a chunk of 4 MiB).
+`1f64d883e`, main after PR 127 (4 CPUs, `HFS_CL5_LONG=1 HFS_ALL_KILLS=1`): of 4,023 tests 3,927 passed,
+75 were skipped and 21 were red at least once. The 39 slow takeover tests are counted below. No red test showed a
+lost write, and none was red through a fault of the product. Each red test passes since, on later code or run again alone.
+- Six with snapshot sets: the lab turned on two options that exclude each other (PR 130).
+- Five of the copy fill: B was killed within a write, or C had too little time (PR 138); a data race in the helper of
+  `TestATakeoverBringsBackOnlyC` (PR 134).
+- `TestReviewCb5TheOwedTurnFailsOnce` asked for too much room. Beside it a fault of the product was found: a turn that
+  freed nothing moved the point from which the room is counted (PR 140).
+- `TestTransactionsGoOnBeyondTheRoomForPhases` took the processor from its own nodes (PR 142).
+- Repaired with this note: four tests that were too tight for a busy machine, and a data race in
+  `TestReview6f2AWriteInFlightWhileAForgets`.
+- Not changed: `TestReviewCommitCStartsTwice` ran out of time once, and `TestAColdStartBehindGuestsThatEndedByThemselves`
+  met a socket path that the runner made too long.
+
+The run before it, on `858a9545d` (after PR 107), had 22 red tests of 3,801, one through a fault of the product
+(a takeover began long work anew at each try, PR 122). All are repaired.
 
 The other packages: "Suite runs since the handoff" below.
 
@@ -45,6 +51,12 @@ Review the carrier, listener and driver before use. Then prove both directions
 before and after a clean B stop, first on Linux, then on three disposable VMs.
 
 ## Suite runs since the handoff
+
+**31 December, `1f64d883e`** (after PR 127), with the race detector and the same settings as below: the 108 Go packages
+that the changes since `858a9545d` touch or that depend on them, without `internal/normalnode` and
+`internal/daemoncli`: all green, 7,083 tests passed and 70 were skipped. The 39 slow tests of whole takeovers in
+`internal/daemoncli`: all green. The mount tests: all green. Three modules of the lab tools' tests that the changes
+can affect: green.
 
 **31 December, `858a9545d`** (after PR 107), with the race detector and the same settings as below: the 123 Go packages
 that the changes since `7c24ddaf1` touch or that depend on them, without `internal/normalnode` and

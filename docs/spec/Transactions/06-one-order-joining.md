@@ -185,7 +185,7 @@ owner's delegation, and the owner may override.
      only keep the node from starting. *Open:* nothing in a daemon builds the successor for the
      operator, and the status of item 3 (`WAITING(order-word)` with the operator's hint) is not
      at the admin socket.
-   - *4d-6, the key:* off by default. It offers bits 2 and 3 and calls `allowRuns`. Not before
+   - *4d-6, the key:* off by default, built as [part 17](17-the-key.md) says; its item 6 lifts the condition of the resync below. It offers bits 2 and 3 and calls `allowRuns`. Not before
      slice 5 reads a mixed chain and a checkpoint carries phase slots, as part 5 demands. And not
      before the resync of a replica (Checkpoints E5) brings A's checkpoint to B's disk: without it
      nothing ends B's pin of its copy of A's stream but a takeover, and every B with runs reaches

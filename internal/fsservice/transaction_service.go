@@ -137,7 +137,7 @@ type TransactionConfig struct {
 
 // TransactionService implements fsapi.TransactionService over the all-origin
 // phase engine and the owner RAM view. The daemon's roles construct it, behind a switch
-// that only tests set (normalnode, RoleConfig.runs).
+// that is off by default (normalnode, ReplicationConfig.Transactions).
 //
 // It fails closed for good on the first journal, engine or publication
 // failure: no further message leaves, every waiter gets INDETERMINATE, and a

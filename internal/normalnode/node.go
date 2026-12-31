@@ -282,8 +282,8 @@ func (n *Node) normalAuthorizer(t *transport.Config) error {
 // stays unready and InstallAuthority retries (fail closed).
 func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, clusterID fsapi.UUID, controlDir string, ordered bool) error {
 	if !c.Enabled {
-		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Retention != nil || c.Readiness != nil || c.Promises != nil || c.Placement != nil || c.SnapshotGate || c.Checkpoints != nil || c.Client != nil || c.Takeover != nil || c.EtcdGate || c.Restored != nil {
-			return fmt.Errorf("replication role state, carrier, delivery, retention, readiness, promises, placement, snapshot gate, checkpoints, client path or takeover start without the all-origin wiring enabled")
+		if c.Roles != nil || c.Carrier != nil || c.Delivery != nil || c.Retention != nil || c.Readiness != nil || c.Promises != nil || c.Placement != nil || c.SnapshotGate || c.Checkpoints != nil || c.Client != nil || c.Takeover != nil || c.EtcdGate || c.Restored != nil || c.Transactions != nil {
+			return fmt.Errorf("replication role state, carrier, delivery, retention, readiness, promises, placement, snapshot gate, checkpoints, client path, takeover or transactions start without the all-origin wiring enabled")
 		}
 		return nil
 	}
@@ -319,6 +319,9 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 	}
 	n.answered.controlDir, r.before = controlDir, n.beforeInstall
 	if err := n.takeJournal(c); err != nil {
+		return err
+	}
+	if c, err = n.startTransactions(ctx, controlDir, c); err != nil {
 		return err
 	}
 	if c, err = n.prepareClient(c); err != nil {

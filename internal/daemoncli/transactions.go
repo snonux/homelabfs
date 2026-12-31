@@ -1,0 +1,38 @@
+package daemoncli
+
+// Transactions through the distributed core (r15; key all_origin_transactions, off by default;
+// docs/spec/Transactions/17-the-key.md). With the key A orders transactions beside the writes of
+// all nodes, B keeps what A does in one, and every node keeps the starts that they agree on. No
+// command and no mount asks for a transaction yet: normalnode.Node.Transactions is for a caller
+// in this process.
+
+import (
+	"errors"
+
+	"git.buetow.org/homelabfs/internal/normalnode"
+)
+
+// checkTransactions keeps the key to what transactions were tried with. A checkpoint of a stream
+// with a transaction in it cannot be written yet, so everything that needs one is excluded, and
+// all_origin_retirement with it: the key brings the same retirement, over the agreed starts.
+func checkTransactions(c Config) error {
+	switch {
+	case !c.AllOriginTransactions:
+		return nil
+	case !c.AllOriginClientIO || !c.AllOriginRetention:
+		return errors.New("all_origin_transactions requires all_origin_client_io and all_origin_retention")
+	case c.AllOriginCheckpoints || c.AllOriginRetirement || c.AllOriginSnapshotHolder != "" || c.AllOriginSnapshotCheckpoints || hasLabNFSKey(c):
+		return errors.New("all_origin_transactions excludes all_origin_checkpoints, _retirement, _snapshot_holder, _snapshot_checkpoints and the all_origin_nfs_lab keys: no checkpoint can hold a transaction yet, and no mount goes beside one")
+	case c.AllOriginTransition || c.AllOriginAcceptLoss || c.AllOriginEmergency || c.AllOriginPlacement || c.AllOriginReplicaInspect || c.AllOriginTakeover || c.Trim:
+		return errors.New("all_origin_transactions excludes all_origin_transition, _accept_loss, _emergency, _placement, _replica_inspect, _takeover and trim: nobody has shown yet that they go with transactions")
+	}
+	return nil
+}
+
+// transactionsOf is what the key gives the node, or nil.
+func transactionsOf(c Config) *normalnode.TransactionsOptions {
+	if !c.AllOriginTransactions {
+		return nil
+	}
+	return &normalnode.TransactionsOptions{Limits: serveStoreLimits}
+}

@@ -83,6 +83,9 @@ func identifyFirst(ctx context.Context, name, dst string, ordered bool) (firstNo
 	if err := checkFirstMode(c, ordered); err != nil {
 		return zero, err
 	}
+	if c.AllOriginTransactions {
+		return zero, errors.New("authority-first-identity does not know all_origin_transactions yet: make the authority with authority-first from the three configurations")
+	}
 	if err := checkFirstPaths(c, dst); err != nil {
 		return zero, err
 	}

@@ -19,7 +19,7 @@ import (
 // This file is the transaction service over A's roles (r15 slice 4d-4c;
 // docs/spec/Transactions/06-one-order-joining.md). Only RoleConfig.runs reaches it.
 
-// runsConfig is RoleConfig.runs.
+// runsConfig is RoleConfig.runs. ReplicationConfig.Transactions makes it (run_key.go), and tests do.
 type runsConfig struct {
 	// capacity is the installed replica resync policy for one authority.
 	// The zero value allows no policy writes or checkpoint transfers.
@@ -34,14 +34,13 @@ type runsConfig struct {
 	// with data of an earlier authority is refused. It is called with no lock held.
 	evidence func(ctx context.Context, successor record.NormalAuthority) (runEvidence, error)
 	// ownWrites lets the recovery read a chosen write of A's own (origintxn.RecoverInput.OwnWrites).
-	// Only tests set it; the successor over one is still refused, by another name (slice 3a).
+	// The successor over one is still refused, by another name (slice 3a).
 	ownWrites bool
 	// othersWrites lets the recovery read a chosen ordinary write of another origin
 	// (origintxn.RecoverInput.OthersWrites). Until slice 5b a history with one is refused.
 	othersWrites bool
 	// partnerPin is Limits.PartnerPin of this node: the bound in bytes of B's pin of its copy of
-	// A's stream (run_partner_pin.go); 0: partnerPinDefault. It is here and not in the node's
-	// Limits while only tests set runs: so no key and no daemon reaches it.
+	// A's stream (run_partner_pin.go); 0: partnerPinDefault.
 	partnerPin int64
 	// cuts is what the current checkpoint of the installed closure on this node's disk covers
 	// of each stream, for the ends of the pin; nil: it is read from the disk (closureCuts).
