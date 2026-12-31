@@ -67,7 +67,7 @@ func (r *nodeReport) makesWithRuns(ctx context.Context, b bothDisks, q record.Re
 	if len(m.evidence) > maxEvidence {
 		return m, choiceEnds("evidence-too-large", fmt.Errorf("it has %d bytes", len(m.evidence)))
 	}
-	start, err := r.roles.recoverRuns(ctx, r.journals.limits, q.Successor, runEvidence{Predecessors: e.Predecessors, Takeovers: givenTakeover{e}, Keep: keepsNothing})
+	start, err := r.roles.recoverRuns(ctx, r.journals.limits, q.Successor, runEvidence{Predecessors: e.Predecessors, Takeovers: givenTakeover{e}, Starts: r.roles.cfg.runs.ownStarts(), Keep: keepsNothing})
 	if err != nil {
 		return m, r.endOfRuns(ctx, err)
 	}

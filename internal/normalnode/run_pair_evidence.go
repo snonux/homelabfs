@@ -21,7 +21,7 @@ var errNoKept = fmt.Errorf("WAITING(own-writes): the journals of the two nodes d
 
 // pairEvidence is the evidence that next, the successor of old, begins from. b is the survey of both nodes, which both have the
 // same (survey.Pair), so both make the same here. before is what old itself began from, nil if it is the first authority; then
-// baseline is the hash of the volume before slot 1.
+// baseline is the hash of the volume before slot 1. With an agreed start of old (b.Start) it begins there, and neither counts.
 //
 // The cut ends of the journals are those of the two reports: each journal ends before its own, and the recovery holds that
 // against what both disks say of it. No other one is looked for (item 5).
@@ -41,11 +41,17 @@ func pairEvidence(old, next record.NormalAuthority, b survey.Both, before *origi
 		}
 		out = *before
 	}
+	if s := b.Start; s != nil { // what the authority itself began from is in it, and every journal below its cuts
+		out = origintxn.Takeover{Start: s.Digest, Predecessors: out.Predecessors, Gone: out.Gone}
+	}
 	if len(b.Disks) != 2 || len(b.Reports) != 2 {
 		return none, fmt.Errorf("normalnode: the survey of %d nodes: %w", len(b.Disks), fsapi.Invalid)
 	}
 	journals := b.Disks[0].Journals // the same in both
 	for _, j := range journals {
+		if b.Start != nil {
+			break // survey.Pair held each one against the cut of the start
+		}
 		if err := fromItsStart(old, j); err != nil {
 			return none, err
 		}
@@ -112,7 +118,7 @@ func eachOnce(d selection.Disk) selection.Disk {
 	return d
 }
 
-// fromItsStart refuses a journal that was trimmed: without the start that it was trimmed for, nothing says what is gone.
+// fromItsStart refuses a journal that was trimmed where no node names a start: nothing says what is gone.
 func fromItsStart(old record.NormalAuthority, j survey.Journal) error {
 	if !under(old, j.Stream) || len(j.Frames)+len(j.Left) == 0 {
 		return nil
@@ -129,7 +135,7 @@ func fromItsStart(old record.NormalAuthority, j survey.Journal) error {
 		first = min(first, ref.Sequence)
 	}
 	if first != 1 {
-		return fmt.Errorf("normalnode: journal %s of node %s begins at frame %d, and no evidence is made of a trimmed one yet: %w", j.Stream.Journal, j.Stream.Origin, first, fsapi.Unsupported)
+		return fmt.Errorf("normalnode: journal %s of node %s begins at frame %d, and neither node knows of an agreed start: %w", j.Stream.Journal, j.Stream.Origin, first, fsapi.Unsupported)
 	}
 	return nil
 }

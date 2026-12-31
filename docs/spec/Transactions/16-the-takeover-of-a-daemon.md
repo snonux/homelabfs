@@ -43,7 +43,7 @@ Status: 2026-12-31. Design; the steps in item 9 say what is built. No daemon run
 
 6. **The evidence is one set, made twice.** Each node of the pair makes it from its own disk behind `S2`:
    - what the old authority began with: the evidence that its own takeover kept (part 12, item 11), or the first baseline;
-   - the later one of the two last agreed starts that B and C have noted, and never one before B's: B's set is whole only above that. B notes a start durably before it forgets what lies below. No report has room for that word yet; it goes beside the report (`ReportSaid`, 7b), is fixed for the attempt at `S5`, and the digest names it. A start that a node notes later does not count;
+   - the later one of the two last agreed starts of this authority that B and C have noted ([below](#behind-a-start));
    - the journals and copies of the pair, both reports as witnesses, and B's set.
 
    At `L1` both answer with digests, the one of the evidence among them (in the place of the ledger's). At `M2` and `M3` each makes the evidence durable before it
@@ -52,12 +52,19 @@ Status: 2026-12-31. Design; the steps in item 9 say what is built. No daemon run
    `M4` holds that file against the digest. `V1` makes the history from the disk once more, and wants the same digest and the file. So behind `V1` both have what the third node needs.
    An authority behind a takeover finds what it began with itself in the store. A node without that ends the attempt by name (`no-base`).
 
+   <a id="behind-a-start"></a>**Behind a start** (`survey.Start`, `takeover_starts.go`). Each node trims below the start that it noted itself, and B forgets below its own. So above the later one both have everything, and never less: whoever notes a start knows that every node keeps it.
+   - *The word.* At `S5` each node says its last agreed start of this authority (`ReportHoldings.Start`). The controller tells both the later one (`ReportSaid.Start`), and each keeps it on its disk with the rest of `S5`, so it stays for the attempt, also if a node notes a later one. The digest of the survey names it. Two starts at one slot are a history that parted: `QUARANTINED(conflict:starts)`.
+   - *The cut.* Each node takes the source cuts from its own store of starts, and leaves out every frame before the one at the cut, whether it still has it or not. That one stays at each trim: a journal without it, or with another one there, ends the attempt. So nodes that trimmed at different places make one survey.
+   - *The reports* were sealed when more was there. What one says of slots and grants below the start stands as it is; all else has to be what the disk gives now, byte for byte.
+   - *The evidence* has the digest of the start, the whole line of authorities, and the journals of this authority alone: what it began from itself is in the start. Without a start of this authority it is as before, and goes on with the start of an authority before, if there was one.
+   - A certificate that `D1` found can lie below the start. The recovery record names it, and it need not be on a disk any more.
+
 7. **What the plan asks before anything is closed** (`takeover_plan_runs.go`), at `D1` and `D5`. Behind `C1` each of these would keep the volume closed.
    - *The size.* A successor's evidence is held against the limit of a report (256 MiB, and what is left of the margin): the work on both disks, what the authority itself began from, and each frame in B's memory twice (in B's journal, and for the journal of A).
      Both nodes give the last two one name in their lists, so what both have counts once. A witness in the evidence has each statement of its disk once: with all repeats they were larger than the frames.
    - *That what the authority began from can be read.* A look reads all of it from the store of takeovers and holds it against its digest, goes on where the last look had no more time, and takes the result for an hour, as with a checkpoint. `L1` would wait for it without an end.
    - *The room.* 640 MiB in the control directory: the evidence has at most 320, beside the seals and in the store of takeovers, and no node knows alone how much the other one brings. What given-up attempts left there is no free space any more. B's set counts in the directory of the journals, at both.
-   - *`TRANSACTION`* refuses: a node with the other setting; a node that makes starts, or a journal of this authority that begins behind its first frame (until 7b, second half: what lies below a start can go at any moment, on the disk and in B's memory);
+   - *`TRANSACTION`* refuses: a node with the other setting; a journal of this authority that begins behind its first frame, if no agreed start in this node's store covers what is gone; a node without a journal up to the frame where its last agreed start cuts it (a new disk, part 14, item 5);
      and the node of B, if no launch has B's memory any more and its journal does not have the end of the set. That is so behind most cold starts. Only the lost node with its disk helps then.
    - A store of takeovers that is full is no refusal: the pair serves, and can be of no next pair until there is room.
 
@@ -65,15 +72,15 @@ Status: 2026-12-31. Design; the steps in item 9 say what is built. No daemon run
    `takeover-base` at A or B writes it beside the authority file from the stores of the running daemon, a person copies it, and the node takes it into its own stores, at its start or up to a minute after the file came (`successor_runs_base.go`).
    - Until then the node keeps copies, and a plan there says `NO_BASE`. A file that is cut, damaged, of another authority or not private is refused by name and stays, and nothing of it is kept.
    - Behind that the node needs the file no more, and can be of the next pair. If it began from other evidence, `L1` of the next takeover finds another digest than at the other node.
-   - A node whose store of starts alone is gone does not look for the file: its evidence is still there. That is for 7b, second half, as no daemon makes starts before it.
+   - A node that has the evidence and no start at all looks for the file too, as its store of starts alone can be gone: until it knows the authority, so once in each process. Without a file it goes on.
 
 9. **Steps.** Each is off, reviewed by itself, and refuses what the later ones bring.
 
    | Step | What | Built |
    | --- | --- | --- |
    | 7a | kind 34, B's set before its report, and its reader | 2026-12-31 (`run_partner_journal.go`); no daemon has the roles |
-   | 7b, first half | the evidence from the survey of the pair, whole journals only; the rule for a lost A (`RecoverInput.Lost`, `selection.OwnKept`); cut ends from the reports | 2026-12-31 (`run_pair_evidence.go`), which refuses a trimmed journal; no caller |
-   | 7b, second half | the agreed start in the reports, and `AsksLast` raised; journals that a trim cut below it | |
+   | 7b, first half | the evidence from the survey of the pair, whole journals only (until the second half); the rule for a lost A (`RecoverInput.Lost`, `selection.OwnKept`); cut ends from the reports | 2026-12-31 (`run_pair_evidence.go`) |
+   | 7b, second half | the agreed start beside the reports, and `AsksLast` raised; journals that a trim cut below it | 2026-12-31 (`takeover_starts.go`, `survey/start.go`) |
    | 7c | the setting in the authority; `S4` always reads the set, as each node does at `S5`; `L1` to `M4` with it | 2026-12-31 (`takeover_choice_runs.go`) |
    | 7d, first half | `I3` and `V1`: the roles of the successor with `runs` at both nodes, the store of takeovers, and a node of the pair that starts again | 2026-12-31 (`successor_runs.go`) |
    | 7d, second half | the plan (item 7), and no refusal of every authority with transactions any more | 2026-12-31 (`takeover_plan_runs.go`) |

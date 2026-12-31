@@ -133,7 +133,12 @@ func (r *nodeReport) both(ctx context.Context, said func(other record.Launch) (r
 	if err != nil {
 		return out, err
 	}
-	if out.Disks, out.Reports, err = survey.Pair(r.authority, d.disk, own.Set, other, survey.SaidOf(says)); err != nil {
+	word := survey.SaidOf(says)
+	if word.Start, err = r.startOf(says.Start); err != nil {
+		return out, err
+	}
+	out.Start = word.Start
+	if out.Disks, out.Reports, err = survey.Pair(r.authority, d.disk, own.Set, other, word); err != nil {
 		return out, err
 	}
 	out.Basis = survey.Basis{GivenUp: says.GivenUp, Own: selection.OwnWrites(says.Own)}

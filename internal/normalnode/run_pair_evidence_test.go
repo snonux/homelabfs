@@ -121,7 +121,7 @@ func (k *keeping) begins(role int, t origintxn.Takeover) (*runStart, error) {
 	k.t.Helper()
 	s := k.nodes[role].r.roles
 	keep := func(context.Context, []origintxn.Equivalent) error { return nil } // t has all of it, and is what is kept
-	return s.recoverRuns(k.t.Context(), s.cfg.Journals.(*SharedJournals).limits, t.Successor, runEvidence{Predecessors: t.Predecessors, Takeovers: oneTakeover{t}, Keep: keep})
+	return s.recoverRuns(k.t.Context(), s.cfg.Journals.(*SharedJournals).limits, t.Successor, runEvidence{Predecessors: t.Predecessors, Takeovers: oneTakeover{t}, Starts: s.cfg.runs.ownStarts(), Keep: keep})
 }
 
 func (k *keeping) evidenceOf(b survey.Both) (origintxn.Takeover, error) {

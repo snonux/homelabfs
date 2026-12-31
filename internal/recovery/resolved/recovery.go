@@ -78,7 +78,8 @@ func (s Survey) Recovery(cut []selection.Slot) (record.NormalRecovery, []byte, e
 		return r, nil, err
 	}
 	for ref := range b.named {
-		if !b.has[ref] {
+		// One below the agreed start that the survey begins at can be gone: the promise can name a certificate there.
+		if !b.has[ref] && !b.Both.Start.Covers(ref) {
 			return r, nil, fmt.Errorf("%w: frame %d of journal %s", ErrLacks, ref.Sequence, ref.Stream.Journal)
 		}
 		r.Graph = append(r.Graph, record.RecoveryNode{Frame: ref})

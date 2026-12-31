@@ -20,12 +20,11 @@ import (
 
 // planRuns is that of one node. The zero value is a node without transactions.
 type planRuns struct {
-	on     bool
-	starts bool     // this node makes starts: what lies below one can go at any moment, on the disks and in B's memory
-	lost   bool     // this node is B's, no launch has B's memory any more, and it never came into the journal whole
-	kept   ramBytes // what this node has as B and no disk has
-	began  int64    // the bytes of what the authority began from
-	err    error    // why one of them is not known
+	on    bool
+	lost  bool     // this node is B's, no launch has B's memory any more, and it never came into the journal whole
+	kept  ramBytes // what this node has as B and no disk has
+	began int64    // the bytes of what the authority began from
+	err   error    // why one of them is not known
 }
 
 // ramBytes is what frames in B's memory take in its journal (keptSet.write).
@@ -51,9 +50,12 @@ func (n *Node) planRuns(ctx context.Context, a record.NormalAuthority, hash reco
 		return p // a node with the other setting has a block (transactionBlock)
 	}
 	roles := n.repl.roles
-	p.on, p.starts = true, roles.cfg.runs.starts != nil
+	p.on = true
 	if !takeover.First(a) {
 		p.began, p.err = n.takeover.looks.kept.beganBytes(ctx, roles, hash)
+	}
+	if _, _, err := roles.agreedOf(hash); err != nil {
+		p.err = errors.Join(p.err, err)
 	}
 	if n.repl.local.Node != a.OwnerPartner.Node {
 		return p
@@ -163,7 +165,6 @@ func (d planDisk) readsOwn(node record.UUID) bool {
 
 // transactionBlock is about what no successor with transactions could be made of.
 func (f planFacts) transactionBlock(l *planLines) {
-	const notYet = "none yet: a takeover does not begin at a start"
 	d := f.disk
 	switch on, _ := f.authority.Runs(); {
 	case nextview.CheckRuns(f.authority, f.runs) != nil:
@@ -180,12 +181,18 @@ func (f planFacts) transactionBlock(l *planLines) {
 	} else if d.runs.err != nil {
 		l.add(BlockDiscovery, "see to what cannot be read; what was not read is never taken for nothing", "%v", d.runs.err)
 	}
-	if d.runs.starts {
-		l.add(BlockTransaction, notYet, "this node makes starts for transactions, and what lies below one can go from its disk and its memory at any moment")
-	}
 	for _, s := range d.streams {
-		if s.first > 1 && under(f.authority, s.stream) {
-			l.add(BlockTransaction, notYet, "journal %s of node %s begins at frame %d here: what was before it went below a start", s.stream.Journal, s.stream.Origin, s.first)
+		if s.first > 1 && under(f.authority, s.stream) && !sourcesReach(d.start, s.stream, s.first-1) {
+			l.add(BlockTransaction, "a person: this node trims only below a start that it noted as agreed. See why it is not in its store", "journal %s of node %s begins at frame %d here, and no agreed start of this node covers what was before it", s.stream.Journal, s.stream.Origin, s.first)
+			break
+		}
+	}
+	for _, c := range d.start {
+		at := func(s planStream) bool {
+			return s.stream == c.Stream && (s.err != nil || s.first <= c.Through && s.end >= c.Through)
+		}
+		if c.Last != nil && d.unknown == nil && !slices.ContainsFunc(d.streams, at) {
+			l.add(BlockTransaction, "none for this node: it has a new disk, or lost a journal, and cannot be of the pair that goes on", "journal %s of node %s is not here at frame %d, where the last agreed start ends: a takeover that begins there would end with the volume closed", c.Stream.Journal, c.Stream.Origin, c.Through)
 			break
 		}
 	}

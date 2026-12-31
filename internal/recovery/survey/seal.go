@@ -381,14 +381,7 @@ func (s *sealer) records(p record.TransitionPromise) error {
 			}
 		}
 	}
-	var frontiers []record.NormalFrontier
-	for _, e := range s.out.Disk.Ends {
-		f := record.NormalFrontier{Stream: e.Stream, Received: e.Through, Durable: e.Through}
-		if e.Through > 0 {
-			f.Sources = []record.SourceCoverage{{Stream: e.Stream, Holder: s.disk.Reporter, Through: e.Through, Last: e.Frames[e.Through]}}
-		}
-		frontiers = append(frontiers, f)
-	}
+	frontiers := s.frontiers()
 	for _, l := range s.disk.Lifetimes {
 		t, lost := s.lifetimes[l], s.disk.LostRAM || l != s.disk.Reporter
 		r := record.OriginCloseReport{Origin: l, Reporter: s.disk.Reporter, Promise: p, State: 3, IssuedThrough: t.issued, LostRAM: lost, Continuity: !lost}
@@ -410,6 +403,18 @@ func (s *sealer) records(p record.TransitionPromise) error {
 		s.out.Records = append(s.out.Records, r)
 	}
 	return nil
+}
+
+// frontiers are the ends of the own journals.
+func (s *sealer) frontiers() (out []record.NormalFrontier) {
+	for _, e := range s.out.Disk.Ends {
+		f := record.NormalFrontier{Stream: e.Stream, Received: e.Through, Durable: e.Through}
+		if e.Through > 0 {
+			f.Sources = []record.SourceCoverage{{Stream: e.Stream, Holder: s.disk.Reporter, Through: e.Through, Last: e.Frames[e.Through]}}
+		}
+		out = append(out, f)
+	}
+	return out
 }
 
 func unique(refs []record.NormalRef) []record.NormalRef {

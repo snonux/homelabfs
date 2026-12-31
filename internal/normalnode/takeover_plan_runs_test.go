@@ -226,10 +226,19 @@ func TestPlanBlocksOfTransactions(t *testing.T) {
 		}
 	}
 	checkPlanBlocks(t, []planBlock{
-		{"this node makes starts", with(func(f *planFacts) { f.disk.runs.starts = true }), []string{BlockTransaction}},
 		{"a journal was trimmed", with(func(f *planFacts) {
 			f.disk.streams[0].stream = originStream(f.authority, f.authority.Sequencer.Node, planID(50))
 			f.disk.streams[0].first = 2
+		}), []string{BlockTransaction}},
+		{"it was trimmed further than the agreed start", with(func(f *planFacts) {
+			s := &f.disk.streams[0]
+			s.stream, s.first = originStream(f.authority, f.authority.Sequencer.Node, planID(50)), 9
+			f.disk.start = []record.SourceCut{{Stream: s.stream, Through: 7}}
+		}), []string{BlockTransaction}},
+		{"the frame where the agreed start ends is not here", with(func(f *planFacts) {
+			s := &f.disk.streams[0]
+			s.stream, s.end = originStream(f.authority, f.authority.Sequencer.Node, planID(50)), 6
+			f.disk.start = []record.SourceCut{{Stream: s.stream, Through: 7, Last: &record.NormalRef{Sequence: 7}}}
 		}), []string{BlockTransaction}},
 		{"B's memory is lost", with(func(f *planFacts) { f.disk.runs.lost = true }), []string{BlockTransaction}},
 		{"something is not known", with(func(f *planFacts) { f.disk.runs.err = errors.New("x") }), []string{BlockDiscovery}},
@@ -245,5 +254,11 @@ func TestPlanBlocksOfTransactions(t *testing.T) {
 	})(&f)
 	if p := f.plan(time.Unix(0, 0)); len(p.Blocks) != 0 || !slices.Contains(planNames(p.NotKnown), UnknownTransactionsOfA) {
 		t.Fatalf("a volume with transactions: %+v", p)
+	}
+	s := &f.disk.streams[0]
+	s.stream, s.first, s.end = originStream(f.authority, f.authority.Sequencer.Node, planID(50)), 7, 7
+	f.disk.start = []record.SourceCut{{Stream: s.stream, Through: 7, Last: &record.NormalRef{Sequence: 7}}}
+	if p := f.plan(time.Unix(0, 0)); len(p.Blocks) != 0 {
+		t.Fatalf("trimmed below the agreed start: %+v", p)
 	}
 }

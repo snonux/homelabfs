@@ -177,6 +177,13 @@ func (n *Node) takesRuns(ctx context.Context, hash record.Hash) error {
 			return nil
 		}
 	}
+	if c := roles.cfg.runs.starts; c != nil {
+		if _, any := c.store.Last(); !any { // its store of starts alone may be gone, and a base that a person brought has one. Looked for until this node knows the authority
+			if _, _, err := n.brought(ctx, hash); err != nil {
+				return fmt.Errorf("normalnode: this node keeps no start, and authority %x: %w", hash[:6], err)
+			}
+		}
+	}
 	if roles.succeeds(hash) == nil {
 		roles.inherited.Store(&succession{hash: hash, runs: &inheritedRuns{begun: begunBefore(t)}, limits: settingsOf(roles.cfg).limits})
 	}

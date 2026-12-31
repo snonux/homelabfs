@@ -54,8 +54,8 @@ var errPlanTime = errors.New("the time of the plan was over before every frame w
 // errOtherRound: the round that keeps the journals open is not of the authority that was asked for.
 var errOtherRound = errors.New("the open journals are not those of the authority that the plan is about: there was an install meanwhile")
 
-// errPlanTrimmed: what a trim took away is known only from a checkpoint.
-var errPlanTrimmed = errors.New("its first frames were released, and no checkpoint here that can be used covers them")
+// errPlanTrimmed: what a trim took away is known only from a checkpoint or an agreed start.
+var errPlanTrimmed = errors.New("its first frames were released, and no checkpoint or agreed start here that can be used covers them")
 
 // planStream is one stream here and what its frames said. err is why not all of them are known.
 type planStream struct {
@@ -115,6 +115,7 @@ type planDisk struct {
 	checkpoint    *planCheckpoint      // the current one, if it can be used
 	checkpointErr error                // why the one that is there cannot be
 	unverified    int64                // the bytes of its baseline that are left to read
+	start         []record.SourceCut   // of the last start with transactions that all nodes agreed on
 
 	authority record.NormalAuthority
 	hash      record.Hash       // of it
@@ -213,6 +214,11 @@ func (n *Node) planDiskFrom(ctx context.Context, a record.NormalAuthority, hash 
 	}
 	now, still := c.still() // before the checkpoint is read: a round after that can install a newer one and trim behind it
 	kept.begins(hash, now.installs)
+	if n.repl != nil { // so too
+		if at, ok, _ := n.repl.roles.agreedOf(hash); ok { // planRuns has the error
+			d.start = at.Sources()
+		}
+	}
 	d.checkpoint, d.checkpointErr = n.planCheckpoint(ctx, a, hash, kept.current())
 	d.unverified = kept.check.Left()
 	lost, _ := c.lostFrames(ctx) // now, in case that the time is over behind the journals
@@ -291,9 +297,14 @@ func (d *planDisk) readAll(ctx context.Context, hash record.Hash) {
 	d.holdCuts()
 }
 
-// covers is whether the checkpoint has the stream up to frame n. An older one than the trim does not.
+// covers is whether the checkpoint has the stream up to frame n, or the last agreed start with transactions. An older one than the trim
+// does not.
 func (d *planDisk) covers(stream record.OriginStream, n uint64) bool {
-	return d.checkpoint != nil && slices.ContainsFunc(d.checkpoint.sources, func(c record.SourceCut) bool { return c.Stream == stream && c.Through >= n })
+	return d.checkpoint != nil && sourcesReach(d.checkpoint.sources, stream, n) || sourcesReach(d.start, stream, n)
+}
+
+func sourcesReach(sources []record.SourceCut, stream record.OriginStream, n uint64) bool {
+	return slices.ContainsFunc(sources, func(c record.SourceCut) bool { return c.Stream == stream && c.Through >= n })
 }
 
 // planStreams are the own streams of the round and its copies, each with the doubt that this

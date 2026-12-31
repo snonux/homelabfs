@@ -87,6 +87,7 @@ func (k *keeping) reportOf(role int) *nodeReport {
 	if err != nil {
 		k.t.Fatal(err)
 	}
+	still.roles = repl.roles
 	n := &Node{repl: still, journal: k.power[role]}
 	n.catchUp.Store(&CatchUp{self: self, repl: still, journals: k.journalsOf(role)})
 	r := &nodeReport{authority: k.old, promise: k.promise, self: self, current: repl.roles.cfg.Journal, lifetimes: slices.Clone(k.launches[role]), lostRAM: true,
