@@ -155,7 +155,7 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 	r.room = func(size int, frame receiver.CopyFrame) bool {
 		return c.roles.room.with(c.hold()).sparesCopy(context.Background(), size, frame)
 	}
-	if on, _ := a.Runs(); on && partner && !served && n.repl.roles != nil {
+	if on, _ := a.Runs(); on && partner && n.repl.roles != nil && n.repl.roles.partners.of(hash) == nil { // also one that served an earlier authority
 		if r.kept, err = n.repl.roles.partners.never(hash); err != nil {
 			return nil, err
 		}

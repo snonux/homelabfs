@@ -226,7 +226,8 @@ func TestM4WantsTheEvidence(t *testing.T) {
 func TestAPartnerWithoutRolesWritesAnEmptySet(t *testing.T) {
 	u := newUnopened(t)
 	u.opens(65)
-	u.n.repl.roles = &roleState{}
+	c := u.n.catchUp.Load()
+	u.n.repl.roles = &roleState{cfg: RoleConfig{Journals: c.journals, Journal: c.roles.Journal, runs: &runsConfig{}}}
 	defer func() { u.n.repl.roles = nil }() // the node closes as it began
 	p := u.promiseBody(u.promise(5))
 	a := u.auth
@@ -247,6 +248,9 @@ func TestAPartnerWithoutRolesWritesAnEmptySet(t *testing.T) {
 	again, err := u.n.newReport(t.Context(), a, p, false)
 	if err != nil || again.kept != r.kept {
 		t.Fatalf("a second report has a set of its own: %v", err)
+	}
+	if served, err := u.n.newReport(t.Context(), a, p, true); err != nil || served.kept != r.kept || served.lostRAM {
+		t.Fatalf("one that served an authority before: %+v, %v", served, err)
 	}
 	if err := again.kept.write(put); err != nil || wrote != 1 {
 		t.Fatalf("%d records: %v", wrote, err)
