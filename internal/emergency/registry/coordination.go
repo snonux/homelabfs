@@ -20,8 +20,9 @@ type PolicyReader interface {
 }
 
 // HoldReader lists every loss_hold{closure, transition} the coordination
-// policy holds. internal/coord does not store loss_hold yet (W2), so the
-// holds come through this interface. No adapter exists yet:
+// policy holds. internal/coord stores the hold of a rollback
+// (Policy.LossHold), and none of accept-loss yet (W2), so the holds come
+// through this interface. No adapter exists yet:
 // recovery/loss.MemRegistry answers only per closure (Hold), and the tests
 // supply the list directly.
 type HoldReader interface {

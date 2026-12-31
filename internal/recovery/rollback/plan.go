@@ -203,7 +203,7 @@ func (p *planning) fromEtcd(ctx context.Context, etcd Registry) error {
 	p.name(p.agreed.Active, record.Launch{Node: grant.Grant.Owner, Incarnation: grant.Grant.Incarnation}, record.Launch(a.Sequencer), record.Launch(a.Partner))
 	p.histories(known...)
 
-	marks := slices.Clone(p.Supersedes)
+	marks := ascending(p.Supersedes)  // each once, as covered counts them
 	for i := 0; i < len(marks); i++ { // those that an earlier one named are superseded for good, so they need no word of the operator
 		if x, err := etcd.GetAttempt(ctx, marks[i]); err == nil && x.Attempt.Trigger != coord.TriggerRollback {
 			if !slices.Equal(x.Attempt.Members, []fsapi.UUID{volume}) {
@@ -221,7 +221,13 @@ func (p *planning) fromEtcd(ctx context.Context, etcd Registry) error {
 			return fmt.Errorf("rollback %s: %w", marks[i], err)
 		}
 		p.earlier = append(p.earlier, r)
-		p.name(record.Hash{}, record.Launch(r.Loss.Sequencer), record.Launch(r.Loss.Partner))
+		under := record.Hash{}
+		if r.Committed != nil { // a takeover can have ended it since
+			if under, err = hashFrom(r.Committed.Activation.Authority); err != nil {
+				return err
+			}
+		}
+		p.name(under, record.Launch(r.Loss.Sequencer), record.Launch(r.Loss.Partner))
 		p.serial, p.ended = max(p.serial, r.Loss.Serial), append(p.ended, r.Loss.Ended...)
 		p.histories(r.Attempt.Reserved[0].History)
 		for _, x := range r.Attempt.Supersedes {

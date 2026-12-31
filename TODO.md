@@ -75,7 +75,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 - State: Built and reviewed, off by default: with `all_origin_takeover_fence_dir` and `all_origin_takeover_guest_launch` one `takeover-start` at C, and an approval for each stop, goes from a dead A to B and C serving the successor (T3 to T13, T18, T19). Shown with three real daemons, a real etcd and the broker's state machine over a host that only pretends to run guests. Without the two keys it stays `TAKEOVER_NOT_BUILT`.
 - Also: A comes back and keeps copies, and a second takeover follows (T14, 2026-12-30). A takeover, the return of A and a second takeover ran to their ends in three FreeBSD VMs with a real broker (`tools/cloud/takeover.sh`). A mounted volume goes on over a takeover with `all_origin_nfs_lab_takeover` (off by default; also with a Linux client in VMs).
-- Also: a cold start (T15, 2026-12-30): after a power cut of all three nodes, or of the whole host, one `takeover-start --cold` at C brings the volume back with every confirmed write; both ran in three FreeBSD VMs. A write that was cut in the middle does not stop it, nor does the end of a node just as the new authority begins (`I4` to the first write).
+- Also: a cold start (T15, 2026-12-30): after a power cut of all three nodes, or of the whole host, one `takeover-start --cold` at C brings the volume back with every confirmed write; both ran in three FreeBSD VMs. A write that was cut in the middle does not stop it, nor does the end of a node just as the new authority begins (`I4` to the first write; C cut there in VMs, 2026-12-31).
 - Next: T16. [What is open before a real use](docs/todo-notes/ad5.md#open-on-2026-12-30). Fail closed without proof of a fence.
 
 ### r15: Transactions, permissions, locks and handles in the file service
@@ -279,8 +279,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/or3.md) · needs `8r3`
 
-- State: The barrier is built (`9b5`, `cb5`), and the check of a set (nothing calls it). The rollback is designed, not built: [Rollback-in-the-daemon](docs/design/Rollback-in-the-daemon.md).
-- Next: Slices R1 to R7 of that design, off by default. `8r3` is only a check for them.
+- State: The barrier is built (`9b5`, `cb5`), and the check of a set (nothing calls it). The rollback is built and reviewed, off by default (R1 to R6 of [the design](docs/design/Rollback-in-the-daemon.md)): with `all_origin_restored` three new daemons begin with the files of a set, by `rollback-check`, `-state`, `-plan`, `-approve`, `-run`, `-shut`, `-retire` and `-install`. Shown with three real daemons and a real etcd in one process.
+- Next: R7, the same in VMs with real ZFS and a Linux client. No tool lays out a received set for `--set-dir` yet. A set with transactions is refused. `8r3` is only a check.
 
 ### nv3: Snapshot, restore and recovery bundle for the canary
 
@@ -338,7 +338,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/cb5.md)
 
 - State: Started. Steps 1 to 3 and 7 of S01 pass in VMs with real ZFS, the first three with a real Linux client ([result](docs/lab/results/20261229-snapshot-s01-vm/README.md)), the end of a set after a crash of A by a [takeover beside the barrier](docs/spec/Checkpoints-W3-producer.md#a-set-beside-clients) ([notes](docs/todo-notes/cb5.md)).
-- Next: Waits. Step 4 of S01 needs a way back for a C with an older disk (`hb5`, `8r3`; the snapshot keys go with neither its restart nor `replica-resync`). Step 5 and S02 need the rollback steps `L1` to `L7` in the daemon and a restore of a set (`or3`).
+- Next: Waits. Step 4 of S01 needs a way back for a C with an older disk (`hb5`, `8r3`; the snapshot keys go with neither its restart nor `replica-resync`). Step 5 and S02 are R7 of `or3`, whose commands are built.
 
 ### sr3: Emergency, membership, snapshot, security and operations
 

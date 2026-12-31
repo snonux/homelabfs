@@ -93,7 +93,7 @@ func (p *planning) fenced() error {
 			case p.agreed.Active:
 				why = "the active authority. If its disk is lost, take the volume over first"
 			case record.Hash{}:
-				why = "a journal of an unknown authority, or an earlier rollback"
+				why = "a journal of an unknown authority, or an earlier rollback that was not committed"
 			}
 			return fmt.Errorf("%w: no statement has launch %s of node %s, and it stands in %s. Its directory is missing, and without it there is no proof that it has ended", fsapi.NotFound, l.Incarnation, l.Node, why)
 		}

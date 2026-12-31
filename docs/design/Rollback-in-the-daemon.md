@@ -270,7 +270,7 @@ authority that ended before the active one. Its proof in the loss plan is the ha
 the predecessor is closed, C's as well: `C4` counts them from the join records, the creators and the attempts, and `C2` or an attestation closes each. A cold start wants a recorded stop for each.
 And every commit and every read goes through the one sequencer launch, which is always among them. So a launch of C that nobody counted can do nothing either: the authority under which it could is over. A rollback that ended an authority counts the same way.
 
-- Refused is one that the **active** authority names, or that joined it: take the volume over first. So is one in a stored successor that never served, in a journal of an unknown authority, and in an earlier rollback.
+- Refused is one that the **active** authority names, or that joined it: take the volume over first. So is one in a stored successor that never served, in a journal of an unknown authority, and in an earlier rollback that was not committed. A committed one counts as its authority: over once a takeover ended it.
 - Etcd has only the last predecessor. Those before it come from what the nodes keep of the last takeover (`Kept`), and only from a file that fits etcd's activation in every field. If no node has it, launches from before the last takeover stay refused.
 - This rests on takeovers that move the sequencer, as all do today. Who builds one that keeps it has to look at this rule again.
 
@@ -316,8 +316,8 @@ Openly, with the slice that builds it (M7):
 
 | | What | Shown by |
 | --- | --- | --- |
-| R1 | the restored view: a checkpoint as a base file with all its answers; `rollback-check` | a set of three real daemons, checked and read back; each fault of the validator |
-| R2 | `RestoredAuthority`; a daemon that installs one, starts again under it, and is taken over | in process: files, IDs, checkpoints and trims over a kind 19, a takeover, also right behind the formation (N3), a cold start; a missing or another view; an authority that etcd does not name yet |
+| R1 | the restored view: a checkpoint as a base file with all its answers; `rollback-check` | a set of three real daemons, checked and read back; each fault of the validator. *Built 2026-12-31* |
+| R2 | `RestoredAuthority`; a daemon that installs one, starts again under it, and is taken over | in process: files, IDs, checkpoints and trims over a kind 19, a takeover, also right behind the formation (N3), a cold start; a missing or another view; an authority that etcd does not name yet. *Built 2026-12-31* (`internal/normalnode/restored.go`) |
 | R3 | handles with the generation. *Built 2026-12-31: [Lab mount](Lab-mount.md#file-handles)* | the server; an old handle after a rollback, and after a takeover behind it |
 | R4 | etcd: `L2`, `L7`, supersede, the refusals under a hold | contract tests over memory and a real etcd, races with a takeover before and behind `L2`. *Built 2026-12-31* (`internal/coord/rollback.go`); `rollback-plan` and `rollback-run` use it |
 | R5 | `rollback-state`, `rollback-shut`, `rollback-retire` | starts of a daemon on a shut directory, also one that had opened the file; a crash at each write. *Built 2026-12-31* (`internal/recovery/rollback/olddir`, `internal/cluster/shut.go`) |

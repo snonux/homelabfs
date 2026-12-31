@@ -526,9 +526,7 @@ scope, feature deferred); the owner may override.* Off by default.
   `loss-approve`, `accept-loss` and `loss-resume` are denied (above), and
   even if admitted would be rejected (`loss.ErrUnwired`). The full sequence over a real socket runs against
   the R08 simulator world (`TestW2AcceptLossOverAdminSocket`).
-- **Not done.** coord's
-  `loss_hold` and namespace serial for accept-loss ([a rollback has them](../Coordination.md#rollback)), a durable step
-  store, a daemon evidence source, the typed request-identity wire version,
+- **Not done.** coord's `loss_hold` and namespace serial for accept-loss ([a rollback has them](../Coordination.md#rollback)), a durable step store, a daemon evidence source, the typed request-identity wire version,
   and releasing or superseding a held reservation.
 
 **Sequence (RC17).** Each step persists intent before acting and verified

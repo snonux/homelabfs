@@ -402,7 +402,6 @@ func TestWhoShowsACut(t *testing.T) {
 			"successor_roles.go succession.trust: k.view",
 			"successor_serve.go successorServer.serves: k.view",
 			"successor_roles.go succession.begins: view.Inherited",
-			"successor_roles.go succession.rootMode: view.Inherited",
 			"successor_roles.go succession.opens: view.Digest",
 			"successor_roles.go succession.opens: view.Succeed",
 			"successor_runs.go succession.image: k.view",

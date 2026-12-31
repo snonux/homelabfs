@@ -75,7 +75,7 @@ From `I4` on the volume has only the successor. If a node of the pair ends befor
 - **No slot was selected under it,** and the promise has to name a frame. It names the first one of an own journal (`openedUnder`). Only under an authority that came of a takeover: a first authority without a slot is a volume that was never written, `no-selected-slot`.
 - **A's node is needed, as for each takeover of a successor.** It was away in the usual case. So bring it back first with `takeover-base` ([above](#the-return)), then give the command about the new authority, with `--cold` if nobody serves. The command says so before it begins.
 
-**Shown by** `TestAColdStartBehindTheCommit` (`I4`, `I5`, `V1`; both down, or C alone), `TestOneEndsAroundTheFirstWrite` (B's node or C's, at once and 30 ms later), `TestTwoColdStartsBehindACommit`, `TestReviewT15DownBehindEachStep`; the parts: `TestAMissingCopyAtANodeThatNeverServed`, `TestIdleKinds`, `TestTheFirstFrameUnderASuccessor`. **Not shown:** a real broker or guest, and a disk without room.
+**Shown by** `TestAColdStartBehindTheCommit` (`I4`, `I5`, `V1`; both down, or C alone), `TestOneEndsAroundTheFirstWrite` (B's node or C's, at once and 30 ms later), `TestTwoColdStartsBehindACommit`, `TestReviewT15DownBehindEachStep`; the parts: `TestAMissingCopyAtANodeThatNeverServed`, `TestIdleKinds`, `TestTheFirstFrameUnderASuccessor`. In three VMs with a real broker C lost its power right behind `I4`, and in another run right behind `V1` (`TestLabTakeoverCommitThreeVMs`). **Not shown:** a disk without room.
 
 #### The free space
 

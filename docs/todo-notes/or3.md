@@ -19,3 +19,5 @@ task database until 2026-12-27, oldest first. An older note can be outdated by a
 - **2026-12-14** see C3 in [common notes](common.md)
 - **2026-12-17** see C5 in [common notes](common.md)
 - **2026-12-23** see C1 in [common notes](common.md)
+- **2026-12-31** The rollback is built, R1 to R6 of [the design](../design/Rollback-in-the-daemon.md), off by default. Three independent reviews with second looks ([report](../reviews/REVIEW-or3-rollback.md)); every finding cured. DECIDED (safest default each time): a rollback begins a new recovery generation in new, empty directories and never touches a file of the old volume but to shut it; what it gives up is counted and a person types the number; a volume that may have served since the set needs its authority by name (`--served`); a set with transactions is refused.
+- Open of it: R7 (VMs, real ZFS, a Linux client). No tool lays a received set out for `--set-dir`. A plan takes 4 MiB, about 1,300 starts of daemons since the set. A 33rd rollback that begins again behind the others without an end is refused. Two disks lost behind `L2`, or the superseded plan lost with a disk, stay stuck: keep `PLAN` and `RUN` on two hosts.
