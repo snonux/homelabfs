@@ -36,7 +36,7 @@ Status: 2026-12-31. Built, off by default ([the key](17-the-key.md)). *Decided u
    or starts that take half of what the store has free beside those of before. Then A's view fills, and says `NO_SPACE`; the report `WAITING(start)` says why and what ends it. It ends when the node is back, or
    a takeover goes on without it. *Transactions stop too:* one without an effect takes slots and no room in the view, so no run begins that could end more than 3,200 slots
    behind the agreed start (`slotsStop`, `RunGateConfig.StopAt`). The writes that a view still takes then, some 60, fit below the 3,584. The store counts so for an authority that begins with the starts of one before in it: those go only once all nodes agree again.
-   - B's pin holds its copy from the frame behind the agreed start's cut, not from the first slot that it still has in memory. If B's is set lower than A's, B's is full first; A then refuses writes, and nothing is lost.
+   - B's pin holds its copy from the frame behind the agreed start's cut, not from the first slot that it still has in memory. If B's is set lower than A's, B's is full first; A then refuses writes, and nothing is lost. It has to be larger than one step from start to start (up to 32 MiB of a stream), or B never gets the frames of the next one.
 
 6. **A takeover counts from the agreed start.** The plan took all slots since the authority began, as it knew only checkpoints, so it refused each volume with transactions behind 3,584 slots (`TOO_MANY_SLOTS`), also with all nodes there.
    Now it counts from the later one of the two nodes' agreed starts that is whole here (`planDisk.base`).
