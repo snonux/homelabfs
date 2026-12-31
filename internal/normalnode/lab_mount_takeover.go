@@ -199,7 +199,10 @@ func (m *LabMount) earlier(hash record.Hash, d *doubt) (a nextview.Answer, found
 		return a, found, err
 	}
 	k := m.client.repl.roles.succeeds(hash)
-	if k == nil || k.runs == nil {
+	if k == nil {
+		return a, false, ErrNotReady // the authority changed since hash was read: the next look decides
+	}
+	if k.runs == nil {
 		return a, false, nil
 	}
 	// The history begins at a start, and none has a slot of this node below it whose result is not on this disk.

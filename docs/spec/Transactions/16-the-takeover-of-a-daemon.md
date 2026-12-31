@@ -92,7 +92,7 @@ Status: 2026-12-31. Built (item 9), off by default: `all_origin_takeover` beside
 10. **With real daemons** (`daemoncli/takeovertransactions_linux_test.go`; three daemons, etcd, a broker over pretended guests). One command brings the volume
     back, the successor answers a repeated transaction as before and decides new ones; six that were under way as A was lost each get one final answer, and the files are where it says.
     The lost node comes back with `takeover-base`, also without its journals and starts; the nodes agree on starts again, and a second takeover has it as a member of the pair.
-    `HFS_TAKEOVER_TRANSACTIONS=1` runs the older tests of a takeover with the key. Those of a cold start fail then, as they bring no file:
+    `HFS_TAKEOVER_TRANSACTIONS=1` runs the older tests of a takeover with the key. Those of a cold start and of a B that started again fail then, as they bring no file, and so does the one of a new partner (`TestAMountGoesOnWhileAnOwnerStays`):
     - **No cold start without the disk of the lost node.** Once B was started again, its memory of A's own work is gone, and the plan refuses (`TRANSACTION`) before anything is closed (`TestAColdStartWithTransactionsIsRefused`).
       `takeover-journals` at the lost node writes the file that B needs then, also behind a power cut of all nodes ([part 19](19-the-disk-of-the-lost-node.md)).
       **A restart of B's daemon alone does the same**, while A runs and also within a takeover until `S1` is over, so during the whole wait for a person at `C3`
@@ -105,6 +105,10 @@ Status: 2026-12-31. Built (item 9), off by default: `all_origin_takeover` beside
     - *C's own result on its disk* (`Origin.OwnResult`), for a call below that start. The word that it was published never came, so before the takeover C may tell nobody. Behind it C may: no start covers a slot of C without C's result, and
       each history behind that start has the slot. It is rare: C has to agree on a start above its own call and lose A before the answer comes.
     - *Neither:* it was never done and never will be, and the client asks again (`JUKEBOX`). That holds only if the takeover came directly behind the authority of the call. If another one came between and C did not hear of it, nobody knows: `NFS3ERR_IO`.
+
+    An `NFS3ERR_IO` of such a call ends the mount for all its clients. *A lost B* is another case: writing stops until it is back
+    ([part 18](18-one-node-away.md), item 7), and the plan refuses a new partner beside transactions (`TRANSACTION`). *A B whose daemon started again* is no member any more ([part 17](17-the-key.md), item 6), so the mount waits until A is
+    stopped and a takeover is done with A's file ([part 19](19-the-disk-of-the-lost-node.md)). *A C that started again* serves behind the next takeover.
 
     The history stays in memory as long as the authority lasts. Checked with three real daemons, two clients at C and transactions between them, with more changes behind the takeover than a view has room for (`TestAMountWithTransactionsGoesOnOverATakeover`; A falls silent in one direction or the other);
     a change of C behind which A and B went on over several starts (`TestAnAnswerFromTheHistoryBehindATakeover`); and each source by itself (`TestWhatACallInDoubtIsToldBehindATakeoverWithTransactions`).
