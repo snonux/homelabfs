@@ -190,8 +190,8 @@ func (e *Excluder) run(ctx context.Context, c takeover.Case, g guest) (record.UU
 	return run, err
 }
 
-// alone: every other launch of the guest that has to have ended is proven. Only one of two can still run. The other one ended,
-// and if nobody recorded that, a stop of this one would not help.
+// alone: every other launch of the guest that has to have ended is proven, as by the start of this one. Only one of two can still run. The other
+// one ended, and if no record says that, a stop of this one would not help.
 func (e *Excluder) alone(ctx context.Context, c takeover.Case, g guest, guests []guest) error {
 	for _, o := range guests {
 		if o.VM != g.VM || o.Target == g.Target {
@@ -202,7 +202,7 @@ func (e *Excluder) alone(ctx context.Context, c takeover.Case, g guest, guests [
 			err = e.question(ctx, c, o)
 		}
 		if errors.Is(err, ErrNotStopped) {
-			return waitClose(g.node(), "exclusion: two launches of the guest of node %v have no recorded stop, %v and %v: no stop proves both", g.node(), g.Launch.Launch, o.Launch.Launch)
+			return waitClose(g.node(), "exclusion: two launches of the guest of node %v have no recorded stop, %v and %v, and neither is over by a later start: no stop proves both", g.node(), g.Launch.Launch, o.Launch.Launch)
 		}
 		if err != nil {
 			return err
@@ -307,7 +307,8 @@ func (e *Excluder) sends(ctx context.Context, x participant.Exchange) (Result, e
 	return res, err
 }
 
-// question asks whether the broker recorded a stop of g, or at a cold start whether the host started again since g ran.
+// question asks whether the broker recorded a stop of g, or whether the guest was started again since, or at a cold start the host. A later
+// start of the guest needs no word of the operator: it says of this launch what a stop says, whatever else runs.
 // ErrNotStopped comes through as it is.
 func (e *Excluder) question(ctx context.Context, c takeover.Case, g guest) error {
 	q, err := e.ask(ctx, c, g)
@@ -366,7 +367,7 @@ func (e *Excluder) ask(ctx context.Context, c takeover.Case, g guest) (q codec.S
 	if err != nil {
 		return q, err
 	}
-	q = codec.StopQuestion{Run: run, Attempt: c.Attempt, Promise: sha256.Sum256(c.Promise), Target: g.Target, Views: g.views, Floor: floor, HostBoot: c.Cold}
+	q = codec.StopQuestion{Run: run, Attempt: c.Attempt, Promise: sha256.Sum256(c.Promise), Target: g.Target, Views: g.views, Floor: floor, HostBoot: c.Cold, LaterStart: true}
 	if old, ok := e.again(last); ok {
 		if q.Nonce = last; bytes.Equal(participant.QuestionBytes(old), participant.QuestionBytes(q)) {
 			return q, nil
