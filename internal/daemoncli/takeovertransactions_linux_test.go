@@ -54,6 +54,10 @@ func (l *txnLab) repeats(number uint64, from, to string, was fsapi.TransactionOu
 	}
 }
 
+// inDoubt: a session ended while the write was on its way, which only a machine with the race detector is slow enough for (patient). Each write here can
+// be done again.
+func inDoubt(err error) bool { return proofRace && errors.Is(err, fsapi.IO) }
+
 // changes is changesAt C.
 func (l *txnLab) changes(name string, n int) string {
 	l.t.Helper()
@@ -74,7 +78,7 @@ func (l *txnLab) changesAt(m int, name string, n int) string {
 		}
 		l.p.await("write "+itoa(n), func() bool { // a view that is full says no until the nodes agree on the next start
 			_, err := x.call(m, clientRoot, fsapi.Command{Operation: fsapi.Write, Object: file, Data: []byte(strconv.Itoa(n))})
-			if err != nil && !errors.Is(err, fsapi.Unavailable) {
+			if err != nil && !errors.Is(err, fsapi.Unavailable) && !inDoubt(err) {
 				x.tells()
 				l.t.Fatal(n, err)
 			}
