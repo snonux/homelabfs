@@ -148,6 +148,12 @@ A gives up claims and memory over the copies on its own disk, and no grant waits
 
 The **beginning** of a frame in a copy is such a word too, at its end or in `replica-v3/torn-evidence`, where a start put it: a node sends its journal only from the disk. The holdings of `S2` name it (`ReportHoldings.Began`), and one behind the end of its journal is `QUARANTINED(conflict)`, as a whole frame there is. What a recovery wrote is no work and says nothing. A beginning too short to show its kind, an empty file too, counts only in a journal that the report names and is not in: elsewhere nothing but a recovery writes behind it.
 
+A **seal** behind which a copy ends, cut or whole, counts as an empty beginning of the next frame: kind 0, by the same rule. One that a start set aside counts until the copy has that frame. If it is too short to name its last frame (under 40 bytes), the copy has to end at that very seal still. No honest end is denied by it:
+
+- No node sends a seal. The receiver makes its own, and only with the next frame in its hand. The sender had read that one behind the return of its append. The one other seal is of the install of a checkpoint, which covers the next frame.
+- The seal in the **own** journal is synced before the next frame is written. A crash between the two leaves it whole with nothing behind it, which is no end and no word. Then nothing was sent, so no copy has a seal there.
+- So of the crash points (own seal, its syncs, own frame, its syncs, send, seal of the copy, its syncs, frame of the copy) a copy has a seal only behind the fifth, and there the own frame is synced.
+
 | Where | What it does |
 | --- | --- |
 | The look for a plan, `D1`, `D5`, `C3`'s list of the creators | the journal ends before the cut frame. A word on this disk against it: `WAITING(discovery)`. The creator that a cut frame names is on the list |
@@ -165,7 +171,7 @@ The end stays where it is, and nobody goes on behind it, as each launch has a jo
 
 **What still waits for a whole journal:** a trim, the release of copies and claims, a checkpoint, the comparison of the copies (`replica-inspect`) and the start of transactions, at a node that serves beside such a journal.
 
-**Shown by** `TestTheSuccessorBehindACutInEachWrite` (a simulated disk: each write of B, of C and of both, and the view of both nodes with every acknowledged write), `TestAnAppendThatReturnedLeavesNoCutEnd`, `TestAReportOfACutEndCutAtEachSync`, `TestAWordHereDeniesTheCutEnd`, `TestWhatIsNoCutEndIsNoReport`; with real daemons those of [part 21](21-a-node-that-comes-back.md#the-cold-start). **Not shown:** power that really goes, and ZFS on FreeBSD.
+**Shown by** `TestTheSuccessorBehindACutInEachWrite` (a simulated disk: each write of B, of C and of both, and the view of both nodes with every acknowledged write), `TestAnAppendThatReturnedLeavesNoCutEnd`, `TestAReportOfACutEndCutAtEachSync`, `TestAWordHereDeniesTheCutEnd`, `TestWhatIsNoCutEndIsNoReport`, `TestARollIsNeverHeldForItsSeal`, `TestALostFrameBehindASealIsDenied`; with real daemons those of [part 21](21-a-node-that-comes-back.md#the-cold-start). **Not shown:** power that really goes, and ZFS on FreeBSD.
 
 ## The messages of S1 and S2
 

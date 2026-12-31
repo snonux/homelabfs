@@ -146,16 +146,15 @@ func TestReviewT15BegunBehindTheReport(t *testing.T) {
 	}
 }
 
-// A copy gets a seal only once the frame behind it came (rollIfFull), so a seal at its end, cut or whole, is a word of that frame as well.
-// Nobody asks it (finding 14). Whoever cures that turns the wants round.
-func TestReviewT15BegunShowsASealThatDeniesNothing(t *testing.T) {
+// A copy gets a seal only once the frame behind it came (rollIfFull), so a seal at its end, cut or whole, is a word of that frame as well
+// (finding 14, cured). Short ones do not say which frame that is: the copy says it.
+func TestReviewT15BegunASealDenies(t *testing.T) {
 	const seal = "/x00000000000000000000.seal"
 	for _, x := range []struct {
-		name  string
 		bytes int // of the seal, -1 is all
 		aside bool
-	}{{"cut", 30, false}, {"cut and set aside", 30, true}, {"whole", -1, false}} {
-		t.Run(x.name, func(t *testing.T) {
+	}{{0, false}, {30, false}, {79, false}, {0, true}, {30, true}, {39, true}, {40, true}, {79, true}, {-1, false}} {
+		t.Run(fmt.Sprintf("%d bytes, aside %v", x.bytes, x.aside), func(t *testing.T) {
 			b, c := newSmall(t, vfs.Lose, vfs.Lose), newSmallOf(t, id(4), vfs.Lose, vfs.Lose)
 			b.cuts, c.cuts = true, true
 			raw, err := readWholeFile(t, b.disk, segment.OriginDirectory(b.work)+seal)
@@ -173,8 +172,9 @@ func TestReviewT15BegunShowsASealThatDeniesNothing(t *testing.T) {
 					t.Fatal(c.asides(b.work), err)
 				}
 			}
-			if why, got := denied(t, b, c); got {
-				t.Errorf("it is denied now: %s", why)
+			why, got := denied(t, b, c)
+			if !got || !strings.Contains(why, "or the seal before it") || !strings.Contains(why, "frame 4") {
+				t.Errorf("denied: %v (%s)", got, why)
 			}
 		})
 	}
