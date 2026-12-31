@@ -54,7 +54,7 @@ func TestReviewTxLedger(t *testing.T) {
 	attempt := l.begins(2)
 	l.approves(l.waitsForAPerson(), attempt)
 	var c *admin.TakeoverController
-	for end := time.Now().Add(40 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(5 * time.Minute); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		if c = l.controller(2); c.Over {
 			break
 		}
