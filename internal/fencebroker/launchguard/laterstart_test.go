@@ -116,3 +116,34 @@ func TestAGuardThatDiesBehindTheRecord(t *testing.T) {
 		}
 	}
 }
+
+// The guard takes a launch a second time, also under a standing grant, as a start that failed is made again so. It says that this proves nothing about the
+// run before, and it says it of no other start.
+func TestTheGuardSaysThatALaunchRanBefore(t *testing.T) {
+	const text = "was started before (audit 1), and nothing proves"
+	w := newWorld(t)
+	said := func() bool {
+		defer func() { w.said = nil }()
+		return strings.Contains(strings.Join(w.said, "\n"), text)
+	}
+	first, second := identity(1), identity(2)
+	if w.starts(first); said() {
+		t.Error("the first start")
+	}
+	if w.starts(first); !said() {
+		t.Error("not said")
+	}
+	if _, err := w.endedBefore(first, first); !errors.Is(err, fencebroker.ErrNotFound) {
+		t.Error("the run before is proven over:", err)
+	}
+	if w.starts(second); said() {
+		t.Error("another launch")
+	}
+	if w.starts(Identity{}); said() {
+		t.Error("a launch that was drawn")
+	}
+	w.refused("over", "hfs-test0", first, fencebroker.ErrInhibited)
+	if said() {
+		t.Error("a refusal")
+	}
+}

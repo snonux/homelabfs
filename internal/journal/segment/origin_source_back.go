@@ -24,19 +24,20 @@ func (s *OriginSource) EachBack(ctx context.Context, do func(data []byte, ref re
 // EachBackIn is EachBack from frame last down to frame first, for a reader that has the others already. With an
 // error, at is the frame that could not be read, or not be reached in the time of ctx.
 func (s *OriginSource) EachBackIn(ctx context.Context, first, last uint64, do func(data []byte, ref record.NormalRef) (more bool, err error)) (at uint64, err error) {
+	return s.EachDecodedBackIn(ctx, first, last, func(data []byte, f record.NamedFrame) (bool, error) { return do(data, f.Ref) })
+}
+
+// EachDecodedBackIn is EachBackIn for a reader that wants what the frames say too: each was decoded to check it.
+func (s *OriginSource) EachDecodedBackIn(ctx context.Context, first, last uint64, do func(data []byte, f record.NamedFrame) (more bool, err error)) (at uint64, err error) {
 	for n := last; n >= max(first, 1); n-- {
 		if err := ctx.Err(); err != nil {
 			return n, err
 		}
-		data, err := s.readFrame(ctx, n)
+		data, f, err := s.readNamed(ctx, n)
 		if err != nil {
 			return n, err
 		}
-		ref, err := record.NormalReference(data)
-		if err != nil {
-			return n, err
-		}
-		if more, err := do(data, ref); err != nil || !more {
+		if more, err := do(data, f); err != nil || !more {
 			return n, err
 		}
 	}

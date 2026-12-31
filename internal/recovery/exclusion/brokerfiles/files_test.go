@@ -319,3 +319,32 @@ func TestNotSentIsOfAllCalls(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A broker of an older build has one text for a question that it cannot read, and every build has the same one. Only the whole of it counts, and only as
+// the answer to a question.
+func TestAQuestionThatTheBrokerCannotRead(t *testing.T) {
+	const older = "fencecodec: malformed artefact: question about a stop" // the builds with HFSFSQ1 and with HFSFSQ2
+	if _, err := codec.DecodeStopQuestion([]byte("HFSFSQ9\n")); err == nil || err.Error() != older {
+		t.Fatal("this build says something else to a later one:", err)
+	}
+	c, dir := client(t)
+	ask := func(ctx context.Context) error { _, err := c.RecordedStop(ctx, question()); return err }
+	submit := func(ctx context.Context) error { _, err := c.Submit(ctx, []byte("request")); return err }
+	for says, x := range map[string]struct {
+		call func(context.Context) error
+		is   bool
+	}{
+		older:                               {ask, true},
+		older + " ":                         {ask, false},
+		"fencebroker: conflict: " + older:   {ask, false},
+		"fencecodec: malformed artefact":    {ask, false},
+		"fencecodec: malformed artefact: x": {ask, false},
+	} {
+		if err := served(t, dir, &word{err: errors.New(says)}, x.call); errors.Is(err, exclusion.ErrNotUnderstood) != x.is || !errors.Is(err, exclusion.ErrRefused) || errors.Is(err, exclusion.ErrNotStopped) {
+			t.Errorf("%q: %v", says, err)
+		}
+	}
+	if err := served(t, dir, &word{err: errors.New(older)}, submit); errors.Is(err, exclusion.ErrNotUnderstood) {
+		t.Error("a request:", err)
+	}
+}

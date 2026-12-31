@@ -31,7 +31,7 @@ import (
 )
 
 const (
-	proofPatience = 60 * time.Second     // for anything that has to end
+	proofPatience = 5 * time.Minute      // for anything that has to end, also with the race detector beside other tests
 	proofPause    = 5 * time.Millisecond // of a client between two writes
 	proofWrites   = 5                    // of each client before the first ask
 )

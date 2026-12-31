@@ -352,8 +352,8 @@ func TestARestartIsTheWayOutOfALateProof(t *testing.T) {
 	}
 	r.put(r.b.GiveUpProof(t.Context(), r.VM(0), old, "a person"))
 	r.grant(later)
+	r.stop(old, 2) // behind the start of the later one it is refused
 	r.starts(later)
-	r.stop(old, 2)
 	r.denies("in the same boot", old, later, fencebroker.ErrHistory, "a later launch")
 	r.boots(machine(1, 2))
 	r.refused("not asked for", old, fencebroker.ErrHistory)

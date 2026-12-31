@@ -10,7 +10,7 @@ package workstats
 
 import "sync/atomic"
 
-var hashed, payloadHashed, encoded, recordsRead, recordBytesRead, visited, indexRecords atomic.Int64
+var hashed, payloadHashed, encoded, recordsRead, recordBytesRead, visited, indexRecords, framesRead, framesDecoded atomic.Int64
 
 // IndexRecords records n index records read or written (task g55): the index
 // does its own I/O, outside the counted file systems, so its work is counted
@@ -35,17 +35,23 @@ func RecordRead(n int) { recordsRead.Add(1); recordBytesRead.Add(int64(n)) }
 // whole-catalog pass: export, plan building, budget sums.
 func Visited(n int) { visited.Add(int64(n)) }
 
+// FrameRead records one frame of an origin journal read from the disk.
+func FrameRead() { framesRead.Add(1) }
+
+// FrameDecoded records one normal frame decoded, also one that is enclosed in another.
+func FrameDecoded() { framesDecoded.Add(1) }
+
 // Snapshot is a copy of the counters.
 type Snapshot struct {
-	HashedBytes, PayloadHashedBytes, EncodedBytes, RecordsRead, RecordBytesRead, Visited, IndexRecords int64
+	HashedBytes, PayloadHashedBytes, EncodedBytes, RecordsRead, RecordBytesRead, Visited, IndexRecords, FramesRead, FramesDecoded int64
 }
 
 // Read returns the current counters.
 func Read() Snapshot {
-	return Snapshot{hashed.Load(), payloadHashed.Load(), encoded.Load(), recordsRead.Load(), recordBytesRead.Load(), visited.Load(), indexRecords.Load()}
+	return Snapshot{hashed.Load(), payloadHashed.Load(), encoded.Load(), recordsRead.Load(), recordBytesRead.Load(), visited.Load(), indexRecords.Load(), framesRead.Load(), framesDecoded.Load()}
 }
 
 // Sub returns s minus earlier, the work done between two reads.
 func (s Snapshot) Sub(earlier Snapshot) Snapshot {
-	return Snapshot{s.HashedBytes - earlier.HashedBytes, s.PayloadHashedBytes - earlier.PayloadHashedBytes, s.EncodedBytes - earlier.EncodedBytes, s.RecordsRead - earlier.RecordsRead, s.RecordBytesRead - earlier.RecordBytesRead, s.Visited - earlier.Visited, s.IndexRecords - earlier.IndexRecords}
+	return Snapshot{s.HashedBytes - earlier.HashedBytes, s.PayloadHashedBytes - earlier.PayloadHashedBytes, s.EncodedBytes - earlier.EncodedBytes, s.RecordsRead - earlier.RecordsRead, s.RecordBytesRead - earlier.RecordBytesRead, s.Visited - earlier.Visited, s.IndexRecords - earlier.IndexRecords, s.FramesRead - earlier.FramesRead, s.FramesDecoded - earlier.FramesDecoded}
 }

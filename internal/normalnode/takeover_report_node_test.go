@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -244,11 +245,11 @@ type reservedAt struct {
 	attempt  record.UUID
 	counters uint64
 	err      error
-	reads    int
+	reads    atomic.Int64 // the watch reads too
 }
 
 func (r *reservedAt) GetReservation(_ context.Context, v fsapi.UUID) (coord.ReservationRecord, error) {
-	r.reads++
+	r.reads.Add(1)
 	if r.err != nil {
 		return coord.ReservationRecord{}, r.err
 	}
@@ -309,8 +310,8 @@ func TestAFloorBesideAnUnreadableJournal(t *testing.T) {
 			if err := n.completeFloor(t.Context(), u.auth); err != nil {
 				t.Fatal(err)
 			}
-			reads := etcd.reads
-			if err := n.completeFloor(t.Context(), u.auth); err != nil || etcd.reads != reads {
+			reads := etcd.reads.Load()
+			if err := n.completeFloor(t.Context(), u.auth); err != nil || etcd.reads.Load() != reads {
 				t.Fatalf("%v, and asked again", err)
 			}
 		})

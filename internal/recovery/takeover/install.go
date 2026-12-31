@@ -194,19 +194,10 @@ func (a *Attempt) storedEvidence(at record.Launch, q record.ReportInstall) ([]tr
 
 // Install is ReportManifest or ReportStored at one node. Whatever else than that it did it the node says is an end by its name.
 func (c Courier) Install(ctx context.Context, what uint8, at record.Launch, q record.ReportInstall) (says record.ReportInstalled, err error) {
-	if q.Look, err = c.NewID(); err != nil {
-		return says, err
-	}
-	raw, err := record.EncodeReportInstall(q)
+	c = c.waitsAs("install:", at)
+	left, err := c.question(ctx, what, at, func(look record.UUID) ([]byte, error) { q.Look = look; return record.EncodeReportInstall(q) })
 	if err != nil {
-		return says, err
-	}
-	left, err := c.push(ctx, at, record.ReportAsk{What: what}, raw)
-	if err = asks(at.Node, at, err); WaitReason(err) != "" && WaitReason(err) != noAnswerOf+at.Node.String() {
-		return says, &passing{"install:" + at.Node.String(), err}
-	}
-	if err != nil {
-		return says, err
+		return says, c.names(err)
 	}
 	invalid := func(why error) error { return person("install-invalid:"+at.Node.String(), why) }
 	if says, err = record.DecodeReportInstalled(left); err != nil {

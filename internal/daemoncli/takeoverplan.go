@@ -25,7 +25,8 @@ Asks the daemon of this node what a takeover would find now, and what blocks one
 each of the two nodes that are not A. Needs all_origin_takeover, and the daemon must run.
 Without the three names the plan is BLOCKED (NOT_NAMED), but it shows them under found.
 
-It only reads: it reserves nothing, asks no other node and stops nothing.
+It only reads: it reserves nothing and stops nothing. With the keys of a whole takeover it asks
+the other of the two nodes how much that has which this one lacks (NO_ROOM_FOR_SUCCESSOR).
 The plan promises nothing about a later moment. What this node cannot know is under
 not_known, and is never to be taken for fine.
 
@@ -91,14 +92,16 @@ func planOptionsOf(c Config) normalnode.PlanOptions {
 }
 
 // takeoverPlanHook is Config.TakeoverPlan of the admin socket. The end of the daemon ends a plan,
-// which would hold the end up otherwise.
-func takeoverPlanHook(daemon context.Context, c Config, node *normalnode.Node) func(context.Context, admin.TakeoverPlanRequest) (admin.TakeoverPlan, error) {
+// which would hold the end up otherwise. runs says whether the controller here goes on with an attempt; nil is no.
+func takeoverPlanHook(daemon context.Context, c Config, node *normalnode.Node, runs func() bool) func(context.Context, admin.TakeoverPlanRequest) (admin.TakeoverPlan, error) {
 	o := planOptionsOf(c)
 	return func(ctx context.Context, ask admin.TakeoverPlanRequest) (admin.TakeoverPlan, error) {
 		ctx, cancel := context.WithCancelCause(ctx)
 		defer cancel(nil)
 		stop := context.AfterFunc(daemon, func() { cancel(errors.New("the daemon ends")) })
 		defer stop()
+		o := o
+		o.Attempt = runs != nil && runs()
 		return node.TakeoverPlan(ctx, ask, o)
 	}
 }

@@ -59,6 +59,8 @@ type Facts struct {
 	// Activated is the activation that it keeps on its disk (normalnode.SuccessorFiles.KeepActivation), nil for none. One that it
 	// cannot read is a block.
 	Activated *record.SeenActivation
+	// Space is what its disks have room for, nil if it does not know all of its journals now: then a block of its own says so.
+	Space *record.FactsSpace
 }
 
 // seen is what a look without a line found.
@@ -121,6 +123,7 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 		l.launches(&s, here, there)
 	}
 	l.together(append([]record.UUID{own}, cmd.Supersedes...), here, there)
+	l.rooms(here, there)
 	l.preferC(cmd, s.authority, c.self().Node, other)
 	for _, f := range []Facts{here, there} {
 		if c.cfg.Close == nil || c.cfg.Close.Survey == nil { // such an attempt ends before there is a successor to serve
@@ -229,7 +232,7 @@ func (l *lines) preferC(cmd Command, a record.NormalAuthority, self, other recor
 // node is what the facts of one node alone say.
 func (l *lines) node(cmd Command, f Facts) {
 	at := f.By.Node
-	for _, b := range f.Blocks {
+	for _, b := range f.besideRooms() {
 		b.Reason = "node " + at.String() + ": " + b.Reason
 		*l = append(*l, b)
 	}

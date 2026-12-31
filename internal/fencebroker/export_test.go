@@ -3,6 +3,8 @@ package fencebroker
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"errors"
 	"testing"
 	"time"
 
@@ -106,6 +108,26 @@ func (b *Broker) grantAgain(vm record.UUID, l codec.NodeLaunch, auth record.Arti
 		return err
 	}
 	return b.writeGrant(vm, v.guard, l, auth)
+}
+
+// SubmitAgain is Submit as builds did it before a later start of the guest refused a request: also about a launch that is over by one. Their
+// stores have such requests, and their tombstones.
+func (s *StoreRig) SubmitAgain(raw []byte) (Result, error) {
+	b, d := s.r.b, record.Hash(sha256.Sum256(raw))
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	req, err := decodeRequest(raw)
+	if err != nil {
+		return Result{}, err
+	}
+	pt, err := b.bind(req)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := errors.Join(b.cfg.Store.Put(requestPath(d), raw), b.audit(EventAccepted, d, req.Target.VM, 0, "")); err != nil {
+		return Result{}, err
+	}
+	return b.resume(s.r.t.Context(), raw, d, req, pt)
 }
 
 // VerifyOn checks a completed result that stopped launch l.

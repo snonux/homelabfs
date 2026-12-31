@@ -8,9 +8,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -46,10 +48,12 @@ type Door struct {
 		idle  chan struct{} // closed when the last one ends, if End waits
 	}
 	place place
-	// Whoever has the place reads and changes these two.
-	node  *Node    // nil: no steps
-	next  *Node    // that the install brings along which has the door shut (Next)
-	asked struct { // for a person only (trace.go)
+	// Whoever has the place reads and changes these three.
+	node    *Node                       // nil: no steps
+	next    *Node                       // that the install brings along which has the door shut (Next)
+	unheard *unheard                    // so too: what the last report failed with that nobody waited for any more, nil for nothing
+	log     atomic.Pointer[slog.Logger] // of the sessions, nil before there are any
+	asked   struct {                    // for a person only (trace.go)
 		sync.Mutex
 		by map[record.UUID]askNote
 	}

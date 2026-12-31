@@ -8,8 +8,8 @@ import (
 )
 
 // Space is how much a file system holds, in bytes: all of it, and what this process may
-// still write.
-type Space struct{ Total, Free uint64 }
+// still write. Two directories with the same Device are of one file system; 0 is not known.
+type Space struct{ Total, Free, Device uint64 }
 
 // Space asks the file system that holds the root. Like every call it waits for a disk that
 // hangs. It takes no lock, so others do not wait with it.

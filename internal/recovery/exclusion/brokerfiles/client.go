@@ -17,6 +17,10 @@ import (
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
+// notUnderstood is what a broker of every build says to a question whose form it does not know, word for word: it cannot say more, as it was built before
+// that form. Only the whole text counts, so no other refusal is taken for it.
+const notUnderstood = "fencecodec: malformed artefact: question about a stop"
+
 // lookPause is between two looks for an answer.
 const lookPause = 200 * time.Millisecond
 
@@ -196,6 +200,8 @@ func (c *Client) answered(ctx context.Context, kind, name string, sent []byte) (
 			err = a.check(kind, sent)
 		}
 		switch {
+		case err == nil && kind == kindRecorded && a.Error == notUnderstood:
+			return answer{}, fmt.Errorf("%w: %w: %s", exclusion.ErrRefused, exclusion.ErrNotUnderstood, a.Error)
 		case err == nil && a.Error != "":
 			return answer{}, fmt.Errorf("%w: the broker's host says: %s", exclusion.ErrRefused, a.Error)
 		case err == nil:

@@ -11,8 +11,11 @@ func TestCountersAndSub(t *testing.T) {
 	RecordRead(20)
 	Visited(3)
 	IndexRecords(4)
+	FrameRead()
+	FrameDecoded()
+	FrameDecoded()
 	got := Read().Sub(before)
-	want := Snapshot{HashedBytes: 15, PayloadHashedBytes: 5, EncodedBytes: 7, RecordsRead: 2, RecordBytesRead: 120, Visited: 3, IndexRecords: 4}
+	want := Snapshot{HashedBytes: 15, PayloadHashedBytes: 5, EncodedBytes: 7, RecordsRead: 2, RecordBytesRead: 120, Visited: 3, IndexRecords: 4, FramesRead: 1, FramesDecoded: 2}
 	if got != want {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}

@@ -43,6 +43,18 @@ func RecordStart(s Store, vm record.UUID, l codec.NodeLaunch, k Kernel) error {
 	return appendAudit(s, AuditRecord{Event: EventStartedInTurn, VM: vm, Start: mine})
 }
 
+// StartedBefore gives the number of the last record of a start of launch l in s, zero if there is none. A start of the same launch once more is permitted,
+// under a standing grant too, but it is no later start: nothing proves the run before over.
+func StartedBefore(s Reader, l codec.NodeLaunch) (last uint64, err error) {
+	audits, err := readAudits(s)
+	for _, a := range audits {
+		if a.Event.isStart() && a.Start.Launch == l {
+			last = a.Sequence
+		}
+	}
+	return last, err
+}
+
 // RecordStart is the function of that name for a caller inside the broker process.
 func (b *Broker) RecordStart(vm record.UUID, l codec.NodeLaunch) error {
 	b.mu.Lock()
@@ -69,6 +81,21 @@ func (v vmRecords) overtaken(vm record.UUID, l codec.NodeLaunch) error {
 		}
 	}
 	return nil
+}
+
+// overBy gives the first start of another launch of vm behind the last start of l, nil if there is none. An older guard could start l again
+// behind another launch, and then l runs, though the guard of today refuses it (overtaken).
+func (v vmRecords) overBy(vm record.UUID, l codec.NodeLaunch) (mine uint64, by *AuditRecord) {
+	for i, a := range v.audits {
+		switch {
+		case !a.Event.isStart() || a.VM != vm:
+		case a.shares(l):
+			mine, by = a.Sequence, nil
+		case mine != 0 && by == nil:
+			by = &v.audits[i]
+		}
+	}
+	return mine, by
 }
 
 // kernel asks the running kernel. A broker that was given another boot is not on the machine that it was made for.
@@ -118,14 +145,29 @@ func (v vmRecords) nextStart(a AuditRecord) (AuditRecord, bool) {
 	return behind[i], true
 }
 
+// endedByStart: a later start says that t is over for good. That a question gets this as a proof needs more (succession).
+func (v vmRecords) endedByStart(t codec.Target) bool {
+	a, err := v.startOf(t)
+	if err != nil {
+		return false
+	}
+	_, later := v.nextStart(a)
+	return later
+}
+
 // succession proves that the launch of q is over because this machine, or the guest in another launch, started again since, as far as q takes that.
 // ErrNotFound is the word that it can still run, or that nothing is known; every other error is something that a person has to
 // see to. A question that takes no restart hears ErrNotFound of the last launch whatever else is wrong: that one can still be stopped.
-func (b *Broker) succession(v vmRecords, q codec.StopQuestion) (out codec.Succession, err error) {
-	t := q.Target
+func (b *Broker) succession(v vmRecords, q codec.StopQuestion) (codec.Succession, error) {
 	if b.cfg.Kernel == nil {
-		return out, fmt.Errorf("%w: this broker does not ask the kernel for its boot", ErrNotFound)
+		return codec.Succession{}, fmt.Errorf("%w: this broker does not ask the kernel for its boot", ErrNotFound)
 	}
+	return v.succession(q, b.kernel)
+}
+
+// succession is that of a broker whose kernel says which machine and boot this is. It asks that only if the answer rests on it.
+func (v vmRecords) succession(q codec.StopQuestion, kernel func() (Kernel, error)) (out codec.Succession, err error) {
+	t := q.Target
 	a, err := v.startOf(t)
 	if err != nil {
 		return out, err
@@ -134,7 +176,7 @@ func (b *Broker) succession(v vmRecords, q codec.StopQuestion) (out codec.Succes
 	if !later && !q.HostBoot {
 		return out, fmt.Errorf("%w: no later start of the guest is recorded that ends launch %v", ErrNotFound, t.Launch.Launch)
 	}
-	now, err := b.kernel()
+	now, err := kernel()
 	if err != nil {
 		return out, err
 	}
@@ -156,7 +198,7 @@ func (b *Broker) succession(v vmRecords, q codec.StopQuestion) (out codec.Succes
 	}
 	if i := slices.IndexFunc(v.audits[a.Sequence:], func(x AuditRecord) bool { return x.VM == t.VM && x.Event == EventIncident }); i >= 0 {
 		x := v.audits[a.Sequence:][i]
-		return codec.Succession{}, fmt.Errorf("%w: audit %d records one after the start of launch %v: %s", ErrIncident, x.Sequence, t.Launch.Launch, x.Detail)
+		return codec.Succession{}, fmt.Errorf("%w: audit %d records one after the start of launch %v: %q", ErrIncident, x.Sequence, t.Launch.Launch, x.Detail)
 	}
 	return out, nil
 }

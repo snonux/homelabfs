@@ -122,6 +122,9 @@ func (s *replicationServe) openTakeoverControl(ctx context.Context, c Config) (_
 	return t, nil
 }
 
+// attemptRuns: the controller of this node goes on with an attempt, and has sessions with the other one for it.
+func (t *takeoverControl) attemptRuns() bool { return t != nil && t.runner.At().Runs }
+
 // begunHere is TakeoverOptions.Begun, nil without the certificate of a controller. A question before the controller has
 // opened its logs is a wait.
 func (s *replicationServe) begunHere(c Config) func(context.Context, record.UUID, record.Hash) ([]record.Launch, error) {

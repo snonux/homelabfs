@@ -60,6 +60,25 @@ func (p *planLooks) begin(stop context.CancelFunc, look func() planDisk) (<-chan
 	return out, nil
 }
 
+// beginBehind is begin, but it waits for a look that runs already, up to the end of ctx. A person makes the plan at both nodes, and each asks
+// the other one, so two looks meet at a disk that is well.
+func (p *planLooks) beginBehind(ctx context.Context, look func() planDisk) (<-chan planDisk, error) {
+	for {
+		out, err := p.begin(nil, look)
+		if !errors.Is(err, ErrPlanHangs) {
+			return out, err
+		}
+		p.mu.Lock()
+		done := p.done
+		p.mu.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return nil, err
+		}
+	}
+}
+
 // end lets no look begin any more, and waits for the one that runs until then at the latest. Its
 // context has to be over.
 func (p *planLooks) end(then time.Time) error {
@@ -91,12 +110,18 @@ func (p *planLooks) end(then time.Time) error {
 // planDiskInTime is planDisk, or what the RAM knows and planDisk.hangs. It returns planGrace
 // behind ctx at the latest.
 func (n *Node) planDiskInTime(ctx context.Context, a record.NormalAuthority, hash record.Hash) planDisk {
-	return n.diskInTime(ctx, nil, cmp.Or(n.takeover.looks.grace, planGrace), hash, func() planDisk { return n.planDiskWithRoom(ctx, a, hash) })
+	out, err := n.takeover.looks.beginBehind(ctx, func() planDisk { return n.planDiskWithRoom(ctx, a, hash) })
+	return n.diskOfLook(ctx, cmp.Or(n.takeover.looks.grace, planGrace), hash, out, err)
 }
 
 // stop is that of planLooks.begin.
 func (n *Node) diskInTime(ctx context.Context, stop context.CancelFunc, grace time.Duration, hash record.Hash, look func() planDisk) planDisk {
 	out, err := n.takeover.looks.begin(stop, look)
+	return n.diskOfLook(ctx, grace, hash, out, err)
+}
+
+// diskOfLook waits for out, which a look gives that began. err is why none did.
+func (n *Node) diskOfLook(ctx context.Context, grace time.Duration, hash record.Hash, out <-chan planDisk, err error) planDisk {
 	busy := err != nil
 	if err == nil {
 		select {

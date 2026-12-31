@@ -15,10 +15,10 @@ func TestSpaceOf(t *testing.T) {
 		want        Space
 		bad         bool
 	}{
-		{4096, 100, 40, Space{409600, 163840}, false},
-		{4096, 100, 0, Space{409600, 0}, false},
-		{4096, 100, -3, Space{409600, 0}, false}, // root's reserve is in use
-		{1 << 40, math.MaxUint64, math.MaxInt64, Space{math.MaxUint64, math.MaxUint64}, false},
+		{4096, 100, 40, Space{Total: 409600, Free: 163840}, false},
+		{4096, 100, 0, Space{Total: 409600, Free: 0}, false},
+		{4096, 100, -3, Space{Total: 409600, Free: 0}, false}, // root's reserve is in use
+		{1 << 40, math.MaxUint64, math.MaxInt64, Space{Total: math.MaxUint64, Free: math.MaxUint64}, false},
 		{0, 100, 40, Space{}, true},
 		{4096, 0, 0, Space{}, true},
 	} {
@@ -40,7 +40,7 @@ func TestOSSpace(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := s.Space(t.Context())
-	if err != nil || got.Total != uint64(stat.Blocks)*blockSize(&stat) || got.Free > got.Total {
+	if err != nil || got.Total != uint64(stat.Blocks)*blockSize(&stat) || got.Free > got.Total || got.Device == 0 {
 		t.Errorf("%+v %v, want a total of %d blocks", got, err, stat.Blocks)
 	}
 	ended, cancel := context.WithCancel(t.Context())

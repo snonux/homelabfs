@@ -289,7 +289,7 @@ func startServeAdmin(ctx context.Context, c Config, node *normalnode.Node, insta
 	addServeHooks(&config, c, node, snapshot, catchUp, watch, gate, takeover)
 	addLabStatus(&config, c, node, lab)
 	if c.AllOriginTakeover {
-		config.TakeoverPlan, config.TakeoverCommand = takeover.withFloors(takeoverPlanHook(ctx, c, node)), takeover.hook()
+		config.TakeoverPlan, config.TakeoverCommand = takeover.withFloors(takeoverPlanHook(ctx, c, node, takeover.attemptRuns)), takeover.hook()
 	}
 	if err := applyAdminPolicy(c, &config, a, installed); err != nil {
 		return nil, err
