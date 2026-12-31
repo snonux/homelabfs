@@ -99,7 +99,7 @@ func TestR9D56C5LeftoverClaims(t *testing.T) {
 		t.Fatal(code)
 	}
 	for range 3 {
-		if err := w.p.pass(t.Context()); err != nil && !errors.Is(err, errCheckpointIdle) {
+		if err := w.p.timed(t.Context()); err != nil { // as the loop does: an idle turn clears the mark of the one that kept the claims
 			t.Fatal(err)
 		}
 		if _, code := w.r9Writes(file, 1); code != fsapi.NoSpace {
