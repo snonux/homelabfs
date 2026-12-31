@@ -253,3 +253,42 @@ func TestReviewStop2FindingALostSyncLeavesAGap(t *testing.T) {
 		}
 	}
 }
+
+// A set over a copy that is not there and cannot be filled is refused, but only after copyWait, all of it with the gate closed. Before
+// awaitNew the inventory refused it at once.
+func TestReviewStop2ASetWaitsForACopyWithTheGateClosed(t *testing.T) {
+	w := newWorld(t, 9400, false)
+	n, gate := withGate(w.clientWorld, w.p)
+	w.more(2)
+	w.checkpointAtB()
+	w.more(4)
+	w.net.settle()
+	if err := w.copies.feed(roleC, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := gate.Close(t.Context(), w.authority.Closure); err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	_, err := n.CheckpointCapturer(gate.generation).Capture(t.Context(), w.authority.Closure)
+	t.Logf("refused after %v of %v: %v", time.Since(began), w.p.copyWait, err)
+	if err == nil {
+		t.Fatal("captured without B's journal")
+	}
+}
+
+// What the bookkeeping before a DURABLE costs if a replica is away, so that nothing is ever let go.
+func BenchmarkReviewStop2TellBefore(b *testing.B) {
+	own := &ownJournals{}
+	for i := range keptOwn {
+		own.checkpoints = append(own.checkpoints, sentFrame{record.NormalRef{Sequence: uint64(i + 2)}, nil})
+	}
+	tr := &catchUpTransport{own: own, table: newProgressTable()}
+	d := &told{upTo: keptOwn + 2}
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := tr.sendOwn(b.Context(), carrierLink{}, d); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
