@@ -197,8 +197,8 @@ before it, an ID that the ledger does not have as retired, a last claim that is 
 
 ### What a pass reads
 
-Of the producer beside clients, since 2026-12-24 (9d5, 6c4b). Every pass that writes reads every byte of the claim artifacts and of the
-streams, **once**; it does not hold them.
+Of the producer beside clients, since 2026-12-24 (9d5, 6c4b). Every pass that writes reads every byte of the claim artifacts **once**, and of the
+streams what is new and a part of the rest (8r3, 2026-12-31). It does not hold them.
 
 - **Claim artifacts** (`baseline.Decoded`). The first time one is met, it is decoded and checked in full. After that its bytes are read and
   hashed in each pass. *What that proves:* the name is the SHA-256 of the bytes, so equal bytes are the bytes that were decoded, and each check that depends
@@ -208,10 +208,10 @@ streams, **once**; it does not hold them.
   loses its proof, the log names file and slots, and the bytes are never decoded. A change after the read of a pass is found by the next one.
 - **The order.** The old artifacts are read before anything is written, by the look for the checkpoint to build on. The new one is read
   back after it was written, with the baseline, both manifests and `CURRENT`.
-- **The streams.** Each frame is read and checked. In memory stay only the frames of the slots after the checkpoint before, and its first and last
-  position of each stream: a manifest names nothing else. If a frame were wrongly dropped, the capture would fail for want of it.
-- **Cost,** simulated disk, writes of 16 KiB, slot 320: 0.22 s instead of 0.81, 22 reads instead of 41. Known claims come at about 460 MB/s, decoded
-  ones at 95. Most of the rest is decoding the streams, and it still grows with the history.
+- **The streams.** Read whole once in a lifetime; then a pass begins behind a *mark* (each 128 frames, the last 32) before all it needs: frames after the checkpoint before,
+  its unresolved grants, and frames of claims that leave the view or that A's memory forgets. Without such a mark, or if its frame cannot be read, it reads the whole stream. In
+  memory stay only the frames that a manifest can name, and each end. Of the older frames each pass reads the next 512 (4 MiB) again: a damaged one still fails it, only later.
+- **Cost:** known claims come at about 460 MB/s, decoded ones at 95: this part, the smaller one, still grows with the history. The frames that a pass reads do not.
 - **The lease** (`VerifyArchive`) takes a baseline of version 2 only with all its claim artifacts, each decoded.
 
 ### Healing

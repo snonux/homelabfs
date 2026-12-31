@@ -98,7 +98,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/8r3.md) · needs `hb5`
 
 - State: Its parts are the tasks `hb5` and `rc5`.
-- Next: Close it when `hb5` is done; check its goal in the notes first. Open: a checkpoint of A reads the whole history, so on a long journal it takes longer than the view has room for, and writes are refused meanwhile (newest note).
+- Next: Close it when `hb5` is done; check its goal in the notes first.
 
 ### mb5: Launch guard: a VM starts only where its volume is allowed
 
