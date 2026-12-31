@@ -6,18 +6,19 @@ package takeover
 import (
 	"context"
 	"crypto/sha256"
-	"errors"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
-// Looks are the names of the questions of one step whose last answer was BUSY. A node keeps what it left under the name, so work that
-// is longer than a whole try of the controller ends only if the next try asks by the same one.
+// Looks are the names of the questions of one step that have no answer yet but BUSY. A node keeps what it left under the name, so work that
+// is longer than a whole try of the controller ends only if the next try asks by the same one. That is so too if the last ask had no answer
+// at all, as a new session between the two nodes ends the older one.
 //
-// The answer to a kept name is never one that somebody had before: any other answer than BUSY, also none, ends the name. It is of the
+// The answer to a kept name is never one that somebody had before: any other answer than BUSY that came here ends the name. It is of the
 // same question at the same launch, and of the step that still runs, as steps only go forward (Attempt.once). It can be as old as the
-// first BUSY. Meanwhile nobody but that launch writes to its disk, and only at an ask of this attempt, while each ask, also one that is
-// answered from what was left, is held against the launch, the promise and an emergency first.
+// first ask by the name; only the word that a node serves is of now each time. Meanwhile nobody but that launch writes to its disk, and
+// only at an ask of this attempt, while each ask, also one that is answered from what was left, is held against the launch, the promise and
+// an emergency first.
 type Looks map[oneQuestion]record.UUID
 
 // oneQuestion is what is asked of a launch, without the name.
@@ -44,15 +45,16 @@ func (c Courier) question(ctx context.Context, what uint8, at record.Launch, enc
 	if err != nil {
 		return nil, err
 	}
+	heard, ask := false, c.Ask
+	c.Ask = func(ctx context.Context, q ReportCall) (record.ReportPart, error) {
+		part, err := ask(ctx, q)
+		heard = heard || err == nil && (part.By != at || part.State != record.ReportBusy && part.State != record.ReportMore) // MORE is of the way there
+		return part, err
+	}
 	left, err := c.push(ctx, at, record.ReportAsk{What: what}, raw)
 	delete(c.Looks, q)
-	if c.Looks != nil && isBusy(err) {
+	if c.Looks != nil && !heard {
 		c.Looks[q] = look
 	}
 	return left, err
-}
-
-func isBusy(err error) bool {
-	says := new(reportSays)
-	return errors.As(err, &says) && says.part.State == record.ReportBusy
 }

@@ -1,7 +1,7 @@
 package normalnode
 
 // The second look of the independent reviews of the long look and of the room (task ad5; docs/reviews/REVIEW-ad5-long-look.md and
-// REVIEW-ad5-seal-and-room.md). A test with Shows in its name holds a gap, and its cure turns it round.
+// REVIEW-ad5-seal-and-room.md). A test with Shows in its name held a gap, and its cure turned it round.
 
 import (
 	"context"
@@ -10,12 +10,14 @@ import (
 	"log/slog"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -41,9 +43,9 @@ func busyTry(way takeover.Courier, what uint8) takeover.Courier {
 	return way
 }
 
-// Finding 8 of the long look: successorServer.tells looks at each ask whether the node still serves ("what served once can have been stopped since"), and V1 asks
-// C once more for just that (partnerServesStill). An answer that is kept behind BUSY goes past it: the node says that it serves, and its server
-// was not asked. Before the cure of finding 3 that was so within one try, now it has no limit in time.
+// Finding 8 of the long look, turned round: successorServer.tells looks at each ask whether the node still serves ("what served once can have been stopped since"),
+// and V1 asks C once more for just that (partnerServesStill). An answer that is kept behind BUSY does not go past it. An end is kept, or nobody
+// would hear one that comes behind its ask each time.
 func TestReviewSecondLookShowsServesFromMemory(t *testing.T) {
 	z := behindI4(t, 950)
 	way := busyTry(z.courier(), record.ReportServe)
@@ -55,14 +57,19 @@ func TestReviewSecondLookShowsServesFromMemory(t *testing.T) {
 		t.Fatalf("a whole try: %v", err)
 	}
 	z.servers[0].err = errors.New("it served the successor, and does not any more") // as tells says it
-	if err := ask(); err != nil {
-		t.Fatalf("the gap is closed, turn this round: %v", err)
+	if err := ask(); takeover.WaitReason(err) == "" {
+		t.Fatalf("the node says how it is: %v", err)
 	}
-	if n := len(z.servers[0].calls); n != 1 {
+	if n := len(z.servers[0].calls); n != 2 {
 		t.Fatalf("its server was asked %d times", n)
 	}
+	z.servers[0].err = ErrNotActivated
+	way = busyTry(z.courier(), record.ReportServe)
 	if err := ask(); takeover.WaitReason(err) == "" {
-		t.Fatalf("under a new name the node says how it is: %v", err)
+		t.Fatalf("a whole try: %v", err)
+	}
+	if err := ask(); takeover.EndName(err) == "" || len(z.servers[0].calls) != 3 {
+		t.Fatalf("an end of the work behind its ask: %v, %d calls", err, len(z.servers[0].calls))
 	}
 }
 
@@ -131,8 +138,8 @@ func TestReviewSecondLookALateFrameBehindS5(t *testing.T) {
 	}
 }
 
-// Finding 8 of the room: "make the plan at the other node that lives, too". Since a plan asks the other node, one there at the same moment finds its own disk
-// at work for the first, and says BLOCKED (DISK_HANGS) of a disk that is well.
+// Finding 8 of the room, turned round: "make the plan at the other node that lives, too". Since a plan asks the other node, one there at the same moment finds its
+// own disk at work for the first. It waits for that look, and does not say DISK_HANGS of a disk that is well.
 func TestReviewSecondLookShowsTwoPlansMeet(t *testing.T) {
 	h, n := inRole(t, roleC)
 	h.grants.say(nil)
@@ -160,18 +167,21 @@ func TestReviewSecondLookShowsTwoPlansMeet(t *testing.T) {
 	told := make(chan record.TakeoverFacts, 1)
 	go func() { told <- n.tellFacts(t.Context(), record.Launch{Node: id(3), Incarnation: id(77)}) }() // the plan of the other node
 	<-at
-	got := names()
-	close(on)
+	go func() {
+		time.Sleep(50 * time.Millisecond) // the plan here finds the other look at work
+		close(on)
+	}()
+	if got := names(); slices.Contains(got, BlockDiskHangs) {
+		t.Fatal(got)
+	}
 	if f := <-told; f.State != record.FactsTold {
 		t.Fatalf("%+v", f)
 	}
-	if !slices.Contains(got, BlockDiskHangs) {
-		t.Fatalf("the gap is closed, turn this round: %v", got)
-	}
 }
 
-// Finding 9 of both reports: a plan at the node of the controller dials the other node, and the session of the controller there ends, as there is one for
-// each direction. The ask that it had out has no answer, and that ends the name of the question (kept_look.go): the work of that node is lost.
+// Finding 9 of both reports, turned round: a dial from the node of the controller to the other node ends the session of the controller there, as there is one for
+// each direction. So a plan dials nobody while an attempt runs, and says so. For the moment before the attempt, and for each other dial, an ask
+// without an answer does not end the name of the question (TestANameStaysOnlyWhileTheNodeIsBusy).
 func TestReviewSecondLookShowsAPlanEndsTheSessionOfAController(t *testing.T) {
 	h, _ := gatedNode(t)
 	h.cfg.Transport.Takeover = true
@@ -195,10 +205,56 @@ func TestReviewSecondLookShowsAPlanEndsTheSessionOfAController(t *testing.T) {
 	select {
 	case <-c.Done():
 	case <-time.After(10 * time.Second):
-		t.Fatal("the gap is closed, turn this round")
+		t.Fatal("both sessions go on, so a plan could ask")
 	}
 	if err := c.Send(t.Context(), record.Hash{1}, id(12), record.TakeoverQuestion{Ask: id(71)}); err == nil {
 		t.Fatalf("session %v still goes", e.Session)
+	}
+	dials, away := 0, errors.New("not in this test")
+	n.takeover.fence = &fenceSide{route: TakeoverRoute{NewID: func() (record.UUID, error) { return id(72), nil },
+		Dial: func(context.Context, record.UUID) (participant.Ends, participant.Carrier, error) {
+			dials++
+			return participant.Ends{}, nil, away
+		}}}
+	defer func() { n.takeover.fence = nil }()
+	f := planGood(t)
+	f.installed = false // the test has no normal session
+	if _, err := n.planOther(t.Context(), f); err == nil || dials > 1 {
+		t.Fatalf("without an attempt: %d dials, %v", dials, err)
+	}
+	was := dials
+	f.o.Attempt = true
+	if _, f.disk.otherErr = n.planOther(t.Context(), f); f.disk.otherErr == nil || dials != was {
+		t.Fatalf("beside an attempt: %d dials, %v", dials, f.disk.otherErr)
+	}
+	if !slices.ContainsFunc(f.notKnown(), func(l admin.PlanLine) bool {
+		return l.Name == UnknownSpace && strings.Contains(l.Reason, "an attempt of this node runs")
+	}) {
+		t.Fatalf("%+v", f.notKnown())
+	}
+}
+
+// Finding 10 of the room: why the other node did not say its space, in words of its own for each.
+func TestWhyTheOtherNodeSaidNoSpace(t *testing.T) {
+	f := planGood(t)
+	said := takeover.Facts{By: record.Launch{Node: id(4)}, Authority: f.authority, Asks: record.AsksLast, Space: &record.FactsSpace{Slots: 3}}
+	if s, err := spaceSaid(said, f.hash); err != nil || s != said.Space {
+		t.Fatal(s, err)
+	}
+	for want, change := range map[string]func(*takeover.Facts){
+		"runs under another authority": func(x *takeover.Facts) {
+			x.Authority.Volumes = slices.Clone(x.Authority.Volumes)
+			x.Authority.Volumes[0].Epoch++
+		},
+		"cannot be read":    func(x *takeover.Facts) { x.Authority = record.NormalAuthority{} },
+		"an older build":    func(x *takeover.Facts) { x.Space, x.Asks = nil, record.AsksLast-1 },
+		"does not know all": func(x *takeover.Facts) { x.Space = nil },
+	} {
+		x := said
+		change(&x)
+		if _, err := spaceSaid(x, f.hash); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "%!") || !strings.Contains(err.Error(), x.By.Node.String()) {
+			t.Errorf("%s: %v", want, err)
+		}
 	}
 }
 
