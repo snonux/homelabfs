@@ -450,7 +450,7 @@ enrolment names, and send the same request.
 ## What is open
 
 `hfs-fence broker-show -store DIR -copy DIR`, as root on f3, shows the open operations and what a run of `broker-end`
-would do. It takes no lock, writes nothing and opens no key. It says *not looked at* for the inventory, the Authorizer
+would do, and the launches of each guest. It takes no lock, writes nothing and opens no key. It says *not looked at* for the inventory, the Authorizer
 and the kernel's word on the clock.
 
 | Exit | Meaning |
@@ -464,6 +464,11 @@ and the kernel's word on the clock.
 *Accepted under ANOTHER allowlist* means that somebody replaced the allowlist, which needs a new store: only the old one, in both
 places, lets a recorded exit be completed. *ANOTHER policy* means that this program is not the build that accepted the operation: end it with that build.
 *The proof is stored* means that only the plan of the named run is needed.
+
+**Before `takeover-start --stops-recorded`** read `launches`, on the host of the guests. It says for each guest whether the flag is true, and of each launch that was started or stopped whether it is *over*, by its
+stop or by the later start in the named audit record, as the broker would find it now. The last launch need not be over. If the command refused with
+`no-recorded-stop`, look for the launch that it named: one that is not in the list is not proven. *Over only for a cold start* means that this host started again since: a later start
+proves nothing then, and only `--cold` takes it. The broker still asks the inventory and the host, so it can refuse what is *over* here.
 
 **To end it:** `hfs-fence broker-end -store DIR -copy DIR -plans FILE -apply`, as root on f3. **Not run yet, and not without a reviewed run sheet.**
 It stops no guest and allows none. It ends what is over, waits up to 120 s for the rest and completes an exit whose proof is stored; meanwhile every start of the three guests is refused.

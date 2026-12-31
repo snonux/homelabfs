@@ -154,7 +154,7 @@ that. It would lose: availability (no stop and no launch while that host or the 
 **Permission.** Only nil from `PermitLaunch` permits a launch, and the guard's `RecordStart` asks it; the broker's `CheckLaunch` is the same function. It demands a VM of the allowlist and a launch of that VM's node, records that agree, no
 open operation, and either no tombstone or the newest confirmed grant for exactly that launch. A readable guard (`ReadGuard`) or agreeing records (`CheckRecords`) permit nothing.
 
-**`hfs-fence broker-show`** reads this way: it takes no lock, writes nothing and opens no key. It lists the open operations and what a run of `broker-end` would do; [the
+**`hfs-fence broker-show`** reads this way: it takes no lock, writes nothing and opens no key. It lists the open operations, what a run of `broker-end` would do, and which launches of each guest a broker could prove over; [the
 runbook](../lab/Fence-store.md#what-is-open) has its exit statuses.
 
 ## Launch guard
