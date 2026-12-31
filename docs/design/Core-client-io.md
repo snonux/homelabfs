@@ -85,7 +85,7 @@ operation was rolled back." So three answers must stay apart:
 | Event | New calls | Calls in flight |
 |---|---|---|
 | O's gate closes (session with M ended, failed sync) | `Unavailable` | write: `IO`, in doubt. Read: `Unavailable` |
-| B away, O is not A | go on: O's disk and A's memory hold them. Not for long if A's disk lacks B's last frames ([a full view](Core-client-release.md)) | go on |
+| B away, O is not A | go on: O's disk and A's memory hold them. Not for long if A's disk lacks B's last frames ([a full view](Core-client-release.md#the-frames-go-and-a-full-view-says-later-6c5e)) | go on |
 | B away, O is A | wait or `Unavailable` | in doubt |
 | Another node holds the slot for longer than `slotHolderWait` | write: `Unavailable`. Read: goes on | the same |
 | O stops cleanly | `Unavailable` | done, or `Unavailable`: not done |

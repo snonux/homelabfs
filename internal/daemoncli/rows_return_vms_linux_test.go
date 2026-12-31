@@ -17,7 +17,7 @@ const (
 // A part of R07, and of R05 what is about the node that was away: the wire of A is cut while clients write through B and C, so that the
 // end of its journal is nowhere else, and A loses its power. That end is what A itself writes, such as grants, and no data of a client. C
 // takes over with B. A comes back as a node that keeps copies, and gets what C wrote meanwhile. Its old journal stays on its disk, the end
-// of it reaches no other node, and what the clients of B left does not change by it: neither at C, nor at A, which serves behind a second
+// of it is in no copy at B or C, and what the clients of B left does not change by it: neither at C, nor at A, which serves behind a second
 // takeover with C, once B has lost its power.
 func TestLabRowOldOwnerReturnsThreeVMs(t *testing.T) {
 	x := newRowVMs(t)

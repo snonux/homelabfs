@@ -7,7 +7,7 @@
 > shown later, evidence and verdicts, how to run it, windows, rows in VMs (since 2026-12-30:
 > clients that write while a node, its links or etcd fail).
 
-Status, 2026-12-30: window 1 is built and rehearsed with real daemons, on one Linux
+Status, 2026-12-31: window 1 is built and rehearsed with real daemons, on one Linux
 machine and on three FreeBSD VMs (section 6). Since then fourteen rows have tests with writing
 clients, on three FreeBSD VMs only ([section 8](#8-rows-in-vms)). **Nothing has run on the lab**, and f3
 carries production, so no window opens there until Paul decides how lab work goes on.
@@ -214,4 +214,4 @@ later one that was confirmed; that looks like a loss of the later one, so the lo
 | `TakeoverRace` | part of F05 | A dies, and the command is given at B and at C at the same moment. One attempt gets the volume and finishes. The other command is refused or its attempt ends, and it stops nobody. Only C serves, with every confirmed call | both attempts at etcd together (`TestTakeoverTwoCommandsAtOnce`, in one process), the replacement of a partner, a fourth node, and a client that moves its mount |
 
 F01, a cut-off A, is `TestLabTakeoverCutOffThreeVMs`. **Not there yet:** R06 (several volumes on three nodes), and R03: its test
-is written, and found a takeover that never ends (`ad5` repairs it).
+is written, is red and is not in the tree: it found a takeover that never ends (`ad5` repairs it).

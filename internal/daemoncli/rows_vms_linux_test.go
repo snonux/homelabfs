@@ -338,7 +338,7 @@ func TestLabRowLaggingSuccessorThreeVMs(t *testing.T) {
 	x := newRowVMs(t)
 	hold := x.client(2) + "/hold " + x.client(2) + "/rows-hold"
 	x.on(2, nil, "touch "+hold)
-	x.rests(2)
+	x.restsWell(2)
 	x.cuts(2, wireOff)
 	x.on(2, nil, "rm "+hold)
 	x.quiet("C is cut off", 2)
