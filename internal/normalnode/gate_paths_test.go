@@ -180,6 +180,8 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"client_checkpoint.go cutWish.take: c.serial",
 			"client_checkpoint.go cutWish.take: machine.Between",
 			"client_checkpoint.go cutWish.take: machine.Coverage",
+			"copy_fill.go checkpointEvidence.awaitNew: machine.Coverage",
+			"copy_fill.go checkpointEvidence.awaitNew: serial.Sequence",
 			"client_retire.go checkpointer.takeTurn: serial.Sequence",
 			"run_retire.go CatchUp.takeBelow: serial.Sequence",
 			"run_retire.go closure.forgetPhases: serial.Sequence",
@@ -469,6 +471,7 @@ func TestWhoShowsACut(t *testing.T) {
 		"refused: a snapshot, a checkpoint": {
 			"snapshot_gate.go Node.SnapshotConflict: published.Newest",
 			"client_checkpoint.go cutWish.take: machine.Coverage",
+			"copy_fill.go checkpointEvidence.awaitNew: machine.Coverage", // which copies to fill
 			"client_checkpoint.go cutWish.take: published.Newest",
 			"client_checkpoint.go cutWish.take: view.CheckpointState",
 			"snapshot_view.go SnapshotGate.cut: machine.Coverage",

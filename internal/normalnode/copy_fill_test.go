@@ -27,6 +27,7 @@ type gapWorld struct {
 	fails     func(frame []byte) error // before a frame of A's memory reaches the receiver, or nil
 	beside    [][]byte                 // B's receiver checkpoints
 	from      uint64                   // where A's copy of B ends
+	first     *record.NormalRef        // what B's manifest names, or nil
 }
 
 func newGapWorld(t *testing.T, seed uint64) *gapWorld {
@@ -51,7 +52,7 @@ func newGapWorld(t *testing.T, seed uint64) *gapWorld {
 }
 
 func (w *gapWorld) filler() *copyFiller {
-	return &copyFiller{kept: &w.kept, connected: func(record.Launch) bool { return w.connected },
+	return &copyFiller{kept: &w.kept, begins: w.begins, limits: w.nodes[roleB].r.roles.cfg.Journals.(*SharedJournals).limits, connected: func(record.Launch) bool { return w.connected },
 		through: func(s record.OriginStream) uint64 { return w.copies.rcv.Status(s).Through },
 		ingest: func(ctx context.Context, _ uint64, frame []byte) (receiver.Reply, error) {
 			if w.fails != nil {
@@ -61,6 +62,13 @@ func (w *gapWorld) filler() *copyFiller {
 			}
 			return w.copies.rcv.Ingest(ctx, w.nodes[roleA].launch.Node, frame)
 		}}
+}
+
+func (w *gapWorld) begins(node record.UUID) (record.NormalRef, bool) {
+	if w.first == nil || node != w.nodes[roleB].launch.Node {
+		return record.NormalRef{}, false
+	}
+	return *w.first, true
 }
 
 func (w *gapWorld) streamOf(i int) record.OriginStream {
@@ -330,5 +338,105 @@ func TestAStopHandsTheLastFramesOver(t *testing.T) {
 	c.svc[roleB].handOver()
 	if took := time.Since(began); took > handOverLimit/2 {
 		t.Fatal(took)
+	}
+}
+
+// newWorld is a gapWorld in which A has no copy of B at all. B's journal begins as a takeover
+// leaves it if opened.
+func newWorld(t *testing.T, seed uint64, opened bool) *gapWorld {
+	t.Helper()
+	w := &gapWorld{retireWorld: newRetireWorld(t, seed, 4, rolls)}
+	w.p.filler = func() *copyFiller { return w.filler() }
+	if opened {
+		journals := w.nodes[roleB].r.roles.cfg.Journals.(*SharedJournals)
+		if err := journals.begin(t.Context(), w.streamOf(roleB), w.nodes[roleB].launch); err != nil {
+			t.Fatal(err)
+		}
+		w.first = &journals.frames.begun(w.streamOf(roleB))[0].Last
+	}
+	return w
+}
+
+// B stops before its first delivery: A makes the copy before it looks which ones there are.
+// The opening of B's journal is in no message, and only one that B named is taken.
+func TestACopyThatIsNotThereYetIsFilled(t *testing.T) {
+	for _, opened := range []bool{false, true} {
+		w := newWorld(t, 20530, opened)
+		w.more(2)
+		w.checkpointAtB()
+		w.more(4)
+		w.net.settle()
+		if err := w.copies.feed(roleC, nil); err != nil {
+			t.Fatal(err)
+		}
+		w.stays(w.p.pass(t.Context()), "is not in A's memory")
+		w.hears(w.beside...)
+		if opened {
+			named := *w.first
+			w.first = nil
+			w.stays(w.p.pass(t.Context()), "frame 1 of node")
+			w.first = &record.NormalRef{}
+			*w.first = named
+			w.first.SHA256[0]++
+			w.stays(w.p.pass(t.Context()), "frame 1 of node")
+			w.first = &named
+		}
+		w.mustPass(w.p)
+		w.keeps("the pass")
+		if err := w.copies.feed(roleB, nil); err != nil || w.copies.rcv.Status(w.streamOf(roleB)).State != receiver.StateOK {
+			t.Fatal(err)
+		}
+		w.crashed(w.published())
+	}
+}
+
+// After a takeover B has a journal with one frame. If it stops then, the others write on.
+func TestANodeThatOnlyBeganItsJournal(t *testing.T) {
+	w := newWorld(t, 20532, true)
+	cl := w.closureOfA()
+	e := &checkpointEvidence{p: w.p, a: w.authority, generation: w.generation()}
+	if err := e.awaitNew(t.Context(), cl); err != nil || w.end() != 1 {
+		t.Fatal(err, w.end())
+	}
+}
+
+// A frame of B's launch before is not one of two different frames.
+func TestAFrameOfAnotherLaunch(t *testing.T) {
+	w := newGapWorld(t, 20533)
+	w.hears(w.beside...)
+	s := w.covered()
+	s.Holder.Incarnation[0]++
+	w.stays(w.fill(s), "is of another launch")
+}
+
+// The other nodes write on while a node stops. It hands over what it had then, and ends.
+func TestAStopUnderWritesEnds(t *testing.T) {
+	c := newCatchUpWorldWith(t, 20534, CatchUpOptions{Interval: time.Hour}, catchUpLimits, func(*catchUpWorld) {})
+	c.openAll()
+	c.write(roleB, 3)
+	c.until("rounds everywhere", func() bool {
+		return !slices.ContainsFunc(c.svc[:], func(s *CatchUp) bool { return s.current() == nil })
+	})
+	done, wrote := make(chan time.Duration, 1), 0
+	go func() {
+		began := time.Now()
+		c.svc[roleB].handOver()
+		done <- time.Since(began)
+	}()
+	c.until("the end of the hand-over", func() bool {
+		select {
+		case took := <-done:
+			if took >= handOverLimit {
+				t.Errorf("it took %v, and %d more frames came", took, wrote)
+			}
+			return true
+		default:
+			c.write(roleB, 1)
+			wrote++
+			return false
+		}
+	})
+	if got := c.svc[roleA].current().receiver.Status(c.own(roleB).Stream()).Through; got < 3 {
+		t.Errorf("A has %d frames of B", got)
 	}
 }
