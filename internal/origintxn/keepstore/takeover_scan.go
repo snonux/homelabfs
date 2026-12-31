@@ -15,7 +15,6 @@ import (
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
-	"git.buetow.org/homelabfs/internal/recovery/selection"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -25,8 +24,8 @@ import (
 // scanBuffer is how much of the evidence is in memory at a time, beside one frame.
 const scanBuffer = 1 << 20
 
-// scanTakeover takes exactly the bytes that decodeTakeover takes, from the first size ones of r, and gives what they say without a frame, and
-// their hash. each, if it is not nil, gets every frame of the journals and of the equivalents; it may not keep it. An error of r comes back
+// scanTakeover takes exactly the bytes that decodeTakeover takes, from the first size ones of r, and gives the successor, those before it and
+// where they began, and their hash. All else is checked and dropped, as a damaged length can make any list as long as all that follows. each, if it is not nil, gets every frame of the journals and of the equivalents; it may not keep it. An error of r comes back
 // as it is.
 func scanTakeover(r io.Reader, size int64, each func(raw []byte) error) (t origintxn.Takeover, digest record.Hash, err error) {
 	sum := sha256.New()
@@ -64,6 +63,14 @@ func (f *failsFirst) Read(p []byte) (int, error) {
 		f.err = err
 	}
 	return n, err
+}
+
+// drop holds one part of the takeover against t, which has what comes before all lists.
+func (c *takeoverCodec) drop(t *origintxn.Takeover, part origintxn.Takeover) {
+	if c.err == nil {
+		part.Successor, part.Predecessors, part.Baseline, part.Start = t.Successor, t.Predecessors, t.Baseline, t.Start
+		c.fail(part.Check())
+	}
 }
 
 // scans is each for frames, none of which it keeps. own are those of the journals.
@@ -144,16 +151,14 @@ func (c *takeoverCodec) short() uint32 {
 	return binary.BigEndian.Uint32(b[:])
 }
 
-// scansWitness is a witness of which only the authority is kept.
 func (c *takeoverCodec) scansWitness(w *origintxn.Witness) {
 	c.fixed(w.Authority[:])
 	c.disk(&w.Disk)
-	w.Disk = selection.Disk{}
 	c.scans(nil)
 }
 
-// Scan is Load without the frames, of which it has one in memory at a time. each gets those of the journals and of the equivalents, if it is not
-// nil, and may not keep them. What the store has beside them is in the takeover, but of the witnesses only their authorities.
+// Scan is Load of the successor, those before it and where they began, and of nothing else. each gets every frame of the journals and of the
+// equivalents, if it is not nil, and may not keep them.
 func (s *Takeovers) Scan(ctx context.Context, successor record.Hash, each func(raw []byte) error) (t origintxn.Takeover, ok bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -185,11 +190,16 @@ func (s *Takeovers) scanned(ctx context.Context, name string, room int64, each f
 	return t, size, err
 }
 
-func (s *files) reads(ctx context.Context, name string, use func(r io.Reader, size int64) error) (retErr error) {
+func (s *files) reads(ctx context.Context, name string, use func(r io.Reader, size int64) error) error {
 	f, err := s.b.Open(ctx, path.Join(s.dir, name), os.O_RDONLY, 0)
 	if err != nil {
 		return err
 	}
+	return readsOpen(ctx, f, use)
+}
+
+// readsOpen closes f.
+func readsOpen(ctx context.Context, f vfs.File, use func(r io.Reader, size int64) error) (retErr error) {
 	defer func() { retErr = errors.Join(retErr, f.Close()) }()
 	st, ok := f.(vfs.Statter)
 	if !ok {
@@ -212,27 +222,37 @@ func (s *Takeovers) givesOf(successor record.Hash) (start record.Hash, size int6
 	return start, 0, false, s.err
 }
 
-// copies writes the bytes of the evidence for successor to w, and holds them against its name. w has them all only without an error.
+// copies writes the bytes of the evidence for successor to w, and holds them against its name. w has them all only without an error. The store
+// goes on meanwhile, as w can be slow: the file is open, so neither DropOld nor Close takes it away.
 func (s *Takeovers) copies(ctx context.Context, w io.Writer, successor record.Hash) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	i := s.of(successor)
-	if s.err != nil || i < 0 {
-		return errors.Join(s.err, ErrNotKept)
+	f, name, bytes, err := s.opens(ctx, successor)
+	if err != nil {
+		return err
 	}
-	return s.reads(ctx, s.names[i], func(r io.Reader, size int64) error {
+	return readsOpen(ctx, f, func(r io.Reader, size int64) error {
 		sum := sha256.New()
-		if size != s.sizes[i] {
-			return fmt.Errorf("%w: %s has %d bytes and had %d", ErrCorrupt, s.names[i], size, s.sizes[i])
+		if size != bytes {
+			return fmt.Errorf("%w: %s has %d bytes and had %d", ErrCorrupt, name, size, bytes)
 		}
 		if _, err := io.CopyBuffer(onlyWriter{io.MultiWriter(w, sum)}, r, make([]byte, scanBuffer)); err != nil {
 			return err
 		}
-		if hex.EncodeToString(sum.Sum(nil)) != digestOf(s.names[i]) {
-			return fmt.Errorf("%w: %s has other bytes than its name says", ErrCorrupt, s.names[i])
+		if hex.EncodeToString(sum.Sum(nil)) != digestOf(name) {
+			return fmt.Errorf("%w: %s has other bytes than its name says", ErrCorrupt, name)
 		}
 		return nil
 	})
+}
+
+func (s *Takeovers) opens(ctx context.Context, successor record.Hash) (f vfs.File, name string, size int64, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := s.of(successor)
+	if s.err != nil || i < 0 {
+		return nil, "", 0, errors.Join(s.err, ErrNotKept)
+	}
+	f, err = s.b.Open(ctx, path.Join(s.dir, s.names[i]), os.O_RDONLY, 0)
+	return f, s.names[i], s.sizes[i], err
 }
 
 type onlyWriter struct{ io.Writer }
@@ -243,18 +263,26 @@ const arriving = "arriving.tmp"
 // arrival is evidence that is on the disk of the store, and not in the store yet.
 type arrival struct {
 	s      *Takeovers
-	t      origintxn.Takeover // as Scan gives it
+	t      origintxn.Takeover // as scanTakeover gives it
 	digest record.Hash
 	size   int64
 	there  bool
 }
 
 // receives writes the first size bytes of r beside the store, if they are the evidence of a takeover. ends has to be called then, also behind
-// keeps. An error of r comes back as it is, and one of the disk makes nothing uncertain: nothing that counts was touched.
-func (s *Takeovers) receives(ctx context.Context, r io.Reader, size int64) (a *arrival, retErr error) {
+// keeps. An error of r comes back as it is, and one of the disk makes nothing uncertain: nothing that counts was touched. If the store has
+// something for successor, nothing is written: it is the same, or takes refuses it.
+func (s *Takeovers) receives(ctx context.Context, r io.Reader, size int64, successor record.Hash) (a *arrival, retErr error) {
 	if size > s.limits.Bytes {
 		return nil, fmt.Errorf("%w: %d bytes, and there is room for %d", ErrFull, size, s.limits.Bytes)
 	}
+	from := r
+	r = readerFunc(func(p []byte) (int, error) { // Close waits for this one
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		return from.Read(p)
+	})
 	s.arrives.Lock()
 	a = &arrival{s: s, size: size}
 	defer func() {
@@ -262,6 +290,16 @@ func (s *Takeovers) receives(ctx context.Context, r io.Reader, size int64) (a *a
 			retErr = errors.Join(retErr, a.ends(ctx))
 		}
 	}()
+	s.mu.Lock()
+	has, err := s.of(successor) >= 0, s.err
+	s.mu.Unlock()
+	if err != nil { // Close waits for arrives, so nothing is touched behind it
+		return a, err
+	}
+	if has {
+		a.t, a.digest, err = scanTakeover(r, size, nil)
+		return a, err
+	}
 	name := path.Join(s.dir, arriving)
 	if err := s.b.Unlink(ctx, name); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return a, err
@@ -277,6 +315,10 @@ func (s *Takeovers) receives(ctx context.Context, r io.Reader, size int64) (a *a
 	}
 	return a, errors.Join(err, f.Close())
 }
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 type fileWriter struct {
 	ctx context.Context
@@ -319,6 +361,9 @@ func (a *arrival) keeps(ctx context.Context) error {
 	if slices.ContainsFunc(s.names, func(name string) bool { return digestOf(name) == digest }) {
 		return nil
 	}
+	if !a.there {
+		return fmt.Errorf("keepstore: takeover by %x went while it came again: %w", k.successor[:4], ErrOver)
+	}
 	if s.bytes+a.size > s.limits.Bytes || len(s.names) >= s.limits.Records {
 		return fmt.Errorf("keepstore: %w: %d records and %d bytes are the limit", ErrFull, s.limits.Records, s.limits.Bytes)
 	}
@@ -351,7 +396,7 @@ func (a *arrival) ends(ctx context.Context) error {
 // of it in memory. ErrNotEvidence says that the bytes are others.
 func (s *Takeovers) KeepFrom(ctx context.Context, r io.Reader, size int64, successor, digest record.Hash) error {
 	in := &failsFirst{r: r}
-	a, err := s.receives(ctx, in, size)
+	a, err := s.receives(ctx, in, size, successor)
 	if err != nil {
 		if in.err == nil && (errors.Is(err, errForm) || errors.Is(err, origintxn.ErrContradiction)) {
 			err = fmt.Errorf("%w: %w", ErrNotEvidence, err)

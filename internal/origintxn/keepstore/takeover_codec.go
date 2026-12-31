@@ -1,7 +1,6 @@
 package keepstore
 
 import (
-	"bytes"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -58,10 +57,12 @@ type takeoverCodec struct {
 	reads bool
 	err   error
 
-	// in is what a scan reads instead of raw, of which left bytes are left. It drops every frame, and each gets it first (scanTakeover).
+	// in is what a scan reads instead of raw, of which left bytes are left. It keeps no text, and once drops is set nothing of a list; each
+	// gets every frame (scanTakeover).
 	in      io.Reader
 	left    int64
 	each    func([]byte) error
+	drops   bool
 	frameAt []byte
 }
 
@@ -117,13 +118,8 @@ func (c *takeoverCodec) length(n int) int {
 
 func (c *takeoverCodec) bytes(b *[]byte) {
 	n := c.length(len(*b))
-	if c.reads && c.in != nil && n > record.MaxFrame { // that much only once it is there
-		var all bytes.Buffer
-		got, err := io.CopyN(&all, c.in, int64(n))
-		if c.left -= got; err != nil {
-			c.fail(fmt.Errorf("%w: %w", errForm, err))
-		}
-		*b = all.Bytes()
+	if c.in != nil && n > record.MaxFrame { // no authority and no name of a frame has that much, so it is no reason to ask for the memory
+		c.fail(fmt.Errorf("%w: a run of %d bytes", errForm, n))
 		return
 	}
 	if c.reads {
@@ -133,6 +129,13 @@ func (c *takeoverCodec) bytes(b *[]byte) {
 }
 
 func (c *takeoverCodec) text(s *string) {
+	if c.in != nil {
+		n, err := io.CopyN(io.Discard, c.in, int64(c.length(0)))
+		if c.left -= n; err != nil {
+			c.fail(fmt.Errorf("%w: %w", errForm, err))
+		}
+		return
+	}
 	b := []byte(*s)
 	if c.bytes(&b); c.reads {
 		*s = string(b)
@@ -157,6 +160,10 @@ func each[T any](c *takeoverCodec, list *[]T, one func(*T)) {
 		*list = nil // it grows by what is really there
 	}
 	for i := 0; i < n && c.err == nil; i++ {
+		if c.drops {
+			one(new(T))
+			continue
+		}
 		if c.reads {
 			*list = append(*list, *new(T))
 		}
@@ -186,6 +193,10 @@ func (c *takeoverCodec) takeover(t *origintxn.Takeover) {
 	each(c, &t.Predecessors, c.authority)
 	c.fixed(t.Baseline[:])
 	c.fixed(t.Start[:])
+	if c.in != nil {
+		c.drops = true
+		c.drop(t, origintxn.Takeover{})
+	}
 	each(c, &t.Journals, func(j *origintxn.Journal) {
 		c.fixed(j.Node[:])
 		if c.in != nil {
@@ -203,6 +214,7 @@ func (c *takeoverCodec) takeover(t *origintxn.Takeover) {
 	each(c, &t.Equivalents, func(e *origintxn.Equivalent) {
 		if c.in != nil {
 			c.scansEquivalent(e)
+			c.drop(t, origintxn.Takeover{Equivalents: []origintxn.Equivalent{*e}})
 			return
 		}
 		with(c, e, encode, decode)
@@ -211,13 +223,18 @@ func (c *takeoverCodec) takeover(t *origintxn.Takeover) {
 	each(c, &t.Witnesses, func(w *origintxn.Witness) {
 		if c.in != nil {
 			c.scansWitness(w)
+			c.drop(t, origintxn.Takeover{Witnesses: []origintxn.Witness{*w}})
 			return
 		}
 		c.fixed(w.Authority[:])
 		c.disk(&w.Disk)
 		each(c, &w.Ledger, c.frame)
 	})
-	each(c, &t.Lost, func(h *record.Hash) { c.fixed(h[:]) })
+	each(c, &t.Lost, func(h *record.Hash) {
+		if c.fixed(h[:]); c.in != nil {
+			c.drop(t, origintxn.Takeover{Lost: []record.Hash{*h}})
+		}
+	})
 }
 
 func (c *takeoverCodec) authority(a *record.NormalAuthority) {
@@ -289,6 +306,8 @@ func (c *takeoverCodec) frames(m *map[uint64]record.NormalRef) {
 		if !first && *n <= last {
 			c.fail(errForm)
 		}
-		(*m)[*n], last, first = ref, *n, false
+		if last, first = *n, false; !c.drops {
+			(*m)[*n] = ref
+		}
 	})
 }

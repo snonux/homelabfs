@@ -14,6 +14,7 @@ import (
 	"slices"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
@@ -43,21 +44,14 @@ func framed(t *testing.T, n uint64) origintxn.Takeover {
 }
 
 // bare is x as a scan gives it, and its frames.
-func bare(x origintxn.Takeover) (origintxn.Takeover, [][]byte) {
-	var frames [][]byte
-	x.Journals, x.Equivalents, x.Witnesses = slices.Clone(x.Journals), slices.Clone(x.Equivalents), slices.Clone(x.Witnesses)
-	for i := range x.Journals {
-		frames = append(frames, x.Journals[i].Frames...)
-		x.Journals[i].Frames = nil
+func bare(x origintxn.Takeover) (_ origintxn.Takeover, frames [][]byte) {
+	for _, j := range x.Journals {
+		frames = append(frames, j.Frames...)
 	}
-	for i := range x.Equivalents {
-		frames = append(frames, x.Equivalents[i].Frames...)
-		x.Equivalents[i].Frames = nil
+	for _, e := range x.Equivalents {
+		frames = append(frames, e.Frames...)
 	}
-	for i, w := range x.Witnesses {
-		x.Witnesses[i] = origintxn.Witness{Authority: w.Authority}
-	}
-	return x, frames
+	return origintxn.Takeover{Successor: x.Successor, Predecessors: x.Predecessors, Baseline: x.Baseline, Start: x.Start}, frames
 }
 
 // A scan takes what decodeTakeover takes and nothing else, in whatever pieces the bytes come, and has every frame once.
@@ -306,5 +300,117 @@ func TestEvidenceIsKeptFromItsBytes(t *testing.T) {
 	cancel()
 	if err := openTakeovers(t, disk(t, 3, vfs.Lose), Limits{}).KeepFrom(ctx, bytes.NewReader(raw), int64(len(raw)), hash, digest); !errors.Is(err, context.Canceled) || errors.Is(err, ErrUncertain) {
 		t.Error(err)
+	}
+}
+
+// Close waits for what arrives, so that it does not take away what comes to the next store of the directory.
+func TestAStoreClosesBehindAnArrival(t *testing.T) {
+	raw, err := encodeTakeover(framed(t, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := openTakeovers(t, disk(t, 1, vfs.Lose), Limits{})
+	a, err := s.receives(t.Context(), bytes.NewReader(raw), int64(len(raw)), hashOf(t, authority(2)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := make(chan error)
+	go func() { closed <- s.Close() }()
+	select {
+	case err := <-closed:
+		t.Fatal("it is closed under an arrival", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	if err := errors.Join(a.keeps(t.Context()), a.ends(t.Context()), <-closed); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// What the store has already is read and not written, and a file that Sums refuses never comes that far.
+func TestWhatIsKeptIsNotWrittenAgain(t *testing.T) {
+	x := framed(t, 3)
+	d := disk(t, 1, vfs.Lose)
+	f := &failing{Simulator: d}
+	s := openTakeovers(t, f, Limits{})
+	if err := s.Keep(t.Context(), x); err != nil {
+		t.Fatal(err)
+	}
+	var given bytes.Buffer
+	hash := hashOf(t, x.Successor)
+	if err := Give(t.Context(), &given, hash, s, nil); err != nil {
+		t.Fatal(err)
+	}
+	f.ops = 0
+	if err := Take(t.Context(), bytes.NewReader(given.Bytes()), hash, s, nil); err != nil || f.ops != 0 {
+		t.Errorf("%d changes of the disk, %v", f.ops, err)
+	}
+	other := framed(t, 3)
+	other.Gone = nil
+	raw, err := encodeTakeover(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.KeepFrom(t.Context(), bytes.NewReader(raw), int64(len(raw)), hash, sha256.Sum256(raw)); !errors.Is(err, ErrDiffer) || f.ops != 0 {
+		t.Errorf("%d changes of the disk, %v", f.ops, err)
+	}
+	all := given.Bytes()
+	if err := Sums(t.Context(), bytes.NewReader(all), int64(len(all))); err != nil {
+		t.Error(err)
+	}
+	for n := range all {
+		bad := slices.Clone(all)
+		bad[n] ^= 1
+		for _, bad := range [][]byte{bad, all[:n]} {
+			if err := Sums(t.Context(), bytes.NewReader(bad), int64(len(bad))); !errors.Is(err, ErrHandover) {
+				t.Fatalf("byte %d: %v", n, err)
+			}
+		}
+	}
+}
+
+// Whoever takes what is given can be slow. The store has time for others then.
+func TestAStoreGoesOnWhileItGives(t *testing.T) {
+	x := framed(t, 2)
+	x.Journals[0].Frames = slices.Repeat(x.Journals[0].Frames, 5000) // more than the buffer of who gives
+	s := openTakeovers(t, disk(t, 1, vfs.Lose), Limits{})
+	if err := s.Keep(t.Context(), x); err != nil {
+		t.Fatal(err)
+	}
+	hash := hashOf(t, x.Successor)
+	from, to := io.Pipe()
+	done := make(chan error)
+	go func() { done <- Give(t.Context(), to, hash, s, nil) }()
+	if _, err := io.ReadFull(from, make([]byte, 5000)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Keep(t.Context(), taken(t, 3)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DropOld(t.Context(), hashOf(t, authority(3))); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _, _ = io.Copy(io.Discard, from) }()
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+}
+
+// An arrival at a store that has the evidence already ends with its context too.
+func TestAnArrivalEndsWithItsContext(t *testing.T) {
+	x := framed(t, 2)
+	raw, err := encodeTakeover(x)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := openTakeovers(t, disk(t, 1, vfs.Lose), Limits{})
+	for range 2 {
+		ctx, cancel := context.WithCancel(t.Context())
+		r := io.MultiReader(bytes.NewReader(raw[:50]), readerFunc(func([]byte) (int, error) { cancel(); return 0, nil }), bytes.NewReader(raw[50:]))
+		if err := s.KeepFrom(ctx, r, int64(len(raw)), hashOf(t, x.Successor), sha256.Sum256(raw)); !errors.Is(err, context.Canceled) || errors.Is(err, ErrNotEvidence) {
+			t.Error(err)
+		}
+		if err := s.Keep(t.Context(), x); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

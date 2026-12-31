@@ -71,6 +71,14 @@ func OpenTakeovers(ctx context.Context, b Backend, dir string, limits Limits) (*
 	return s, nil
 }
 
+// Close is files.Close once nothing arrives any more: what does is beside the store, where the next one has its own. An arrival ends at the latest with
+// its context, but for a read that hangs.
+func (s *Takeovers) Close() error {
+	s.arrives.Lock()
+	defer s.arrives.Unlock()
+	return s.files.Close()
+}
+
 // Keep makes t durable. The same one again writes nothing. ErrDiffer refuses another one for the
 // same successor, and one that names other authorities than those that are kept say there were:
 // a recovery whose list lacks an authority cannot see that from the journals alone.

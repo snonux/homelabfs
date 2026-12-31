@@ -122,6 +122,35 @@ func (s *Starts) partsFor(ctx context.Context, digest record.Hash) (keptStart, [
 	return k, once, nil
 }
 
+// Sums reads all of what Give wrote, and says ErrHandover if the sum at its end is another one. It writes nothing. So whoever has a file, and
+// tries it again and again, need not have Take write what is damaged.
+func Sums(ctx context.Context, f io.ReaderAt, size int64) error {
+	var want record.Hash
+	size -= int64(len(want))
+	if size < 0 {
+		return fmt.Errorf("%w: they end too early", ErrHandover)
+	}
+	sum, buf := sha256.New(), make([]byte, min(size, scanBuffer))
+	for in := io.NewSectionReader(f, 0, size); ; {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, err := in.Read(buf)
+		if _, _ = sum.Write(buf[:n]); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			return err
+		}
+	}
+	if n, err := f.ReadAt(want[:], size); n != len(want) {
+		return errors.Join(err, io.ErrUnexpectedEOF)
+	}
+	if record.Hash(sum.Sum(nil)) != want {
+		return fmt.Errorf("%w: the sum at the end is another one", ErrHandover)
+	}
+	return nil
+}
+
 // Take makes durable what Give wrote for authority: the start and then the evidence, so who has that has both. What
 // is there already is read and not written again. Neither store has anything of it before all was read and fits:
 // the sum, the authority, and the authorities before. The evidence waits in a file of its own until then (arrival). A start inside authority is noted as agreed, since Give takes no other.
@@ -135,7 +164,7 @@ func (s *Starts) partsFor(ctx context.Context, digest record.Hash) (keptStart, [
 func Take(ctx context.Context, r io.Reader, authority record.Hash, takeovers *Takeovers, starts *Starts) (retErr error) {
 	var came *arrival
 	h, err := readHandover(ctx, r, authority, func(in io.Reader, size int64) (t origintxn.Takeover, err error) {
-		if came, err = takeovers.receives(ctx, in, size); err != nil {
+		if came, err = takeovers.receives(ctx, in, size, authority); err != nil {
 			came = nil
 			return t, err
 		}

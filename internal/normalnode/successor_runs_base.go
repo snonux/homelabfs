@@ -63,7 +63,7 @@ func (n *Node) brought(ctx context.Context, hash record.Hash) (ok bool, err erro
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f, _, err := openBase(s.BasePath(hash))
+	f, st, err := openBase(s.BasePath(hash))
 	if err != nil || f == nil {
 		return false, err
 	}
@@ -72,7 +72,11 @@ func (n *Node) brought(ctx context.Context, hash record.Hash) (ok bool, err erro
 	if err != nil {
 		return false, err
 	}
-	switch err := keepstore.Take(ctx, f, hash, kept, starts); {
+	err = keepstore.Sums(ctx, f, st.Size)
+	if err == nil {
+		err = keepstore.Take(ctx, f, hash, kept, starts)
+	}
+	switch {
 	case errors.Is(err, keepstore.ErrHandover) || errors.Is(err, keepstore.ErrDiffer): // nothing of the file is kept
 		return false, fmt.Errorf("%w: %s: %w", ErrBaseFile, s.BasePath(hash), err)
 	case errors.Is(err, keepstore.ErrNotNext):
