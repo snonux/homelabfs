@@ -155,7 +155,7 @@ Nodes go down behind a takeover, and start again. B's node was the sequencer the
 
 **No command stops and records a guest outside of a takeover.** The review named one as another cure. Nothing needs it: a restarted daemon is closed here, a guest that ended by its next start or by a restart of the host, and a lost node by the stop in its takeover. It would be one more way to stop a guest.
 
-**Shown by** `TestADaemonThatWasStartedAgainInItsGuest` (C in the middle of a takeover), `TestAColdStartInLivingGuests` (B and C, before one), `TestAMountComesBackInALivingGuest` (C twice, under a mount): real daemons and a real etcd, one stop, that of A. The parts: `TestALaunchThatEndedBeforeThePairIsClosedByIt`, `TestWhatADaemonSaysOfTheOnesBeforeIt`, and the tests of `exclusion/ended_test.go`.
+**Shown by** `TestADaemonThatWasStartedAgainInItsGuest` (C in the middle of a takeover), `TestAColdStartInLivingGuests` (B and C, before one), `TestAMountComesBackInALivingGuest` (C twice, under a mount): real daemons and a real etcd, one stop, that of A. In three FreeBSD VMs with a Linux client that writes over NFS: `TestLabTakeoverMountDaemonsBackThreeVMs` (the daemon of B ended in order, that of C by `kill -9`, then A lost its power), passed 2026-12-31, emulated: `FINISHED` 3m32s after the command, the longest round of the client 248 s, and no VM of the pair was stopped. The parts: `TestALaunchThatEndedBeforeThePairIsClosedByIt`, `TestWhatADaemonSaysOfTheOnesBeforeIt`, and the tests of `exclusion/ended_test.go`.
 
 ## A lost floor, and a new key of the broker
 
