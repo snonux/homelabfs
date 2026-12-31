@@ -22,7 +22,7 @@ const (
 // "in order": B's daemon gets a SIGTERM in the middle of the writes of its own clients. This shows only that all goes on: the old code
 // did so too, if the last delivery came just before the end.
 //
-// "power cut": B loses its power, and frames of its last writes are on no disk but its own. For that it delivers nothing any more, neither
+// "power cut": B loses its power, and A's disk lacks frames of its last writes. For that it delivers nothing any more, neither
 // to A nor to C, a moment before, and only one of its clients writes then: after 16 changes A makes a checkpoint, and fills its
 // copy while B still lives. That client has just ended as the power goes, as a B that dies with a write of its own open stops all writes until a
 // takeover, by design. The clients of C write on at once.
@@ -109,7 +109,7 @@ func (x *takeoverVMs) goesOnFar() {
 			most, since = n, time.Now()
 		} else if time.Since(since) > rowStill {
 			r, err := retired()
-			x.t.Fatalf("the clients of C got %d confirmations after B was gone, and none for %v. The checkpoints of A: %+v, %v. A waits for a slot of B, which is another case: %v",
+			x.t.Fatalf("the clients of C got %d confirmations after B was gone, and none for %v. The checkpoints of A: %+v, %v. A's log has a wait for a slot, which can be another case: %v",
 				most-from, rowStill, r, err, strings.Contains(x.logs[0].String(), "WAITING(slot-holder)"))
 		}
 	}

@@ -6,7 +6,7 @@
 #   ResyncInterrupted                                  16 minutes, with the mounts of the Rocky VM r0 as well
 #   LaggingSuccessor PausedOwner                       40 to 45 minutes each, with a whole takeover
 #   OldOwnerReturns                                    70 minutes, with two takeovers
-#   PartnerStops                                       XX minutes, two volumes one after the other
+#   PartnerStops                                       12 minutes, two volumes one after the other
 #   PartnerRestarts                                    34 minutes, with a whole takeover
 #   AllRestart TakeoverRace                            30 and 13 minutes, with a whole takeover each
 # As for takeover.sh the VMs must be off before and are off afterwards; what is missing is made. etcd
