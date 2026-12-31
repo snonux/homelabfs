@@ -84,6 +84,27 @@ run_rc_command() {
         self.assertEqual(run.stdout, '')
 
 
+class Launch(unittest.TestCase):
+    """The service that writes the launch of the guest. How it runs at a boot is shown in a VM (TestRealVM)."""
+
+    def test_off_before_the_daemon_and_silent_about_nothing(self):
+        script = (HERE / 'homelabfs_launch').read_text()
+        self.assertIn('# BEFORE: homelabfs\n', script)
+        for given, answer in (('', 'off'), ('no', 'failed'), ('yes', 'fine')):
+            fake = script.replace('. /etc/rc.subr', '''
+load_rc_config() { [ -z "$given" ] || homelabfs_launch_enable=YES; }
+warn() { echo "$@" >&2; }
+mkdir() { :; }
+rm() { :; }
+run_rc_command() { [ "$homelabfs_launch_enable" = YES ] || { echo off; return; }; if "$start_cmd"; then echo fine; else echo failed; fi; }
+''').replace('/sbin/mount -p', 'echo tmpfs /var/db/homelabfs-guest').replace('/usr/local/bin/homelabfs guest-launch', '[ "$given" = yes ] && echo')
+            with self.subTest(answer):
+                run = subprocess.run(['sh', '-c', fake, 'homelabfs_launch', 'start'], check=False,
+                                     env={'PATH': os.defpath, 'given': given}, capture_output=True, text=True)
+                self.assertEqual(run.stdout.splitlines()[-1], answer, run.stderr)
+                self.assertEqual('will not start' in run.stderr, answer == 'failed')
+
+
 class Package(unittest.TestCase):
     def test_payload(self):
         m = json.loads((HERE / 'manifest.json').read_text())
@@ -92,7 +113,7 @@ class Package(unittest.TestCase):
         self.assertNotIn('scripts', m)
         self.assertEqual({name for name, f in m['files'].items() if f['perm'] == '0555'}, {
             '/usr/local/bin/homelabfs', '/usr/local/etc/rc.d/homelabfs',
-            '/usr/local/libexec/homelabfs_supervise'})
+            '/usr/local/etc/rc.d/homelabfs_launch', '/usr/local/libexec/homelabfs_supervise'})
         for f in m['files'].values():
             self.assertEqual((f['uname'], f['gname']), ('root', 'wheel'))
 

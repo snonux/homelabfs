@@ -2,14 +2,8 @@
 
 package launchguard
 
-import (
-	"errors"
-
-	"golang.org/x/sys/unix"
-)
+import "errors"
 
 func readKernel() (firmware, system string, boot []byte, err error) {
 	return "", "", nil, errors.New("nobody can ask this kernel for its boot")
 }
-
-func inMemory(*unix.Statfs_t) bool { return false }

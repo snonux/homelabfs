@@ -44,7 +44,8 @@ def stage(root, revision):
     for directory in (docs, prefix / 'bin', prefix / 'etc/rc.d', prefix / 'libexec'):
         directory.mkdir(parents=True)
     shutil.copyfile('LICENSE', docs / 'LICENSE')
-    shutil.copyfile(HERE / 'homelabfs', prefix / 'etc/rc.d/homelabfs')
+    for service in ('homelabfs', 'homelabfs_launch'):
+        shutil.copyfile(HERE / service, prefix / 'etc/rc.d' / service)
     shutil.copyfile(HERE.parent / 'nfs-supervise/homelabfs_supervise', prefix / 'libexec/homelabfs_supervise')
     daemon = prefix / 'bin/homelabfs'
     subprocess.run(['go', 'build', '-mod=readonly', '-trimpath', '-buildvcs=true',

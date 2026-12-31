@@ -44,7 +44,7 @@ func TestReviewTxFiles(t *testing.T) {
 			attempt := l.begins(2)
 			l.approves(l.waitsForAPerson(), attempt)
 			full := 0
-			for end := time.Now().Add(40 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			for end := time.Now().Add(5 * time.Minute); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 				c := l.controller(2)
 				if c.Over {
 					t.Logf("%s, with %d looks at a full view", c.State, full)

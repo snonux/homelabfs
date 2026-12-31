@@ -20,6 +20,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fencebroker"
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
+	"git.buetow.org/homelabfs/internal/fencebroker/handin"
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
@@ -49,15 +50,17 @@ func (g *guest) disk() string   { return g.dir + "/root.qcow2" }
 func (g *guest) socket() string { return g.dir + "/qmp.sock" }
 
 // serial names the launch to its guest. It comes with the machine, as Takeover part 8 ("Whose incarnation the stop names") wants
-// it, and is on no disk: kenv smbios.system.serial on FreeBSD.
+// it, and is on no disk. The guest reads it by homelabfs guest-launch, as on a real host.
 func (g *guest) serial() string {
-	return hex.EncodeToString(g.launch.Incarnation[:]) + "." + hex.EncodeToString(g.launch.Launch[:])
+	serial, _ := handin.Text(g.target())
+	return serial
 }
 
 func (g *guest) arguments() string {
 	u := hex.EncodeToString(g.id[:])
 	u = u[:8] + "-" + u[8:12] + "-" + u[12:16] + "-" + u[16:20] + "-" + u[20:]
-	return "-qmp unix:" + g.socket() + ",server=on,wait=off -smbios type=1,uuid=" + u + ",serial=" + g.serial()
+	serial, sku := handin.Text(g.target())
+	return "-qmp unix:" + g.socket() + ",server=on,wait=off -smbios type=1,uuid=" + u + ",serial=" + serial + ",sku=" + sku
 }
 
 // processes are all processes that name the disk of this VM as QEMU does.
@@ -108,7 +111,7 @@ func (g *guest) watch(clock fencebroker.Clock) error {
 	args, err := arguments(running[0])
 	mine := false
 	for _, a := range args {
-		mine = mine || strings.HasPrefix(a, "type=1,") && strings.HasSuffix(a, ",serial="+g.serial())
+		mine = mine || strings.HasPrefix(a, "type=1,") && strings.Contains(a, ",serial="+g.serial()+",sku=")
 	}
 	if gone, pollErr := exited(fd, 0); err != nil || pollErr != nil || gone || !mine {
 		return errors.Join(fmt.Errorf("fencehost: process %d is not the launch of %s (ended: %v)", running[0], g.name, gone), err, pollErr, process.Close())

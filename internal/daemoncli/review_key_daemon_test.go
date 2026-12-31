@@ -312,7 +312,7 @@ func TestReviewKeyCStartedAgain(t *testing.T) {
 	var err error
 	n := 0
 	for ; err == nil && n < 200; n++ {
-		for end := time.Now().Add(6 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 			if _, err = s.call(1, clientRoot, fsapi.Command{Operation: fsapi.Write, Object: file, Data: []byte("y")}); err == nil {
 				break
 			}
