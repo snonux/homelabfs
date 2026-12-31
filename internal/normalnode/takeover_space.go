@@ -20,16 +20,23 @@ const (
 	// spaceSteps is for what is small or has a fixed limit: the promise, the answers, the recovery (1 MiB at most), the manifest, the
 	// authority (1 MiB at most), the join records, the first frame, and what a file system takes beside each of them.
 	spaceSteps = 8 << 20
-	// spaceSlot is more than one slot takes in a base: its answer, its ID and its object.
-	spaceSlot = 1 << 10
+	// spaceOfWork is how many bytes of a disk one byte of work is at the most (record.WorkOf, record.DiskOf): a frame counts there with
+	// 1 KiB beside its bytes, and here with 4. The frames that are not there yet can all be small.
+	spaceOfWork = 4
+	// spaceFrame is more than a file system takes for one frame beside its bytes.
+	spaceFrame = 4 << 10
 )
 
-// spaceAt is what one place has free. err is why nobody knows it.
+// spaceAt is what one place has free (record.PlaceJournals and the next ones). err is why nobody knows it.
 type spaceAt struct {
-	place  string
-	beside bool // only the authority and its base go there
-	free   uint64
-	err    error
+	place uint8
+	free  uint64
+	err   error
+}
+
+// spaceRoot is a file system that says what is free: the root of the journals is one in a daemon.
+type spaceRoot interface {
+	Space(context.Context) (vfs.Space, error)
 }
 
 // unmeasured: the file system does not say what is free, now or ever. Every other error can pass.
@@ -49,17 +56,20 @@ func spaceBeside(file string) SpaceSource {
 	}
 }
 
-// spaces asks both places. It is a part of the look at the disk, which nobody waits for longer than its time.
-func (t *takeoverStart) spaces(ctx context.Context) (out []spaceAt) {
-	for _, at := range []struct {
-		place  string
-		beside bool
-		ask    SpaceSource
-	}{{"the control directory", false, t.space}, {"the directory of the authority file", true, t.besideSpace}} {
-		if at.ask != nil {
-			s, err := at.ask(ctx)
-			out = append(out, spaceAt{place: at.place, beside: at.beside, free: s.Free, err: err})
+// spaces asks each place, and of one file system only the first: that one wants what goes to those behind it too. It is a part of the
+// look at the disk, which nobody waits for longer than its time.
+func (t *takeoverStart) spaces(ctx context.Context, journals SpaceSource) (out []spaceAt) {
+	seen := map[uint64]bool{0: true} // 0: not known
+	for i, ask := range []SpaceSource{journals, t.space, t.besideSpace} {
+		if ask == nil {
+			continue
 		}
+		s, err := ask(ctx)
+		if known := s.Device != 0 && seen[s.Device]; err == nil && known {
+			continue
+		}
+		seen[s.Device] = true
+		out = append(out, spaceAt{place: record.PlaceJournals + uint8(i), free: s.Free, err: err})
 	}
 	return out
 }
@@ -72,9 +82,21 @@ func (t *takeoverStart) roomForSuccessor() error {
 	return t.successors.Room()
 }
 
+// journalSpace is that of the journals. They lie below the control directory, and can be a dataset of their own there.
+func (n *Node) journalSpace() SpaceSource {
+	if c := n.catchUp.Load(); c != nil && c.o.Space != nil {
+		return c.o.Space
+	} else if c != nil && c.journals != nil {
+		if root, ok := c.journals.backend.(spaceRoot); ok {
+			return root.Space
+		}
+	}
+	return n.takeover.space
+}
+
 // planDiskWithRoom is planDiskFrom, and what the disk has room for.
 func (n *Node) planDiskWithRoom(ctx context.Context, a record.NormalAuthority, hash record.Hash) planDisk {
-	room, spaces := n.takeover.roomForSuccessor(), n.takeover.spaces(ctx) // first, as they take the least time
+	room, spaces := n.takeover.roomForSuccessor(), n.takeover.spaces(ctx, n.journalSpace()) // first, as they take the least time
 	d := n.planDiskFrom(ctx, a, hash, &n.takeover.looks.kept)
 	d.room, d.spaces = room, spaces
 	if n.repl == nil || n.repl.roles == nil {
@@ -93,20 +115,66 @@ func (n *Node) planDiskWithRoom(ctx context.Context, a record.NormalAuthority, h
 	return d
 }
 
-// needs is how much a takeover writes at most in the place s. The two can be of one file system, or of one pool, so what goes beside
-// the authority file counts in the control directory too. What nobody here knows has a limit instead: the report of the other node,
-// and the frames that still come, by the old authority, from A and with S2.
+// needs is how much a takeover writes at most in the place s, without what the other node brings (takeover.Brought). Two places can be of
+// one pool, so each counts what goes to those behind it too. What nobody knows has a limit instead: the frames that still come, by the
+// old authority and from A.
 func (d planDisk) needs(s spaceAt) uint64 {
-	beside := spaceSteps + d.files + max(d.slot, d.base())*spaceSlot
-	if s.beside {
-		return beside
+	need := spaceSteps + d.files + d.slots()*takeover.RoomSlot
+	if s.place == record.PlaceBeside {
+		return need
 	}
-	frames := uint64(record.ReportWorkMargin)
+	seals, frames := d.ownReports()
+	if need += seals; s.place == record.PlaceControl {
+		return need
+	}
+	work := uint64(record.ReportWorkMargin)
 	if d.stopped {
-		frames = record.ReportWorkUnderWay
+		work = record.ReportWorkUnderWay
 	}
-	_, own := d.reportSize()
-	return beside + frames + 2*uint64(own) + maxReport + d.floor // the own one is there as the seal and as frames
+	return need + frames + work*spaceOfWork + d.floor
+}
+
+func (d planDisk) slots() uint64 { return max(d.slot, d.base()) }
+
+// ownReports is what the reports of this node take, as seals and as frames. A launch that ends within S1 leaves both, and the next one
+// makes both again. So they are as many as the starts that are left to a stopped node, and this one, but no more than a look keeps in
+// its memory (maxSealed): behind that no report is made. One more seal is there for the moment of a repeat.
+func (d planDisk) ownReports() (seals, frames uint64) {
+	_, size := d.reportSize()
+	one := uint64(min(size, maxReport)) // more is a block of its own
+	times := uint64(startsUnderWay + 1)
+	if one > 0 {
+		times = min(times, maxSealed/(2*one)+1)
+	}
+	return (times + 1) * (one + spaceFrame), times * (one + uint64(d.begun)*spaceFrame) // each start has a frame
+}
+
+// told is what the controller hears of the space (takeover.Facts.Space), nil if this look did not read every journal here: beside
+// the other node a part would look like much that is missing.
+func (d planDisk) told() *record.FactsSpace {
+	if d.hangs != nil || !d.all() {
+		return nil
+	}
+	out := &record.FactsSpace{Slots: d.slots()}
+	_, out.Report = d.ownReports()
+	for _, s := range d.streams {
+		if s.disk > 0 {
+			out.Journals = append(out.Journals, record.JournalWork{Stream: s.stream, Bytes: s.disk})
+		}
+	}
+	if len(out.Journals) > record.MaxFactsJournals {
+		return nil // and REPORT_TOO_LARGE
+	}
+	for _, s := range d.spaces {
+		if s.err == nil && !d.closed {
+			out.Places = append(out.Places, d.placeOf(s))
+		}
+	}
+	return out
+}
+
+func (d planDisk) placeOf(s spaceAt) record.FactsPlace {
+	return record.FactsPlace{Place: s.place, Free: s.free, Wants: d.needs(s)}
 }
 
 func inMiB(bytes uint64) uint64 { return (bytes + 1<<20 - 1) >> 20 }
@@ -117,13 +185,14 @@ func (d planDisk) spaceBlocks(l *planLines) {
 	if d.closed {
 		return
 	}
+	mine := d.told()
 	for _, s := range d.spaces {
-		switch need := d.needs(s); {
+		p, more := d.placeOf(s), takeover.Brought(s.place, mine, d.other)
+		switch {
 		case s.err != nil && !s.unmeasured():
-			l.add(BlockDiscovery, "see to the disk of this node", "how much is free in %s is not known: %v", s.place, s.err)
-		case s.err == nil && s.free < need: // another node hears 128 bytes of it
-			l.add(takeover.BlockRoom, "a person: make room at this node, or raise the quota, before anything is stopped; then give the command again. Behind C1 the volume would stay closed until there is room. Remove nothing in the control directory or beside the authority file for it",
-				"%d MiB are free in %s, and a takeover may need %d", s.free>>20, s.place, inMiB(need))
+			l.add(BlockDiscovery, "see to the disk of this node", "how much is free in %s is not known: %v", takeover.PlaceName(s.place), s.err)
+		case s.err == nil && s.free < p.Wants+more:
+			l.add(takeover.BlockRoom, takeover.NeedsRoom, "%s", takeover.RoomReason(p, more))
 		}
 	}
 }

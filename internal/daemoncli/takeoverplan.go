@@ -25,7 +25,8 @@ Asks the daemon of this node what a takeover would find now, and what blocks one
 each of the two nodes that are not A. Needs all_origin_takeover, and the daemon must run.
 Without the three names the plan is BLOCKED (NOT_NAMED), but it shows them under found.
 
-It only reads: it reserves nothing, asks no other node and stops nothing.
+It only reads: it reserves nothing and stops nothing. With the keys of a whole takeover it asks
+the other of the two nodes how much that has which this one lacks (NO_ROOM_FOR_SUCCESSOR).
 The plan promises nothing about a later moment. What this node cannot know is under
 not_known, and is never to be taken for fine.
 

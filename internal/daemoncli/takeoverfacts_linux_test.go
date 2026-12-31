@@ -79,6 +79,14 @@ func TestTakeoverFactsAtThreeDaemons(t *testing.T) {
 		}
 		own.Blocks, asked.Blocks = nil, nil // the reason is cut, and what helps is said by the asker
 		own.Answered, asked.Answered = nil, nil
+		for _, f := range []takeover.Facts{own, asked} {
+			if f.Space == nil || len(f.Space.Places) == 0 || f.Space.Places[0].Free == 0 || len(f.Space.Journals) < len(f.Work) {
+				t.Fatalf("daemon %d has no word of its room: %+v", to, f.Space)
+			}
+			for i := range f.Space.Places {
+				f.Space.Places[i].Free = 0 // others use this disk too
+			}
+		}
 		if !reflect.DeepEqual(own, asked) {
 			t.Fatalf("daemon %d says of itself\n%+v\nand to the other one\n%+v", to, own, asked)
 		}

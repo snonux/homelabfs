@@ -82,6 +82,7 @@ type frameFacts struct {
 	creators       []record.Launch // of the frames of whichever node (Node.TakeoverCreators)
 	work           uint64
 	workEnd        *record.NormalRef
+	disk           uint64
 	sum            record.Hash // of the bytes of the last of them
 	denials        []factDenial
 }
@@ -100,6 +101,7 @@ type factWord struct {
 // then adds older, the frames right before these, as a reader that comes from the end would.
 func (f *frameFacts) then(older frameFacts) {
 	f.slot, f.selected, f.work = max(f.slot, older.slot), max(f.selected, older.selected), f.work+older.work
+	f.disk += older.disk
 	if f.slotAt == 0 {
 		f.slotAt = older.slotAt
 	}
@@ -343,7 +345,7 @@ func (k *keptStream) tell(s *planStream) {
 	if len(k.spans) > 0 {
 		s.through = k.spans[0].last
 	}
-	s.facts, s.slot, s.work, s.workEnd = all, all.slot, all.work, all.workEnd
+	s.facts, s.slot, s.work, s.workEnd, s.disk = all, all.slot, all.work, all.workEnd, all.disk
 	switch s.unread = s.end + 1 - s.first - known; {
 	case s.first == 0:
 		s.unread = 1 // or more: nobody could ask how far it goes
@@ -363,7 +365,7 @@ func (d *planDisk) factsOf(s *planStream, raw []byte, ref record.NormalRef, hash
 	if !segment.RecoveryKind(ref.Kind) {
 		f.work, f.workEnd = uint64(record.WorkOf(raw)), &ref
 	}
-	f.creators = []record.Launch{ref.Creator}
+	f.disk, f.creators = record.DiskOf(raw), []record.Launch{ref.Creator}
 	if ref.Stream.Origin == d.self {
 		f.launches = []record.UUID{ref.Creator.Incarnation}
 	}
