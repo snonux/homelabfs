@@ -69,7 +69,7 @@ type ReportSaid struct {
 	// GivenUp are the launches that have no report and never will, and Own what is proven of the own clients of such a sequencer
 	// (selection.OwnWrites). Both nodes get the same.
 	GivenUp []Launch `wire:"max=4096"`
-	Own     uint8    `wire:"enum=0:2"`
+	Own     uint8    `wire:"enum=0:3"`
 }
 
 // EncodeReportSaid gives the canonical bytes of s.

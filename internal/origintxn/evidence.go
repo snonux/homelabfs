@@ -81,7 +81,11 @@ func readLineages(in RecoverInput) (order []*lineage, copies []Equivalent, err e
 		if len(order) == 0 && in.inside != nil {
 			c.begins(in.inside)
 		}
+		c.lost = slices.Contains(in.Lost, hash)
 		e.chains[hash], order = c, append(order, c)
+	}
+	if slices.ContainsFunc(in.Lost, func(h record.Hash) bool { return e.chains[h] == nil }) {
+		return nil, nil, fmt.Errorf("%w: a lost disk of an authority that was never installed before", ErrContradiction)
 	}
 	held, err := e.sources(in)
 	if err != nil {
@@ -104,6 +108,9 @@ func readLineages(in RecoverInput) (order []*lineage, copies []Equivalent, err e
 		return nil, nil, err
 	}
 	if err := e.witnesses(in); err != nil {
+		return nil, nil, err
+	}
+	if err := e.grantsOfLost(in); err != nil {
 		return nil, nil, err
 	}
 	e.index(order)

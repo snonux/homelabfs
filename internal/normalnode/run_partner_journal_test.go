@@ -11,6 +11,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
@@ -23,10 +24,12 @@ import (
 // keeping is a closure with transactions whose A lost its power, and B as the maker of its report.
 type keeping struct {
 	*powerWorld
-	control *vfs.Simulator
+	control *vfs.Simulator // of B
+	ofC     *vfs.Simulator // the same of C
 	old     record.NormalAuthority
 	promise record.TransitionPromise
 	b       record.Launch
+	before  *origintxn.Takeover // what old began from, nil for the first authority
 }
 
 // newKeeping has as many transactions as renames, and one own write of A's if own.
@@ -42,10 +45,18 @@ func newKeeping(t *testing.T, seed uint64, renames int, own bool) *keeping {
 			t.Fatal(err)
 		}
 	}
+	return k.over(t)
+}
+
+// over makes the world one whose authority a takeover ends.
+func (k *keeping) over(t *testing.T) *keeping {
+	t.Helper()
 	k.old, k.b, k.promise = k.authority, k.nodes[roleB].launch, attemptOver(t, k.authority)
-	var err error
-	if k.control, err = vfs.NewSimulator(vfs.Config{DataLoss: vfs.Lose, NamespaceLoss: vfs.Lose}); err != nil {
-		t.Fatal(err)
+	for _, d := range []**vfs.Simulator{&k.control, &k.ofC} {
+		var err error
+		if *d, err = vfs.NewSimulator(vfs.Config{DataLoss: vfs.Lose, NamespaceLoss: vfs.Lose}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := k.journals().Journal(t.Context(), k.ownOf()); err != nil { // a node that serves has one
 		t.Fatal(err)
@@ -53,8 +64,10 @@ func newKeeping(t *testing.T, seed uint64, renames int, own bool) *keeping {
 	return k
 }
 
-func (k *keeping) journals() *SharedJournals {
-	return k.nodes[roleB].r.roles.cfg.Journals.(*SharedJournals)
+func (k *keeping) journals() *SharedJournals { return k.journalsOf(roleB) }
+
+func (k *keeping) journalsOf(role int) *SharedJournals {
+	return k.nodes[role].r.roles.cfg.Journals.(*SharedJournals)
 }
 
 func (k *keeping) ownOf() record.OriginStream {
@@ -62,17 +75,22 @@ func (k *keeping) ownOf() record.OriginStream {
 }
 
 // report is what newReport makes at B, of its launch that runs now.
-func (k *keeping) report() *nodeReport {
+func (k *keeping) report() *nodeReport { return k.reportOf(roleB) }
+
+func (k *keeping) reportOf(role int) *nodeReport {
 	k.t.Helper()
-	repl, self := k.nodes[roleB].r, k.nodes[roleB].launch
+	repl, self, control := k.nodes[role].r, k.nodes[role].launch, k.control
+	if role == roleC {
+		control = k.ofC
+	}
 	still, err := NewReplication(self, nil) // the look is that of a node whose catch-up has no round
 	if err != nil {
 		k.t.Fatal(err)
 	}
-	n := &Node{repl: still, journal: k.power[roleB]}
-	n.catchUp.Store(&CatchUp{self: self, repl: still, journals: k.journals()})
-	r := &nodeReport{authority: k.old, promise: k.promise, self: self, current: repl.roles.cfg.Journal, lifetimes: slices.Clone(k.launches[roleB]), lostRAM: true,
-		journals: k.journals(), seals: reportSeals{k.control, k.promise.Transition},
+	n := &Node{repl: still, journal: k.power[role]}
+	n.catchUp.Store(&CatchUp{self: self, repl: still, journals: k.journalsOf(role)})
+	r := &nodeReport{authority: k.old, promise: k.promise, self: self, current: repl.roles.cfg.Journal, lifetimes: slices.Clone(k.launches[role]), lostRAM: true,
+		journals: k.journalsOf(role), seals: reportSeals{control, k.promise.Transition},
 		look: func(ctx context.Context) planDisk { return n.planDisk(ctx, k.old, k.promise.PredecessorAuthority) }, now: time.Now}
 	if self == k.b { // as newReport asks it of the launch that lived
 		_, ram, err := partnerLedger{streamLedger{k.journals(), k.old, self.Node, repl.roles.cfg.Journal}, &repl.roles.partners}.Preserve(k.t.Context())
@@ -80,6 +98,9 @@ func (k *keeping) report() *nodeReport {
 			k.t.Fatal(err)
 		}
 		r.lostRAM = ram != participant.RAMEmpty
+	}
+	if role != roleB {
+		return r
 	}
 	if err := r.keepsOf(k.t.Context(), &repl.roles.partners, k.promise.PredecessorAuthority); err != nil {
 		k.t.Fatal(err)

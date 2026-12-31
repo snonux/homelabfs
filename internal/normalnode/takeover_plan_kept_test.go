@@ -319,7 +319,8 @@ func (w *keptWorld) says(d *planDisk, s record.OriginStream, ref record.NormalRe
 			}
 		}
 	}
-	if ref.Kind >= record.TxnSessionKind && ref.Kind <= record.TxnCompleteKind && d.transaction == "" {
+	slot, named := phaseSlot(r.Payload) // one of a transaction counts too since r15 7b, also within a fragment
+	if (named || ref.Kind >= record.TxnSessionKind && ref.Kind <= record.TxnCompleteKind) && d.transaction == "" {
 		d.transaction = fmt.Sprintf("frame %d of origin %s, journal %s", ref.Sequence, s.Origin, s.Journal)
 	}
 	for _, dep := range transition.TransactionDependencies([]any{r.Payload}) {
@@ -327,8 +328,11 @@ func (w *keptWorld) says(d *planDisk, s record.OriginStream, ref record.NormalRe
 			d.dependencies = append(d.dependencies, dep)
 		}
 	}
-	slot, named, err := slotOf(r.Payload)
-	w.must(err)
+	if !named {
+		var err error
+		slot, named, err = slotOf(r.Payload)
+		w.must(err)
+	}
 	if !named || slot.Authority != w.hash {
 		return false
 	}

@@ -21,6 +21,8 @@ type Attempt struct {
 	// NoOwnWrites: it is proven that the sequencer never had a client of its own nor ran a transaction under this authority: the
 	// phase slots of one have the sequencer as their origin too. No disk but its own can show that. Without it only a partner that kept its RAM can stand for a lost sequencer.
 	NoOwnWrites bool
+	// Kept is what the journals of the pair have of the partner's memory (Kept), and never what a report says of it.
+	Kept KeptWord
 }
 
 // Decide selects the cut, or says why there is none.

@@ -299,3 +299,40 @@ func TestWhatGivesASequencerUp(t *testing.T) {
 		t.Fatalf("A reported: %v", err)
 	}
 }
+
+// What the partner kept is read from the journals, and no report can say it. A whole set stands also behind another start of B, and
+// one with a frame denies the word that A had no work of its own. The reader of ordinary writes does not know what is in it, and waits.
+func TestTheSetOfThePartnerGivesASequencerUp(t *testing.T) {
+	for _, lives := range []bool{true, false} {
+		for name, c := range map[string]struct {
+			kept  KeptWord
+			noOwn bool
+			own   selection.OwnWrites
+			want  error
+		}{
+			"a whole set":                              {KeptWord{Whole: true, Frames: 3}, false, selection.OwnKept, nil},
+			"an empty one":                             {KeptWord{Whole: true}, false, selection.OwnKept, nil},
+			"an empty one, and no clients":             {KeptWord{Whole: true}, true, selection.OwnKept, nil},
+			"a set with a frame, and no clients, says": {KeptWord{Whole: true, Frames: 1}, true, 0, ErrOwnDenied},
+		} {
+			a, reports := newLostWorld(t, 3, nC, 2, 0, lives).without()
+			a.Kept, a.NoOwnWrites = c.kept, c.noOwn
+			var said []record.OriginCloseReport
+			for _, r := range reports {
+				said = append(said, r.Records...)
+			}
+			proven, err := LostSequencer(a, []record.Launch{launchOf(nA)}, said)
+			if !errors.Is(err, c.want) || (err == nil) != (c.want == nil) || err == nil && proven[0].Own != c.own {
+				t.Errorf("%s, B lives %v: S4 has %v, %v", name, lives, proven, err)
+			}
+			if err != nil {
+				continue
+			}
+			a.Equivalents = proven
+			d, err := Decide(a, reports)
+			if err != nil || !blockedBy(d, selection.ReasonOwnWrites) {
+				t.Errorf("%s, B lives %v: the ordinary choice is made: %+v, %v", name, lives, d, err)
+			}
+		}
+	}
+}

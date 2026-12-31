@@ -11,11 +11,11 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/selection"
 )
 
-// The bytes of one takeover, version 1: the magic, and the fields in the order of
+// The bytes of one takeover, version 2 (1 had no Lost, and no daemon ever wrote one): the magic, and the fields in the order of
 // takeoverCodec.takeover. A number has eight bytes in big endian, a list and a run of bytes begin
 // with their length, a pointer with one byte 0 or 1, and the frames of an end are in the order of
 // their numbers. So there is one encoding of a takeover, and its hash names it on every node.
-const takeoverMagic = "HFSTAKE\x01"
+const takeoverMagic = "HFSTAKE\x02"
 
 func encodeTakeover(t origintxn.Takeover) ([]byte, error) {
 	if err := t.Check(); err != nil {
@@ -161,6 +161,7 @@ func (c *takeoverCodec) takeover(t *origintxn.Takeover) {
 		c.disk(&w.Disk)
 		each(c, &w.Ledger, c.frame)
 	})
+	each(c, &t.Lost, func(h *record.Hash) { c.fixed(h[:]) })
 }
 
 func (c *takeoverCodec) authority(a *record.NormalAuthority) {

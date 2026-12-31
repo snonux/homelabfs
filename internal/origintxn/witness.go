@@ -146,7 +146,7 @@ func (c *lineage) copied(in RecoverInput, node record.UUID) bool {
 // unledgered reports whether the ledger is missing and not all copies are there instead.
 func (c *lineage) unledgered(in RecoverInput) bool {
 	disk := slices.ContainsFunc(c.disks, func(d selection.Disk) bool { return d.Node == c.authority.Sequencer.Node })
-	return !disk && slices.ContainsFunc(c.authority.Admitted, func(n record.UUID) bool { return !c.copied(in, n) })
+	return !disk && !c.lost && slices.ContainsFunc(c.authority.Admitted, func(n record.UUID) bool { return !c.copied(in, n) })
 }
 
 // survey puts the disks into the input of Select, and returns the nodes whose disk is gone:
@@ -160,6 +160,8 @@ func (c *lineage) survey(in RecoverInput, out *selection.Input) (map[record.UUID
 	for _, node := range c.authority.Admitted {
 		i := slices.IndexFunc(out.Disks, func(d selection.Disk) bool { return d.Node == node })
 		switch {
+		case c.lost && node == c.authority.Sequencer.Node: // its node can have a journal of a later authority
+			gone[node] = true
 		case c.certified[node]: // it has a sealed disk, see certifiable
 			if err := c.whole(out.Disks[i]); err != nil {
 				return nil, err

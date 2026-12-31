@@ -1,0 +1,140 @@
+package normalnode
+
+import (
+	"bytes"
+	"fmt"
+	"math"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/recovery/selection"
+	"git.buetow.org/homelabfs/internal/recovery/survey"
+)
+
+// What a successor with transactions begins from, as each node of a takeover makes it from its own disk (r15 slice 7b;
+// docs/spec/Transactions/16-the-takeover-of-a-daemon.md, items 4 to 6). The disk of A is never among it.
+
+// errNoKept: the evidence stands on what B kept in memory, and no other word about A's own work is taken in its place.
+var errNoKept = fmt.Errorf("WAITING(own-writes): the journals of the two nodes do not have the whole set of what B kept in memory of A's own work: %w", fsapi.Unavailable)
+
+// pairEvidence is the evidence that next, the successor of old, begins from. b is the survey of both nodes, which both have the
+// same (survey.Pair), so both make the same here. before is what old itself began from, nil if it is the first authority; then
+// baseline is the hash of the volume before slot 1.
+//
+// The cut ends of the journals are those of the two reports: each journal ends before its own, and the recovery holds that
+// against what both disks say of it. No other one is looked for (item 5).
+func pairEvidence(old, next record.NormalAuthority, b survey.Both, before *origintxn.Takeover, baseline record.Hash) (none origintxn.Takeover, err error) {
+	hash, err := record.NormalAuthorityHash(old)
+	if err != nil {
+		return none, err
+	}
+	out := origintxn.Takeover{Baseline: baseline}
+	if before != nil {
+		_, of, err := before.Lineage()
+		if err != nil {
+			return none, err
+		}
+		if of != hash || baseline != (record.Hash{}) {
+			return none, fmt.Errorf("normalnode: the evidence of the takeover before is of authority %x, and not of %x: %w", of[:4], hash[:4], fsapi.Stale)
+		}
+		out = *before
+	}
+	if len(b.Disks) != 2 || len(b.Reports) != 2 {
+		return none, fmt.Errorf("normalnode: the survey of %d nodes: %w", len(b.Disks), fsapi.Invalid)
+	}
+	journals := b.Disks[0].Journals // the same in both
+	for _, j := range journals {
+		if err := fromItsStart(old, j); err != nil {
+			return none, err
+		}
+	}
+	kept, whole, err := survey.Kept(old, journals)
+	switch {
+	case err != nil:
+		return none, err
+	case !whole || b.Basis.Own != selection.OwnKept:
+		return none, errNoKept
+	}
+	frames, err := withCopies(kept, old, journals)
+	if err != nil {
+		return none, err
+	}
+	out.Successor, out.Predecessors = next, append(slices.Clone(out.Predecessors), old)
+	out.Journals, out.Equivalents, out.Witnesses = slices.Clone(out.Journals), slices.Clone(out.Equivalents), slices.Clone(out.Witnesses)
+	for i, d := range b.Disks {
+		own := origintxn.Journal{Node: d.Reporter.Node}
+		for _, j := range journals {
+			if j.Stream.Origin == own.Node && under(old, j.Stream) {
+				own.Frames = append(own.Frames, j.Frames...) // without the reports that are kept by their name alone: no slot is in one
+			}
+		}
+		if at := slices.IndexFunc(out.Journals, func(j origintxn.Journal) bool { return j.Node == own.Node }); at >= 0 {
+			own.Frames = slices.Concat(out.Journals[at].Frames, own.Frames)
+			out.Journals[at] = own
+		} else {
+			out.Journals = append(out.Journals, own)
+		}
+		out.Witnesses = append(out.Witnesses, origintxn.Witness{Authority: hash, Disk: b.Reports[i].Disk})
+	}
+	out.Equivalents = append(out.Equivalents, origintxn.Equivalent{Authority: hash, Holder: old.OwnerPartner, Missing: old.Sequencer.Node, Frames: frames})
+	out.Gone = slices.Clone(out.Gone)
+	for _, l := range b.Attempt(old, record.TransitionPromise{}).Excluded {
+		if !slices.Contains(out.Gone, l) {
+			out.Gone = append(out.Gone, l)
+		}
+	}
+	out.Lost = append(slices.Clone(out.Lost), hash)
+	return out, out.Check()
+}
+
+// fromItsStart refuses a journal that was trimmed: without the start that it was trimmed for, nothing says what is gone.
+func fromItsStart(old record.NormalAuthority, j survey.Journal) error {
+	if !under(old, j.Stream) || len(j.Frames)+len(j.Left) == 0 {
+		return nil
+	}
+	first := uint64(math.MaxUint64)
+	if len(j.Left) > 0 {
+		first = j.Left[0].Ref.Sequence
+	}
+	if len(j.Frames) > 0 {
+		ref, err := record.NormalReference(j.Frames[0])
+		if err != nil {
+			return err
+		}
+		first = min(first, ref.Sequence)
+	}
+	if first != 1 {
+		return fmt.Errorf("normalnode: journal %s of node %s begins at frame %d, and no evidence is made of a trimmed one yet: %w", j.Stream.Journal, j.Stream.Origin, first, fsapi.Unsupported)
+	}
+	return nil
+}
+
+// withCopies are the frames of kept and, behind them, all others that the copies of A's journals have. A choice in one was on A's
+// disk before it was sent, so it counts as one that is read there. Its grants are what is left of the ledger.
+func withCopies(kept [][]byte, a record.NormalAuthority, journals []survey.Journal) ([][]byte, error) {
+	frames, has := slices.Clone(kept), map[record.NormalRef]bool{}
+	for _, raw := range kept {
+		ref, err := record.NormalReference(raw)
+		if err != nil {
+			return nil, err
+		}
+		has[ref] = true
+	}
+	for _, j := range journals {
+		if j.Stream.Origin != a.Sequencer.Node || !under(a, j.Stream) {
+			continue
+		}
+		for _, raw := range j.Frames {
+			ref, err := record.NormalReference(raw)
+			if err != nil {
+				return nil, err
+			}
+			if !has[ref] {
+				frames = append(frames, bytes.Clone(raw))
+			}
+		}
+	}
+	return frames, nil
+}
