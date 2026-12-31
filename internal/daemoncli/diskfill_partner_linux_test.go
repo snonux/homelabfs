@@ -42,6 +42,7 @@ func (l *snapshotLab) quietDiskOf(m int) (dir string) {
 		}
 		return string(out)
 	}
+	l.p.ends() // the lab's own clients write all the time
 	l.p.await("a moment without a write at daemon "+itoa(m), func() bool {
 		before := list()
 		dir = l.diskOf(m)
