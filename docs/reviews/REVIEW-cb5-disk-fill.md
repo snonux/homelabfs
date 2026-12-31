@@ -20,3 +20,16 @@ design names** (a picture of A from before C's stop, no copy that goes further, 
 | Second look, L3. The last disk died within a fill, and its frames that nobody was told of were asked for ever after | No mark for C's own journals | `TestTheLastDiskDiesInTheFill` |
 
 **Left as it is:** a promise of A or B to a takeover that C's disk does not know and that no answer followed. etcd has the reservation before any promise, and `D1` reads it.
+
+## The partner and the sequencer
+
+2026-12-31, the same way: one independent reviewer, by reading alone, and a second look at the cures. **No way was found in which a write that a client was told of is lost.** The first text of the steps was not complete.
+
+| Finding | Cure | Shown by |
+| --- | --- | --- |
+| H1. A disk from before the last takeover never comes back behind the next one, and the text promised that it does | Step 4: it follows the authority of now first | `TestAPartnerOnADiskFromBeforeTheLastTakeover`; the refusal in `internal/normalnode/successor_activated_test.go` |
+| H2. A disk with `replica-lost-v3` comes back and is refused in each later pair. The next loss closes the volume | Steps 3, 4 and 7 look for it | the VM test looks that the trace is not there |
+| M. Keep the disks until the end; stop X first; what to do if A ended is about the partner only; the last disk back in its place is a restart like any other | The steps say so | text |
+| L2, older. A did not write down the last frames of a node that was back at once in another launch until the next checkpoint | A looks whenever the launches change | `TestALookBehindANodeThatIsBackAtOnce` (the rule alone) |
+
+**Left as it is:** for some seconds behind such a return A can log that a frame of the old launch is not in its memory.
