@@ -139,7 +139,7 @@ func TestReviewThirdALaunchThatCameAgainCanBeStopped(t *testing.T) {
 	if err := fencebroker.PermitLaunch(r.store, r.VM(0), first); !errors.Is(err, fencebroker.ErrInhibited) {
 		t.Error("the guard would start it once more:", err)
 	}
-	if res, err := r.b.Submit(t.Context(), r.RequestOn(0, first, 1)); err != nil {
+	if res, err := r.b.Submit(t.Context(), r.RequestOn(0, first, 1)); err != nil || res.Outcome != fencebroker.Completed {
 		t.Error("the stop of the one that runs:", res, err)
 	}
 }
