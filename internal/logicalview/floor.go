@@ -29,7 +29,7 @@ func (s *Store) raiseFloors(v *version) {
 		s.raiseFloor(volume, image.Image.Position.Sequence)
 	}
 	s.crowded = false // who finds no room again says so
-	s.pass, s.told = s.told, false
+	s.pass, s.told = s.pass || s.told, false
 }
 
 func (s *Store) raiseFloor(volume fsapi.UUID, floor uint64) {
