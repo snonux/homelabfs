@@ -105,7 +105,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/mb5.md)
 
 - State: G1 and G2 merged; the guard is off. The variant `mb5-5c-on` is parked for good (needs a second disk, which f3 does not get).
-- Next: Takeover side and broker process (slices 6 to 9), after `ad5` has a real caller.
+- Next: The broker process (slices 6 to 9) with a command that writes its inventory, which takes all-origin volumes since 2026-12-31. Not on f3.
 
 ### 205: Native suite: failures, recovery and durability with three real nodes
 

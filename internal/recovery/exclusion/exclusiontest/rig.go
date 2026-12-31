@@ -75,6 +75,11 @@ type Rig struct {
 	// OldGuard: the launch guard is from before the record of a start, and writes none.
 	OldGuard bool
 
+	// Inventory is what tells the broker the roles of a guest, and Planned the roles that the plan of a run names for it. Without
+	// them both are what the rig knows of the guest, so that no plan is ever refused.
+	Inventory fencebroker.Collateral
+	Planned   func(*Guest) []fencebroker.Role
+
 	// Refuse is why no stop is approved, nil if one is.
 	Refuse error
 	// Before is called before each call of the client, with its name and the bytes or the question. An error is what
@@ -272,6 +277,9 @@ func (r *Rig) Run(_ context.Context, attempt record.UUID, _ codec.Target) (recor
 }
 
 func (r *Rig) roles(g *Guest) []fencebroker.Role {
+	if r.Planned != nil {
+		return r.Planned(g)
+	}
 	out := []fencebroker.Role{{Kind: fencebroker.RoleReplica, Subject: r.Volume}}
 	for _, v := range g.Views {
 		out = append(out, fencebroker.Role{Kind: fencebroker.RoleMount, Subject: v})
@@ -286,7 +294,11 @@ func (r *Rig) Restart() {
 	if err != nil {
 		r.T.Fatal(err)
 	}
-	b, err := fencebroker.New(fencebroker.Config{Profile: fencebroker.ProfileNative, Store: store, Executor: host{r}, Collateral: host{r}, Authorizer: host{r}, Clock: r.Clock, Key: r.Key,
+	inventory := r.Inventory
+	if inventory == nil {
+		inventory = host{r}
+	}
+	b, err := fencebroker.New(fencebroker.Config{Profile: fencebroker.ProfileNative, Store: store, Executor: host{r}, Collateral: inventory, Authorizer: host{r}, Clock: r.Clock, Key: r.Key,
 		HostBoot: r.Kernel.Boot, Boot: ID(4, 200), Plans: r.plans, Kernel: func() (fencebroker.Kernel, error) { return r.Kernel, nil }})
 	if err != nil {
 		r.T.Fatal(err)
