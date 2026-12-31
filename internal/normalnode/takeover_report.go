@@ -50,6 +50,7 @@ type nodeReport struct {
 	current   record.UUID     // the journal of this launch
 	lifetimes []record.Launch // every start of this node, this one too
 	lostRAM   bool
+	kept      *keptSet // what this launch kept in memory of the sequencer's transactions; nil for none
 	journals  *SharedJournals
 	seals     reportSeals
 	look      func(context.Context) planDisk
@@ -159,6 +160,11 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 			return nil, err
 		}
 		r.lostRAM = ram != participant.RAMEmpty
+		if partner {
+			if err := r.keepsOf(ctx, &n.repl.roles.partners, hash); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return r, nil
 }
@@ -268,6 +274,9 @@ func (r *nodeReport) endWork(ctx context.Context) error {
 	}
 	if len(own) == 0 {
 		return ErrNoOwnJournal
+	}
+	if err := r.keep(ctx); err != nil { // it is work, and it has to be in the report
+		return err
 	}
 	if err := r.journals.EndWork(ctx, r.authority, r.self.Node); err != nil {
 		return err

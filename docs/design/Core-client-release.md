@@ -116,7 +116,9 @@ their bytes right before a pass):
 
 - after a pass that failed, until one succeeds, also while the next try runs; a pass that hangs counts as failed after 30 s. `last_pass` and the log say why;
 - after five good passes in a row that kept the claims over this same newest slot (`keptLimit`, about five minutes), until one takes them. The
-  reason may stay: a frame that A's copy lacks, of a node that never comes back. Such a pass counts as failed, so `last_pass` and the log say why here too;
+  reason may stay: a frame that A's copy lacks, of a node that never comes back. Such a pass counts as failed, so `last_pass` and the log say why here too.
+  So a node that goes away just after a write, also by a clean stop, can stop the writes of all 63 changes later, until the next takeover. Nothing
+  confirmed is lost. Three daemons in one process stalled so in 2 of 3 runs; that this is the reason is read from the code;
 - without a producer, or once it is closed;
 - after a pass that saw this very slot as the newest one and left nothing to try: it made no room, so the next would not either;
 - without the key, and for a full ledger, volume or journal, whatever the passes do.

@@ -309,6 +309,21 @@ func (x *takeoverVMs) plan(m int) (names []string, _ error) {
 	return planNamesOf(p.Blocks), nil
 }
 
+// reads is what the files with these names hold at the node that serves.
+func (x *takeoverVMs) reads(names []string) (tree map[string]string) {
+	x.t.Helper()
+	raw, err := json.Marshal(names)
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	dir := x.client(x.at)
+	x.on(x.at, bytes.NewReader(raw), "rm -f "+dir+"/tree; cat >"+dir+"/read.part && mv "+dir+"/read.part "+dir+"/read")
+	if err := json.Unmarshal(x.on(x.at, nil, "for i in $(jot 120); do test -s "+dir+"/tree && exec cat "+dir+"/tree; sleep 1; done; exit 1"), &tree); err != nil {
+		x.t.Fatal(err)
+	}
+	return tree
+}
+
 // holdsAll reads all files of the clients at the node that serves: each has the last confirmed write of its client, or a later one that was sent.
 func (x *takeoverVMs) holdsAll() {
 	x.t.Helper()
@@ -323,18 +338,9 @@ func (x *takeoverVMs) holdsAll() {
 		names = append(names, name)
 	}
 	slices.Sort(names)
-	raw, err := json.Marshal(names)
-	if err != nil {
-		x.t.Fatal(err)
-	}
-	dir := x.client(x.at)
-	x.on(x.at, bytes.NewReader(raw), "rm -f "+dir+"/tree; cat >"+dir+"/read.part && mv "+dir+"/read.part "+dir+"/read")
-	var tree map[string]string
-	if err := json.Unmarshal(x.on(x.at, nil, "for i in $(jot 120); do test -s "+dir+"/tree && exec cat "+dir+"/tree; sleep 1; done; exit 1"), &tree); err != nil {
-		x.t.Fatal(err)
-	}
+	tree := x.reads(names)
 	// The first clients of B and C, whose daemons may have been started again since, and the one that goes on here.
-	for _, client := range []string{"b", "c", filepath.Base(dir)} {
+	for _, client := range []string{"b", "c", filepath.Base(x.client(x.at))} {
 		if n := len(slices.DeleteFunc(slices.Clone(names), func(name string) bool { return name[:1] != client })); n != vmFiles {
 			x.t.Errorf("client %s has %d of its %d files in the comparison", client, n, vmFiles)
 		}
