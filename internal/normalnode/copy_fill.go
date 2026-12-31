@@ -379,7 +379,10 @@ func (e *checkpointEvidence) await(ctx context.Context, cl *closure, behindNow f
 		}
 		if e.p.filler != nil {
 			if f := e.p.filler(); f != nil {
-				last = f.fillStanding(ctx, cl, e.generation, behind, still, end)
+				err := f.fillStanding(ctx, cl, e.generation, behind, still, end)
+				if err == nil || last == nil || time.Now().Before(end) { // else the time is up, which says less
+					last = err
+				}
 			}
 		}
 		select {
