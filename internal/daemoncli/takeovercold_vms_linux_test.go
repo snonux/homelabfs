@@ -24,7 +24,7 @@ func (x *takeoverVMs) underWrites() {
 				open++
 			}
 		}
-		x.t.Logf("%s: %d writes confirmed, %d under way at the cut", x.names[m], len(done), open)
+		x.t.Logf("%s: %d writes confirmed, %d sent and not confirmed, with the refused ones of a takeover", x.names[m], len(done), open)
 	}
 }
 
