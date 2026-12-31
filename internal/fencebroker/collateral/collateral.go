@@ -122,12 +122,36 @@ func (s Source) Roles(ctx context.Context, allow codec.Allowlist, target codec.E
 	if err := v.agree(allow, roles, g, req); err != nil {
 		return fencebroker.Found{}, err
 	}
+	return fencebroker.Found{Roles: g.all(roles), Evidence: evidence}, nil
+}
+
+// all are the roles of g with those that the cluster file gives it.
+func (g Guest) all(inCluster []fencebroker.Role) []fencebroker.Role {
+	roles := slices.Clone(inCluster)
 	for _, r := range append(g.own(), g.stated()...) {
 		if !slices.Contains(roles, r) {
 			roles = append(roles, r)
 		}
 	}
-	return fencebroker.Found{Roles: roles, Evidence: evidence}, nil
+	return roles
+}
+
+// Targets is what this inventory of run finds in each enrolled guest, as the plan of that run has to name it. A person reads it before
+// anything is approved.
+func (s Source) Targets(ctx context.Context, allowlist []byte, run record.UUID) (out []fencebroker.PlanTarget, err error) {
+	allow, err := codec.DecodeAllowlist(allowlist)
+	if err != nil {
+		return nil, fmt.Errorf("%w: allowlist: %w", ErrInventory, err)
+	}
+	for _, t := range allow.Targets {
+		v, roles, _, err := s.look(ctx, allow, t, run, sha256.Sum256(allowlist))
+		if err != nil {
+			return nil, err
+		}
+		g := v.Guests[slices.IndexFunc(v.Guests, func(g Guest) bool { return g.Name == t.Name })] // look found each one
+		out = append(out, fencebroker.PlanTarget{VM: t.VM, Collateral: g.all(roles)})
+	}
+	return out, nil
 }
 
 // look reads both files anew and returns the inventory, if it is whole and consistent,

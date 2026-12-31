@@ -421,6 +421,19 @@ func ReadFile(name string) ([]byte, error) {
 // is Open: the caller's own files, and the directories above are not looked at.
 func ReadFileUnprivileged(name string) ([]byte, error) { return readFile(name, os.Getuid()) }
 
+// CheckFolder is the rule of ReadFile for a folder: root's, writable by nobody else, below directories of the same kind.
+func CheckFolder(name string) error {
+	if err := errors.Join(checkPath(name), checkParents(name, 0)); err != nil {
+		return err
+	}
+	return checkParent(name, 0)
+}
+
+// CheckFolderUnprivileged is CheckFolder for tests: the caller's own, and the directories above are not looked at.
+func CheckFolderUnprivileged(name string) error {
+	return errors.Join(checkPath(name), checkParent(name, os.Getuid()))
+}
+
 func readFile(name string, uid int) (data []byte, retErr error) {
 	fd, err := unix.Open(name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {

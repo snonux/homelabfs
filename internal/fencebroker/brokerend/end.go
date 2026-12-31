@@ -47,10 +47,8 @@ type Run struct {
 // end is a run under way.
 type end struct {
 	Run
-	last   time.Time // the latest time that this run saw
-	names  map[record.UUID]string
-	failed map[record.UUID]error // guests whose operation the broker could not end: this run leaves them alone
-	none   none
+	watch Watch
+	none  none
 }
 
 // End does steps 1, 2 and 4 of the text and ends operations guest by guest until nothing is open that it can end. It ends
@@ -58,27 +56,27 @@ type end struct {
 // one, and every other operation with an obstacle, it leaves alone and names. If there is nothing that it can
 // end, it takes no lock. Nil means that nothing is open and nothing is wrong.
 func (r Run) End(ctx context.Context) error {
-	e := &end{Run: r, names: map[record.UUID]string{}, failed: map[record.UUID]error{}}
+	e := &end{Run: r, watch: Watch{Synchronized: r.Synchronized, Clock: r.Clock, Plans: r.Plans}}
 	s, err := r.Read()
 	if err != nil {
 		return refusal(err)
 	}
-	found, err := e.look(s)
+	found, err := e.watch.Look(s)
 	if err != nil {
 		return err
 	}
-	if len(found.can) == 0 {
+	if len(found.Can) == 0 {
 		return e.rest(found)
 	}
 	return e.locked(ctx)
 }
 
 // rest is the end of a run that can end nothing more.
-func (e *end) rest(found sight) error {
-	if len(found.stays) == 0 {
+func (e *end) rest(found Sight) error {
+	if len(found.Stays) == 0 {
 		return e.say("nothing is open")
 	}
-	return refusal(errors.Join(found.stays...))
+	return refusal(errors.Join(found.Stays...))
 }
 
 func (e *end) locked(ctx context.Context) (retErr error) {
@@ -87,11 +85,11 @@ func (e *end) locked(ctx context.Context) (retErr error) {
 		return refusal(err)
 	}
 	defer func() { retErr = errors.Join(retErr, s.Close()) }()
-	found, err := e.look(s) // it may have changed, and the clock too
+	found, err := e.watch.Look(s) // it may have changed, and the clock too
 	if err != nil {
 		return err
 	}
-	if len(found.can) == 0 {
+	if len(found.Can) == 0 {
 		return e.rest(found)
 	}
 	b, err := e.broker(s)
@@ -99,26 +97,26 @@ func (e *end) locked(ctx context.Context) (retErr error) {
 		return err
 	}
 	for {
-		if err := e.round(ctx, s, b, found.can); err != nil {
+		if err := e.round(ctx, s, b, found.Can); err != nil {
 			return err
 		}
-		if found, err = e.look(s); err != nil {
+		if found, err = e.watch.Look(s); err != nil {
 			return err
 		}
-		if len(found.can) == 0 {
+		if len(found.Can) == 0 {
 			return e.rest(found)
 		}
-		if err := e.say("%d open and not over; every launch of the three guests is refused meanwhile", len(found.can)); err != nil {
+		if err := e.say("%d open and not over; every launch of the three guests is refused meanwhile", len(found.Can)); err != nil {
 			return err
 		}
 		if err := e.Clock.Sleep(ctx, pace); err != nil {
-			return errors.Join(fmt.Errorf("stopped with %d open, the next run goes on: %w", len(found.can), err), errors.Join(found.stays...))
+			return errors.Join(fmt.Errorf("stopped with %d open, the next run goes on: %w", len(found.Can), err), errors.Join(found.Stays...))
 		}
 		// Not one round without a look before it: the clock or the store may have changed.
-		if found, err = e.look(s); err != nil {
+		if found, err = e.watch.Look(s); err != nil {
 			return err
 		}
-		if len(found.can) == 0 {
+		if len(found.Can) == 0 {
 			return e.rest(found)
 		}
 	}
@@ -129,7 +127,7 @@ func (e *end) locked(ctx context.Context) (retErr error) {
 func (e *end) round(ctx context.Context, s Store, b *fencebroker.Broker, can []fencebroker.OpenOperation) error {
 	for _, o := range can {
 		vm := o.Target.VM
-		if e.failed[vm] != nil {
+		if e.watch.Failed(vm) != nil {
 			continue // its other operation failed just now
 		}
 		err := b.EndExpiredOf(ctx, vm)
@@ -141,7 +139,7 @@ func (e *end) round(ctx context.Context, s Store, b *fencebroker.Broker, can []f
 			return errors.Join(said, err)
 		}
 		if err != nil {
-			e.failed[vm] = err
+			e.watch.Fail(vm, err)
 		}
 	}
 	return nil
@@ -149,7 +147,7 @@ func (e *end) round(ctx context.Context, s Store, b *fencebroker.Broker, can []f
 
 // ended says how o ended, if it did, as its state in the store has it.
 func (e *end) ended(s Store, o fencebroker.OpenOperation) error {
-	what := fmt.Sprintf("%s operation %x of run %v", e.names[o.Target.VM], o.Request[:8], o.Run)
+	what := fmt.Sprintf("%s operation %x of run %v", e.watch.Name(o.Target.VM), o.Request[:8], o.Run)
 	step, err := fencebroker.StepOf(s, o.Request)
 	if err != nil {
 		return errors.Join(e.say("%s: nobody knows whether it ended", what), refusal(err))

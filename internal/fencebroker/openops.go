@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
@@ -44,6 +45,15 @@ func (o OpenOperation) Planned(plans []Plan) error {
 	return err
 }
 
+// Asked is the request as it was accepted.
+func (o OpenOperation) Asked() codec.Request { return o.req }
+
+// Planned says whether plans hold exactly the plan that a request names, as the broker asks before all else.
+func Planned(plans []Plan, req codec.Request) error {
+	_, err := planned(plans, req)
+	return err
+}
+
 // Obstacle says why a run that has no Authorizer and no inventory must leave the operation alone, or nothing. That the
 // records of the guest agree and that the plan of an exit is there is asked elsewhere.
 func (o OpenOperation) Obstacle() string {
@@ -51,7 +61,7 @@ func (o OpenOperation) Obstacle() string {
 	case o.Other != "":
 		return "it was accepted under another " + o.Other
 	case o.Exit && !o.Proof:
-		return "its exit is recorded and its proof is not stored: a run would lose the proof, because there is no Authorizer yet"
+		return "its exit is recorded and its proof is not stored: only broker-run may ask for it, with the inventory and the approval of that stop"
 	}
 	return ""
 }
@@ -60,6 +70,38 @@ func (o OpenOperation) Obstacle() string {
 func StepOf(s Reader, request record.Hash) (Step, error) {
 	op, err := readOperation(s, request)
 	return op.state.Step, err
+}
+
+// Requests are all requests that were ever accepted.
+func Requests(s Reader) (out []codec.Request, err error) {
+	ops, err := readOperations(s)
+	for _, op := range ops {
+		out = append(out, op.req)
+	}
+	return out, err
+}
+
+// Settled reports whether a broker answers this request without a look at the inventory or the Authorizer that could end in a stop: its
+// operation has ended, or a later start of the guest or a completed stop already says that its launch is over. No document is worth a wait then.
+func Settled(s Reader, raw []byte) (bool, error) {
+	d := record.Hash(sha256.Sum256(raw))
+	switch op, err := readOperation(s, d); {
+	case err == nil:
+		return !op.open, nil
+	case !errors.Is(err, ErrNotFound):
+		return false, err
+	}
+	req, err := decodeRequest(raw)
+	if err != nil {
+		return true, nil // no document makes one of it
+	}
+	v, err := checkVM(s, req.Target.VM)
+	if err != nil {
+		return false, err
+	}
+	return v.over(req.Target) != nil || slices.ContainsFunc(v.ops, func(op stored) bool {
+		return op.state.Step == StepCompleted && op.req.Target == req.Target
+	}), nil
 }
 
 // What OpenOperation.Other says. The allowlist is part of the store, the policy of the build.

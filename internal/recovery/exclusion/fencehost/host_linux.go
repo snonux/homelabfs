@@ -47,6 +47,8 @@ type Config struct {
 	Say    func(format string, args ...any)
 	// Open opens the store of the broker. This package names no way that skips the checks of a real broker's store: a test hands it in.
 	Open func(dir, copyDir string) (*filestore.Copied, error)
+	// Read reads that store without its lock. Only Run needs it.
+	Read func(dir, copyDir string) (fencebroker.Reader, error)
 	// Inventory is what the broker looks at before it stops a guest. Nil finds what the members of the enrolment say.
 	Inventory fencebroker.Collateral
 }
@@ -226,18 +228,26 @@ func (h *Host) restart() error {
 	if err != nil {
 		return err
 	}
-	k := *h.kernel.Load()
-	found := h.cfg.Inventory
-	if found == nil {
-		found = inventory{h}
-	}
-	b, err := fencebroker.New(fencebroker.Config{Profile: fencebroker.ProfileNative, Store: s, Executor: executor{h}, Collateral: found, Authorizer: authorizer{h},
-		Clock: h.cfg.Clock, Key: h.key, HostBoot: k.Boot, Kernel: func() (fencebroker.Kernel, error) { return k, nil }, Boot: draw(), Plans: h.plans})
+	b, err := h.over(s)
 	if err != nil {
 		return errors.Join(err, s.Close())
 	}
 	h.store, h.broker = s, b
 	return nil
+}
+
+// over is a broker over the open store s. h.mu is held.
+func (h *Host) over(s *filestore.Copied) (*fencebroker.Broker, error) {
+	k := *h.kernel.Load()
+	return fencebroker.New(fencebroker.Config{Profile: fencebroker.ProfileNative, Store: s, Executor: executor{h}, Collateral: h.inventory(), Authorizer: authorizer{h},
+		Clock: h.cfg.Clock, Key: h.key, HostBoot: k.Boot, Kernel: func() (fencebroker.Kernel, error) { return k, nil }, Boot: draw(), Plans: h.plans})
+}
+
+func (h *Host) inventory() fencebroker.Collateral {
+	if h.cfg.Inventory == nil {
+		return inventory{h}
+	}
+	return h.cfg.Inventory
 }
 
 func (h *Host) open() (s *filestore.Copied, err error) {
@@ -319,14 +329,37 @@ func (h *Host) Start(ctx context.Context, name string) (codec.Target, error) {
 func (h *Host) permit(ctx context.Context, g *guest, l codec.NodeLaunch) error {
 	h.mu.Lock()
 	b := h.broker
-	if b == nil { // no run was approved, so nothing was fenced
+	if b == nil { // no broker holds the store: none was approved a run, or each run of Run was a process of its own
 		defer h.mu.Unlock()
 		if h.key == nil {
 			return nil // Enrol records it
 		}
-		return h.recordStart(codec.Target{VM: g.id, Launch: l})
+		s, err := h.open()
+		if err != nil {
+			return err
+		}
+		return errors.Join(h.permitOver(ctx, s, g, l), s.Close())
 	}
 	h.mu.Unlock()
+	return grants(ctx, b, g, l)
+}
+
+// permitOver is permit over the open store. Only a guest that was fenced needs a broker for its grant, and then there were plans.
+func (h *Host) permitOver(ctx context.Context, s *filestore.Copied, g *guest, l codec.NodeLaunch) error {
+	if err := fencebroker.PermitLaunch(s, g.id, l); !errors.Is(err, fencebroker.ErrInhibited) {
+		if err != nil {
+			return err
+		}
+		return fencebroker.RecordStart(s, g.id, l, *h.kernel.Load())
+	}
+	b, err := h.over(s)
+	if err != nil {
+		return err
+	}
+	return grants(ctx, b, g, l)
+}
+
+func grants(ctx context.Context, b *fencebroker.Broker, g *guest, l codec.NodeLaunch) error {
 	err := b.CheckLaunch(g.id, l)
 	if err == nil {
 		return b.RecordStart(g.id, l)
