@@ -363,6 +363,8 @@ func testANodeThatDoesNotAnswer(t *testing.T, silent int) {
 		return false
 	})
 	w.agreed(one.Serial)
+	mu.Lock() // a run beside the steps may still send
+	defer mu.Unlock()
 	if len(lost) != 2 {
 		t.Fatalf("lost %v", lost)
 	}
