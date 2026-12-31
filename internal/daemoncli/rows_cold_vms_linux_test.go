@@ -48,9 +48,10 @@ func (x *takeoverVMs) notReady(m int) {
 
 // R03: B loses its power, and so its memory, while A stays healthy and C goes on writing. The clients of B have no call open then, as
 // one would stop the writes of all. B starts again. A's count of what B has stands still at what the launch before had on its disk, B gets
-// no frame and is not READY, and no takeover begins as if B still knew what it knew. B comes back by a takeover that says
-// that B was started again: the broker stops A, B gets every frame, and only then the volume goes on, at C. It has every call that was
-// confirmed, also those of B's clients before.
+// no more of A's journal and is not READY, and no takeover begins as if B still knew what it knew. B comes back by a takeover that says
+// that B was started again: the broker stops A, B gets all of A's journal, and the volume goes on at C. By design B has it before the
+// first new call is confirmed; this test compares the two journals only at the end. C has every call that was confirmed, also those of
+// B's clients before.
 func TestLabRowPartnerRestartsThreeVMs(t *testing.T) {
 	x := newRowVMs(t)
 	x.on(1, nil, "touch "+x.client(1)+"/hold "+x.client(1)+"/rows-hold")

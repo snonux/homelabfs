@@ -31,6 +31,9 @@ import (
 	"git.buetow.org/homelabfs/internal/testport"
 )
 
+// labCertLife outlives a window and every VM test; the keys are worthless after it.
+const labCertLife = 24 * time.Hour
+
 // w1KeyNames are the task 155 configuration keys.
 var w1KeyNames = []string{"all_origin_readiness", "all_origin_promises", "all_origin_promise_generation", "all_origin_etcd_endpoints",
 	"all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_admin", "all_origin_transition", "all_origin_accept_loss",
