@@ -12,6 +12,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/nextview"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
 	"git.buetow.org/homelabfs/internal/replication/memory"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -26,7 +27,6 @@ type keeping struct {
 	old     record.NormalAuthority
 	promise record.TransitionPromise
 	b       record.Launch
-	seal    [][]byte // what B's roles gave
 }
 
 // newKeeping has as many transactions as renames, and one own write of A's if own.
@@ -74,6 +74,13 @@ func (k *keeping) report() *nodeReport {
 	r := &nodeReport{authority: k.old, promise: k.promise, self: self, current: repl.roles.cfg.Journal, lifetimes: slices.Clone(k.launches[roleB]), lostRAM: true,
 		journals: k.journals(), seals: reportSeals{k.control, k.promise.Transition},
 		look: func(ctx context.Context) planDisk { return n.planDisk(ctx, k.old, k.promise.PredecessorAuthority) }, now: time.Now}
+	if self == k.b { // as newReport asks it of the launch that lived
+		_, ram, err := partnerLedger{streamLedger{k.journals(), k.old, self.Node, repl.roles.cfg.Journal}, &repl.roles.partners}.Preserve(k.t.Context())
+		if err != nil {
+			k.t.Fatal(err)
+		}
+		r.lostRAM = ram != participant.RAMEmpty
+	}
 	if err := r.keepsOf(k.t.Context(), &repl.roles.partners, k.promise.PredecessorAuthority); err != nil {
 		k.t.Fatal(err)
 	}
@@ -195,7 +202,7 @@ func TestACutWithinTheSetIsNoSet(t *testing.T) {
 		if err == nil {
 			t.Fatalf("sync %d: the report is there", at)
 		}
-		if _, err := k.report().seal(t.Context()); err == nil {
+		if _, err := r.seal(t.Context()); err == nil {
 			t.Fatalf("sync %d: a second try went on behind an unknown end", at)
 		}
 		written := r.kept.next.Place - 1

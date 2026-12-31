@@ -103,12 +103,12 @@ func (s *keptSet) write(put func(record.PartnerKept) error) error {
 }
 
 // keepsOf takes what this launch kept as the partner. No report is made before all of it is in the journal (endWork). The report
-// says that the memory is lost if there was anything in it, though it is in the journal: S4 takes the other word as one that B accepted
+// says that the memory is lost if there ever was anything in it (partnerLedger.Preserve), though what is left is in the journal: S4 takes the other word as one that B accepted
 // no step of A's own work (survey.LostSequencer), and only who reads the set can know better.
 func (r *nodeReport) keepsOf(ctx context.Context, partners *KeptPartners, hash record.Hash) error {
 	set, ok, err := partners.forReport(ctx, hash)
 	if ok {
-		r.kept, r.lostRAM = set, set.next.Of > 0
+		r.kept, r.lostRAM = set, r.lostRAM || set.next.Of > 0
 	}
 	return err
 }
@@ -139,11 +139,14 @@ func (r *nodeReport) keep(ctx context.Context) error {
 	}
 	return j.exclusiveWithin(ctx, func() error {
 		return r.kept.write(func(p record.PartnerKept) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			now := r.now()
 			raw, err := record.EncodeNormal(record.NormalRecord{Stream: r.own(), Sequence: j.Next(), Operation: authorityID(p.Authority, "what the partner kept"), Creator: r.self,
 				Observed: record.Time{Seconds: now.Unix(), Nanoseconds: uint32(now.Nanosecond())}, Payload: p})
 			if err == nil {
-				_, err = j.Append(ctx, raw)
+				_, err = j.Append(context.WithoutCancel(ctx), raw) // an append that ends half way costs the memory, see flush
 			}
 			return err
 		})

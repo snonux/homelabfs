@@ -192,12 +192,12 @@ func TestReview7aTheSetWaitsNoLongerThanItsAsker(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Error("the report still waits, 20 times as long as its asker")
 		close(let)
-		<-sealed
-		<-over
+		t.Log(<-sealed)
+		t.Log(<-over)
 		return
 	}
 	close(let)
-	<-over
+	t.Log(<-over)
 }
 
 // A set that the report has no room for is written all the same, and then no later launch of B makes a report either. Without
