@@ -315,6 +315,13 @@ func (s reportSeals) handsEvidence(ctx context.Context, kept takeovers, hash rec
 	if n, err := f.ReadAt(ctx, digest[:], size); n != len(digest) {
 		return errors.Join(err, io.ErrUnexpectedEOF)
 	}
+	sum := sha256.New() // a node tries again and again, and need not write what is damaged
+	if _, err := io.Copy(sum, vfs.NewFileReader(ctx, f, size)); err != nil {
+		return err
+	}
+	if record.Hash(sum.Sum(nil)) != digest {
+		return fmt.Errorf("%w: %s", errEvidenceDamaged, s.evidence())
+	}
 	err = to.KeepFrom(ctx, vfs.NewFileReader(ctx, f, size), size, hash, digest)
 	if errors.Is(err, keepstore.ErrNotEvidence) {
 		return fmt.Errorf("%w: %s: %w", errEvidenceDamaged, s.evidence(), err)

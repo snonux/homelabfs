@@ -13,6 +13,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -265,6 +266,7 @@ func TestReviewPartsAllAtOnce(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	var all sync.WaitGroup
+	var told [7]atomic.Bool // that it is kept
 	may := func(what string, err error, or ...error) {
 		if err != nil && !slices.ContainsFunc(or, func(x error) bool { return errors.Is(err, x) }) {
 			t.Errorf("%s: %v", what, err)
@@ -273,7 +275,13 @@ func TestReviewPartsAllAtOnce(t *testing.T) {
 	for n := uint64(2); n < 7; n++ {
 		hash, digest, x := hashOf(t, authority(n)), record.Hash(sha256.Sum256(raws[n])), framed(t, n)
 		for _, does := range []func(){
-			func() { may("take", Take(ctx, bytes.NewReader(given[n]), hash, s, nil), ErrOver) },
+			func() {
+				err := Take(ctx, bytes.NewReader(given[n]), hash, s, nil)
+				may("take", err, ErrOver)
+				if err == nil {
+					told[n].Store(true)
+				}
+			},
 			func() {
 				may("keep from", s.KeepFrom(ctx, bytes.NewReader(raws[n]), int64(len(raws[n])), hash, digest), ErrOver)
 			},
@@ -325,8 +333,116 @@ func TestReviewPartsAllAtOnce(t *testing.T) {
 	}
 	s = openTakeovers(t, d, Limits{})
 	for n := uint64(4); n < 7; n++ {
-		if got, ok := s.Digest(hashOf(t, authority(n))); !ok || got != sha256.Sum256(raws[n]) {
+		if got, ok := s.Digest(hashOf(t, authority(n))); !ok && !told[n].Load() && n == 5 {
+			continue // 6 came before it, and 4 dropped what was over: so 5 counts as over too
+		} else if !ok || got != sha256.Sum256(raws[n]) {
 			t.Errorf("%d is not there", n)
 		}
+	}
+}
+
+// A scan drops each part once it has held it against the authorities. So it refuses what Check refuses, whichever part of a list it is.
+func TestReviewPartsAScanChecksWhatItDrops(t *testing.T) {
+	hash := func(n uint64) record.Hash { return hashOf(t, authority(n)) }
+	edits := []func(*origintxn.Takeover, record.Hash){
+		func(x *origintxn.Takeover, h record.Hash) { x.Lost = append(x.Lost, h) },
+		func(x *origintxn.Takeover, h record.Hash) { x.Lost = append([]record.Hash{h}, x.Lost...) },
+		func(x *origintxn.Takeover, h record.Hash) { x.Witnesses[0].Authority = h },
+		func(x *origintxn.Takeover, h record.Hash) { x.Witnesses[1].Authority = h },
+		func(x *origintxn.Takeover, h record.Hash) { x.Equivalents[0].Authority = h },
+		func(x *origintxn.Takeover, h record.Hash) { x.Equivalents[len(x.Equivalents)-1].Authority = h },
+		func(x *origintxn.Takeover, h record.Hash) { x.Start = h },
+		func(x *origintxn.Takeover, h record.Hash) { x.Start, x.Baseline = h, record.Hash{} },
+		func(x *origintxn.Takeover, _ record.Hash) { x.Baseline = record.Hash{} },
+		func(x *origintxn.Takeover, _ record.Hash) { x.Predecessors = append(x.Predecessors, x.Successor) },
+		func(x *origintxn.Takeover, _ record.Hash) { x.Predecessors = append(x.Predecessors, x.Predecessors[0]) },
+		func(x *origintxn.Takeover, _ record.Hash) { x.Predecessors = nil },
+		func(x *origintxn.Takeover, _ record.Hash) { x.Predecessors, x.Lost, x.Witnesses = nil, nil, nil },
+		func(x *origintxn.Takeover, _ record.Hash) { x.Predecessors = x.Predecessors[1:] },
+	}
+	taken, refused := 0, 0
+	for i, edit := range edits {
+		for _, h := range []record.Hash{hash(1), hash(2), hash(3), hash(4), {}} { // 3 is the successor, and 4 nobody
+			x := framed(t, 3)
+			x.Witnesses, x.Equivalents, x.Lost = slices.Clone(x.Witnesses), slices.Clone(x.Equivalents), slices.Clone(x.Lost)
+			edit(&x, h)
+			c := &takeoverCodec{raw: []byte(takeoverMagic)} // as encodeTakeover, without Check
+			if c.takeover(&x); c.err != nil {
+				continue
+			}
+			_, want := decodeTakeover(c.raw)
+			_, _, err := scanTakeover(bytes.NewReader(c.raw), int64(len(c.raw)), nil)
+			if (err == nil) != (want == nil) || errors.Is(err, origintxn.ErrContradiction) != errors.Is(want, origintxn.ErrContradiction) {
+				t.Errorf("change %d with %x: a scan says %v, and the whole %v", i, h[:2], err, want)
+			}
+			if err == nil {
+				taken++
+			} else {
+				refused++
+			}
+		}
+	}
+	if taken < 5 || refused < 20 {
+		t.Error(taken, refused)
+	}
+}
+
+// The store is closed and its directory opened again while much arrives and is given. Each store that is open is sound, whatever comes late
+// to one before it, and all that was said to be kept is there.
+func TestReviewPartsClosedAndOpenedWhileItArrives(t *testing.T) {
+	d := disk(t, 1, vfs.Lose)
+	var given [3][]byte
+	for i := range given {
+		k := newKeeper(t, disk(t, 2, vfs.Lose))
+		k.keeps(t, framed(t, uint64(2+i))) //nolint:gosec // small
+		given[i] = k.give(t, uint64(2+i))  //nolint:gosec // small
+	}
+	var all sync.WaitGroup
+	kept := make([]bool, len(given))
+	var mu sync.Mutex
+	for round := range 60 {
+		s, err := OpenTakeovers(t.Context(), d, takeoverDir, Limits{})
+		if err != nil {
+			t.Fatalf("round %d: %v", round, err)
+		}
+		mu.Lock()
+		for i, was := range kept {
+			if _, ok := s.Digest(hashOf(t, authority(uint64(2+i)))); was && !ok { //nolint:gosec // small
+				t.Fatalf("round %d: %d is gone", round, i)
+			}
+		}
+		mu.Unlock()
+		for i, raw := range given {
+			hash := hashOf(t, authority(uint64(2+i))) //nolint:gosec // small
+			all.Go(func() {
+				time.Sleep(time.Duration(round*i%7) * 30 * time.Microsecond)
+				err := Take(t.Context(), bytes.NewReader(raw), hash, s, nil)
+				if err != nil && !errors.Is(err, errClosed) {
+					t.Errorf("take: %v", err)
+				}
+				if err == nil {
+					mu.Lock()
+					kept[i] = true
+					mu.Unlock()
+				}
+			})
+			all.Go(func() {
+				var out bytes.Buffer
+				if err := Give(t.Context(), &out, hash, s, nil); err == nil && !bytes.Equal(out.Bytes(), raw) || err != nil && !errors.Is(err, errClosed) && !errors.Is(err, ErrNotKept) {
+					t.Errorf("give: %v", err)
+				}
+			})
+		}
+		time.Sleep(time.Duration(round%5) * 50 * time.Microsecond)
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if round%10 == 9 { // else they come late to the stores behind this one
+			all.Wait()
+		}
+	}
+	all.Wait()
+	if slices.Contains(kept, false) {
+		t.Error(kept)
 	}
 }
