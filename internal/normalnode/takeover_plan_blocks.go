@@ -205,7 +205,7 @@ func (f planFacts) placeBlocks(l *planLines) {
 	a := f.authority
 	switch on, _ := a.Runs(); {
 	case f.ownerStays() && on:
-		l.add(BlockTransaction, takeover.NeedsTakeover, "the authority runs transactions, and the first version gives no new partner to such a one")
+		l.add(BlockTransaction, takeover.NeedsNoStop, "the authority runs transactions, and the first version gives no new partner to such a one")
 	case f.self.Node == a.Sequencer.Node && !f.ownerStays():
 		l.add(BlockOnA, "give it on one of the other two nodes. If B is the lost node and this one is well, name B's node here", "this node is A, the one that a takeover replaces")
 	}

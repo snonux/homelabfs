@@ -111,8 +111,9 @@ var takeoverOwnerWarns = strings.Replace(takeoverWarns, "B and C read", "A and C
 // ownerStaysWarning is takeoverWarning for --owner-stays, where A lives and B is lost.
 var ownerStaysWarning = `takeover-start --owner-stays: before it begins, know this:
   - Do not stop or restart the daemons of A and of C before the change is finished. The attempt is over with the
-    present launch of A, and the volume then stays closed until the node of B is back: only a cold start on B
-    and C can finish (takeover-start --cold, with A as the lost node).
+    present launch of A, and the volume then stays closed until the node of B is back with
+    its disk: only a takeover at C with A as the lost node can finish then (with --cold if B was started
+    again). Without the disk of B nothing can.
 ` + strings.Replace(takeoverPair, "the node of A too", "the node of B too", 1) + takeoverOwnerWarns
 
 var errTakeoverRefused = errors.New("the command is refused, and nothing was written")

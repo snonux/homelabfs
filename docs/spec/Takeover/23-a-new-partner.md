@@ -8,7 +8,7 @@
 
 ## What is built and what not
 
-Without B the volume goes on, but it does not bear the loss of A any more. The way back was a takeover at C, which stops a healthy A. The `PARTNER` attempt of [part 6](06-rc02-steps-and-partner-trigger.md#partner-trigger-step-scoping-rc02b) with its 23 steps would do it with almost no pause, and none of its own steps (`I6` to `I10`) exists in a daemon.
+Without B the volume goes on (but if B died with a write of its own open, then [all writes stop](../../lab/Native-suite.md#8-rows-in-vms) until a takeover), and it does not bear the loss of A any more. The way back was a takeover at C, which stops a healthy A. The `PARTNER` attempt of [part 6](06-rc02-steps-and-partner-trigger.md#partner-trigger-step-scoping-rc02b) with its 23 steps would do it with almost no pause, and none of its own steps (`I6` to `I10`) exists in a daemon.
 
 **Decided: the takeover that exists, with A itself as the next sequencer.** The pair of the attempt is A and C, the lost node is B. The steps are those of a [takeover](18-building-the-controller.md), in their order, with the same records, asks and digests. A takes the place that B has in one, C becomes the partner as in one, and A leads the attempt itself, in the launch that the authority names. Its daemon and its guest run on.
 
@@ -47,34 +47,35 @@ The rule rests on A's own journal being whole. An end of it that went silently w
 
 B's clients heard of a write once A had selected it. A read it from B's frames in its *memory* then, and its copy on the disk can be behind. So **before the promise A brings its copy of B's journal up to the last slot that it selected** (`selectedHere`), at `D5` and once more at `C1`, where it is stopped already. A copy that cannot be brought there refuses, and before `C1` nothing is closed for good.
 
-- **A known wait.** If B was still up at `D1`, a frame can have left A's memory between that look and `D3`, because B had said that it was stored there. Then `D5` says `frame N is not in A's memory`, and the attempt waits with the gates stopped. Nothing is lost and nothing is closed for good. The way on is that of [an A that ends](#if-something-else-fails-meanwhile): B's node with its disk, and a cold start at C. So give the command once B is really down.
+- **A known wait.** If B was still up at `D1`, a frame can have left A's memory between that look and `D3`, because B had said that it was stored there. Then `D5` says `frame N is not in A's memory`, and the attempt waits with the gates stopped. Nothing is lost and nothing is closed for good. The way on is that of [an A that ends](#if-something-else-fails-meanwhile): B's node with its disk, and a takeover at C. So give the command once B is really down.
 - **An A whose view contradicts the checkpoint on its disk** does not stay. The refusal names the takeover at C, which needs B's node up again.
 
 ## Who joins behind C1
 
 A node that starts again [gets no right before its join record is at another node](11-broker-process.md#the-join-record-at-the-nodes), and at a takeover no new launch of the lost node joins behind `C1`. *The lost node here is B, not the sequencer.* If its new launch could join in the middle of the attempt, `C3` would not have it.
 
-**Behind its own promise neither A nor C lets a launch of B's node join under the authority that ends** (`JOINS_CLOSED`).
+**Behind its own promise neither A nor C lets a new launch of B's node join under the authority that ends** (`JOINS_CLOSED`). As at a takeover, a record that is there is confirmed again, and a launch that this node told a controller of is let in.
 A promises only for an attempt that it leads itself, so it knows which kind it is. C is not told by a field of a message: it makes the request of `D3` once more with trigger 7 and compares the digest with the one that its stored answer names (`participant.Store.ReplacesPartner`). So the message has not changed. A C with an older build is refused before anything is stopped (`OLDER_BUILD`).
-A new launch of C may join, as before: a later command needs it. The rule is over at C once C promises a later attempt.
+A new launch of C may join, as before: a later command needs it. The rule is over at C once C promises a later attempt of another kind.
 
 ## If something else fails meanwhile
 
 | What | Then |
 | --- | --- |
 | B's node starts again too early | It stays out, and its plan and status say `JOINS_CLOSED`. It comes back with `takeover-base` behind the end |
-| C starts again | The attempt ends by the name of C's launch. Have the broker record the stop of C's guest, start it, and give the command at A again: `--owner-stays --stops-recorded --supersede ATTEMPT` |
-| The daemon of A ends | The memory that made A the owner is gone, so no attempt with `--owner-stays` is possible any more. Bring B's node up. Then a [cold start](21-a-node-that-comes-back.md#the-cold-start) at C with A as the lost node: `--cold --supersede ATTEMPT --node-gone A`. It passes over the `JOINS_CLOSED` that B's node says of itself: with C's promise for the cold start, C lets it join |
-| A is lost, and B's node too | As in every takeover: the volume stays closed until one of the two is back |
+| C starts again, before `I4` | The attempt ends by the name of C's launch. Have the broker record the stop of C's guest, start it, and give the command at A again: `--owner-stays --stops-recorded --supersede ATTEMPT` |
+| The daemon of A ends, before `I4` | The memory that made A the owner is gone, so no attempt with `--owner-stays` is possible any more. Bring B's node up. Then a [cold start](21-a-node-that-comes-back.md#the-cold-start) at C with A as the lost node: `--cold --supersede ATTEMPT --node-gone A`. It passes over the `JOINS_CLOSED` that B's node says of itself: with C's promise for the cold start, C lets it join. If B still runs in the launch that the authority names, leave out `--cold` |
+| One of the two ends between `I4` and the first write behind `V1` | etcd has the successor (`SUCCESSOR_ACTIVE`), and that is what a takeover ends then: B's node comes back with `takeover-base`, and the next command names the successor, and the node of A as the lost one ([part 21](21-a-node-that-comes-back.md#before-the-commit)) |
+| A ends, and B's disk is gone for good | **No command opens the volume again.** A's node alone does not help, as its new launch is not the A of the authority. That was so before the attempt too. What is left is [accepted loss](04-rc14-rc15-rc04-accept-loss.md), which is no takeover |
 | Etcd is away | It waits, as a takeover does |
 
 ## For the operator
 
-1. Be sure that B is down and does not only hang. If the pause does not suit now, wait: A and C serve without B, but the loss of A then costs an outage until B is back.
+1. Be sure that B is down and does not only hang. Know that behind `D3` the volume needs the daemon of A, or B's disk. If the pause does not suit now and the clients of C go on, wait: but the loss of A then costs an outage until B is back.
 2. `takeover-plan` at A with B's node as the lost one. No block may stand there.
 3. At A: `homelabfs takeover-start --config FILE --volume UUID --lost-node B --authority HASH --owner-stays`. Do not stop the daemons of A and C until it is over.
 4. Write the approval that `replication-lag` at A asks for: the broker ends the guest of B, or proves that it has ended.
-5. When it says `FINISHED`, start B's node again and bring it the two files of `takeover-base`.
+5. When it says `FINISHED`, bring B's node the two files of `takeover-base`, and only then start its daemon.
 
 ## What shows it
 

@@ -14,7 +14,10 @@ import (
 )
 
 // NeedsTakeover is the way on where A cannot stay.
-const NeedsTakeover = "a takeover without --owner-stays, at node C, with the node of A as the lost one"
+const NeedsTakeover = "a takeover without --owner-stays, at node C, with the node of A as the lost one. It needs the node of B up with its disk"
+
+// NeedsNoStop is for an authority with transactions, whose B had in its memory what no disk has.
+const NeedsNoStop = "leave A and C running, and stop neither: they serve on without B. A takeover at C is possible only while B still runs in the launch that the authority names"
 
 // ownerStays is what the command and the authority alone say against a new partner.
 func (l *lines) ownerStays(cmd Command, a record.NormalAuthority, self record.Launch) {
@@ -32,7 +35,7 @@ func (l *lines) ownerStays(cmd Command, a record.NormalAuthority, self record.La
 		l.add(BlockNotCold, "give the command without --cold, or without --owner-stays", "behind a cold start no A lives that could stay the owner")
 	}
 	if on, _ := a.Runs(); on {
-		l.add(BlockTransaction, NeedsTakeover, "the authority runs transactions, and the first version gives no new partner to such a one")
+		l.add(BlockTransaction, NeedsNoStop, "the authority runs transactions, and the first version gives no new partner to such a one")
 	}
 }
 
