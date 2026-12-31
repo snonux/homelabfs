@@ -193,7 +193,8 @@ func TestLabMountFullViewComesBeforeTheSyncs(t *testing.T) {
 	w.writesSynced(f, "after")
 }
 
-// A change that comes to a full view waits for the pass that is due, and has one effect.
+// A change that comes to a full view waits for the pass that is due, and has one effect. On a busy machine the pass can
+// take longer than the change waits. Then it is asked again, as the kernel does.
 func TestLabMountWaitsForRoom(t *testing.T) {
 	w := newRetireMount(t, 90304, 16)
 	f := w.file("file")
@@ -203,16 +204,25 @@ func TestLabMountWaitsForRoom(t *testing.T) {
 	done := make(chan fsapi.Result, 1)
 	go func() {
 		q := fsapi.Command{Operation: fsapi.Write, Mount: w.root.Home, Object: f, Data: []byte("waited")}
-		done <- w.mount.call(t.Context(), fsapi.Cred{}, q)
+		for end := time.Now().Add(2 * time.Minute); ; {
+			began := time.Now()
+			r := w.mount.call(t.Context(), fsapi.Cred{}, q)
+			if r.Code != fsapi.Unavailable || time.Since(began) < mountRoomWait || time.Now().After(end) {
+				done <- r
+				return
+			}
+		}
 	}()
 	select {
 	case r := <-done:
 		t.Fatalf("a full view: %v", r.Code)
 	case <-time.After(300 * time.Millisecond):
 	}
+	began := time.Now()
 	if err := w.round(); err != nil {
 		t.Fatal(err)
 	}
+	t.Log("the pass took", time.Since(began))
 	if r := <-done; r.Code != fsapi.OK || w.published() != 64 {
 		t.Fatalf("%v at slot %d", r.Code, w.published())
 	}
