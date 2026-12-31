@@ -61,6 +61,7 @@ column.
 | [13. What goes behind an agreed start](Transactions/13-what-goes-behind-a-start.md) | when old starts, old evidence of takeovers and the journals of authorities that are over go, and what a recovery reads of those (r15 slice 6e3) |
 | [14. A start for a node that lacks it](Transactions/14-a-start-for-another-node.md) | how a node with a new disk or store gets the evidence of a takeover and a start, and where that ends (r15 slice 6e4) |
 | [15. The memory below an agreed start](Transactions/15-memory-below-a-start.md) | what A's view and the memory roles forget, a contradiction, when a start is due, what still grows (r15 slice 6f) |
+| [16. The takeover of a daemon](Transactions/16-the-takeover-of-a-daemon.md) | how the controller of a takeover ends an authority with transactions: B's memory in its journal, a lost A, the evidence at both nodes, the steps (r15 slice 7) |
 
 ## Section map
 

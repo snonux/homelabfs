@@ -336,6 +336,8 @@ func normalPayload(kind uint16) any {
 		return PlacementTransition{}
 	case NormalPlacementReadinessKind:
 		return PlacementReadiness{}
+	case NormalPartnerKeptKind:
+		return PartnerKept{}
 	}
 	return txnPayload(kind)
 }
@@ -382,6 +384,8 @@ func normalRecordContext(r NormalRecord) error {
 		return retentionContext(r)
 	case ForwardedReport, TransitionManifest:
 		return transitionContext(r)
+	case PartnerKept:
+		return partnerKeptContext(r, p)
 	case PlacementTransition, PlacementReadiness:
 		return placementContext(r)
 	case SnapshotBarrier, SnapshotHoldAck, BackupRelease:

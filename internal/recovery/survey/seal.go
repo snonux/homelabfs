@@ -231,6 +231,8 @@ func (s *sealer) payload(ref record.NormalRef, r record.NormalRecord, own bool) 
 		return s.enclosed(p.GrantBytes, own)
 	case record.ForwardedReport:
 		return s.enclosed(p.Frame, false)
+	case record.PartnerKept:
+		return s.kept(p)
 	case record.OriginChoice:
 		if p.Slot.Authority == s.hash {
 			s.out.choices = append(s.out.choices, selection.ChoiceOf(ref, p))
@@ -252,6 +254,22 @@ func (s *sealer) payload(ref record.NormalRef, r record.NormalRecord, own bool) 
 		s.grant(ref, r, own)
 	}
 	return nil
+}
+
+// kept takes a frame that the partner had in memory like one of a copy: its origin sends none of a slot before the choice of
+// that slot is on its disk, and the partner gives none of a slot without a choice.
+func (s *sealer) kept(p record.PartnerKept) error {
+	if p.Closes() || p.Authority != s.hash {
+		return nil
+	}
+	r, ref, err := decode(p.Frame)
+	if err != nil {
+		return fmt.Errorf("the enclosed frame: %w", err)
+	}
+	if s.journal(ref.Stream) {
+		s.statements = append(s.statements, selection.Statement{Stream: ref.Stream, Through: ref.Sequence, Frame: &ref})
+	}
+	return s.payload(ref, r, false)
 }
 
 // enclosed takes a whole frame within another one.
