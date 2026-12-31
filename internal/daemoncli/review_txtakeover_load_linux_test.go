@@ -158,7 +158,7 @@ func TestReviewTxLoad(t *testing.T) {
 						continue
 					}
 					look := fsapi.Command{Operation: fsapi.Lookup, Unreferenced: true, Parent: x.root(m), Name: there}
-					if _, err := x.call(m, clientRoot, look); err != nil && !(m == 1 && errors.Is(err, fsapi.Unsupported)) {
+					if _, err := x.call(m, clientRoot, look); err != nil && (m != 1 || !errors.Is(err, fsapi.Unsupported)) {
 						t.Errorf("%d: %s at %d: %v", n, there, m, err)
 					}
 					if look.Name = gone; m == 2 {
