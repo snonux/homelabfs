@@ -1,0 +1,63 @@
+# Review of ad5: a look at the journals that lasts longer than an ask
+
+> **Summary (not normative; the text below decides).** What: the independent review of the repair "S2 ends also when a look at a
+> long journal lasts longer than an ask". When: before work on the asks of `S1` to `V1`, on their BUSY, or on what a node keeps of a
+> look. Sections: Findings, The questions, What ran, Not checked.
+
+Independent safety review of 2026-12-31: commits after ed2adf469 up to 515ca4329, on the merge 6426b9c5e. Tests and report only, no
+product code changed. The tests are `review_ad5_long_look_test.go` in `internal/normalnode`, `internal/recovery/participant` and
+`internal/recovery/takeover`, and `review_ad5_long_look_linux_test.go` in `internal/daemoncli`. One that names a finding holds what the
+code does today, and the cure turns it round.
+
+**Verdict: PASS with conditions.** The merge needs none of them. The fault is there without the change and gone with it: with looks of
+five asks `S2` never ends on the old code (81 looks at one node), and ends with 3 and 4 looks now. I found no lost write, no second
+authority and no node that serves stale. The same fault is still there in two other forms, findings 2 and 3. Both are older than this
+change, fail closed, and can hold a takeover, and so the volume, for good.
+
+## Findings
+
+| # | Severity | Finding | Due | Cure |
+| --- | --- | --- | --- | --- |
+| 1 | Low | **The kept look can miss a frame that is written past `storeFrames`.** `wholeFor` says that nobody else writes behind `C4`. Almost so: the authorizer lets no frame pass once the promise closed the authority (`TestReviewLongLookCatchUp`), but `CatchUp.ingest` runs outside the lock of the reports, and a frame that passed before can still wait there for a slow disk. If it lands at B behind the look at B, C never gets it, and the attempt ends with `surveys-differ`. Before the change C got it (`TestReviewLongLookLateFrame`: agreed on the old code). No harm to data, as `S5` reads both disks again, and the command given again helps | with the next change here | A kept look stands only while each copy has the end that it had: compare `Next` of `memory().sources` with it, which reads no disk. Or say it in the comment and in part 13 |
+| 2 | **Medium**, older | **A long look that fails is told to nobody.** Only a success is kept. Work that ends with an error behind its ask goes to a channel that nobody reads, the next ask begins again, and so on: BUSY for good. Neither the log nor the status of the node has the reason, also if it is one for a person (a damaged journal, two reports, too large). The new line makes it look healthy: "is at work", needs "nothing while it runs". `TestReviewLongLookFails` (asks 1 and 3), `TestReviewLongLookFailureIsLost` (the real door) | before T16, and before more rows with long journals | The node keeps the failure of work whose asker had gone, by the same key, and gives it to the next ask once. Then it looks again, as a failure can pass. It also goes into the log of the node |
+| 3 | **Medium**, older | **Work that lasts longer than a whole try of the controller never ends, from `S5` on.** A try is 40 times BUSY, about 181 s. The next one asks under a new `Look`, so its digest is another one, `takes` drops what was left, and the node begins again. So it is for `Survey`, `Select`, `Recover`, `View`, `Manifest`, `Stored`, `Activated` and `Serve`: each reads the whole disk again. The kept choice (H1 of T11) saves the view, not that reading. 181 s are 0.7 ms for each of 262,144 frames, the most that a report takes; `takeover_plan_kept.go` itself reckons with 2 to 4 ms at a slow disk. `TestReviewLongLookEachAsk/tries` (`S5`: 12 tries), `TestReviewLongLookChoice/tries` | as finding 2 | The controller keeps the `Look` of a question as long as the last answer to it was BUSY, and takes a new one behind any other answer. Then the node gives what it left |
+| 4 | Low | **The busy line stays until the step is done.** The node has answered, the other one is asked and frames move, and the status still says that the first one is at work (`TestReviewLongLookLineStays`: seven more asks of B). At `L1` to `V1` it has another reason (`report:`) than the wait behind it (`choice:` and others), so `since` begins anew | with finding 2 | `once` tells the bare step again when a node answers behind a busy line. Each step gives its own name |
+| 5 | Low | **The kept look outlives its attempt.** `forgetsOther` drops the choice of another attempt and not this. It is never given to another one (the key has attempt and promise), but it stays in memory until the daemon ends or another attempt asks (`TestReviewLongLookOtherAttempt`). `out` does the same with up to 64 MiB, and did before | with the next change here | `forgetsOther` drops `parts` too, and `V1` all |
+| 6 | Low, text | **BUSY is more than work.** A node says it too while etcd is away and it does not know the asker yet, during an install, and at its end (`TestReviewLongLookBusyIsMore`). "Is at work" and the comment of `ErrDoorBusy` ("nothing is wrong") are not so there | with finding 2 | `reportRefusal` gives a short `Detail` for each |
+| 7 | Low | **`SurveyedPair` has the first fault itself.** If its own work lasts longer than an ask the result is dropped and the caller hears `ErrDoorBusy`, "ask again", each time. By reading; no caller in the daemon today | before anybody calls it | keep it, or wait for it |
+
+## The questions
+
+- **Can the look be stale?** All asks and `SurveyedPair` run under one lock (`takeoverStart.reporting`), the looks too. So no own write
+  runs beside a look, and to clear before the store is right: a store that fails half-way has cleared already. The writers that I
+  found: the report, the kept report, the recovery and the manifest (`write`), brought frames (`storeFrames`), the catch-up (finding 1).
+  The journal that `I3` prepares is of the next authority and not in the look. Checkpoints, trims, resyncs and own receiver
+  checkpoints ask the promise floor and do nothing. If the open of the copies fails before the clear, no whole frame has changed. A new
+  start of the daemon has nothing kept. **What rests on it:** only what is brought. `S5` and each step behind it read the disk.
+- **The wrong asker?** The door hears only the controller that etcd names, and the key has the attempt and the promise. What is kept
+  is a fact of the disk, and no word to one asker.
+- **The other asks of `S1` and `S2`:** they end with looks of 5 and of 45 asks. The key is the same at each try, or the work is on the disk.
+- **Locks of the busy line:** it runs within `Run`, which has `Controller.mu`, and takes only the short lock of the `Runner`, which
+  nobody holds while he waits. It asks no lock of the steps, therefore `Attempt.now`.
+- **Commands meanwhile:** no command decides by the state that is shown. One without the name of the attempt is refused, one
+  with it (or `takeover-end`) ends the `Run` first and waits for that. The line is gone behind it (`TestReviewLongLookCommands`).
+- **The repaired tests:** none is weakened. `TestProofSurveyWithAKill` still fails at every error but BUSY, and has an end.
+  `TestASecondColdStartBehindACutWrite/I3+` cuts the one journal of the new epoch, and fails if there is not exactly one. In
+  `TestAColdStartBehindACutCopy` the new branch is seldom taken, so I took it each time (`TestReviewLongLookCutCopy`): it comes to
+  `FINISHED` and serves. The pause of the refused client changes only the load. The changed helper `stops` in `survey_test.go` is right as
+  long as every true wait has a detail; one without would now hang the test, and not pass it.
+
+## What ran
+
+My tests of `normalnode`, `participant` and `takeover`, plain and with `-race`: all pass. `TestReviewLongLookLateFrame` and
+`TestReviewLongLookEachAsk` also with the three changed files of `normalnode` put back: both red, as said above. Once and without
+`-race`: `TestReviewLongLookCutCopy`, `TestAColdStartBehindACutCopy`, `TestProofSurveyWithAKill` and
+`TestASecondColdStartBehindACutWrite/I3` with `I3+`: pass. `go vet` also for FreeBSD, but for `daemoncli`.
+
+## Not checked
+
+- No VM, and no journal that is really long. The slow node is a model: a door that says BUSY for a number of asks. How long a second
+  look at a damaged long journal takes, and so how often finding 2 meets `S2`, I did not measure. `S1` and `S5` read all each time.
+- Finding 3 for `Manifest`, `Stored`, `Activated` and `Serve` is by reading: the same new `Look`, the same reading of the disk.
+- That a frame can wait in `ingest` from before the promise until `S2` is by reading too; the test puts it there by hand.
+- The rest of the merge 6426b9c5e, the quick set and the suite.
