@@ -163,7 +163,7 @@ func TestReviewTxNoBase(t *testing.T) {
 	p.await("A under the successor", func() bool { return l.follows(second) })
 	file := x.must(2, fsapi.Command{Operation: fsapi.Lookup, Unreferenced: true, Parent: x.root(2), Name: name}).Attr.Object
 	n := 0
-	for began := time.Now(); n < 150 && time.Since(began) < 40*time.Second; {
+	for began := time.Now(); n < 150 && time.Since(began) < 5*time.Minute; { // 98 in 40 s with the race detector
 		if _, err := x.call(2, clientRoot, fsapi.Command{Operation: fsapi.Write, Object: file, Data: []byte(itoa(n))}); err != nil {
 			time.Sleep(50 * time.Millisecond)
 			continue
