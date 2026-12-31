@@ -236,6 +236,9 @@ func TestAMountGoesOnOverATakeover(t *testing.T) {
 			for _, c := range []*mountClient{ofA, one, two} {
 				two.has(c.files)
 			}
+			if way == "mute" { // the other one is with all_origin_nameless_end
+				l.p.sameAt(1, 1, 2)
+			}
 			if one.waits+two.waits+one.held+two.held == 0 {
 				t.Error("no call met the takeover")
 			}

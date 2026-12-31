@@ -263,16 +263,7 @@ func resyncCluster(t *testing.T, m int) (s *catchUpCluster, hold, end *copyHold,
 // policyFor is the newest policy for daemon m in A's own journal, or nil.
 func (s *catchUpCluster) policyFor(m int) (got *record.ReplicaPolicy) {
 	s.t.Helper()
-	stream := s.own(0)
-	j, err := s.serves[0].roles.Journals.(*normalnode.SharedJournals).Journal(s.t.Context(), stream)
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	var frames [][]byte
-	if err := j.Exclusive(s.t.Context(), func() error { frames = s.framesOf(0, stream); return nil }); err != nil {
-		s.t.Fatal(err)
-	}
-	for _, raw := range frames {
+	for _, raw := range s.framesOf(0, s.own(0)) {
 		r, err := record.DecodeNormal(raw)
 		if err != nil {
 			s.t.Fatal(err)

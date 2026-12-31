@@ -26,6 +26,7 @@ const (
 	baseTempInfix = ".base-new-" // of a write that did not end
 	// maxBaseBytes is above all that a view can have: its files are in memory whole.
 	maxBaseBytes = 4 << 30
+	baseRead     = 1 << 20 // of lookAtBase, from one look at its context to the next
 )
 
 var (
@@ -121,27 +122,63 @@ func (s *SuccessorFiles) BasePath(successor record.Hash) string {
 	return s.name + baseInfix + hex.EncodeToString(successor[:])
 }
 
+// openBase opens a base for reading, nil if there is none. The caller closes it.
+func openBase(path string) (_ *os.File, st unix.Stat_t, err error) {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.ENOENT) {
+		return nil, st, nil
+	}
+	if err != nil {
+		return nil, st, fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err)
+	}
+	f := os.NewFile(uintptr(fd), path)
+	if err = unix.Fstat(fd, &st); err == nil {
+		err = checkPrivateUpTo(st, maxBaseBytes)
+	}
+	if err != nil {
+		return nil, st, errors.Join(fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err), f.Close())
+	}
+	return f, st, nil
+}
+
+// lookAtBase reads the base of that successor from the disk now. It takes no lock and syncs nothing, so no step of a takeover waits
+// for it: a base is only ever replaced as a whole.
+func (s *SuccessorFiles) lookAtBase(ctx context.Context, successor record.Hash) (*nextview.View, error) {
+	path := s.BasePath(successor)
+	f, st, err := openBase(path)
+	if err != nil {
+		return nil, err
+	}
+	if f == nil {
+		return nil, fmt.Errorf("%w: %s is gone", ErrNoBase, path)
+	}
+	defer func() { _ = f.Close() }()
+	raw := make([]byte, st.Size)
+	for at := 0; at < len(raw); at += baseRead {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if _, err := io.ReadFull(f, raw[at:min(at+baseRead, len(raw))]); err != nil {
+			return nil, fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err)
+		}
+	}
+	v, err := nextview.ReadBase(raw, successor)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err)
+	}
+	return v, ctx.Err()
+}
+
 // base is the base of that successor, nil if there is none. The file and its name are synced: a person brought it.
 func (s *SuccessorFiles) base(successor record.Hash) (*nextview.View, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	path := s.BasePath(successor)
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	if errors.Is(err, unix.ENOENT) {
-		return nil, nil
+	f, st, err := openBase(path)
+	if f == nil || err != nil {
+		return nil, err
 	}
-	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err)
-	}
-	f := os.NewFile(uintptr(fd), path)
 	defer func() { _ = f.Close() }()
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err)
-	}
-	if err := checkPrivateUpTo(st, maxBaseBytes); err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err)
-	}
 	is := baseSeen{successor, st.Dev, st.Ino, st.Size, st.Mtim, st.Ctim}
 	if s.refused != nil && s.refusedBase == is {
 		return nil, s.refused // the daemon asks at each tick, and the file can be large

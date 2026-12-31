@@ -167,8 +167,23 @@ func (v *View) eachArchived(ctx context.Context, visit func(Answer)) error {
 // its lineage and its fences, others decide; here it only has to be of the same volume, in a
 // later epoch, and to keep what the old one said of its settings.
 func (v *View) Succeed(ctx context.Context, c logicalview.Config, proof []byte) (*logicalview.Store, error) {
-	if next := c.Authority; next.Cluster != v.old.Cluster || next.Closure != v.old.Closure || !record.KeepsSettings(next, v.old) {
-		return nil, fmt.Errorf("nextview: %w: another closure, or other settings than the authority before", fsapi.Stale)
+	if err := v.mayPrecede(c.Authority); err != nil {
+		return nil, err
 	}
 	return logicalview.Succeed(ctx, c, v.inherited, proof)
+}
+
+func (v *View) mayPrecede(next record.NormalAuthority) error {
+	if next.Cluster != v.old.Cluster || next.Closure != v.old.Closure || !record.KeepsSettings(next, v.old) {
+		return fmt.Errorf("nextview: %w: another closure, or other settings than the authority before", fsapi.Stale)
+	}
+	return nil
+}
+
+// Replay is Succeed for a view to look at: behind v it repeats every write of c.Authority that r has, and takes no other.
+func (v *View) Replay(ctx context.Context, c logicalview.Config, proof []byte, r logicalview.GenesisReplay) (*logicalview.Store, error) {
+	if err := v.mayPrecede(c.Authority); err != nil {
+		return nil, err
+	}
+	return logicalview.ReplaySuccessor(ctx, c, v.inherited, proof, r)
 }

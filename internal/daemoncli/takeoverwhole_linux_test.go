@@ -94,6 +94,7 @@ func newWholeLabWith(t *testing.T, set func(m int, c *Config), more ...func(*ser
 		if set != nil {
 			l.set(m, func(c *Config) { set(m, c) })
 		}
+		l.set(m, func(c *Config) { c.AllOriginReplicaInspect = !c.AllOriginNamelessEnd }) // these two exclude each other
 	}
 	l.settings = record.SettingsManifest(l.configs[0].AllOriginNamelessEnd)
 	l.p = &proof{catchUpCluster: l.catchUpCluster, e: l.e, stop: make(chan struct{})}

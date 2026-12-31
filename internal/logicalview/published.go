@@ -102,10 +102,20 @@ var errReplayed = fmt.Errorf("%w: a replayed view takes no write", fsapi.Unsuppo
 // copies: whoever staged them still owes what they stand for. So Close gives
 // back the whole reservation at any time without a reader.
 func ReplayGenesis(ctx context.Context, c Config, r GenesisReplay) (*Store, error) {
+	return replayGenesis(ctx, c, r, func() (*Store, error) { return New(ctx, c) })
+}
+
+// ReplaySuccessor is ReplayGenesis for an authority that came of a takeover: its first slot
+// follows in, which Succeed opens. So c has no baseline, and proof is for the verifier.
+func ReplaySuccessor(ctx context.Context, c Config, in Inherited, proof []byte, r GenesisReplay) (*Store, error) {
+	return replayGenesis(ctx, c, r, func() (*Store, error) { return Succeed(ctx, c, in, proof) })
+}
+
+func replayGenesis(ctx context.Context, c Config, r GenesisReplay, open func() (*Store, error)) (*Store, error) {
 	if r.Check == nil || r.Confirm == nil || len(c.Authority.Volumes) != 1 || len(c.Domains) != 0 {
 		return nil, fsapi.Invalid
 	}
-	s, err := New(ctx, c)
+	s, err := open()
 	if err != nil {
 		return nil, err
 	}

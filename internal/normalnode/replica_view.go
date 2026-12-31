@@ -182,6 +182,9 @@ func (r *viewRun) holds(ctx context.Context) error {
 	if !ok || hash != r.hash || generation != r.round.generation || r.c.current() != r.round {
 		return fmt.Errorf("%w: another authority was installed during the rebuild", ErrNotReady)
 	}
+	if err := r.c.takenOver(r.a, r.hash); err != nil {
+		return err
+	}
 	now, err := r.startFor(ctx, 0)
 	if err != nil {
 		return err
@@ -251,6 +254,9 @@ func (r *viewRun) fromStart(ctx context.Context, slot uint64) (*logicalview.Stor
 // tooFar says in words that a view of this node takes fewer writes than lie before slot.
 func (r *viewRun) tooFar(slot uint64, err error) error {
 	limits, start, first := r.cfg.Limits.WithDefaults(), "the empty volume", uint64(0)
+	if !record.FirstAuthority(r.a) {
+		start = "what this authority began with"
+	}
 	if r.from != nil {
 		start, first = "the checkpoint at slot "+strconv.FormatUint(r.from.slot(), 10), r.from.slot()
 	}
@@ -261,9 +267,6 @@ func (r *viewRun) tooFar(slot uint64, err error) error {
 // baseline is the empty volume that A's view of this authority began from, and
 // the hash by which its grants name it.
 func (r *viewRun) baseline(ctx context.Context) (storage.Snapshot, record.Hash, error) {
-	if r.c.repl.roles.succeeds(r.hash) != nil {
-		return storage.Snapshot{}, record.Hash{}, fmt.Errorf("%w: this authority came of a takeover, and began with the files of the one before", errViewStart)
-	}
 	empty, ok := r.cfg.Committed.(EmptyBaseline)
 	if !ok || !empty.Shared {
 		return storage.Snapshot{}, record.Hash{}, fmt.Errorf("%w: only A knows the baseline", errViewStart)
@@ -305,6 +308,18 @@ func (r *viewRun) heard(ctx context.Context, slot uint64) (record.SelectedRef, e
 		return record.SelectedRef{}, err
 	}
 	short := func() bool { return told == nil || told.Slot.Serial < slot }
+	if short() && r.c.repl.onlyCopies(r.hash) {
+		word, err := r.granted(ctx, slot)
+		if err != nil {
+			return record.SelectedRef{}, err
+		}
+		if told, err = laterCut(told, word); err != nil {
+			return record.SelectedRef{}, err
+		}
+		if short() {
+			return record.SelectedRef{}, fmt.Errorf("%w: slot %d; this node only keeps copies, and learns that a slot is published from A's next one", errViewBehind, slot)
+		}
+	}
 	if short() && r.c.self != r.a.Sequencer {
 		asked := r.c.repl.askPublished(ctx)
 		if told, err = r.c.repl.heardPublished(r.a, r.hash); err != nil {
@@ -343,6 +358,9 @@ func wholeJournal(src *segment.OriginSource) error {
 
 // fromEmpty brings the empty volume through cut.
 func (r *viewRun) fromEmpty(ctx context.Context, cut record.SelectedRef, history fsservice.ReplicaHistory) (*logicalview.Store, error) {
+	if !record.FirstAuthority(r.a) {
+		return r.fromBase(ctx, cut, history)
+	}
 	baseline, hash, err := r.baseline(ctx)
 	if err != nil {
 		return nil, err
@@ -351,6 +369,16 @@ func (r *viewRun) fromEmpty(ctx context.Context, cut record.SelectedRef, history
 }
 
 func (r *viewRun) replay(ctx context.Context, cut record.SelectedRef, baseline storage.Snapshot, hash record.Hash, history fsservice.ReplicaHistory) (*logicalview.Store, error) {
+	return r.replayOver(ctx, cut, hash, viewTrust{}, history, func(c logicalview.Config, g logicalview.GenesisReplay) (*logicalview.Store, error) {
+		c.Baseline = []storage.Snapshot{baseline}
+		return logicalview.ReplayGenesis(ctx, c, g)
+	})
+}
+
+// replayOver repeats every write of the authority through cut, over what opens begins with. hash is the
+// name of its files in each grant.
+func (r *viewRun) replayOver(ctx context.Context, cut record.SelectedRef, hash record.Hash, trust logicalview.Verifier, history fsservice.ReplicaHistory,
+	opens func(logicalview.Config, logicalview.GenesisReplay) (*logicalview.Store, error)) (*logicalview.Store, error) {
 	limits := r.cfg.Limits.WithDefaults()
 	suffix, err := fsservice.GenesisSuffix(hash, cut, limits.Claims, history)
 	if err != nil {
@@ -360,13 +388,12 @@ func (r *viewRun) replay(ctx context.Context, cut record.SelectedRef, baseline s
 	if err != nil {
 		return nil, err
 	}
-	config, err := r.config(limits, history, viewTrust{}, nil)
+	config, err := r.config(limits, history, trust, nil)
 	if err != nil {
 		return nil, err
 	}
 	if config.Generation, err = newCorrelation(); err != nil {
 		return nil, err
 	}
-	config.Baseline = []storage.Snapshot{baseline}
-	return logicalview.ReplayGenesis(ctx, config, logicalview.GenesisReplay{Suffix: suffix, Check: check, Confirm: r.holds})
+	return opens(config, logicalview.GenesisReplay{Suffix: suffix, Check: check, Confirm: r.holds})
 }
