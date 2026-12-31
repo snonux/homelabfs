@@ -15,11 +15,11 @@ hangs, without an end if the operator forgets the command. Its log says so at th
 
 1. Have the guest of each node that was down stopped with [a record of the broker](../Fence-store.md#recorded-stop), and start it again under
    its grant. After a power cut of the whole host [the boot of the host](04-rc14-rc15-rc04-accept-loss.md#the-host-boot-route-as-built) is the proof.
-   If only the daemon of B or C ended, its guest has to be stopped and started all the same: beside a guest that lives on, the command is refused (`CANNOT_FENCE`).
-   End the new daemon cleanly first: a stop within a write can leave a journal that no takeover reads. For A alone this is not needed: the takeover stops its guest.
+   If only the daemon of B or C ended and its guest runs on, leave the guest: [the new daemon closes the one before](21-a-node-that-comes-back.md#a-daemon-that-was-started-again-in-its-guest)
+   (until 2026-12-31 this was refused). For A alone nothing is needed either: the takeover stops its guest.
 2. Start the daemons of B and C, without `--ordered-formation-dir`.
 3. At C give `takeover-start` with the lost node A and the authority, as for [any takeover](19-the-successor.md): with
-   `--stops-recorded` if B runs on in its first launch (C, A or both were started again), with `--cold` if B was started again. Write the approvals that the status asks for.
+   `--stops-recorded` if B runs on in its first launch (the guest of C, of A or of both was started again), with `--cold` if B was started again. Write the approvals that the status asks for.
 4. C's log says `lab NFS export ready`. Then mount the clients of A at C.
 
 - **A that lives is stopped by the takeover**, with an approval. Its export ends before that, when C goes: every call there gets `NFS3ERR_IO`, and
@@ -55,6 +55,6 @@ A program that must be sure looks after such an error. *A cure* would keep the n
 **Still refused:** `all_origin_nfs_lab_restart`, `all_origin_nfs_lab_large` and `all_origin_replica_resync` beside this key.
 
 Tests: `TestAMountComesBackWithOnlyC` (one and two reboots), `TestAMountComesBackFromAColdStart`, `TestAMountComesBackWithAChangeInDoubt`, `TestAMountGoesOnBesideANewB`,
-`TestNoMountComesBackInALivingGuest`, `TestASecondLaunchThatPassesForTheFirst`, `TestAStopBeforeAClientWrote`, `TestReviewGuard*`, `TestARepeatedCallMeetsTheNextLaunch`: real daemons and a real etcd in one process,
+`TestAMountComesBackInALivingGuest`, `TestASecondLaunchThatPassesForTheFirst`, `TestAStopBeforeAClientWrote`, `TestReviewGuard*`, `TestARepeatedCallMeetsTheNextLaunch`: real daemons and a real etcd in one process,
 which stop in good order. A power cut under a Linux client: `TestLabTakeoverMountBackThreeVMs`,
 passed 2026-12-31 in emulated VMs: C alone lost its power (`FINISHED` 3m41s after the command, the longest round of the client 330 s), and all three nodes (2m55s, 363 s).

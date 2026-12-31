@@ -17,7 +17,8 @@ attestation key.
 
 Decided 2026-12-25 by the owner: f3 gets no second storage device. The store and its copy need two pools, and that rule
 [is not loosened](../spec/Fence-store.md#a-host-with-one-device). So **do not begin** the window, the installation or the closed configurations below: with
-those configurations and no guard, no lab guest starts any more. Do not make a second pool on a partition or in a file of f3's disk, and not two datasets in `zroot`.
+those configurations and no guard, no lab guest starts any more. Do not make a second pool on a partition or in a file of f3's disk, and not two datasets in `zroot`: `store-check` refuses all three.
+It has to see the disk of each pool, so make both on plain names (`ada1`, `nda0p2`), not on a label (`gpt/…`), which it refuses too. Tried on real pools in a VM on 2026-12-31.
 The steps stay here for a host that has two devices. The guard stays off, and `vms.sh` starts guests as before.
 
 **When a node must be known to be dead,** a person looks. For the lab guests `hfs-test0` to `hfs-test2` only:

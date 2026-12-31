@@ -60,7 +60,7 @@ other, are marked in place; most are in
 | [18. Building the controller](Takeover/18-building-the-controller.md) | The slices of T9; the log of the asks; the controller up to `D5`; what a node says for `D1` and `D5`; 9d to 9f; T19, the close | 13 |
 | [19. What a successor begins with](Takeover/19-the-successor.md) | T7, the view of a successor; The setting in the authority | new |
 | [20. A return above a floor](Takeover/20-return-above-a-floor.md) | The floor; When it moves; The report; What C proves; What A checks; The graph; Limits | new |
-| [21. A node that comes back](Takeover/21-a-node-that-comes-back.md) | The return of the lost node behind a takeover; The base of a second takeover; The cold start of all three | new |
+| [21. A node that comes back](Takeover/21-a-node-that-comes-back.md) | The return of the lost node behind a takeover; The base of a second takeover; The cold start of all three; A daemon that was started again in its guest; A lost floor, a new key of the broker | new |
 | [22. Nodes that start again under a mount](Takeover/22-nodes-that-start-again-under-a-mount.md) | C, B or all three reboot before a takeover: the steps of the operator, a call under way, what is refused | new |
 | [23. A new partner beside an owner that stays](Takeover/23-a-new-partner.md) | B alone is lost, and A runs on: the attempt, the survey, what the owner looks at first, who joins, what else can fail, for the operator | new |
 

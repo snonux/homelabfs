@@ -142,7 +142,7 @@ T11 and T12 are built, reviewed ([T11](../reviews/REVIEW-ad5-t11.md), [T12](../r
 
 Before anybody uses it on a volume that is needed:
 
-- T10: finding 6. A daemon that was started again in its guest needs a stop of that guest, or it holds every later takeover. So does a guest that ended by itself, only until it is started again (finding 3, half cured 2026-12-31).
+- T10: 3 and 6 are cured (2026-12-31, [part 21](../spec/Takeover/21-a-node-that-comes-back.md#a-daemon-that-was-started-again-in-its-guest)). A guest that ended by itself holds a takeover until it is started again.
 - If B or C told a controller of a new launch of A before its own promise, and is started again before that launch's join record came, attempts wait with `discovery`.
 - B and C need the whole history of the volume in their journals, and hold it in memory: more than about 256 MiB of writes under one authority gets no takeover. The plan says so.
 - No node serves clients from a checkpoint that it fetched (PR 88, `replicaView`: it only reads, and its keys exclude `all_origin_takeover`). With `all_origin_nfs_lab_restart` B has none of C's journal, so there is no takeover on such a volume until B gets a copy.

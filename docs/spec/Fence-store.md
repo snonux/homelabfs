@@ -113,8 +113,8 @@ only tests can open a store without a copy.
 **Decided 2026-12-25 by the owner: f3 gets no second storage device.** It has one pool on one disk. What follows:
 
 - **The rule of the second pool stays as it is and is not loosened.** Two datasets, two partitions or a file of the same pool are no second place: one rewind or loss of the pool takes store and copy together, and
-  that is [not noticed](#external-tombstone-copy). **The code enforces only a part of it:** `Open` refuses only the same file system, and
-  `store-check` only the same pool name, so a pool on another partition or in a file passes both. Nobody may use that.
+  that is [not noticed](#external-tombstone-copy). **`store-check` enforces it** since 2026-12-31: it compares the disks under both pools,
+  and refuses one that it cannot tell (a file, a label). `Open` refuses only the same file system, so run `store-check` before each first use.
 - **So the store is not installed, the launch guard is not switched on, and there is no proof of the fence at f3.** `launch_guard` stays `off`, `GUARD` stays `none`, and `sshexec.New` refuses. `mb5-5c-on` stays unmerged.
 
 | Part | Without a second device |
