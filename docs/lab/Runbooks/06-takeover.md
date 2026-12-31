@@ -1,7 +1,7 @@
 # Runbook 06: a takeover on the lab (T16)
 
 > **What:** the last step of `ad5` (T16): the guest of A dies or is cut off on a real host, a person approves, and B and C go on; the rows F01, F02, F04, R01 and R09 of the [test matrix](../../Integration-tests.md).
-> **When:** not yet: three things are missing. What to do today is section 1; the rest is the frame for the sheet that has to be written then; for an agent that has only this repository.
+> **When:** not yet: some things are missing. What to do today is section 1; the rest is the frame for the sheet that has to be written then; for an agent that has only this repository.
 > **Sections:** State: blocked; 1, what can be done today; 2, the order from nothing to a first takeover; 3, one takeover; 4, the rows; Limits and stop rules; The way back; Evidence and report.
 > This summary is not normative; the text below decides, and for the protocol the [specs](../../spec/Takeover/19-the-successor.md) decide.
 
@@ -14,10 +14,11 @@ Every row below has passed or is covered in VMs (`tools/cloud/takeover.sh`, `too
 | Missing | Why it is needed | What removes it |
 |---|---|---|
 | **A host with two storage devices** | The broker keeps its store and a copy on two pools. f3 has one device and gets no second one (Paul, 2026-12-25). A second pool on a partition or in a file does [not count](../Fence-store.md#f3-has-one-device), and `da0` of f3, the stick with keys, is never one | Paul names another host |
-| **The command that runs the broker** (`broker-run`, with the check of a person's approval) | It answers the files in `ask/`. `hfs-fence` has only `helper-sha256`, `preflight`, `exercise`, `store-check`, `broker-show`, `broker-end`, `inventory` and `launch` | Slices 6 to 9 of `mb5`. **Not built** |
+| **The command that grants a fenced guest its next start** | The launch guard starts a guest that was stopped by the broker only under a grant, and no command writes one. The takeover itself finishes without it; A never comes back | A further slice of `mb5`. **Not built** |
+| **What gives each guest its launch file at each boot** | The daemon says in it which launch of its guest it runs in, and a stop names that launch. In the VMs the test does it. By hand it is possible for a trial: `hfs-fence launch` prints both identities | The same |
 | **A network from the guests to an etcd outside of their host** | An etcd on the host whose guest is stopped is no witness. The lab's switch `hfslab` has no uplink and no NAT, and the guests have no default route | A reviewed change of the lab's network. No route or NAT by hand for a run |
 
-Also not built, and part of the same work: what carries `ask/` to the host and `answer/` back, and what gives each guest its launch file at each boot. In the VMs the test does both.
+The command that runs the broker is built since 2026-12-31: [`broker-run`](../../spec/Takeover/11-broker-process.md#broker-run-as-built), tried in VMs only. A person carries `ask/` and `answer/`, [as it says there](../../spec/Takeover/11-broker-process.md#broker-run-as-built).
 And [two points](../../spec/Takeover/11-broker-process.md#c3-at-the-node) of the review of the broker's side that are due "before a real use": 3 and 6.
 
 **So an agent that comes here first checks this table.** If one line still holds, do section 1, write down which line, and stop.
@@ -60,6 +61,9 @@ Each line is a sheet of its own with a second reader. Do not begin one before th
 9. **`takeover-plan` on B and on C**, exit code 0 and no block. Give it with the three names: `--volume`, `--lost-node` (A's node), `--authority` (they stand under `found` if you leave them out). Under `not_known` is what it cannot see; it is never to be taken for fine.
 10. **The inventory, while all runs:** `homelabfs fence-statement` in each guest, the statements to the host at once, and there `hfs-fence inventory`, first as a trial and later with the run of the plan:
    [the steps](../../spec/Takeover/11-broker-process.md#who-writes-the-inventory). Again for each guest that started again, and behind each change of a configuration. Without it the broker stops nothing, and with A lost it is too late.
+11. **The enrolment, while all runs,** by `hfs-fence preflight`: it says which process of the host is which launch. Again after each start of a guest. Bring it to the host, for root alone.
+12. **On the host, three folders for root alone** (0700), outside of the store and with no guest's name in their path: one for the asks and answers (`CALLS`), one for the approvals, one for the plans and inventories. Then one run of `broker-run` with nothing asked, over the trial inventory of step 10 and a plan from it by `hfs-fence plan` with an attempt that nobody has, both thrown away afterwards:
+    it must say *nothing is open, and nothing is asked*.
 
 ## 3. One takeover
 
@@ -70,9 +74,9 @@ Clients write at B and C all the time, each with a list of what was confirmed. A
 | 1 | The fault of the row at A (section 4) | Clients at B and C wait. Nobody gets an error for a confirmed write |
 | 2 | At C: `takeover-start --config FILE --volume UUID --lost-node UUID --authority HASH` | JSON with `attempt`. A refusal names its reason: read it, change nothing |
 | 3 | Status, every few seconds: `echo '{"version":1,"operation":"replication-lag"}' \| nc -N -U CONTROL/replication-admin.sock`, part `takeover.controller`: `step`, `state`, `detail`, `needs`. FreeBSD's `nc` | The steps go on to `C3`. From here B and C confirm nothing |
-| 4 | `state` is `WAITING(approval:NODE)`: `approval` has the file, the guest and whether it is for a stop. The broker is started now, with a plan that names this attempt. **Compare the VM and the node with the sheet.** A person writes the file | One approval for one launch, never for two. **Before the first one no file is in `ask/`** |
-| 5 | From now on, until the end: the files in `ask/` go to the host, the answers come back into `answer/` under the same name, written under another name first and then renamed. Another approval may be asked for, one for each guest launch | An answer for each question |
-| 6 | The broker stops A's guest and signs | `vm list` on the host: A's guest `Stopped`; the log of the broker has the proof |
+| 4 | `state` is `WAITING(approval:NODE)`: `approval` has the file, the guest and whether it is for a stop. **Compare the VM and the node with the sheet.** On the host: a new run UUID, `hfs-fence inventory` for it, then `hfs-fence plan` for it and this attempt; read what it prints for the guest. A person writes the approval with its `run` and `plan_sha256`, first into the folder of the approvals on the host, then the same bytes on the node | One approval for one launch, never for two. **Before the first one no file is in `ask/`** |
+| 5 | From now on, until the end, again and again: the files in `ask/` go to the host, [`hfs-fence broker-run`](../../spec/Takeover/11-broker-process.md#broker-run-as-built) `... -apply` there, and the answers come back into `answer/` under the same name, written under another name first and then renamed. The carrier never brings an approval. Another approval may be asked for, one for each guest launch: the next number, with the same run and plan | An answer for each question. The run ends with 0, or says what is missing |
+| 6 | The broker stops A's guest and signs | `vm list` on the host: A's guest `Stopped`; `broker-run` says `signed` |
 | 7 | Wait | `over` true and `state` `FINISHED`. Then C takes writes again |
 | 8 | Read every file at C | Each has the last confirmed write of its client, or a later one that was sent |
 
@@ -82,7 +86,7 @@ Clients write at B and C all the time, each with a list of what was confirmed. A
 {"version":1,"attempt":"UUID","number":1,"run":"UUID","plan_sha256":"HEX","target":{"vm":"UUID","node":"UUID","incarnation":"UUID","launch":"UUID"}}
 ```
 
-`run` and `plan_sha256` are of the plan with which the broker was started; everything else stands in the status. It counts once. If it did not count, the status says why, and the next one has the next number.
+`run` and `plan_sha256` are what `hfs-fence plan` printed; everything else stands in the status. It counts once. If it did not count, the status says why, and the next one has the next number.
 A question to the broker needs an approval too; then `stop` is false, and it stops nothing.
 
 **After it:** A comes back by a start of its guest through the guard with a grant, and `takeover-base` at C: [the return](../../spec/Takeover/21-a-node-that-comes-back.md#the-return). An attempt that shall not go on: `takeover-end`, and the next `takeover-start` names it with `--supersede`.
@@ -110,6 +114,7 @@ Beside those of runbook 01:
 
 - **f3 stays out of it, and `r2` is never stopped.** A cut of the whole host (a part of R09 in the VMs) is never done on a host that carries anything else.
 - **Never end a guest by hand to help the takeover**, and never write a word of your own into `answer/`. Only the signed answer counts. A person who looks may know that a guest is dead ([how](../Fence-store.md#f3-has-one-device)); the takeover does not take that word, by design.
+- **No approval twice and none by a script.** After the attempt, take its approval and its asks away from the host. `-end-unproven` only if the inventory of a recorded exit is lost for good: it gives the proof up.
 - Never write an approval for a target that is not on the sheet. The broker stops the machine that the file names.
 - Do not start the daemons of B and C again, and do not reboot their guests, between `takeover-start` and the first confirmed write behind `FINISHED`.
 - A volume with more than about 15,000 small writes under one authority gets no takeover (256 MiB of work, of which a small write takes 17.5 KiB), nor one with 3,584 changes behind its last checkpoint

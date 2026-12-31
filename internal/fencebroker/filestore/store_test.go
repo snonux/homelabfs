@@ -574,13 +574,13 @@ func TestOnlyTestsOpenUnprivileged(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if files < 100 || declared != 5 {
+	if files < 100 || declared != 6 {
 		t.Fatalf("%d files checked, %d declarations", files, declared)
 	}
 }
 
 var (
-	unprivileged = regexp.MustCompile(`(Open|OpenCopied|Read|ReadFile|Exclude)Unprivileged\b`)
+	unprivileged = regexp.MustCompile(`(Open|OpenCopied|Read|ReadFile|Exclude|CheckFolder)Unprivileged\b`)
 	// forTest is the inventory of the package collateral over any reader, also one that checks nothing.
 	forTest = regexp.MustCompile(`\.NewForTest\b`)
 )

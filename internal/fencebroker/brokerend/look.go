@@ -18,71 +18,112 @@ func refusal(err error) error {
 	return fmt.Errorf("%w: %w%s", ErrRefused, err, hint)
 }
 
-// sight is what one look found: the open operations that this run can end, and what it has to leave, each with its guest.
-type sight struct {
-	can   []fencebroker.OpenOperation
-	stays []error
+// Sight is what one look found: the open operations that this run can end, and what it has to leave, each with its guest.
+type Sight struct {
+	Open  []fencebroker.OpenOperation // all of them
+	Can   []fencebroker.OpenOperation
+	Stays []error
+	// Waits are those of Stays whose exit is recorded without a stored proof, and which Ready did not let through.
+	Waits []fencebroker.OpenOperation
 }
 
-// look is steps 1 and 2: the clock, the records and the plans. The error refuses the whole run: a clock, a store or a plans file
+// Watch looks at the store for one run of a broker process, again and again. The run that looks is the only one that may use it.
+type Watch struct {
+	Synchronized func() error
+	Clock        fencebroker.Clock
+	Plans        []fencebroker.Plan
+	// Ready says of an operation whose exit is recorded without a stored proof that this run may make its broker ask for that
+	// proof, which can end it for good. Nil is never.
+	Ready func(fencebroker.OpenOperation) bool
+
+	last   time.Time // the latest time that this run saw
+	names  map[record.UUID]string
+	failed map[record.UUID]error // guests whose operation the broker could not end: this run leaves them alone
+}
+
+// Name is the guest as the last look had it.
+func (e *Watch) Name(vm record.UUID) string { return e.names[vm] }
+
+// Fail has the run leave a guest alone from now on.
+func (e *Watch) Fail(vm record.UUID, why error) { e.failed[vm] = why }
+
+// Failed is why, nil if it does not.
+func (e *Watch) Failed(vm record.UUID) error { return e.failed[vm] }
+
+// Look is steps 1 and 2: the clock, the records and the plans. The error refuses the whole run: a clock, a store or a plans file
 // that cannot be used. An obstacle of one guest is only in what stays. The broker ends by guest, so a guest is left
 // alone as soon as one of its operations has an obstacle. broker-show says the same of a store.
-func (e *end) look(s fencebroker.Reader) (sight, error) {
+func (e *Watch) Look(s fencebroker.Reader) (Sight, error) {
+	if e.names == nil {
+		e.names, e.failed = map[record.UUID]string{}, map[record.UUID]error{}
+	}
 	if err := e.Synchronized(); err != nil {
-		return sight{}, refusal(fmt.Errorf("clock: %w", err))
+		return Sight{}, refusal(fmt.Errorf("clock: %w", err))
 	}
 	now := e.Clock.Now().Round(0)
 	open, newest, err := fencebroker.OpenOperations(s, now)
 	if err != nil {
-		return sight{}, refusal(err)
+		return Sight{}, refusal(err)
 	}
 	raw, err := s.Get(fencebroker.AllowlistPath)
 	if err != nil {
-		return sight{}, refusal(err)
+		return Sight{}, refusal(err)
 	}
 	allow, err := codec.DecodeAllowlist(raw)
 	if err != nil {
-		return sight{}, refusal(err)
+		return Sight{}, refusal(err)
 	}
 	if err := errors.Join(e.clock(now, newest), fencebroker.CheckPlans(e.Plans, allow)); err != nil {
-		return sight{}, refusal(err)
+		return Sight{}, refusal(err)
 	}
 	bad, stays := e.records(s, allow, open)
-	found := sight{stays: stays}
+	found := Sight{Open: open, Stays: stays}
 	why := make([]error, len(open))
 	alone := map[record.UUID]bool{}
 	for i, o := range open {
-		if why[i] = e.obstacle(o, bad[o.Target.VM]); why[i] != nil {
+		waits := false
+		if why[i], waits = e.obstacle(o, bad[o.Target.VM]); why[i] != nil {
 			alone[o.Target.VM] = true
+		}
+		if waits {
+			found.Waits = append(found.Waits, o)
 		}
 	}
 	for i, o := range open {
 		if !alone[o.Target.VM] {
-			found.can = append(found.can, o)
+			found.Can = append(found.Can, o)
 			continue
 		}
 		if why[i] == nil {
 			why[i] = errors.New("another operation of its guest must be left alone")
 		}
-		found.stays = append(found.stays, fmt.Errorf("%s operation %x of run %v stays open: %w", e.names[o.Target.VM], o.Request[:8], o.Run, why[i]))
+		found.Stays = append(found.Stays, fmt.Errorf("%s operation %x of run %v stays open: %w", e.names[o.Target.VM], o.Request[:8], o.Run, why[i]))
 	}
 	return found, nil
 }
 
-// obstacle says why this run must not touch o.
-func (e *end) obstacle(o fencebroker.OpenOperation, bad bool) error {
-	switch {
-	case bad:
-		return errors.New("the records of its guest fail, or it could not be ended")
-	case o.Obstacle() != "":
-		return errors.New(o.Obstacle())
-	case o.Exit:
-		return o.Planned(e.Plans)
+// obstacle says why this run must not touch o, and whether documents could change that: waits is an exit that only lacks its proof and
+// the word of Ready.
+func (e *Watch) obstacle(o fencebroker.OpenOperation, bad bool) (why error, waits bool) {
+	if bad {
+		return errors.New("the records of its guest fail, or it could not be ended"), false
 	}
-	return nil
+	said := o.Obstacle()
+	if o.Other == "" && o.Exit {
+		if err := o.Planned(e.Plans); err != nil {
+			return err, false
+		}
+		if said != "" && e.Ready != nil && e.Ready(o) {
+			return nil, false
+		}
+	}
+	if said != "" {
+		return errors.New(said), o.Other == ""
+	}
+	return nil, false
 }
 
-func (e *end) clock(now, newest time.Time) error {
+func (e *Watch) clock(now, newest time.Time) error {
 	if now.Before(newest) {
 		return fmt.Errorf("clock: %s is behind the newest record of %s", now.UTC().Format(time.RFC3339), newest.UTC().Format(time.RFC3339))
 	}
@@ -95,7 +136,7 @@ func (e *end) clock(now, newest time.Time) error {
 
 // records checks every enrolled guest and every other one with an open operation. It returns the guests that this run must
 // leave alone and why.
-func (e *end) records(s fencebroker.Reader, allow codec.Allowlist, open []fencebroker.OpenOperation) (bad map[record.UUID]bool, why []error) {
+func (e *Watch) records(s fencebroker.Reader, allow codec.Allowlist, open []fencebroker.OpenOperation) (bad map[record.UUID]bool, why []error) {
 	bad = map[record.UUID]bool{}
 	seen := map[record.UUID]bool{}
 	check := func(vm record.UUID, name string) {

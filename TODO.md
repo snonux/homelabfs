@@ -106,7 +106,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/mb5.md)
 
 - State: G1 and G2 merged; the guard is off. The variant `mb5-5c-on` is parked for good (needs a second disk, which f3 does not get).
-- Next: The broker process (slices 6 to 9), first an Authorizer and `broker-run`. Its inventory has its commands since 2026-12-31. Not on f3.
+- Next: The command for a grant (a fenced guest starts again only with one), and what hands each guest its launch at boot. `broker-run` with the check of the approval is built (2026-12-31), off by default, tried in VMs only. Not on f3.
 
 ### 205: Native suite: failures, recovery and durability with three real nodes
 
