@@ -329,11 +329,11 @@ func (k *keeping) withA() (*runStart, error) {
 	}
 	k.sealed = append(k.sealed, origintxn.Equivalent{Authority: hash, Holder: k.b, Missing: k.old.Sequencer.Node, Frames: frames})
 	k.ended = append(k.ended, k.old.Sequencer)
-	e, err := k.powerWorld.evidence(k.t.Context(), next)
+	e, err := k.evidence(k.t.Context(), next)
 	if err != nil {
 		k.t.Fatal(err)
 	}
-	k.power[roleA].Simulator.Crash()
+	k.power[roleA].Crash()
 	s := k.nodes[roleB].r.roles
 	return s.recoverRuns(k.t.Context(), s.cfg.Journals.(*SharedJournals).limits, next, e)
 }
@@ -481,7 +481,7 @@ func TestASetWithoutAChoiceInTheMiddle(t *testing.T) {
 // authority is there. Of those before it is still lost.
 func (k *keeping) withDiskOfA(e origintxn.Takeover) origintxn.Takeover {
 	k.t.Helper()
-	k.power[roleA].Simulator.Crash()
+	k.power[roleA].Crash()
 	d := sealedDisk{Root: k.disks[roleA], Reporter: k.old.Sequencer, Lifetimes: slices.Clone(k.launches[roleA])}
 	var ends []cutEnd
 	limits := k.journals().limits

@@ -18,8 +18,8 @@ const (
 	OwnUnknown    OwnWrites = iota // nothing: the closure waits
 	OwnNone                        // it never had clients of its own
 	OwnUnaccepted                  // its owner partner lives, and never accepted a step of one: none was selected
-	OwnDenied                      // somebody proved OwnNone, and the owner partner lives and knows of a step of one
 	OwnKept                        // all that its owner partner accepted is in the evidence: what is not there was never selected
+	OwnDenied                      // somebody proved OwnNone, and the owner partner lives and knows of a step of one
 )
 
 // LostSequencer is the basis of FrontierLostSequencer.

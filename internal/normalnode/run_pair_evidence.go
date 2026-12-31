@@ -3,6 +3,7 @@ package normalnode
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -44,6 +45,11 @@ func pairEvidence(old, next record.NormalAuthority, b survey.Both, before *origi
 		return none, fmt.Errorf("normalnode: the survey of %d nodes: %w", len(b.Disks), fsapi.Invalid)
 	}
 	journals := b.Disks[0].Journals // the same in both
+	for _, j := range journals {
+		if err := fromItsStart(old, j); err != nil {
+			return none, err
+		}
+	}
 	kept, whole, err := survey.Kept(old, journals)
 	switch {
 	case err != nil:
@@ -81,6 +87,28 @@ func pairEvidence(old, next record.NormalAuthority, b survey.Both, before *origi
 	}
 	out.Lost = append(slices.Clone(out.Lost), hash)
 	return out, out.Check()
+}
+
+// fromItsStart refuses a journal that was trimmed: without the start that it was trimmed for, nothing says what is gone.
+func fromItsStart(old record.NormalAuthority, j survey.Journal) error {
+	if !under(old, j.Stream) || len(j.Frames)+len(j.Left) == 0 {
+		return nil
+	}
+	first := uint64(math.MaxUint64)
+	if len(j.Left) > 0 {
+		first = j.Left[0].Ref.Sequence
+	}
+	if len(j.Frames) > 0 {
+		ref, err := record.NormalReference(j.Frames[0])
+		if err != nil {
+			return err
+		}
+		first = min(first, ref.Sequence)
+	}
+	if first != 1 {
+		return fmt.Errorf("normalnode: journal %s of node %s begins at frame %d, and no evidence is made of a trimmed one yet: %w", j.Stream.Journal, j.Stream.Origin, first, fsapi.Unsupported)
+	}
+	return nil
 }
 
 // withCopies are the frames of kept and, behind them, all others that the copies of A's journals have. A choice in one was on A's

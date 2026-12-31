@@ -57,9 +57,9 @@ Status: 2026-12-31. Design; the steps in item 8 say what is built. Until all are
    | Step | What | Built |
    | --- | --- | --- |
    | 7a | kind 34, B's set before its report, and its reader | 2026-12-31 (`run_partner_journal.go`); no daemon has the roles |
-   | 7b, first half | the evidence from the survey of the pair, whole journals only; the rule for a lost A (`RecoverInput.Lost`, `selection.OwnKept`); cut ends from the reports | 2026-12-31 (`run_pair_evidence.go`); no caller |
-   | 7b, second half | the agreed start in the reports; journals that a trim cut below it | |
-   | 7c | the setting in the authority; `L1` to `M4` with it; the store at both nodes | |
+   | 7b, first half | the evidence from the survey of the pair, whole journals only; the rule for a lost A (`RecoverInput.Lost`, `selection.OwnKept`); cut ends from the reports | 2026-12-31 (`run_pair_evidence.go`), which refuses a trimmed journal; no caller |
+   | 7b, second half | the agreed start in the reports, and `AsksLast` raised; journals that a trim cut below it | |
+   | 7c | the setting in the authority; `S4` always reads the set, as each node does at `S5`; `L1` to `M4` with it; the store at both nodes | |
    | 7d | `V1`: the roles of the successor with `runs`, over three nodes with real cuts | |
    | 7e | the command for the third node | |
 

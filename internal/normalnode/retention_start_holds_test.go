@@ -236,7 +236,7 @@ func TestAnAgreedStartEndsBsPin(t *testing.T) {
 	with, _, _ := w.pinnedFrom(roleB)
 	s.cfg.runs.starts = nil
 	without, _, held := w.pinnedFrom(roleB)
-	if s.cfg.runs.starts = starts; !held || without != oldest || with <= without || with < cut-3 { // the cut can lie within a slot
+	if s.cfg.runs.starts = starts; !held || without < oldest || with <= without || with < cut-3 { // the cut can lie within a slot, and B forgot what lies below that slot (part 15, item 6)
 		t.Fatalf("the agreed start cuts at %d; the pin is at %d, and without starts at %d", cut, with, without)
 	}
 	next := w.authority
