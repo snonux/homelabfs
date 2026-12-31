@@ -56,6 +56,8 @@ func FuzzDecodeAllowlist(f *testing.F) {
 
 func FuzzOpenRecordedStop(f *testing.F) {
 	f.Add(mustRecorded(f, fixtureStop(f)))
+	f.Add(mustRecorded(f, fixtureRestart(f)))
+	f.Add(mustRecorded(f, atCold(fixtureLater(f))))
 	pub := brokerKey.Public().(ed25519.PublicKey)
 	f.Fuzz(func(t *testing.T, data []byte) {
 		s, err := OpenRecordedStop(data, pub)
