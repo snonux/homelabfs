@@ -49,7 +49,12 @@ func TestLabOlderPartnerDiskThreeVMs(t *testing.T) {
 	if x.logs[1] == nil || slices.Contains(x.gone[:], true) {
 		t.Fatal("a node is gone")
 	}
-	t.Log("the takeover at C is refused, and all three daemons run")
+	if strings.Contains(x.logs[0].String(), "WAITING(slot-holder)") {
+		t.Log("the takeover at C is refused. B was cut within a write, so no other one is granted before the takeover without it")
+	} else {
+		x.goesOn(2, vmFiles)
+		t.Log("the takeover at C is refused, and the client of C writes on")
+	}
 
 	x.gone[1] = true // the takeover stops it
 	x.at, x.lost, x.next = 0, 1, 2
@@ -60,6 +65,7 @@ func TestLabOlderPartnerDiskThreeVMs(t *testing.T) {
 	x.holdsAll()
 
 	x.comesBack(1)
+	x.on(1, nil, "! test -e "+x.dir+"/control/normal-journal/replica-lost-v3")
 	x.goesOn(2, 2*vmFiles)
 	x.at, x.lost, x.next = 1, 0, 2
 	x.until("a plan of B without a block", x.unblocked)

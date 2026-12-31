@@ -346,7 +346,11 @@ func TestAStopHandsTheLastFramesOver(t *testing.T) {
 func TestTheCopyOfANodeThatIsGone(t *testing.T) {
 	w := newGapWorld(t, 20540)
 	gone := func() error {
-		return w.filler().fillGone(t.Context(), w.closureOfA(), w.nodes[roleA].launch.Node, w.generation(), time.Now().Add(time.Minute))
+		whole, err := w.filler().fillGone(t.Context(), w.closureOfA(), w.nodes[roleA].launch.Node, w.generation(), time.Now().Add(time.Minute))
+		if !whole {
+			t.Errorf("something is left to do: %v", err)
+		}
+		return err
 	}
 	w.hears(w.beside...)
 	w.connected = true
@@ -354,7 +358,10 @@ func TestTheCopyOfANodeThatIsGone(t *testing.T) {
 		t.Fatalf("beside a session: %v, %d of %d", err, w.end(), w.from)
 	}
 	w.connected = false
-	late := w.filler().fillGone(t.Context(), w.closureOfA(), w.nodes[roleA].launch.Node, w.generation(), time.Now())
+	whole, late := w.filler().fillGone(t.Context(), w.closureOfA(), w.nodes[roleA].launch.Node, w.generation(), time.Now())
+	if whole {
+		t.Error("nothing is left to do, without a step")
+	}
 	w.stays(late, "so far")
 	if err := gone(); err != nil || w.end() != w.covered().Through {
 		t.Fatalf("%v, %d of %d", err, w.end(), w.covered().Through)
@@ -396,7 +403,7 @@ func TestTheCopyOfANodeThatIsGoneInAWrite(t *testing.T) {
 	if choice.Stream != w.streamOf(roleB) || choice.Sequence <= w.covered().Through {
 		t.Fatalf("%+v is no write under way", choice)
 	}
-	if err := w.filler().fillGone(t.Context(), w.closureOfA(), w.nodes[roleA].launch.Node, w.generation(), time.Now().Add(time.Minute)); err != nil || w.end() != choice.Sequence {
+	if whole, err := w.filler().fillGone(t.Context(), w.closureOfA(), w.nodes[roleA].launch.Node, w.generation(), time.Now().Add(time.Minute)); !whole || err != nil || w.end() != choice.Sequence {
 		t.Fatalf("%v, %d of %d", err, w.end(), choice.Sequence)
 	}
 }
@@ -587,5 +594,36 @@ func TestASetWaitsForNoCopy(t *testing.T) {
 	defer cancel()
 	if _, err := n.CheckpointCapturer(gate.generation).Capture(ctx, w.authority.Closure); err == nil || !strings.Contains(err.Error(), "no stream of admitted node") {
 		t.Fatal(err)
+	}
+}
+
+// A node that was gone is back in another launch before A looked, so A has a session with everybody. A looks then, until nothing is left to do, and
+// not again before the launches change.
+func TestALookBehindANodeThatIsBackAtOnce(t *testing.T) {
+	b, c := record.Launch{Node: id(2), Incarnation: id(21)}, record.Launch{Node: id(3), Incarnation: id(31)}
+	again := record.Launch{Node: b.Node, Incarnation: id(22)}
+	with := func(all ...record.Launch) map[record.Launch]bool {
+		here := map[record.Launch]bool{}
+		for _, l := range all {
+			here[l] = true
+		}
+		return here
+	}
+	var g goneLooks
+	for i, x := range []struct {
+		here   map[record.Launch]bool
+		spared bool
+		whole  bool // what a look finds
+	}{
+		{with(b, c), false, true}, {with(b, c), true, false},
+		{with(again, c), false, false}, {with(again, c), false, true}, {with(again, c), true, false},
+		{with(c), false, true}, {with(c), false, true}, {with(again, c), false, true}, {with(again, c), true, false},
+	} {
+		if got := g.spares(x.here, 2); got != x.spared {
+			t.Fatalf("step %d: spared %v", i, got)
+		}
+		if !x.spared {
+			g.looked(x.here, x.whole)
+		}
 	}
 }

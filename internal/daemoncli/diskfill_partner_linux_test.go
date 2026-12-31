@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -81,7 +82,7 @@ func TestAPartnerOnAnOlderDiskComesBack(t *testing.T) {
 			}
 			l.goesDown(1)
 			s.nodeIsOn(1, older)
-			if out, err := s.nodeFills(1, s.diskOf(0), s.diskOf(2), "--confirm"); !errors.Is(err, diskfill.ErrRefused) {
+			if out, err := s.nodeFills(1, s.diskOf(0), s.diskOf(2), "--confirm"); !errors.Is(err, diskfill.ErrRefused) || !strings.Contains(err.Error(), "this node is A or B") {
 				t.Fatalf("%v\n%s", err, out)
 			}
 			l.rises(1, 41)
@@ -182,4 +183,67 @@ func TestASequencerOnAnOlderDiskComesBack(t *testing.T) {
 	l.endsHere(1)
 	l.goesOver(0, "--stops-recorded")
 	l.has(0)
+}
+
+// The disk of the partner is from before the last takeover, which is two behind the next one. It gets the authority of now first, and then the volume is taken over
+// without it. Then it follows, and leads the takeover after that.
+func TestAPartnerOnADiskFromBeforeTheLastTakeover(t *testing.T) {
+	besideTheBarrier(t)
+	l := &coldAgain{from: 1, to: 2, coldLab: newColdLab(t), names: []string{"of1", "of2", "of the second authority"}}
+	s := l.sets()
+	l.copied()
+	older := s.quietDiskOf(2)
+	writes := func(m int, name string) {
+		l.p.await(name+", as a full view retires only what every node has", func() bool {
+			_, err := l.p.call(m, clientRoot, createCommand(l.root, name))
+			return err == nil
+		})
+		l.names = append(l.names, name)
+	}
+	bringsBase := func(from, to int) {
+		r, _, err := l.give(from, "takeover-base", "--volume", l.configs[from].VolumeID)
+		if err != nil || len(r.Files) != 2 {
+			t.Fatalf("%+v, %v", r, err)
+		}
+		for _, name := range r.Files {
+			raw, err := os.ReadFile(name)
+			if err = errors.Join(err, os.WriteFile(filepath.Join(filepath.Dir(l.configs[to].AllOriginAuthority), filepath.Base(name)), raw, 0o600)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	has := func(m int) bool {
+		_, now, ok := l.serves[m].node.Replication().InstalledAuthority()
+		return ok && now == l.second
+	}
+	files := []string(nil)
+	l.second, files = l.comesBack()
+	for _, name := range files {
+		l.brings(name)
+	}
+	l.p.startsOnCopy(0)
+	l.p.await("A under the second authority", func() bool { return has(0) })
+	writes(2, "with A back")
+	l.copied()
+
+	l.endsHere(2)
+	s.nodeIsOn(2, older)
+	bringsBase(1, 2)
+	l.rises(2, 41)
+	l.p.await("C's older disk under the authority of now", func() bool { return has(2) })
+	l.endsHere(2)
+	l.from, l.lost = 2, l.node(2) // who is lost, for the command
+	l.goesOver(1, "--owner-stays", "--stops-recorded")
+	l.from, l.to = 1, 0
+	_, l.second, _ = l.serves[1].node.Replication().InstalledAuthority()
+	writes(0, "of the third authority")
+	bringsBase(1, 2)
+	l.rises(2, 51)
+	l.p.await("C under the third authority", func() bool { return has(2) })
+	writes(0, "with C back")
+	l.copied()
+	l.lost = l.node(1)
+	l.endsHere(1)
+	l.goesOver(2, "--stops-recorded")
+	l.has(2)
 }

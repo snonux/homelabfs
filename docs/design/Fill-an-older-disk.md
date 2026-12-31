@@ -63,18 +63,23 @@ installed authority if there is none. Each node keeps it before it serves, so no
 
 ## The disk of the partner or of the sequencer
 
-**It needs no fill. The volume is taken over without that node, and it comes back on the older disk as the third one.** Its disk then only has to have the authority right before the new one. What it lacks of that is in the base,
-which the other two made without it, and it never wrote under the new one. A node that was started on the older disk by mistake, or still runs there, makes no difference: the broker ends its guest, and each of its starts is over with the old authority.
+**It needs no fill. The volume is taken over without that node, and it comes back on the older disk as the third one.** What the disk lacks of the old authority is in the base, which the other two made without it, and it never wrote under the new one.
+Each start on it, also one by mistake, is over with the old authority. Here **X** is that node.
 
-| Whose disk is older | The command | Then |
-| --- | --- | --- |
-| The partner B | at A: [`takeover-start --owner-stays`](../spec/Takeover/23-a-new-partner.md#for-the-operator). **Only as long as A runs in the launch that the authority names** | the two files of `takeover-base` to that node, and start its daemon ([how](../spec/Takeover/21-a-node-that-comes-back.md#the-return)) |
-| The sequencer A | at C: `takeover-start`, with A as the lost node | the same |
+1. **Do not restart A** if X is the partner. The daemon that the authority names is the only one that can stay the owner. If it ended, X is needed for the next takeover, and its older disk is refused.
+2. Stop the daemon of X and leave it down. Keep every disk of X until step 7 is through. If X did not start on the older disk yet, its last disk can go back in its place, and nothing else is to do.
+3. Look at the older disk. Both datasets have to be of one moment, from a snapshot and not from a copy of a disk in use. If it has `normal-journal/replica-lost-v3`, take another one: **nothing clears that trace, and a node with it never leads a takeover again.**
+   A start on a disk of which only the journal was set back writes it too.
+4. **Which authority has the disk?** It has to be the one of now, as a node only follows the authority right behind its own. **If the disk is from before the last takeover,** bring it the two files of `takeover-base` now, start X, and wait until `replication-lag` there names the
+   authority of now. Then stop it again. *Behind step 5 it is too late for that:* etcd names the new authority alone, and X could never come back on this disk. One from before two takeovers cannot be used.
+5. The takeover without X. Where the broker has a stop of each earlier start of X's guest, add `--stops-recorded`.
+   - *X is the partner B:* at A, [`takeover-start --owner-stays`](../spec/Takeover/23-a-new-partner.md#for-the-operator).
+   - *X is the sequencer A:* at C, `takeover-start` with A as the lost node.
+6. When it says `FINISHED`: the two files of the new `takeover-base` to X, then start its daemon ([how](../spec/Takeover/21-a-node-that-comes-back.md#the-return)). Never start X on one of its other disks again.
+7. With all three up, `takeover-plan` at X. **Only if nothing stands there against its disk does the volume bear the next loss.**
 
-If the broker has the stop of a guest already, add `--stops-recorded`. As long as neither of the two commands was given, keep every disk of that node: if it did not start on the older one yet, its last disk can still go back in its place.
-
-**Do not restart A while the partner is out.** If A ended since, B is needed for the next takeover, and its older disk is refused. Its last disk helps only if B never started on the older one. Else **no command opens the volume again**; what is left is
-[accepted loss](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md). That is the case that is [open](#open).
+If A ended before the takeover of step 5 is through, **no command opens the volume again** unless X's last disk is still there and X never started on the older one. What is left is
+[accepted loss](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md). That case is [open](#open). A snapshot set of after the older disk's moment has lost X's part by `zfs rollback -r`; nothing prints that here.
 
 ## The three disks of a mistake
 
@@ -132,7 +137,7 @@ Each with nothing written:
 - The birth record does not name the filled frames, and the two marks are names that `journal-repair-tail` and `journal-witness` do not know. So both refuse this disk, as before the fill.
 - The snapshot book, the audit log, promises and answers are not touched. **A snapshot set that the book of A or B has and C's does not is printed:** C's part of it may be gone, so nothing is restored from there.
   New sets count C as ever.
-- The floors of the guests (`fence-floor-v1`) and what the etcd gate saw (`gate-v1`) stay as old as the disk. That matters only if etcd was set back as well.
+- The floors of the guests (`fence-floor-v1`) and what the etcd gate saw (`gate-v1`) stay as old as the disk. The gate's word matters only if etcd was set back as well, and a floor only if the store of the broker was.
 - Checkpoints are not copied. C makes its next one itself.
 
 ## Tests
@@ -145,7 +150,7 @@ Each with nothing written:
   and A, which ran on, and led the takeover, `FINISHED` 14.5 minutes behind the command. Every confirmed write was read there.
 
 - The partner and the sequencer: `TestAPartnerOnAnOlderDiskComesBack` (its daemon down, or still running on the older disk; with a fill behind the takeover and without one) and `TestASequencerOnAnOlderDiskComesBack`. Each node then leads a takeover from that disk, with every answered write.
-  The partner in VMs: `TestLabOlderPartnerDiskThreeVMs` (`tools/cloud/takeover.sh`).
+  A partner's disk from before the last takeover, with step 4: `TestAPartnerOnADiskFromBeforeTheLastTakeover`. The partner in VMs: `TestLabOlderPartnerDiskThreeVMs` (`tools/cloud/takeover.sh`).
 
 ## Open
 
