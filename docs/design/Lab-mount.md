@@ -10,7 +10,7 @@ only the project's own test client.
 > **What:** how two guests mount one shared volume with a kernel NFS client, and how a node's own
 > copy of it is rebuilt and compared. **When:** before work on the lab mount or on the check of the
 > replicas (L08). **Sections:** switch it on, how a call travels, durability, doubt, a larger volume, a volume that goes on, node C comes back, over a takeover, what a node says of its export, what a client sees,
-> limits; the view of a replica at one slot; inspect a replica.
+> limits; the view of a replica at one slot, also behind a takeover; inspect a replica.
 
 ## Switch it on
 
@@ -264,10 +264,9 @@ and excludes `all_origin_nfs_lab_restart` and `all_origin_nfs_lab_large`.
 - **The log** at C says `there is no session with a leading node`, and later `this node has a leading node again, and serves`.
   `status` says `BLOCKED` in between. Nobody starts a takeover by itself: a person does.
 - **It waits without an end** if nobody does. A hard mount hangs so long; `umount -f`, or a stop of the daemon, ends that.
-- **A restart of B or C under the first authority:** the daemon does not start, as for every lab mount. A takeover needs both, so
-  none is possible after it.
-- **A restart of B or C under a successor:** the daemon starts, but another launch of a node serves nothing until the next takeover
-  (`ErrSuccessorLaunch`). So the export does not open, a hard mount there hangs, and the log says so.
+- **A daemon that stops while a node leads** gives the calls that run up to 2 s for their true answers.
+- **A node that starts again** starts, but the authority names its earlier launch (`ErrSuccessorLaunch`), or for C none. So it serves and
+  writes nothing until a takeover names the new one: [nodes that start again](../spec/Takeover/22-nodes-that-start-again-under-a-mount.md).
 
 Tests: `TestAMountGoesOnOverATakeover` (A falls silent in one direction while two clients at C and one at A write; each change is
 one that fails if it is done twice), `TestAMountOverASecondTakeover`, `TestLabMountOverALostSession` (the session is lost at each
@@ -358,7 +357,7 @@ Either guest may mount A, C or both. There is no third.
 | `df` | not supported |
 | CREATE | an exclusive one is not supported; Linux then uses a guarded one |
 | Times "now" (`touch`) | for the owner and root; others who may write: not supported |
-| Restart of a node | C, with its own key ([above](#node-c-comes-back)), or a node that comes back [behind a takeover](#over-a-takeover), as a keeper of copies; any other stays out, its data is on its disk, but not served |
+| Restart of a node | C, with its own key ([above](#node-c-comes-back)), or a node that comes back [behind a takeover](#over-a-takeover), as a keeper of copies, or B and C [before one](../spec/Takeover/22-nodes-that-start-again-under-a-mount.md), to serve behind it; any other stays out, its data is on its disk, but not served |
 - **Snapshots.** With the [snapshot keys](../spec/Checkpoints-W3-producer.md#beside-clients) too, a change
   during a snapshot is told to come again and has no effect; the client waits until the
   release. Each change is held for up to 3 s first, and a read behind it on the same
@@ -384,6 +383,7 @@ same way on A. It is for a volume without trims and restarts with data. Only tes
 | B or C without one | The empty volume, also where A publishes checkpoints |
 | A with `all_origin_retirement` | Its published checkpoint, if the slot is not below the cut. Otherwise the empty volume: A's journals are whole |
 | A without `all_origin_retirement` | The empty volume. Its checkpoints hold their claims in a form that no replay goes on from |
+| Any node, where the table says the empty volume, under an authority that came of a takeover | [What that authority began with](#behind-a-takeover) |
 
 A view takes only so many writes behind its start: 63 with the limits of the lab. So a B or C that never installed
 a checkpoint tells no slot above 63 on a [volume that goes on](#a-volume-that-goes-on), and one that did tells none
@@ -465,6 +465,40 @@ On a node that restarted, the rebuild does not use its own earlier journals. If 
 - At A nothing waits: no lease, and the producer goes on. If a file is gone because A published again, the
   rebuild starts once more from the newer checkpoint.
 
+### Behind a takeover
+
+Built 2026-12-30 (`internal/normalnode/replica_base.go`). The authority of a successor does not begin with the empty volume, but with
+[what the one before left](../spec/Takeover/19-the-successor.md): its files, its ledger and its last slot. Its own slots begin at 1 again.
+
+**The start** is the file `<authority file>.base-<hash>` on this node's own disk, read again for each rebuild:
+
+- B and C each make it from their own disk, agree on its digest, and write it before they serve. A node that
+  [came back](../spec/Takeover/21-a-node-that-comes-back.md) gets it with `takeover-base`.
+- Its digest is computed again. It must be that of the view which this node took for this authority.
+- Each grant of the authority names the hash of the files that its first slot rests on. The files of the base must have that
+  hash. The grants do not name the ledger and the last slot: those rest on the digest alone, so [the answer](#request-and-answer) has it as `base`, to be compared.
+- Then comes every write of this authority, or this node's checkpoint under this authority and the writes behind it, checked
+  [as above](#what-is-checked). A checkpoint of an authority that this one came of, as this node's kept activation
+  says, is passed over: the base has all that it had. One of any other authority is refused.
+
+**A's word at a node that only keeps copies.** A answers such a node no read. But A makes the grant of a slot only once
+it has published the slot before, and names that one in it. So the grant in the copy of A's journal is the word. The newest
+slot has none before the next change: `errViewBehind`, "from A's next one".
+
+**Refused**, always without a digest:
+
+| Case | Error |
+| --- | --- |
+| This node took no base (a returned node before `takeover-base`), or the file is gone | `ErrNoBase` |
+| The file is damaged, or is another one than this node took | `ErrBaseFile` |
+| The files in it are not those that A's grants name | `Stale` |
+| A takeover of the authority began at this node: it is closed, or the node answered a step | `ErrNotReady` |
+| B or C whose daemon started again under this authority: it has no session and no catch-up round until the next takeover | `ErrNotReady` |
+
+**Beside a takeover.** Nothing of a takeover waits for a rebuild: the base is read without the lock of the takeover's files and
+without a sync, and the rebuild has [its own budget](#room-time-and-locks). An inspection looks every 20 ms whether a takeover began here. If
+so it ends and gives its memory back, before the report needs it. It asks once more at its end, so no digest is told from then on.
+
 ## Inspect a replica
 
 For the smoke check L08 (`cw3`, `hb5`), off by default: a running `replication-serve`
@@ -478,7 +512,11 @@ and `all_origin_nfs_lab_mount`, not with `all_origin_nfs_lab_restart`. Each node
 It also goes with `all_origin_checkpoints`, `all_origin_retirement` and `all_origin_replica_resync`:
 the rebuild [starts at a checkpoint](#the-view-of-a-replica-at-one-slot) and needs every frame behind that. The key excludes
 `all_origin_nameless_end` (its checkpoints have another format, and no test has shown a rebuild from one), `all_origin_snapshot_holder`,
-`all_origin_takeover`, `all_origin_emergency`, `all_origin_transition`, `all_origin_accept_loss` and `trim`, and with them every key that needs one of these.
+`all_origin_emergency`, `all_origin_transition`, `all_origin_accept_loss` and `trim`, and with them every key that needs one of these.
+
+It goes with `all_origin_takeover` and its two fence keys, so that a person sees that all nodes have the same data
+[after a takeover](#behind-a-takeover), a second one and a cold start: ask B, C and a returned node for the same slot, and compare
+`digest`, `certificate` **and** `base`. With another `base` a node shows the same files, and the next takeover does not take it as it is. Slots begin at 1 again under each authority, so the slot alone does not say which write it is.
 
 Without the key the request is refused as on a daemon that does not know it: `invalid request`.
 
@@ -496,10 +534,11 @@ It asks the [replication-serve socket](../spec/Administration.md#replication-ser
 {"version":1,"replica_inspection":{"node":"UUID","volume":"UUID","slot":N,
  "certificate":{"stream_origin":"UUID","stream_journal":"UUID","sequence":S,"sha256":"HEX"},
  "received":N,"durable":N,"applied":N,"journal_received":F,"journal_durable":F,
- "digest":"HEX","objects":O,"bytes":B,"checkpoint":{"sha256":"HEX","slot":K}}}
+ "digest":"HEX","objects":O,"bytes":B,"checkpoint":{"sha256":"HEX","slot":K},"base":"HEX"}}
 ```
 
-The request has exactly these four fields, and N is above 0. `checkpoint` is there only if the view began at one.
+The request has exactly these four fields, and N is above 0. `checkpoint` is there only if the view began at one, and
+`base` only under an authority that a takeover made.
 
 | Field | Meaning |
 |---|---|
@@ -510,6 +549,7 @@ The request has exactly these four fields, and N is above 0. `checkpoint` is the
 | `journal_received`, `journal_durable` | **Frame numbers** of A's journal, where the two prefixes end. Never compare them with a slot: they are far higher |
 | `objects`, `bytes` | Only for a person who looks for a difference |
 | `checkpoint` | The checkpoint that the view began at, and the last slot that it covers (K is at most N). It was read whole now. At B and C it is the installed one, and stands for the frames before it: `received` and `durable` say nothing of those |
+| `base` | The digest of what the authority [began with](#behind-a-takeover): files, ledger and last slot. Read again behind the rebuild, also if that began at a checkpoint; without it there is no answer |
 
 The three slots compare with the checkpoint of L07. Each means "at least". In an answer all three
 are the slot that was asked for: this node looked at no later one, and a node that is not there answers an error.
@@ -517,6 +557,8 @@ are the slot that was asked for: this node looked at no later one, and a node th
 ### Limits of an inspection
 
 - A replica that was restarted alone gets no session under the same authority, so it answers an error.
+- After a takeover a node that only keeps copies tells the newest slot only once the next change is there. And `all_origin_replica_resync`
+  does not go with `all_origin_takeover`, so there only A begins at a checkpoint. Every other node tells slots 1 to 63 of each authority, none above.
 - The [smoke adapter](../Live-smoke-tests.md#the-inspected-side) looks for the newest slot from slot 1 on. A node with an
   installed checkpoint refuses that slot, so the adapter cannot use such a node yet.
 - Read level, for the daemon's UID, not audited. It writes nothing to the disk.

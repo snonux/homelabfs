@@ -35,6 +35,11 @@ func TestReplicaInspectKey(t *testing.T) {
 			withLabMount(c, "127.0.0.1:20490")
 			c.AllOriginRetention, c.AllOriginCheckpoints, c.AllOriginRetirement = true, true, true
 		},
+		"takeover": func(c *Config) {
+			withEtcd(c)
+			checkpoints(c)
+			c.AllOriginRetirement, c.AllOriginReadiness, c.AllOriginTakeover = true, true, true
+		},
 		"the lab export": func(c *Config) { withLabNFS(c, "127.0.0.1:20490") },
 		"the lab mount":  func(c *Config) { withLabMount(c, "127.0.0.1:20490") },
 	}
@@ -46,11 +51,6 @@ func TestReplicaInspectKey(t *testing.T) {
 		"snapshot holder":      func(c *Config) { clientIO(c); c.AllOriginSnapshotHolder = "h" },
 		"snapshot checkpoints": func(c *Config) { withSnapshotCheckpoints(c); c.AllOriginClientIO = true },
 		"trim":                 func(c *Config) { clientIO(c); c.Trim = true },
-		"takeover": func(c *Config) {
-			withEtcd(c)
-			checkpoints(c)
-			c.AllOriginRetirement, c.AllOriginReadiness, c.AllOriginTakeover = true, true, true
-		},
 		"transition": func(c *Config) {
 			withEtcd(c)
 			clientIO(c)

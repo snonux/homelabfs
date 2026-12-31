@@ -229,6 +229,9 @@ func (a adapter) askAll(ctx context.Context, t *Transport, v labrunner.SmokeVolu
 		} else if ok && got.Certificate != answers[first].Certificate {
 			f.lacks(check, fmt.Sprintf("%s: slot %d has another certificate than on %s", name, slot, first))
 		}
+		if ok && got.Base != answers[first].Base { // behind a takeover: the next one would not take them together
+			f.lacks(check, fmt.Sprintf("%s: this authority began with another base than on %s", name, first))
+		}
 		if !ok {
 			_ = f.note(check, name, nil, why[name]) // not uncertain
 			continue

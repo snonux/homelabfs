@@ -38,6 +38,8 @@ var retentionServeOptions = serveOptions{timeout: 20 * time.Second, tick: 20 * t
 type catchUpCluster struct {
 	*serveCluster
 	auth record.NormalAuthority
+	// behindInstall is called once the authority is on each disk, before anybody is waited for.
+	behindInstall func()
 }
 
 func newCatchUpCluster(t *testing.T) *catchUpCluster {

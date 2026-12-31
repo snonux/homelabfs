@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -244,14 +245,30 @@ type reservedAt struct {
 	*attemptsOver
 	attempt  record.UUID
 	counters uint64
+	mu       sync.Mutex // the watch of the node asks beside the test
 	err      error
-	reads    atomic.Int64 // the watch reads too
+	reads    atomic.Int64 // under asksForFloor only: the watch reads too, when it likes
 }
 
-func (r *reservedAt) GetReservation(_ context.Context, v fsapi.UUID) (coord.ReservationRecord, error) {
-	r.reads.Add(1)
-	if r.err != nil {
-		return coord.ReservationRecord{}, r.err
+// asksForFloor marks the context of the test's own completeFloor.
+type asksForFloor struct{}
+
+// says is what etcd answers from now on, beside the watch of a node that runs.
+func (r *reservedAt) says(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.err = err
+}
+
+func (r *reservedAt) GetReservation(ctx context.Context, v fsapi.UUID) (coord.ReservationRecord, error) {
+	if ctx.Value(asksForFloor{}) != nil {
+		r.reads.Add(1)
+	}
+	r.mu.Lock()
+	err := r.err
+	r.mu.Unlock()
+	if err != nil {
+		return coord.ReservationRecord{}, err
 	}
 	for _, nv := range r.auth.Volumes {
 		if nv.Volume == v {
@@ -285,7 +302,8 @@ func TestAFloorBesideAnUnreadableJournal(t *testing.T) {
 			etcd := &reservedAt{attemptsOver: &attemptsOver{u.heldNode}, attempt: id(91), counters: c.counters, err: c.err}
 			u.cfg.Replication.Takeover.Attempts = etcd
 			n := u.startWith(u.disk)
-			err := n.completeFloor(t.Context(), u.auth)
+			ctx := context.WithValue(t.Context(), asksForFloor{}, true)
+			err := n.completeFloor(ctx, u.auth)
 			n.takeover.hold(HeldStartupFloor, err, err)
 			s := n.AdminNotInstalled()
 			if s.Floor != c.floor || (err == nil) != (c.floor == FloorComplete) || err != nil && !errors.Is(err, ErrPromiseStartup) {
@@ -306,13 +324,13 @@ func TestAFloorBesideAnUnreadableJournal(t *testing.T) {
 			if c.err == nil {
 				return
 			}
-			etcd.err = coord.ErrNotFound // it answers now
-			if err := n.completeFloor(t.Context(), u.auth); err != nil {
+			etcd.says(coord.ErrNotFound) // it answers now
+			if err := n.completeFloor(ctx, u.auth); err != nil {
 				t.Fatal(err)
 			}
-			reads := etcd.reads.Load()
-			if err := n.completeFloor(t.Context(), u.auth); err != nil || etcd.reads.Load() != reads {
-				t.Fatalf("%v, and asked again", err)
+			reads := etcd.reads.Load() // none if startWith had the answer already
+			if err := n.completeFloor(ctx, u.auth); err != nil || (reads == 0) != (c.floor == FloorComplete) || etcd.reads.Load() != reads {
+				t.Fatalf("%v, asked %d times, and then %d", err, reads, etcd.reads.Load())
 			}
 		})
 	}

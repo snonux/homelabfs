@@ -65,7 +65,12 @@ func overDisks(t *testing.T, seed uint64, options ClientOptions) (w *clientWorld
 
 func overDisksLimited(t *testing.T, seed uint64, options ClientOptions, limits logicalview.Limits) (w *clientWorld, disks []*copyReads) {
 	t.Helper()
-	w = newClientWorldLimited(t, seed, options, limits, func(c *RoleConfig) {
+	return overDisksUnder(t, seed, options, limits, func(*clientWorld) {})
+}
+
+func overDisksUnder(t *testing.T, seed uint64, options ClientOptions, limits logicalview.Limits, under func(*clientWorld)) (w *clientWorld, disks []*copyReads) {
+	t.Helper()
+	w = newClientWorldUnder(t, seed, options, limits, under, func(c *RoleConfig) {
 		disks = append(disks, &copyReads{Simulator: c.Journals.(SegmentJournals).Backend.(*vfs.Simulator)})
 		c.Journals = NewSharedJournals(disks[len(disks)-1], segment.OriginLimits{Instance: trimLimits.Instance})
 	})

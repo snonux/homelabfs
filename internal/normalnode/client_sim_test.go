@@ -45,6 +45,12 @@ func newClientWorldWith(t *testing.T, seed uint64, options ClientOptions) *clien
 // each node's roles at the end.
 func newClientWorldLimited(t *testing.T, seed uint64, options ClientOptions, limits logicalview.Limits, edit ...func(*RoleConfig)) *clientWorld {
 	t.Helper()
+	return newClientWorldUnder(t, seed, options, limits, func(*clientWorld) {}, edit...)
+}
+
+// newClientWorldUnder lets under change the authority before a node installs it.
+func newClientWorldUnder(t *testing.T, seed uint64, options ClientOptions, limits logicalview.Limits, under func(*clientWorld), edit ...func(*RoleConfig)) *clientWorld {
+	t.Helper()
 	c := &clientWorld{}
 	c.simWorld, c.net = newCarrierWorldWith(t, seed, true, func(i int, rc *RoleConfig) {
 		carrier := rc.Carrier.(*SessionCarrier)
@@ -66,6 +72,7 @@ func newClientWorldLimited(t *testing.T, seed uint64, options ClientOptions, lim
 			e(rc)
 		}
 	})
+	under(c)
 	c.install()
 	for i, n := range c.hosts {
 		n.journal = c.disks[i]

@@ -16,7 +16,6 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
-	"golang.org/x/sys/unix"
 )
 
 // ownStores are those of this node, that of the starts nil if it makes none.
@@ -65,7 +64,7 @@ func (n *Node) brought(ctx context.Context, hash record.Hash) (t origintxn.Takeo
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f, _, err := s.openBase(hash)
+	f, _, err := openBase(s.BasePath(hash))
 	if err != nil || f == nil {
 		return t, false, err
 	}
@@ -81,24 +80,4 @@ func (n *Node) brought(ctx context.Context, hash record.Hash) (t origintxn.Takeo
 		return t, false, fmt.Errorf("normalnode: take the base %s into the store of this node: %w", s.BasePath(hash), err)
 	}
 	return kept.Load(ctx, hash)
-}
-
-// openBase opens the base of that successor, nil if there is none. The caller has mu.
-func (s *SuccessorFiles) openBase(successor record.Hash) (_ *os.File, st unix.Stat_t, _ error) {
-	path := s.BasePath(successor)
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	if errors.Is(err, unix.ENOENT) {
-		return nil, st, nil
-	}
-	if err != nil {
-		return nil, st, fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err)
-	}
-	f := os.NewFile(uintptr(fd), path)
-	if err = unix.Fstat(fd, &st); err == nil {
-		err = checkPrivateUpTo(st, maxBaseBytes)
-	}
-	if err != nil {
-		return nil, st, errors.Join(fmt.Errorf("%w: %s: %w", ErrBaseFile, path, err), f.Close())
-	}
-	return f, st, nil
 }
