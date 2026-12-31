@@ -253,7 +253,7 @@ func TestLabRelayCarriesRecords(t *testing.T) {
 		t.Fatalf("before C serves: %q, %v", got, err)
 	}
 	var seen [][]byte
-	w.mount.Serve(func(record []byte) []byte {
+	w.mount.Serve(func(_ context.Context, record []byte) []byte {
 		seen = append(seen, record)
 		return append([]byte("re: "), record...)
 	})
@@ -277,7 +277,7 @@ func TestLabRelayLostMessage(t *testing.T) {
 	for lost := int64(1); lost <= 2; lost++ {
 		w := newLabMount(t, 90210+uint64(lost))
 		var ran atomic.Int64
-		w.mount.Serve(func(r []byte) []byte { ran.Add(1); return r })
+		w.mount.Serve(func(_ context.Context, r []byte) []byte { ran.Add(1); return r })
 		w.net.settle()
 		seen := w.cutAt(lost)
 		if _, err := w.relay.Relay(t.Context(), []byte("call")); !errors.Is(err, fsapi.IO) || !w.relay.Failed() {
@@ -309,7 +309,7 @@ func TestLabRelayLimitsItsWaitForC(t *testing.T) {
 	w.clients[roleA].replyTimeout = 20 * time.Millisecond
 	release := make(chan struct{})
 	defer close(release)
-	w.mount.Serve(func([]byte) []byte { <-release; return nil })
+	w.mount.Serve(func(context.Context, []byte) []byte { <-release; return nil })
 	if _, err := w.relay.Relay(t.Context(), []byte("call")); !errors.Is(err, fsapi.IO) || !w.relay.Failed() {
 		t.Fatalf("%v", err)
 	}

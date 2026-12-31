@@ -87,7 +87,41 @@ func (n *Node) Transactions() (fsapi.TransactionService, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s, nil
+	return askedTransactions{s, n.repl}, nil
+}
+
+// askedTransactions wakes the watch of A's slot behind each question that can bring A a run. The service only queues a run, and A's Machine
+// takes it with its next step. Without other writes that is the look at the clock, up to half a second later (watchHolder).
+type askedTransactions struct {
+	*fsservice.TransactionService
+	repl *Replication
+}
+
+func (s askedTransactions) wakes() {
+	select {
+	case s.repl.asked <- struct{}{}:
+	default: // the look that is due comes behind this question too
+	}
+}
+
+func (s askedTransactions) RegisterSession(q fsapi.SessionRequest) *fsapi.Completion[fsapi.SessionOutcome] {
+	defer s.wakes()
+	return s.TransactionService.RegisterSession(q)
+}
+
+func (s askedTransactions) Execute(q fsapi.ExecuteRequest) *fsapi.Completion[fsapi.TransactionOutcome] {
+	defer s.wakes()
+	return s.TransactionService.Execute(q)
+}
+
+func (s askedTransactions) Cancel(q fsapi.IdentityRequest) *fsapi.Completion[fsapi.TransactionOutcome] {
+	defer s.wakes()
+	return s.TransactionService.Cancel(q)
+}
+
+func (s askedTransactions) RetireSession(q fsapi.RetirementRequest) *fsapi.Completion[fsapi.SessionOutcome] {
+	defer s.wakes()
+	return s.TransactionService.RetireSession(q)
 }
 
 func (n *Node) transactions() (*fsservice.TransactionService, error) {

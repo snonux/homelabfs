@@ -99,6 +99,9 @@ func (c *Client) sendOnce(call clientCall, seen *namedObjects, id record.Request
 	if err != nil {
 		return failed(err)
 	}
+	if call.only.Valid() && header.Session != call.only {
+		return failed(fsapi.Unavailable)
+	}
 	stream := originStream(a, header.Sender.Node, c.repl.roles.cfg.Journal)
 	request, object, err := c.claim(call, stream, seen)
 	if err != nil {
@@ -117,7 +120,7 @@ func (c *Client) sendOnce(call clientCall, seen *namedObjects, id record.Request
 	}
 	call.doubt.sends(request.Operation, object, hash, o)
 	var expired bool
-	if _, err = o.Submit(sending(ctx), request); err == nil {
+	if _, err = o.SubmitOn(sending(ctx), call.only, request); err == nil {
 		expired = c.waitForMutation(ctx, o, request.Operation)
 	}
 	reply := c.replies.take(request.Operation, wait)

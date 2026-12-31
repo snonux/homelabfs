@@ -64,7 +64,7 @@ type ClientOptions struct {
 	// the A and B that run on (restart_published.go). All three peers must have it.
 	LabRestart bool
 	// LabTakeover lets a LabMount go on over a takeover (lab_mount_takeover.go). All three peers must have it. It needs Retirement and
-	// excludes LabRestart.
+	// excludes LabRestart. Transactions have it without a takeover too: the volume outlives a session with C, and so does C's mount.
 	LabTakeover bool
 	// LabAgain says that this node ran before. With LabTakeover its export then opens only under a successor that names this launch.
 	LabAgain bool
@@ -150,7 +150,8 @@ var _ fsapi.Filesystem = (*Client)(nil)
 type clientCall struct {
 	request *fsapi.Request
 	command fsapi.Command
-	doubt   *doubt // where to note what stays in doubt, or nil
+	doubt   *doubt     // where to note what stays in doubt, or nil
+	only    fsapi.UUID // the one session on which it may begin a change, or zero (LabMount.answer)
 }
 
 // reserved reports that only a lab export may dispatch.
@@ -181,8 +182,8 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	if c.Client.LabTakeover && (!c.Client.LabMount || !c.Client.Retirement || c.Client.LabRestart) {
 		return c, fmt.Errorf("a mount over a takeover needs the lab mount and retirement, and excludes a restart with data")
 	}
-	if (c.Client.Barriers || c.Client.Numbered) && c.Roles != nil && c.Roles.runs != nil {
-		return c, fmt.Errorf("client Sync and numbered requests need a single install without runs")
+	if c.Client.Numbered && c.Roles != nil && c.Roles.runs != nil {
+		return c, fmt.Errorf("numbered requests need a single install without runs")
 	}
 	if c.Client.Numbered && (c.Client.Retirement || c.Client.Checkpoints != nil) {
 		return c, fmt.Errorf("numbered requests exclude retirement and checkpoints") // a repeated number is answered from what nothing may retire
@@ -417,7 +418,7 @@ func (c *Client) admit(ctx context.Context, r *fsapi.Request, command fsapi.Comm
 	if job.id.Valid() && (read || command.Operation == fsapi.Sync || finds(command.Operation)) {
 		return fsapi.Unsupported
 	}
-	call := clientCall{r, command.Clone(), job.doubt}
+	call := clientCall{r, command.Clone(), job.doubt, job.only}
 	job.clientCall = call
 	c.mu.Lock() // orders the call before Close
 	defer c.mu.Unlock()

@@ -127,7 +127,7 @@ func (x *reviewNFS) at(viaA bool, rec []byte) (status uint32, body []byte, ok bo
 			return 5, nil, true // what nfsfront.relay answers
 		}
 	} else {
-		raw = x.front.Relayed(rec)
+		raw = x.front.Relayed(context.Background(), rec)
 	}
 	if len(raw) < 28 {
 		return 0, nil, false

@@ -231,7 +231,8 @@ func serveReplication(c Config, roles *normalnode.RoleConfig, grants promise.Gra
 		}
 		if c.AllOriginNFSLab {
 			r.Client.Barriers, r.Client.ReplyTimeout, r.Client.LabMount = true, labReplyTimeout, c.AllOriginNFSLabMount
-			r.Client.LabRestart, r.Client.LabTakeover = c.AllOriginNFSLabRestart, c.AllOriginNFSLabTakeover
+			// Beside transactions the volume outlives a lost session with C, so C has to come back to it, with its mount.
+			r.Client.LabRestart, r.Client.LabTakeover = c.AllOriginNFSLabRestart, c.AllOriginNFSLabTakeover || c.AllOriginTransactions
 			r.Client.LabNFS, r.Client.Numbered = !c.AllOriginNFSLabMount, !c.AllOriginNFSLabMount
 		}
 	}

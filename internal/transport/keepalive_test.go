@@ -64,7 +64,7 @@ func keepaliveSession(t *testing.T, features uint64, limit time.Duration) [4]*Co
 // Both connections of a session that says nothing outlive the time limit with
 // the frontend feature, and only with it. No PING reaches the owner.
 func TestKeepaliveOutlivesTheTimeLimit(t *testing.T) {
-	for features, lives := range map[uint64]bool{FrontendFeatures: true, 3: false} {
+	for features, lives := range map[uint64]bool{FrontendFeatures: true, OrderFrontendFeatures: true, 3: false} {
 		const limit = keepaliveLimit
 		conns := keepaliveSession(t, features, limit)
 		time.Sleep(4 * limit)

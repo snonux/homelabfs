@@ -595,6 +595,11 @@ func TestWhoAnswersAClient(t *testing.T) {
 			"client.go Client.run: c.executeJob",
 			"client.go Client.run: c.finishStopped",
 			"placement.go placementFrontend.Dispatch: fs.Dispatch",
+			// the service of the transactions behind a word to A's Machine
+			"run_key.go askedTransactions.Cancel: fsapi.Completion",
+			"run_key.go askedTransactions.Execute: fsapi.Completion",
+			"run_key.go askedTransactions.RegisterSession: fsapi.Completion",
+			"run_key.go askedTransactions.RetireSession: fsapi.Completion",
 		},
 		"no client: this node asks A with a read of its own how far A published": {
 			"replica_frontier.go Replication.askPublished: q.Completion",
