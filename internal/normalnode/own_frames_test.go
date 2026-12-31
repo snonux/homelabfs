@@ -218,4 +218,3 @@ func TestAManifestNamesTheFirstFrame(t *testing.T) {
 		t.Fatal(got, ok)
 	}
 }
-

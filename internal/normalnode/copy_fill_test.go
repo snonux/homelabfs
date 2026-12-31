@@ -34,6 +34,7 @@ func newGapWorld(t *testing.T, seed uint64) *gapWorld {
 	t.Helper()
 	w := &gapWorld{retireWorld: newRetireWorld(t, seed, 4, rolls)}
 	w.p.filler = func() *copyFiller { return w.filler() }
+	w.p.copyWait = 2 * time.Second // below copyPatience; on a busy machine a pass fills less
 	w.fed(4)
 	w.mustPass(w.p)
 	w.from = w.end()
@@ -347,6 +348,7 @@ func newWorld(t *testing.T, seed uint64, opened bool) *gapWorld {
 	t.Helper()
 	w := &gapWorld{retireWorld: newRetireWorld(t, seed, 4, rolls)}
 	w.p.filler = func() *copyFiller { return w.filler() }
+	w.p.copyWait = 2 * time.Second // below copyPatience; on a busy machine a pass fills less
 	if opened {
 		journals := w.nodes[roleB].r.roles.cfg.Journals.(*SharedJournals)
 		if err := journals.begin(t.Context(), w.streamOf(roleB), w.nodes[roleB].launch); err != nil {

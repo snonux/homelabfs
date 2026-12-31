@@ -121,14 +121,16 @@ func (t *catchUpTransport) toldTo(node record.UUID) *told {
 }
 
 // tellBefore runs before each DURABLE. It never waits for a disk or an answer. If a send
-// fails its connection is closed, and the DURABLE fails too. A peer that did not show yet that it takes a
-// PROGRESS gets it as soon as it does (showsItTakes).
+// fails its connection is closed, and the DURABLE fails too. A peer that did not show yet
+// that it takes a PROGRESS gets it as soon as it does (showsItTakes).
 func (t *catchUpTransport) tellBefore(ctx context.Context, l carrierLink) {
 	d := t.toldTo(l.launch.Node)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if t.takesProgress(l.launch) {
-		t.report("PROGRESS", l.launch.Node, t.sendOwn(ctx, l, d))
+		if err := t.sendOwn(ctx, l, d); err != nil {
+			t.report("PROGRESS", l.launch.Node, err)
+		}
 	}
 	d.on(l)
 	d.durable = true

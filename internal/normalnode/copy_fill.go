@@ -313,8 +313,9 @@ func (f *copyFiller) opening(s record.SourceCoverage, add func(record.NormalRef,
 }
 
 // awaitNew has every admitted node's journal in a copy before the inventory lists the copies:
-// a node that stopped before its first delivery has none, and without it there is no checkpoint. It counts what the node
-// called durable, and the first frame that its manifest named.
+// a node that stopped before its first delivery has none, and without it there is no
+// checkpoint. It counts what the node called durable, and the first frame that its manifest
+// named.
 func (e *checkpointEvidence) awaitNew(ctx context.Context, cl *closure) error {
 	if e.p.filler == nil {
 		return nil
