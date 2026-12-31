@@ -289,7 +289,7 @@ func TestReview7fAPairNodeWithABaseFile(t *testing.T) {
 	}
 	_, err = b.SaveBase(t.Context())
 	t.Logf("full, takeover-base: %v", err)
-	if !errors.Is(err, ErrNoBase) || !strings.Contains(err.Error(), "the other node") {
+	if !errors.Is(err, ErrNoBase) || !strings.Contains(err.Error(), "The other node") {
 		t.Fatal(err)
 	}
 

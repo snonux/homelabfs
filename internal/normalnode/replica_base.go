@@ -12,7 +12,6 @@ import (
 	"slices"
 	"time"
 
-	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/fsservice"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
@@ -29,9 +28,6 @@ func (r *viewRun) provenBase(ctx context.Context) (*succession, error) {
 	had := r.c.repl.roles.succeeds(r.hash)
 	if had == nil || r.c.takeover == nil || r.c.takeover.successors == nil {
 		return nil, fmt.Errorf("%w: a takeover made this authority: %w (the command takeover-base gives it)", errViewStart, ErrNoBase)
-	}
-	if had.view == nil {
-		return nil, fmt.Errorf("%w: with transactions the base is no view: %w", errViewStart, fsapi.Unsupported)
 	}
 	view, err := r.c.takeover.successors.lookAtBase(ctx, r.hash)
 	if err != nil {
