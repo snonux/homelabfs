@@ -53,7 +53,7 @@ Each line is a sheet of its own with a second reader. Do not begin one before th
 
    With clients over NFS also `all_origin_nfs_lab_takeover`: [how](../../design/Lab-mount.md#over-a-takeover).
 7. **The first start** in the order of [Static cluster](../../spec/Static-cluster.md#daemons-that-can-be-taken-over): `node-init`, the registry, three daemons with `--ordered-formation-dir`, `authority-first-identity --ordered` on each, `authority-first --ordered --from-identities` on one, then **`authority-register` once, before** `authority-install` on each. The other way round the formation never begins.
-   The first three commands need `--disposable-validation`. The formation directory is empty, 0700, and has the same new UUID as its name on all three. **Then carry the files between the nodes:** each node's
+   `authority-first-identity` and `authority-first` need `--disposable-validation`; the others do not know it. The formation directory is empty, 0700, and has the same new UUID as its name on all three. **Then carry the files between the nodes:** each node's
    `NODE.attestation.json`, and after that each node's `NODE.receipt.json`, unchanged into the directory of the other two, 0600, written under another name and then renamed
    ([ordered first launch](../../spec/Replication-protocol-W1-config.md#ordered-first-launch)). Without them it never ends. `status` says when it has formed.
 8. **`takeover-floors --config FILE --volume UUID --new-guests`, once on each node, while all three run.** Forgotten, no takeover is possible, and with A lost it is too late.

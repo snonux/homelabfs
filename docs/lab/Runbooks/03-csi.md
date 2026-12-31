@@ -34,13 +34,13 @@ but bhyve and a real disk, and it proves the commit. Do it before stage B, on th
 3. `git status --short` must be empty. `python3 tools/cloud/test_csi_vms.py` must end with `OK`.
 4. `python3 tools/cloud/csi_vms.py up`, then `... deploy`. The last line is `deployed`. If `deploy` breaks off, read the error and call it again: it goes on
    where it was.
-5. `python3 tools/cloud/csi_vms.py run`, or in the parts of step 6. It must end with `total: 19 PASS, 0 FAIL, 0 SKIP, 0 UNTESTED, of 19 cases` and exit code 0. Without KVM: 20 minutes
+5. `python3 tools/cloud/csi_vms.py run`, or in the parts of step 6 (then each part ends with exit code 0 and only `PASS`, and all parts together have the 19 cases). It must end with `total: 19 PASS, 0 FAIL, 0 SKIP, 0 UNTESTED, of 19 cases` and exit code 0. Without KVM: 20 minutes
    for step 4, 80 for the 17 older cases. With KVM nobody has measured it: write it down. Anything else: keep the VMs, read
    `~/hfs-vms/csi-run/runs/TIME/CASE/log.txt`, and do not start stage B.
 6. The umount counters of both workers, for the [table](#g8-the-times), begin at 0 with each new driver, and the last case boots `csi-w1`. So give `run` the names of the cases in parts, in
    [their order](../../design/Canary-plan/10-csi-cases.md#order) (`run CERT-issue K01-pod`, then the next), and read them before `K01-driver`, `CERT-refuse`, `CERT-renew` and `K01-guest-cut`. For `csi-w1` (`csi-w0`: port 2420):
    `ssh -i ~/hfs-vms/csi-w1/key -p 2421 -o UserKnownHostsFile=~/hfs-vms/csi-w1/known_hosts root@127.0.0.1 'cat /var/lib/node_exporter/textfile_collector/*.prom'`
-7. Copy `runs/TIME` only, never the rest of `csi-run` (it has keys and a token), then go to [Evidence](#evidence-and-report). `result.txt` must say `KVM yes`.
+7. Copy every `runs/TIME` of this run, never the rest of `csi-run` (it has keys and a token), then go to [Evidence](#evidence-and-report). `result.txt` must say `KVM yes`.
    Then `python3 tools/cloud/csi_vms.py down --delete`.
 
 ## Stage B: what the lab run needs
@@ -95,7 +95,8 @@ Besides [the common rules](01-before-every-run.md):
    claims; echo $?                                                           # nothing, then 0
    ```
    **Never call `F store` twice:** it would give the claim store a new CA under a running etcd, so `fill.py` refuses. If only the images failed, `F services`. If the claim store failed
-   ("not within 60 s"), read `$RUN/csi-run/etcd.log`, stop it, and begin with a new `RUN`. Behind a proxy, `no_proxy` must have the address.
+   ("not within 60 s"), read `$RUN/csi-run/etcd.log`, stop it **and the registry** (the PIDs in
+   `$RUN/csi-run/*.pid`), and begin with a new `RUN`. Behind a proxy, `no_proxy` must have the address.
 2. **The hosts.** `POOL` is the host's own. `failmode` must be `wait`; if it is not, **do not change it**: leave out both probe cases (`UNTESTED`).
 
    ```sh
@@ -187,7 +188,7 @@ not here. The exact looks of the tool are in the function of the same name in `t
 | ROX-two-workers | Pods `read`; `claims` for the readers |
 | ROX-no-writer | `F text mutate \| on csi-w1 'python3 - TARGET'` must print six refusals. For the wrong kinds delete the PVC `shared` and the PV `$NS-shared`, then `F pv wrong-rwo shared ReadWriteOnce \| k apply -f -`; likewise `wrong-rox rwo-a ReadOnlyMany`; put the right ones back with `F pv shared shared ReadOnlyMany` and `F pv rwo-a rwo-a ReadWriteOnce` |
 | CERT-refuse | Save `/etc/homelabfs-csi/UUID` of `rwo-b` at `csi-w1` with `cp -a`. A request with the present key: `openssl req -new -key node.key -subj /CN=csi-w1`, into `$RUN/req/wrong`. Then `F wrong KIND; send csi-w1` and delete the driver pod, for `other-ca`, `same-key`, `other-name`, `expired`, `foreign-ca`, `foreign-signer`. Put the saved set back after each |
-| CERT-renew | End all pods; label both nodes `canary=false`; SIGTERM to all six supervisors, each must end; step 5 of the set-up with `second` for `first`; `supervise` all; label `true`, both with `--overwrite`. Part 10's step 6: the whole old set with `F ask csi-w1 rwo-a \| sed 's\|"credentials": "[^"]*"\|"credentials": "/root/old-credentials/second/rwo-a"\|' \| on csi-w1 'python3 /root/csi_ask.py'` gives `CERTIFICATE_VERIFY_FAILED`; the same with a folder of the old `node.*` and the new `host-ca.crt` gives `TLSV1_ALERT_UNKNOWN_CA` |
+| CERT-renew | End all pods; label both nodes `canary=false`; SIGTERM to all six supervisors, each must end; step 5 of the set-up with `second` for `first`; `supervise` all; label `true`, both with `--overwrite`. Part 10's step 6: the whole old set with `F ask csi-w1 rwo-a \| sed 's#"credentials": "[^"]*"#"credentials": "/root/old-credentials/second/rwo-a"#' \| on csi-w1 'python3 /root/csi_ask.py'` gives `CERTIFICATE_VERIFY_FAILED`; the same with a folder of the old `node.*` and the new `host-ca.crt` gives `TLSV1_ALERT_UNKNOWN_CA` |
 | K02-partition | `F cut 78 CLUSTER_IF \| on csi-w1 'nft -f -'`; later `F cut 77 STORAGE_IF`. Back: `nft delete table inet cut77`, then `cut78`. At `csi-w1` read the old pod with `said`, not through the API |
 | K01-guest-cut | **Optional; the default is to leave it out: `UNTESTED`.** It means a power-off of `csi-w1` without a shutdown, and its volumes stay blocked until `qc5`. Only as the very last, only with Paul's word, never on another VM |
 

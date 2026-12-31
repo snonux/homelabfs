@@ -59,7 +59,7 @@ netstat -rn | grep -v wg0                            # no tunnel address goes by
 pfctl -s info | head -1; sysrc pf_enable             # "Status: Enabled ..." and "pf_enable: YES"
 sysrc -n pf_rules                                    # /etc/pf.conf
 pfctl -nf /etc/pf.conf; echo $?                      # 0: the file can be loaded
-pfctl -nvf /etc/pf.conf; pfctl -sr; pfctl -sn        # the file says what is loaded, rule by rule
+pfctl -nvf /etc/pf.conf; pfctl -sr; pfctl -sn        # the file says what is loaded, rule by rule (below)
 pfctl -a '*' -sr; pfctl -a '*' -sn                   # the same with the rules inside of anchors
 pfctl -v -s Interfaces                               # a card with "(skip)" is not filtered at all
 sysctl net.inet.ip.forwarding; ifconfig -g bridge    # does it forward, and which bridges does it have
@@ -71,7 +71,7 @@ head -20 /etc/pf.conf                                # does a tool write this fi
 | pf is off, or `pf_enable` is not `YES` | **Stop.** To switch pf on is a change of its own: it also cuts open connections that have no state. Tell Paul |
 | `(skip)` beside a card other than `lo0` | The rules would not hold on that card. **Stop** and tell Paul |
 | No `(skip)` beside `lo0` | The line `set skip on lo0` of step 3 is new for this host and lifts every rule on `lo0`. Tell Paul before you go on |
-| `pf_rules` names another file, `/etc/pf.conf` cannot be loaded, or it says something else than what is loaded | **Stop.** The way back of step 4 would load something that did not run before, or nothing. Tell Paul |
+| `pf_rules` names another file, `/etc/pf.conf` cannot be loaded, or its rules are not those that are loaded. Compare only the rules: macros, `set` and `table` stand in the first output alone, and names `__automatic_...` differ each time | **Stop.** The way back of step 4 would load something that did not run before, or nothing. Tell Paul |
 | `nat-to`, `rdr-to`, `binat-to`, `route-to` or `reply-to` in a rule, or `nat pass`, `rdr pass`, `binat pass`, that can touch a tunnel address | **Stop.** Such a rule goes past the lines of step 3 or sends by a card of its own choice |
 | `net.inet.ip.forwarding` is 1 | A mesh peer that reaches the LAN through this host without NAT is cut by the rules, and a quiet one is not seen by the listening below. Ask Paul whether there is one |
 | A NAT rule in `pfctl -sn` into `wg0` | **Stop.** Whoever is behind it is this node for the others |
@@ -150,6 +150,7 @@ An error of `pfctl -f` loads nothing: the old rules stay. Repair the file and be
    `pfctl -s info` with a fast growing `state-mismatch` is a bad sign.
 5. **New connections are bound to `wg0`.** `nc -z ADDRESS_OF_PEER PORT` to a port that is open there (22 often is), then at once `pfctl -ss | grep ADDRESS_OF_PEER`. The new line begins with `wg0`. If it begins with `all`,
    the state floats and the rules close nothing: a wrong `TUNNEL4`, or a rule that comes first. Let the way back run. Lines with `all` from before the load are the old connections.
+   On a host with narrower rules look at an incoming connection too, one with `<-` that a peer opened after the load: it must begin with `wg0` as well.
 6. `pfctl -vsr | grep -A1 '! wg0'`: `Evaluations` grows, `Packets` stays 0. Any packet was cut by your rules: find out what it was, with step 2's `tcpdump`, before you keep them.
 
 All good: `touch /root/pf-keep`. The way back then ends by itself and changes nothing. Anything bad or unclear: let it run out, or load the old rules at once with `pfctl -f /root/pf.conf.before`.
@@ -186,8 +187,17 @@ They belong to the configuration of a daemon that replicates, so they wait until
 
 ## The way back
 
-At any time later, with the same care, since this changes the filter too: first `cp -p /root/pf.conf.before /root/pf.conf.original`, so that the file from before all this stays. Then start `pf-back.sh` as in step 4, but with the **present** rules in `/root/pf.conf.before`. Take the lines out of a copy, test it with `pfctl -nf`, load it, and do steps 5 and 6; in step 5 your lines are now **gone**, and its points 5 and 6 do not apply.
-Stop the daemons of HomelabFS on this host first: without the rules replication can leave in clear. `pfctl -f` keeps the states, so nobody loses a connection by it.
+At any time later, with the same care, since this changes the filter too. Stop the daemons of HomelabFS on this host first: without the rules replication can leave in clear.
+
+```sh
+[ -e /root/pf.conf.original ] || cp -p /root/pf.conf.before /root/pf.conf.original      # the file from before all this stays
+cp -p /etc/pf.conf /root/pf.conf.before      # the present rules: what the timer brings back
+cp -p /etc/pf.conf /root/pf.conf.hfs         # take the lines out of THIS file; step 6 copies it
+pfctl -nf /root/pf.conf.before; echo $?      # 0
+pfctl -nf /root/pf.conf.hfs; echo $?         # 0
+```
+
+Then steps 4, 5 and 6 as they stand. In steps 5 and 6 your lines are now **gone**, and points 5 and 6 of step 5 do not apply. `pfctl -f` keeps the states, so nobody loses a connection by it.
 
 ## Evidence and report
 

@@ -134,7 +134,7 @@ $N plan --run $R --bin "$B/homelabfs" --guest-bin "$B/homelabfs.freebsd" --tool 
 It must print `plan .../plan.sha256sums sha256 ...` and exit 0. It contacts no host. `REFUSED ... a run number and its folder are never reused` (exit 2): take the next number.
 The evidence is in `docs/lab/results/YYYYMMDD-native-suite-rN`, keys and binaries in `~/hfs-RUN`, which is never committed.
 
-**That folder is raw and lies in the checkout.** Put it into `.git/info/exclude` before `plan`, as [part 01](01-before-every-run.md#10-evidence) says.
+**That folder is raw and lies in the checkout.** Exclude it from git before `plan`, with the command in [part 01](01-before-every-run.md#10-evidence).
 
 **4. What is owed.** `$N owed` must say `none of the N runs in ... owes a finish` (exit 0). `OWES ...` or `A DRIVER LIVES ...`: that run comes first. `NO RECORD of a driver ...`
 is normal on a new workstation until step 5 has run once. It also means that runs of another workstation are not visible here: ask.
@@ -158,8 +158,10 @@ $N window --run $R --apply
 
 It stops Rocky cleanly, proves that it is down, starts the guests, runs `routes etcd sessions delivery catch-up partition kill pause`, stops the guests, starts Rocky, compares its health with
 the facts, and reads the replication. The good end is `RESULT PASS window: it ran and Rocky is back. This is no PASS of a row; the verdicts are in verdict.txt` and exit 0.
-A part that fails does not end the window, but its last line is then `RESULT STOP window` (exit 1), also when Rocky is back.
-`REFUSED window needs install passed` means that the facts have not passed or are too old; this driver has no step `install`. Go to step 9.
+After the good end go to step 9.
+
+After a part that failed the others still run, except after `etcd`, `sessions` or a guest that gives no answer (`STOP: no further part after ...`). The last line is then `RESULT STOP window` (exit 1), also when Rocky is back: go to step 8.
+`REFUSED window needs install passed` (the facts have not passed; this driver has no step `install`) and `REFUSED facts are older than 3600 s` (exit 2): nothing was done. Back to step 5.
 
 Fewer parts: `--parts etcd,sessions,kill`. `partition` needs `routes`, and all with daemons need `etcd` in the same window.
 

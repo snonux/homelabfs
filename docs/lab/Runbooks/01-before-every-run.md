@@ -99,7 +99,7 @@ The drivers take one lock on the workstation, `~/.hfs-fence.lock`; a second one 
 
 ```sh
 tools/lab/fence-window.sh owed                                    # first, before you hold the lock
-[ -s ~/.hfs-fence.lock ] || echo 'no run yet' >~/.hfs-fence.lock  # only if owed said NO RECORD: an empty file counts as damaged
+[ -e ~/.hfs-fence.lock ] || echo 'no run yet' >~/.hfs-fence.lock  # only if owed said NO RECORD. A file that is there but empty is damaged: stop, ask Paul
 exec 9<>~/.hfs-fence.lock && flock -n 9 && echo mine              # no "mine": another run is on. Never delete the file
 ```
 
@@ -142,9 +142,19 @@ grep -rnIiE 'PRIVATE KEY|token|password|secret|@[a-z0-9-]+\.[a-z]' /tmp/RUN-clea
 
 **Exit 2 means that nothing was cleaned.** Do not go on then.
 
-**The drivers write their raw evidence into the checkout,** to `docs/lab/results/YYYYMMDD-NAME-rN`, the very place of the clean copy. So before `plan`:
-`echo 'docs/lab/results/YYYYMMDD-NAME-rN/' >>.git/info/exclude`, and never `git add -A` or `-f` before the end. Once `finish` has passed and `owed` is 0: copy the folder to `~/hfs-evidence/RUN`, compare (`diff -r`),
-scrub and read a second copy as above, put that in the folder's place, and take the line out of `exclude`. Keep the files `run` and `state` in it: `owed` reads them.
+**The drivers write their raw evidence into the checkout,** to `docs/lab/results/YYYYMMDD-NAME-rN`, the very place of the clean copy. So:
+
+```sh
+E=docs/lab/results/YYYYMMDD-NAME-rN
+echo "$E/" >>"$(git rev-parse --git-path info/exclude)"     # before plan
+git status --short                                         # after plan: must not show the folder
+# once finish has passed and owed is 0:
+cp -a "$E/." ~/hfs-evidence/RUN/ && diff -r "$E" ~/hfs-evidence/RUN     # only your own files, such as sheet.md, may differ
+# clean and read /tmp/RUN-clean as above, then:
+rm -r "$E" && cp -a /tmp/RUN-clean "$E" && tools/lab/fence-window.sh owed     # still exit 0: run and state lie directly in $E
+```
+
+Then take the line out of the exclude file. Never `git add -A` or `-f` before that.
 
 The tool does **not** see names of hosts and users, keys, public addresses and more; `--help` lists it. So read what you commit, all of it. Leave out what the verdict does not need: whole boot logs, `ps` of other programs, configurations.
 
