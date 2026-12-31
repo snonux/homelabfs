@@ -112,11 +112,13 @@ func (load *vmLoad) rows(ctx context.Context) {
 			if _, err := x.call(ctx, fsapi.Command{Operation: fsapi.Write, Object: file, Offset: rowPlace(k), Data: []byte(rowRecord(x.name, k))}); err == nil {
 				fmt.Println("log!", x.name, k)
 			}
+			x.paces(ctx)
 		}
 		fmt.Println("name?", x.name, n)
 		if x.renames(ctx, n) {
 			fmt.Println("name!", x.name, n)
 		}
+		x.paces(ctx)
 	}
 }
 

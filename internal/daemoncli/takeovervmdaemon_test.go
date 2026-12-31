@@ -30,6 +30,7 @@ const (
 
 	vmFiles = 8 // that a client writes, one after the other
 	vmPause = 100 * time.Millisecond
+	vmPace  = 2 * time.Second // of a client with a steady pace
 )
 
 func vmFile(client string, n int) string { return client + itoa(n%vmFiles) }
@@ -171,6 +172,18 @@ func (x *vmLoad) writes(ctx context.Context) {
 			refused = x.tells(refused, err)
 		}
 		n++
+		x.paces(ctx)
+	}
+}
+
+// paces waits between two calls of a client if the file "pace" is there. Without it the clients write as fast as they can.
+func (x *vmLoad) paces(ctx context.Context) {
+	if _, err := os.Stat(x.dir + "/pace"); err != nil {
+		return
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(vmPace):
 	}
 }
 

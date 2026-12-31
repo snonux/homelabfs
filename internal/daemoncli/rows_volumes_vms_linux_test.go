@@ -18,7 +18,8 @@ const rowStall = time.Minute
 
 // newThreeVolumes makes three volumes on the three nodes. Each has a daemon of its own on every node, with its own directories and port,
 // and another node as its A: volume s has it on host s, its B on the next host and its C on the one after. A node has one ID for all, and
-// one etcd, one cluster and one fence broker serve them all.
+// one etcd, one cluster and one fence broker serve them all. Their clients write at a steady pace: each checkpoint of an A reads its
+// whole history, as nothing is trimmed, and in an hour of writes at full speed that grows beyond what nine daemons can read here.
 func newThreeVolumes(t *testing.T) (all [3]*takeoverVMs) {
 	t.Helper()
 	t.Setenv("MEM", "3072") // three daemons in a VM
@@ -37,6 +38,9 @@ func newThreeVolumes(t *testing.T) (all [3]*takeoverVMs) {
 			}
 		}
 		x.launchesAll(true)
+		for _, m := range []int{1, 2} {
+			x.on(m, nil, "touch "+x.client(m)+"/pace")
+		}
 	}
 	for s, x := range all {
 		x.builds()
@@ -91,9 +95,18 @@ func TestLabRowThreeVolumesThreeVMs(t *testing.T) {
 	lostA.host("cut", 0)
 	t.Logf("%s has lost its power", lostA.names[0])
 
+	goOnFar := func() {
+		t.Helper()
+		var both sync.WaitGroup
+		both.Go(func() { lostC.goesOnFar(1) })
+		both.Go(func() { lostB.goesOnFar(2) })
+		both.Wait()
+		if t.Failed() {
+			t.FailNow()
+		}
+	}
 	lostA.quiet("A of this volume is lost", 1, 2)
-	lostC.goesOnFar(1)
-	lostB.goesOnFar(2)
+	goOnFar()
 	if lacks := lostC.behind(0, 2); lacks.FramesBehind <= lacked.FramesBehind || lacks.Through < lacked.Through {
 		t.Errorf("A of the second volume says of its lost C %+v, and before %+v", lacks, lacked)
 	} else {
@@ -114,8 +127,7 @@ func TestLabRowThreeVolumesThreeVMs(t *testing.T) {
 	if n := lostA.confirmed(1); n != atB { // it has the order now, and serves no client
 		t.Errorf("B of the volume without its A confirmed %d calls since the cut", n-atB)
 	}
-	lostC.goesOnFar(1)
-	lostB.goesOnFar(2)
+	goOnFar()
 	for i, longest := range stalls() {
 		x := []*takeoverVMs{lostC, lostB}[i]
 		if max(longest[0], longest[1]) > rowStall {
