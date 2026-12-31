@@ -126,8 +126,7 @@ func TestALaunchHasOneTurn(t *testing.T) {
 // Nothing is proven where a fact is missing. What a stop can still settle is ErrNotFound, and then C3 may have one ordered; all else a person sees to.
 func TestNoEndByALaterStartWithoutEachFact(t *testing.T) {
 	t.Parallel()
-	errKernel := errors.New("no such sysctl")
-	both := func(r *rebooter) { r.starts(r.Old(0)); r.starts(r.Fresh(1)) }
+	errKernel, both := errors.New("no such sysctl"), func(r *rebooter) { r.starts(r.Old(0)); r.starts(r.Fresh(1)) }
 	in := func(k fencebroker.Kernel) func(*rebooter) {
 		return func(r *rebooter) { r.starts(r.Old(0)); r.put(fencebroker.RecordStart(r.store, r.VM(0), r.Fresh(1), k)) }
 	}
@@ -157,7 +156,11 @@ func TestNoEndByALaterStartWithoutEachFact(t *testing.T) {
 		}, errKernel, ""},
 		"nobody asks the kernel": {func(r *rebooter) { both(r); r.Says(nil); r.start(&lifeline{left: -1}) }, fencebroker.ErrNotFound, "does not ask the kernel"},
 		"an incident since":      {func(r *rebooter) { both(r); r.put(fencebroker.PutIncident(r.store, r.VM(0))) }, fencebroker.ErrIncident, "after the start"},
-		"an incident between the two": {func(r *rebooter) { r.starts(r.Old(0)); r.put(fencebroker.PutIncident(r.store, r.VM(0))); r.starts(r.Fresh(1)) }, fencebroker.ErrIncident, "after the start"},
+		"an incident between the two": {func(r *rebooter) {
+			r.starts(r.Old(0))
+			r.put(fencebroker.PutIncident(r.store, r.VM(0)))
+			r.starts(r.Fresh(1))
+		}, fencebroker.ErrIncident, "after the start"},
 		"an open operation": {func(r *rebooter) {
 			both(r)
 			r.start(&lifeline{left: 5})
