@@ -370,3 +370,25 @@ func TestTheKeyOfTransactions(t *testing.T) {
 		t.Fatalf("%+v", r.Client)
 	}
 }
+
+// A transaction on a volume where nobody writes does not wait for the next look at the clock, which comes twice in a second.
+func TestATransactionWaitsForNoTick(t *testing.T) {
+	s := newTxnCluster(t)
+	s.run(txnServeOptions())
+	s.register()
+	s.file(1, "a", "x")
+	name, late := "a", 0
+	for n := range 20 {
+		to, began := "n"+strconv.Itoa(n), time.Now()
+		if out := s.rename(name, to); out.State != fsapi.Committed {
+			t.Fatalf("%+v", out)
+		}
+		if name = to; time.Since(began) > 400*time.Millisecond {
+			late++
+		}
+	}
+	if late > 5 && !proofRace { // without the wake it is about half of them
+		t.Errorf("%d of 20 took as long as a tick", late)
+	}
+	s.stop()
+}

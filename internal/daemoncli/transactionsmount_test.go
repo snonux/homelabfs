@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -31,6 +32,9 @@ func mountTransactions(t *testing.T, o serveOptions) (*labMounts, *txnCluster) {
 	x := newLabMounts(t, withLabTransactions)
 	x.settings = record.RunsManifest()
 	x.waitsLonger()
+	if proofRace {
+		x.limit = 10 * time.Minute // for a start on a loaded machine
+	}
 	x.mounted(o)
 	s := &txnCluster{catchUpCluster: x.catchUpCluster, session: txnSession}
 	t.Cleanup(func() {
@@ -41,6 +45,20 @@ func mountTransactions(t *testing.T, o serveOptions) (*labMounts, *txnCluster) {
 	s.register()
 	return x, s
 }
+
+// comesAgain is what a client hears while the nodes agree on the next start. With -race that takes longer than the minute behind which A says that
+// there is no room (part 15 of the transactions, item 5).
+func comesAgain(st uint32) bool { return st == nfsJukebox || proofRace && st == nfsNoSpace }
+
+// changesOver is a number of changes that takes n starts, or fewer with -race.
+func changesOver(n int) int {
+	if proofRace {
+		return int(serveViewLimits.Claims) * 5 / 4
+	}
+	return n * int(serveViewLimits.Claims)
+}
+
+const nfsNoSpace = 28
 
 func (x *labMounts) neverOver() {
 	x.t.Helper()
@@ -56,9 +74,18 @@ func (x *labMounts) neverOver() {
 func TestAMountGoesWithTransactions(t *testing.T) {
 	x, s := mountTransactions(t, txnServeOptions())
 	file, name, later := x.create(0, "file"), "file", 0
-	for n := range 3 * int(serveViewLimits.Claims) {
+	for n := range changesOver(3) {
 		m, data := n%2*2, "turn "+itoa(n)
-		later += x.untilRoom("WRITE", func() uint32 { return x.write(m, file, data) })
+		for end := time.Now().Add(max(x.limit, time.Minute)); ; later++ {
+			st := x.write(m, file, data)
+			if st == 0 {
+				break
+			}
+			if !comesAgain(st) || time.Now().After(end) {
+				t.Fatalf("WRITE %d at daemon %d: %d", n, m, st)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
 		if st, got := x.read(2-m, file); st != 0 || !strings.HasPrefix(got, data) {
 			t.Fatalf("READ %d at daemon %d: %d %q", n, 2-m, st, got)
 		}
@@ -102,7 +129,8 @@ func TestASyncMeetsTransactions(t *testing.T) {
 				}
 				data := strings.Repeat(string(rune('a'+n%26)), 100)
 				st := x.write(m, files[m], data)
-				if st == nfsJukebox {
+				if comesAgain(st) {
+					time.Sleep(100 * time.Millisecond)
 					continue
 				}
 				if st != 0 {
@@ -118,7 +146,7 @@ func TestASyncMeetsTransactions(t *testing.T) {
 		})
 	}
 	name := "moved"
-	for n := range 2 * int(serveViewLimits.Claims) {
+	for n := range changesOver(2) {
 		to := "to" + itoa(n)
 		if out := s.rename(name, to); out.State != fsapi.Committed {
 			t.Errorf("transaction %d: %+v", n, out)
@@ -158,7 +186,7 @@ func TestTransactionsBehindTheLastSyncOfC(t *testing.T) {
 		t.Fatal(err)
 	}
 	name := "file"
-	for n := range 2 * int(serveViewLimits.Claims) {
+	for n := range changesOver(2) {
 		to := "to" + itoa(n)
 		if out := s.rename(name, to); out.State != fsapi.Committed {
 			t.Fatalf("transaction %d without C: %+v", n, out)

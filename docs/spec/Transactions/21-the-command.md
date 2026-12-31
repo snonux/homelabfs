@@ -53,4 +53,7 @@ homelabfs transaction --config FILE --volume UUID --number N status|cancel|retir
 8. **What it does not do.** Paths are UTF-8 and at most 1,024 bytes each, as JSON carries them; a file with another name needs a mount. No expectations about revisions or parents can be given yet.
    No other node can ask: that needs the kinds 40 to 46 between nodes ([part 4](04-request-wire-decisions.md)). Nor can a guest: NFS has no call for it. Its mount goes beside transactions ([part 17](17-the-key.md), item 9).
 
+9. **How long it takes.** About 50 ms beside other writes or without them: whoever asks wakes A's Machine (`TestATransactionWaitsForNoTick`; until 2026-12-31 it waited for the next look at the clock, up to 0.5 s).
+   A view that is full waits for the next start, up to 5 s in a test with three daemons on one machine.
+
 Checked: `TestTheTransactionCommand` (three real daemons), `TestTheTransactionCommandBehindATakeover`, `TestTransaction…` in `internal/admin`.

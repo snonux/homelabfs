@@ -215,7 +215,7 @@ func (r *Replication) checkSlotHolder(clock func() time.Time, limit time.Duratio
 // watchHolder calls checkSlotHolder ten times in limit until ctx ends. An error is that of
 // one message or one plan, which the next look or A's next step repeats; the carrier has
 // ended the session that lost a message. The time of a tick is not used: it can be old by
-// the time the look starts (checkHolder).
+// the time the look starts (checkHolder). Whoever asked for a transaction does not wait for a tick.
 func (r *Replication) watchHolder(ctx context.Context, clock func() time.Time, limit time.Duration) {
 	t := time.NewTicker(max(limit/10, time.Millisecond))
 	defer t.Stop()
@@ -223,6 +223,10 @@ func (r *Replication) watchHolder(ctx context.Context, clock func() time.Time, l
 		select {
 		case <-t.C:
 			_ = r.checkSlotHolder(clock, limit)
+		case <-r.asked:
+			if cl := r.clientClosure(); cl != nil {
+				cl.drive(ctx)
+			}
 		case <-ctx.Done():
 			return
 		}
