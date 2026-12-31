@@ -29,6 +29,11 @@ const (
 	maxTransactionPath = 1024
 )
 
+// transactAudit is how much of the audit log the operation may fill: a full one ends every audited control of the daemon, a takeover too.
+const transactAudit = maxAuditBytes / 4 * 3
+
+var errTransactAudit = errors.New("the audit log is three quarters full, and the rest is for other controls: stop the daemon, move the log away, and start it again; nothing was asked")
+
 var errTransactBusy = errors.New("busy: another transaction of the command runs on this node; ask again")
 
 // What a TransactionRequest can want.
@@ -54,8 +59,8 @@ type TransactionRequest struct {
 	Replace   bool   `json:"replace,omitempty"`
 }
 
-// The states of a Transaction. TransactionRefused did nothing and never will under this number, but for the reason unavailable without a claim:
-// that can be asked again. TransactionUnknown may still come about, or did.
+// The states of a Transaction. TransactionRefused did nothing. With Claimed it never will under this number; without, the number is as good as
+// never asked, and the same request may go later. TransactionUnknown may still come about, or did.
 const (
 	TransactionCommitted = "committed"
 	TransactionRefused   = "refused"
@@ -66,7 +71,8 @@ const (
 	TransactionRetired = "retired"
 )
 
-// Transaction is the outcome under a number. Reason is there for refused, aborted and unknown. Claimed: the number belongs to this request for good.
+// Transaction is the outcome under a number. Reason is there for refused, aborted and unknown. Claimed: the number is used for good, by this
+// request or, with the reason number_taken, by another one.
 // Object is the file or directory that a committed one moved or linked.
 type Transaction struct {
 	Number         uint64 `json:"number"`
@@ -145,6 +151,9 @@ func TransactionPath(path string) ([]string, error) {
 		return nil, fmt.Errorf("admin: %q is not UTF-8, which this command cannot send", path)
 	}
 	components := strings.Split(path[1:], "/")
+	if len(components) > fsapi.MaxPathComponents {
+		return nil, fmt.Errorf("admin: a path of a transaction has at most %d components", fsapi.MaxPathComponents)
+	}
 	for _, c := range components {
 		if c == "" || c == "." || c == ".." || len(c) > fsapi.MaxNameBytes || strings.ContainsRune(c, 0) {
 			return nil, fmt.Errorf("admin: %q has a component %q", path, c)
@@ -171,7 +180,8 @@ func (s *Server) serveTransaction(c *net.UnixConn, peer Peer, raw []byte) bool {
 	return true
 }
 
-// transact brackets the effect between its audit events, like requestResync, and takes one at a time.
+// transact brackets the effect between its audit events, like requestResync. One rename, link or retire runs at a time, and beside it one
+// status or cancel, as a cancel is for one that still runs.
 func (s *Server) transact(peer Peer, r TransactionRequest) Response {
 	ctx, cancel := context.WithTimeout(s.inspectCtx, TransactTimeout)
 	defer cancel()
@@ -184,8 +194,12 @@ func (s *Server) transact(peer Peer, r TransactionRequest) Response {
 	}
 	outcome, denial := "denied", "control denied or unsupported"
 	if s.authorized(peer, Control) && r.Volume == s.config.VolumeID {
-		if s.transacting.TryLock() {
-			defer s.transacting.Unlock()
+		turn := &s.transacting
+		if r.Do == TransactStatus || r.Do == TransactCancel {
+			turn = &s.transactAsking
+		}
+		if turn.TryLock() {
+			defer turn.Unlock()
 			outcome = "requested"
 		} else {
 			denial = errTransactBusy.Error()
@@ -193,6 +207,9 @@ func (s *Server) transact(peer Peer, r TransactionRequest) Response {
 	}
 	if err := audit(outcome, Transaction{}); err != nil {
 		response.Error = "audit unavailable; control denied"
+		if errors.Is(err, errTransactAudit) {
+			response.Error = "transaction: " + err.Error()
+		}
 		return response
 	}
 	if outcome == "denied" {
@@ -211,21 +228,23 @@ func (s *Server) transact(peer Peer, r TransactionRequest) Response {
 	} else {
 		response.Transaction = &got
 	}
-	if err := audit(transactOutcome(r.Do == TransactRetire, got, err), got); err != nil {
+	if err := audit(transactOutcome(r.Do, got, err), got); err != nil {
 		response.Error, response.Transaction = ErrUncertain.Error()+" (audit completion failed; inspect the audit log first)", nil
 	}
 	return response
 }
 
 // transactOutcome names the end of the hook for the audit. An error is one from before anything was asked, unless it is ErrUncertain.
-func transactOutcome(retires bool, got Transaction, err error) string {
+func transactOutcome(do string, got Transaction, err error) string {
 	switch {
 	case errors.Is(err, ErrUncertain) || got.State == TransactionPending || got.State == TransactionUnknown:
 		return "uncertain"
-	case err != nil || got.State == TransactionRefused || got.State == TransactionAborted:
+	case err != nil:
 		return "rejected"
-	case got.State == TransactionRetired && !retires:
+	case do == TransactStatus || do == TransactCancel && got.State != TransactionAborted || do != TransactRetire && got.State == TransactionRetired:
 		return "unchanged"
+	case got.State == TransactionRefused || got.State == TransactionAborted && do != TransactCancel:
+		return "rejected"
 	}
 	return "applied"
 }

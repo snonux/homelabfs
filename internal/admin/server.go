@@ -14,23 +14,24 @@ import (
 
 // Server owns a private listener and at most sixteen short-lived requests.
 type Server struct {
-	config      Config
-	listener    *net.UnixListener
-	socket      os.FileInfo
-	slots       chan struct{}
-	done        chan struct{}
-	workers     sync.WaitGroup
-	once        sync.Once
-	closeErr    error
-	control     sync.Mutex
-	planning    planTurn
-	closing     chan struct{}   // closed by Close
-	inspecting  sync.Mutex      // held by the one replica inspection
-	transacting sync.Mutex      // held by the one transaction
-	resyncing   sync.Mutex      // held by the one replica-resync
-	inspectCtx  context.Context // of an inspection and a replica-resync: Close ends it
-	stop        context.CancelFunc
-	entrance    *entrance // Config.Recovery, or nil
+	config         Config
+	listener       *net.UnixListener
+	socket         os.FileInfo
+	slots          chan struct{}
+	done           chan struct{}
+	workers        sync.WaitGroup
+	once           sync.Once
+	closeErr       error
+	control        sync.Mutex
+	planning       planTurn
+	closing        chan struct{}   // closed by Close
+	inspecting     sync.Mutex      // held by the one replica inspection
+	transacting    sync.Mutex      // held by the one rename, link or retire of transaction
+	transactAsking sync.Mutex      // held by its one status or cancel
+	resyncing      sync.Mutex      // held by the one replica-resync
+	inspectCtx     context.Context // of an inspection and a replica-resync: Close ends it
+	stop           context.CancelFunc
+	entrance       *entrance // Config.Recovery, or nil
 }
 
 // Listen creates a new socket exclusively. Existing sockets/resources are preserved: a caller whose lock shows that a killed process

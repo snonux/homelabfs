@@ -8,6 +8,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/origintxn"
 )
 
 // This file is the transaction command at A (r15; docs/spec/Transactions/21-the-command.md): one request of the admin socket against the
@@ -18,6 +19,9 @@ const (
 	transactPause = 50 * time.Millisecond
 	// transactMargin is what is left of the request's time when the last wait ends, to answer.
 	transactMargin = time.Second
+	// transactAhead is how far above the given up numbers a new one may be. A retirement gives up at most as many, so each number that was
+	// used can be given up with one call; far ones would fill the volume's 256 answers for good.
+	transactAhead = origintxn.FloorStep
 )
 
 // transactSession is the one session of the command, on whatever node A is. A volume has room for 16 sessions in its whole life, as a closed one
@@ -64,18 +68,14 @@ type transactAsk struct {
 	node *Node
 	r    admin.TransactionRequest
 	cred fsapi.Cred
-	sent bool // the service had the request itself, not only its session
 }
 
 func (t *transactAsk) is(state, reason string) admin.Transaction {
 	return admin.Transaction{Number: t.r.Number, State: state, Reason: reason}
 }
 
-// notNow is the answer while nothing can be asked: a rename or link that was never sent has done nothing.
+// notNow is the answer while nothing can be asked. It never says that nothing was done: an earlier run of the same command may have done it.
 func (t *transactAsk) notNow() admin.Transaction {
-	if !t.sent && (t.r.Do == admin.TransactRename || t.r.Do == admin.TransactLink) {
-		return t.is(admin.TransactionRefused, transactReasons[fsapi.AuthorityUnavailable])
-	}
 	return t.is(admin.TransactionUnknown, transactDoubts[fsapi.MissingAuthority])
 }
 
@@ -89,11 +89,18 @@ func (t *transactAsk) once(ctx context.Context) (got admin.Transaction, again bo
 	if err != nil {
 		return got, false, err
 	}
-	if s, err := service.RegisterSession(register).Wait(ctx); err != nil || s.State != fsapi.SessionReady {
-		if err == nil && s.State == fsapi.SessionRejected && s.Code != fsapi.AuthorityUnavailable {
-			return t.is(admin.TransactionRefused, transactReasons[s.Code]), false, nil
-		}
-		return t.notNow(), err == nil, nil
+	s, err := service.RegisterSession(register).Wait(ctx)
+	switch {
+	case err != nil:
+		return t.notNow(), false, nil
+	case s.State == fsapi.SessionRejected: // this history has no such session, so nobody ever asked for one of its numbers
+		return t.is(admin.TransactionRefused, transactReasons[s.Code]), s.Code == fsapi.AuthorityUnavailable, nil
+	case s.State != fsapi.SessionReady:
+		return t.notNow(), true, nil
+	}
+	// The floor only rises, so a number that was once let through is never too far later.
+	if t.r.Do != admin.TransactStatus && t.r.Do != admin.TransactCancel && t.r.Number > s.RetiredThrough && t.r.Number-s.RetiredThrough > transactAhead {
+		return t.is(admin.TransactionRefused, "number_too_far"), false, nil
 	}
 	switch t.r.Do {
 	case admin.TransactRename, admin.TransactLink:
@@ -101,21 +108,18 @@ func (t *transactAsk) once(ctx context.Context) (got admin.Transaction, again bo
 		if err != nil {
 			return got, false, err
 		}
-		t.sent = true
 		return t.outcome(service.Execute(request).Wait(ctx))
 	case admin.TransactRetire:
 		request, err := fsapi.NewRetirementRequest(register, t.r.Number, false)
 		if err != nil {
 			return got, false, err
 		}
-		t.sent = true
 		return t.retired(service.RetireSession(request).Wait(ctx))
 	}
 	identity, err := fsapi.NewIdentityRequest(register, t.r.Number)
 	if err != nil {
 		return got, false, err
 	}
-	t.sent = true
 	if t.r.Do == admin.TransactCancel {
 		return t.outcome(service.Cancel(identity).Wait(ctx))
 	}

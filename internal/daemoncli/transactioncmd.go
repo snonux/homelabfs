@@ -28,15 +28,20 @@ You choose the number: 1 for the first transaction of the volume, then 2, and so
 what makes asking again safe: the same command with the same number is done once at most and
 has the same answer, also behind a takeover. So if the outcome is unknown, or no answer
 came, run the same command again; never take a new number for it. A number that was used for
-another request is refused as number_taken.
+another request is refused as number_taken, and one that is more than 1024 above the numbers
+that were given up (see retire) as number_too_far: so no date or random number.
 
-A refused rename that was not claimed did nothing; if the reason is unavailable, the same
-command can still go later. One that was claimed keeps its answer.
+A refused rename that was not claimed did nothing, and the same command may go later. One that
+was claimed keeps its answer.
 
 status  says what became of a number, and starts nothing.
-cancel  ends a transaction that is not decided yet, and says what became of it.
+cancel  ends a transaction that is not decided yet, and says what became of it. It does not
+        block a number that was never asked for.
 retire  gives up all numbers up to N. A volume keeps at most 256 answers, so do it from time
         to time, once nobody asks for those any more. One call takes at most 1024 numbers.
+
+The daemon writes each request to its audit log, about 1 KB. When that is three quarters full,
+it takes no more of these: stop the daemon, move the log away, and start it again.
 
 Prints one JSON object. A rename or link that is not committed is an error too, and so is a
 retire that did not come about.

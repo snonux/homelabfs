@@ -160,7 +160,10 @@ func TestTransactionOutcomes(t *testing.T) {
 	}{
 		{TransactLink, says(TransactionCommitted, ""), "applied", ""},
 		{TransactLink, says(TransactionRefused, "exists"), "rejected", ""},
-		{TransactCancel, says(TransactionAborted, "cancelled"), "rejected", ""},
+		{TransactCancel, says(TransactionAborted, "cancelled"), "applied", ""},
+		{TransactCancel, says(TransactionCommitted, ""), "unchanged", ""},
+		{TransactLink, says(TransactionAborted, "changed"), "rejected", ""},
+		{TransactStatus, says(TransactionCommitted, ""), "unchanged", ""},
 		{TransactStatus, says(TransactionPending, ""), "uncertain", ""},
 		{TransactLink, says(TransactionUnknown, "undecided"), "uncertain", ""},
 		{TransactLink, floor(9), "unchanged", ""},
@@ -201,10 +204,13 @@ func TestTransactionOutcomes(t *testing.T) {
 	}
 }
 
-// One request runs at a time, a second one is refused at once, and the end of the server cancels the first.
+// One rename runs at a time, a second one is refused at once, a status goes beside it, and the end of the server cancels the first.
 func TestTransactionOneAtATime(t *testing.T) {
 	in := make(chan struct{})
 	c, calls, _ := transactConfig(t, func(ctx context.Context, r TransactionRequest) (Transaction, error) {
+		if r.Do == TransactStatus {
+			return Transaction{Number: r.Number, State: TransactionPending}, nil
+		}
 		close(in)
 		<-ctx.Done()
 		return Transaction{Number: r.Number, State: TransactionUnknown}, nil
@@ -222,10 +228,13 @@ func TestTransactionOneAtATime(t *testing.T) {
 	if _, err := CallTransaction(t.Context(), c.SocketPath, renameRequest()); err == nil || !strings.Contains(err.Error(), "busy") {
 		t.Fatal(err)
 	}
+	if got, err := CallTransaction(t.Context(), c.SocketPath, TransactionRequest{Volume: inspectVolume, Number: 1, Do: TransactStatus}); err != nil || got.State != TransactionPending {
+		t.Fatal(got, err)
+	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-first; err != nil || calls.Load() != 1 {
+	if err := <-first; err != nil || calls.Load() != 2 {
 		t.Fatal(err, calls.Load())
 	}
 }
