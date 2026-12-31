@@ -25,8 +25,8 @@ func TestReviewGoesOnBesideConstantCheckpoints(t *testing.T) {
 		t.Run(fmt.Sprint("every ", slots), func(t *testing.T) {
 			plain := labRetireOptions().checkpoints
 			busy := func(o *normalnode.ClientCheckpoints) { plain(o); o.Interval, o.Slots = time.Millisecond, slots }
-			x, m, o, c := cutLabFor(t, func(o *serveOptions) { o.checkpoints = busy }, withLabGoesOn)
-			o.checkpoints = busy
+			x, m, o, c := cutLabFor(t, func(o *serveOptions) { o.checkpoints, o.timeout = busy, defaultServeOptions.timeout }, withLabGoesOn)
+			o.checkpoints, o.timeout, x.limit = busy, defaultServeOptions.timeout, 2*time.Minute
 			file := x.create(0, "file")
 			want := x.turns(file, 0, 12)
 			for i := range 18 {
