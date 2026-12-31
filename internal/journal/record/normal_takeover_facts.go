@@ -5,6 +5,8 @@ package record
 // takeover session carries them. The question stops and writes nothing. The answer is no evidence: it is
 // what one node saw in one look.
 
+import "slices"
+
 // The limits of a TakeoverFacts. All together stay far below MaxStepControl.
 const (
 	MaxFactsAuthority = 256 << 10 // one volume, three nodes, and the longest lineage
@@ -43,6 +45,53 @@ type TakeoverFacts struct {
 	Asks uint8 `wire:"tail"`
 	// Activated is the activation that the node keeps on its disk (SeenActivation), nil for none. A node that says one has Asks.
 	Activated *SeenActivation `wire:"tail"`
+	// Space is what its disks have room for, nil if it does not know all of its journals. A node that says it has Asks.
+	Space *FactsSpace `wire:"tail"`
+}
+
+// FactsSpace is what a controller needs to know whether S2 finds room at the other node of the pair, and at this one. It counts blocks
+// of a disk, not work: a frame is a file of its own.
+type FactsSpace struct {
+	// Places are what is asked for its space. None: a promise closed the authority, and nothing is asked any more.
+	Places   []FactsPlace  `wire:"max=3"`
+	Slots    uint64        // the highest slot that it knows; the next base has room for each
+	Report   uint64        // the most that its report brings to the other node
+	Journals []JournalWork `wire:"max=1024"` // each journal and copy there with a frame, what a recovery wrote too, in bytes of a disk
+}
+
+// FactsPlace is one of them. Wants is without what the other node brings.
+type FactsPlace struct {
+	Place uint8 `wire:"enum=1:3"`
+	Free  uint64
+	Wants uint64
+}
+
+// The places of a FactsPlace. Each one also wants what goes to those behind it, as all can be of one pool.
+const (
+	PlaceJournals uint8 = iota + 1
+	PlaceControl
+	PlaceBeside // the directory of the authority file
+)
+
+// maxPlaceBytes is far above what one number of a FactsSpace can be, and no sum of them overflows. Free may be any.
+const maxPlaceBytes = 1 << 50
+
+// frameBlocks is more than a file system takes for a frame beside its bytes: it gives whole blocks of 4 KiB.
+const frameBlocks = 4 << 10
+
+// DiskOf is what frame counts for in a FactsSpace.
+func DiskOf(frame []byte) uint64 { return uint64(len(frame)) + frameBlocks }
+
+func (s *FactsSpace) check() error {
+	for i, p := range s.Places {
+		if p.Wants > maxPlaceBytes || i > 0 && p.Place <= s.Places[i-1].Place {
+			return failure("FactsSpace.Places: too much, or not in their order")
+		}
+	}
+	if s.Slots > maxPlaceBytes>>10 || s.Report > maxPlaceBytes || slices.ContainsFunc(s.Journals, func(j JournalWork) bool { return j.Bytes > maxPlaceBytes }) {
+		return failure("FactsSpace: more than any disk has")
+	}
+	return nil
 }
 
 // FactsBlock is one thing at the node that stands against a takeover. The reader takes neither field for
@@ -62,7 +111,7 @@ const (
 
 func validateFacts(v TakeoverFacts) error {
 	if v.State != FactsTold {
-		if len(v.Authority)+len(v.Members)+len(v.Blocks)+len(v.Answered)+len(v.Launches)+len(v.Work) > 0 || v.Room || v.Gate || v.Etcd|v.Registry|v.Epoch|v.Term != 0 || v.Asks != 0 || v.Activated != nil {
+		if len(v.Authority)+len(v.Members)+len(v.Blocks)+len(v.Answered)+len(v.Launches)+len(v.Work) > 0 || v.Room || v.Gate || v.Etcd|v.Registry|v.Epoch|v.Term != 0 || v.Asks != 0 || v.Activated != nil || v.Space != nil {
 			return failure("TakeoverFacts.State: facts of a node that told none")
 		}
 		if v.State == FactsRefused && v.Detail != "" {
@@ -81,6 +130,10 @@ func validateFacts(v TakeoverFacts) error {
 		return failure("TakeoverFacts.Activated: of a node that knows no ask")
 	case v.Activated != nil && v.Activated.check() != nil:
 		return v.Activated.check()
+	case v.Space != nil && v.Asks == 0:
+		return failure("TakeoverFacts.Space: of a node that knows no ask")
+	case v.Space != nil && v.Space.check() != nil:
+		return v.Space.check()
 	case len(v.Authority) == 0:
 		return nil
 	}

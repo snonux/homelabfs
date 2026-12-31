@@ -74,6 +74,7 @@ type planStream struct {
 	begun          *segment.OwnCutEnd // the same behind through of a copy that nobody opened: its origin has that frame
 	work           uint64             // what a report counts of its frames (record.WorkOf), as far as they were read
 	workEnd        *record.NormalRef  // the last frame of them
+	disk           uint64             // what all its frames take on a disk (record.DiskOf), those of a recovery too
 }
 
 // planDisk is what is known of the disk. unknown is why there may be more streams than these.
@@ -86,6 +87,8 @@ type planDisk struct {
 	busy          bool                   // or as another look still runs: this one did not begin
 	room          error                  // why there is no room for one more file of a successor
 	spaces        []spaceAt              // what is free, and what the bound of needs is made of beside the streams
+	other         *record.FactsSpace     // what the other node of the pair has; only a plan asks it
+	otherErr      error                  // why it did not say it
 	files, floor  uint64                 // the most that a base has beside its slots, and what copies leave free
 	activated     *record.SeenActivation // only a look for facts asks
 	activatedErr  error                  // why it cannot be read

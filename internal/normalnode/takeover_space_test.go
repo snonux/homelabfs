@@ -23,14 +23,14 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// planSpaces gives f both places with exactly what they need, and then changes them.
-func planSpaces(f *planFacts, edit func(control, beside *spaceAt)) {
-	at := []spaceAt{{place: "the control directory"}, {place: "the directory of the authority file", beside: true}}
+// planSpaces gives f each place with exactly what it needs, and then changes them.
+func planSpaces(f *planFacts, edit func(journals, control, beside *spaceAt)) {
+	at := []spaceAt{{place: record.PlaceJournals}, {place: record.PlaceControl}, {place: record.PlaceBeside}}
 	for i := range at {
 		at[i].free = f.disk.needs(at[i])
 	}
 	if edit != nil {
-		edit(&at[0], &at[1])
+		edit(&at[0], &at[1], &at[2])
 	}
 	f.disk.spaces = at
 }
@@ -51,49 +51,112 @@ func TestAPlanWantsRoomForWhatATakeoverWrites(t *testing.T) {
 	if l := f.blocks(); len(l) != 0 {
 		t.Fatalf("with all that it needs: %+v", l)
 	}
-	for _, c := range []struct{ place, want string }{
-		{"the control directory", "61 MiB are free in the control directory, and a takeover may need 62"},
-		{"the directory of the authority file", "8 MiB are free in the directory of the authority file, and a takeover may need 9"},
+	for i, want := range []string{
+		"136 MiB are free in the directory of the journals, and a takeover may need 137",
+		"8 MiB are free in the control directory, and a takeover may need 9",
+		"8 MiB are free in the directory of the authority file, and a takeover may need 9",
 	} {
-		planSpaces(&f, func(a, b *spaceAt) {
-			for _, s := range []*spaceAt{a, b} {
-				if s.place == c.place {
-					s.free--
-				}
-			}
-		})
+		planSpaces(&f, func(a, b, c *spaceAt) { []*spaceAt{a, b, c}[i].free-- })
 		l := spaceLines(f)
-		if len(l) != 1 || l[0].Name != takeover.BlockRoom || l[0].Reason != c.want || len(l[0].Reason) > record.MaxFactsText || !strings.Contains(l[0].Needs, "make room") {
-			t.Errorf("%s: %+v", c.place, l)
+		if len(l) != 1 || l[0].Name != takeover.BlockRoom || l[0].Reason != want || len(l[0].Reason) > record.MaxFactsText || !strings.Contains(l[0].Needs, "make room") {
+			t.Errorf("%+v", l)
+		}
+		if strings.Contains(l[0].Needs, "before anything is stopped") {
+			t.Errorf("at D5 both nodes are stopped: %s", l[0].Needs)
 		}
 	}
 }
 
-// What the look knows counts: the own report twice, the slots and the files of the next base, and what copies leave free.
+// What the look knows counts, each at the places where it goes, in blocks of a disk: the frames that still come, the own reports, the slots
+// and the files of the next base, and what copies leave free.
 func TestTheRoomThatATakeoverNeeds(t *testing.T) {
-	control, beside := spaceAt{}, spaceAt{beside: true}
+	journals, control, beside := spaceAt{place: record.PlaceJournals}, spaceAt{place: record.PlaceControl}, spaceAt{place: record.PlaceBeside}
 	var none planDisk
-	if got := none.needs(control); got != spaceSteps+record.ReportWorkMargin+maxReport {
-		t.Fatal(got)
+	if j, c, b := none.needs(journals), none.needs(control), none.needs(beside); b != spaceSteps || c != b+10*4096 || j != c+9*0+4*record.ReportWorkMargin {
+		t.Fatal(j, c, b)
 	}
+	const seals, frames = 10, 9 // this start and the eight that are left, and one more seal for a moment
 	for name, c := range map[string]struct {
-		set             func(*planDisk)
-		control, beside int64
+		set                       func(*planDisk)
+		journals, control, beside int64
 	}{
-		"starts":   {func(d *planDisk) { d.begun = 7 }, 2 * 7 * recordRoom, 0},
-		"slots":    {func(d *planDisk) { d.slot = 9 }, 9 * spaceSlot, 9 * spaceSlot},
-		"files":    {func(d *planDisk) { d.files = 5 << 20 }, 5 << 20, 5 << 20},
-		"copies":   {func(d *planDisk) { d.floor = 3 << 20 }, 3 << 20, 0},
-		"after D3": {func(d *planDisk) { d.stopped = true }, record.ReportWorkUnderWay - record.ReportWorkMargin, 0}, // else a volume that wrote since D1 could end the attempt at D5
+		"starts":   {func(d *planDisk) { d.begun = 7 }, seals*7*recordRoom + frames*7*(recordRoom+4096), seals * 7 * recordRoom, 0},
+		"slots":    {func(d *planDisk) { d.slot = 9 }, 9 << 10, 9 << 10, 9 << 10},
+		"files":    {func(d *planDisk) { d.files = 5 << 20 }, 5 << 20, 5 << 20, 5 << 20},
+		"copies":   {func(d *planDisk) { d.floor = 3 << 20 }, 3 << 20, 0, 0},
+		"after D3": {func(d *planDisk) { d.stopped = true }, 4 * (record.ReportWorkUnderWay - record.ReportWorkMargin), 0, 0}, // else a volume that wrote since D1 could end the attempt at D5
 	} {
 		var d planDisk
 		c.set(&d)
-		if got := int64(d.needs(control)) - int64(none.needs(control)); got != c.control {
-			t.Errorf("%s: %d more in the control directory", name, got)
+		for at, want := range map[spaceAt]int64{journals: c.journals, control: c.control, beside: c.beside} {
+			if got := int64(d.needs(at)) - int64(none.needs(at)); got != want {
+				t.Errorf("%s: %d more at place %d, want %d", name, got, at.place, want)
+			}
 		}
-		if got := int64(d.needs(beside)) - int64(none.needs(beside)); got != c.beside {
-			t.Errorf("%s: %d more beside the authority file", name, got)
+	}
+}
+
+// A large report is made less often than a small one: behind maxSealed of them in all no launch makes any.
+func TestHowOftenAReportIsWritten(t *testing.T) {
+	for begun, times := range map[int]uint64{1: 9, 1000: 9, 2881: 6} {
+		d := planDisk{begun: begun}
+		seals, frames := d.ownReports()
+		one := uint64(begun) * recordRoom
+		if seals != (times+1)*(one+4096) || frames != times*(one+uint64(begun)*4096) {
+			t.Errorf("%d starts: %d and %d", begun, seals, frames)
 		}
+		if times < 9 && 2*times*one < maxSealed {
+			t.Errorf("%d starts: one more fits into %d", begun, maxSealed)
+		}
+	}
+}
+
+// What D1 lets through D5 does too, as long as no more was written in between than a report has room for: also if all of it is small
+// frames, and if the other node has them and this one not yet.
+func TestTheRoomAtD5IsNoLessThanAtD1(t *testing.T) {
+	d1 := planDisk{streams: []planStream{{stream: record.OriginStream{Journal: planID(1)}, disk: 1}}}
+	free := d1.needs(spaceAt{place: record.PlaceJournals})
+	const frame = 270
+	for left := int64(record.ReportWorkMargin - record.ReportWorkUnderWay); left > 0; left -= frame + record.ReportFrameRoom {
+		d1.streams[0].disk += record.DiskOf(make([]byte, frame))
+	}
+	written := d1.streams[0].disk
+	slots := written / 5 / 4096 // a slot has five frames at the least
+	here := planDisk{stopped: true, slot: slots, streams: d1.streams}
+	if need := here.needs(spaceAt{place: record.PlaceJournals}); free-written < need {
+		t.Errorf("%d are left, and D5 wants %d", free-written, need)
+	}
+	behind := planDisk{stopped: true, streams: []planStream{{disk: 1}}}
+	there := here.told()
+	there.Report = 0 // D1 counted it
+	if need := behind.needs(spaceAt{place: record.PlaceJournals}) + takeover.Brought(record.PlaceJournals, behind.told(), there); free < need {
+		t.Errorf("%d are free, and D5 wants %d", free, need)
+	}
+}
+
+// The plan says what D1 would, with what the other node has. Without an answer it says that, and it is no block.
+func TestAPlanCountsWhatTheOtherNodeBrings(t *testing.T) {
+	f := planGood(t)
+	stream := record.OriginStream{Origin: planID(3), Journal: planID(70)}
+	f.disk.streams[2].stream, f.disk.streams[2].disk = stream, 1<<20
+	f.disk.other = &record.FactsSpace{Slots: 9 + 2<<10, Report: 1 << 20, Journals: []record.JournalWork{{Stream: stream, Bytes: 201 << 20}}}
+	planSpaces(&f, nil)
+	l := spaceLines(f)
+	if len(l) != 3 || l[0].Name != takeover.BlockRoom || l[0].Reason != "136 MiB are free in the directory of the journals, and a takeover may need 340, with 203 for what the other node brings" || len(l[0].Reason) > record.MaxFactsText {
+		t.Fatalf("%+v", l)
+	}
+	planSpaces(&f, func(a, b, c *spaceAt) { a.free += 203 << 20; b.free += 2 << 20; c.free += 2 << 20 })
+	if l := f.blocks(); len(l) != 0 {
+		t.Fatalf("with room for all: %+v", l)
+	}
+	f.disk.other, f.disk.otherErr = nil, errors.New("no answer")
+	if l := f.blocks(); len(l) != 0 || !slices.Contains(planNames(f.notKnown()), UnknownSpace) {
+		t.Fatalf("%+v, %v", l, planNames(f.notKnown()))
+	}
+	f.disk.other = &record.FactsSpace{Slots: 1 << 30}
+	f.disk.streams[1].err = errPlanTime
+	if l := spaceLines(f); len(l) != 1 || l[0].Name != BlockDiscovery || f.disk.told() != nil {
+		t.Fatalf("a part of the journals looks like a loss: %+v", l)
 	}
 }
 
@@ -104,7 +167,7 @@ func TestAnUnknownRoomIsSaid(t *testing.T) {
 		wait bool
 	}{{fmt.Errorf("no size: %w", fs.ErrInvalid), false}, {syscall.ENOSYS, false}, {syscall.EOPNOTSUPP, false}, {syscall.EIO, true}, {fs.ErrPermission, true}, {context.DeadlineExceeded, true}} {
 		f := planGood(t)
-		planSpaces(&f, func(a, _ *spaceAt) { a.free, a.err = 0, c.err })
+		planSpaces(&f, func(a, _, _ *spaceAt) { a.free, a.err = 0, c.err })
 		l := spaceLines(f)
 		if (len(l) == 1 && l[0].Name == BlockDiscovery && strings.Contains(l[0].Reason, "is not known")) != c.wait || !c.wait && len(l) != 0 {
 			t.Errorf("%v: %+v", c.err, l)
@@ -178,7 +241,7 @@ func TestABaseFitsItsRoom(t *testing.T) {
 	}
 	slots, _ := x.k.view.Through()
 	d := planDisk{slot: slots, files: 2 * uint64(x.in.Limits.WithDefaults().MaxSnapshotBytes)}
-	if most := d.needs(spaceAt{beside: true}) - spaceSteps; uint64(file.Len()) > most {
+	if most := d.needs(spaceAt{place: record.PlaceBeside}) - spaceSteps; uint64(file.Len()) > most {
 		t.Fatalf("a base of %d bytes behind %d slots, and room for %d", file.Len(), slots, most)
 	}
 }
@@ -209,17 +272,38 @@ func TestASlotOfABaseFitsItsRoom(t *testing.T) {
 		}
 		size[i] = file.Len()
 	}
-	if got := size[1] - size[0]; got > spaceSlot {
-		t.Fatalf("%d bytes, and room for %d", got, spaceSlot)
+	if got := size[1] - size[0]; got > takeover.RoomSlot {
+		t.Fatalf("%d bytes, and room for %d", got, takeover.RoomSlot)
 	}
 }
 
-// The sources of a real node are the file systems of its two directories.
+// The sources of a real node are the file systems of its directories. One that has all of them is asked for the sum, once; the journals can
+// be a dataset of their own.
 func TestTheRoomOfARealDisk(t *testing.T) {
 	n := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond}).start()
-	at := n.takeover.spaces(t.Context())
-	if len(at) != 2 || at[0].err != nil || at[1].err != nil || at[0].free == 0 || at[1].free == 0 || at[0].beside || !at[1].beside {
-		t.Fatalf("%+v", at)
+	places := func(journals SpaceSource) (out []uint8) {
+		for _, s := range n.takeover.spaces(t.Context(), journals) {
+			if s.err != nil || s.free == 0 {
+				t.Fatalf("%+v", s)
+			}
+			out = append(out, s.place)
+		}
+		return out
+	}
+	if got := places(n.journalSpace()); !slices.Equal(got, []uint8{record.PlaceJournals}) {
+		t.Fatal(got)
+	}
+	on := func(device uint64) SpaceSource {
+		return func(context.Context) (vfs.Space, error) { return vfs.Space{Total: 9, Free: 9, Device: device}, nil }
+	}
+	was := n.catchUp.Swap(&CatchUp{o: CatchUpOptions{Space: on(1 << 60)}}) // the root of the journals, as in a daemon
+	apart := places(n.journalSpace())
+	n.catchUp.Store(was)
+	if got := apart; !slices.Equal(got, []uint8{record.PlaceJournals, record.PlaceControl}) {
+		t.Fatal(got)
+	}
+	if n.takeover.space, n.takeover.besideSpace = on(0), on(0); len(places(on(0))) != 3 {
+		t.Fatal("nobody knows whether they are the same")
 	}
 	if _, err := spaceBeside("/no/such/directory/authority")(t.Context()); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal(err)

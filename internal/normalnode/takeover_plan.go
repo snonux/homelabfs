@@ -3,7 +3,8 @@ package normalnode
 // The plan of a takeover (task ad5, T3; docs/spec/Takeover/15-the-status-of-a-takeover.md,
 // "The plan of a takeover"): what D1 would find at this node now, and everything that this node
 // knows to block it. It only reads: etcd with the rights of a daemon, the journals that are
-// open anyway, and the RAM. It asks no other node, reserves nothing and writes nothing. What it
+// open anyway, and the RAM. It asks the other node of the pair one thing, what that has of the journals
+// (planOther), and it reserves nothing and writes nothing. What it
 // gathers is here, what follows from it in takeover_plan_blocks.go, without a read.
 
 import (
@@ -86,11 +87,41 @@ func (n *Node) planFacts(ctx context.Context, ask admin.TakeoverPlanRequest, o P
 	}
 	ctx, cancel := context.WithTimeout(ctx, planReads)
 	defer cancel()
+	node := f // the reads below write to f
 	var wg sync.WaitGroup
 	wg.Go(func() { f.etcd = readPlanEtcd(ctx, n.takeover.attempts, f.authority.Volumes[0].Volume) })
 	wg.Go(func() { f.disk = n.planDiskInTime(ctx, f.authority, f.hash) })
+	var other *record.FactsSpace
+	var otherErr error
+	wg.Go(func() { other, otherErr = n.planOther(ctx, node) })
 	wg.Wait()
+	f.disk.other, f.disk.otherErr = other, otherErr
 	return f
+}
+
+// planOther is what the other node of the pair says of its space, as D1 asks it. That is a look at its disk, and changes nothing there.
+// An error is no block: takeover-start asks again.
+func (n *Node) planOther(ctx context.Context, f planFacts) (*record.FactsSpace, error) {
+	other, ok := f.other()
+	switch {
+	case !ok:
+		return nil, nil // and a block
+	case n.takeover.fence == nil:
+		return nil, errors.New("this node runs without the keys of a whole takeover, and asks nobody")
+	case f.installed && !f.ready(other):
+		return nil, fmt.Errorf("there is no session with node %s that is ready", other)
+	}
+	said, err := n.TakeoverFacts(n.takeover.fence.route)(ctx, other)
+	if err != nil {
+		return nil, err
+	}
+	if hash, err := record.NormalAuthorityHash(said.Authority); err != nil || hash != f.hash {
+		return nil, fmt.Errorf("node %s runs under another authority: %w", other, err)
+	}
+	if said.Space == nil {
+		return nil, fmt.Errorf("node %s does not know all of its journals now", other)
+	}
+	return said.Space, nil
 }
 
 // planNode is what this node knows without etcd and without its journals.

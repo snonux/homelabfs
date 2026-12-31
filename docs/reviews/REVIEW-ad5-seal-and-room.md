@@ -21,6 +21,15 @@ Tests: `TestReviewSR*`, `review_ad5_sealroom_test.go` in `normalnode` and `recov
 | 5 | Low, a wrong word | **At `D5` the advice says "before anything is stopped".** Both nodes are stopped there, and the operator reads it at the controller's own node. Part 21 also says that no promise is given when the space ends an attempt. The look runs again before each later step (`recheck`), so if only one node gave its promise and the other one's disk fills, the attempt ends behind that promise. No harm: a new attempt goes on once there is room | any time | in the advice: "make room, then give the command again", without the clause for a stopped node; in part 21 "no promise of this node is given" |
 | 6 | Low, text | **An origin does send one frame before its own sync.** `Origin.stage` sends the fragment to A while the append runs (`replication/origin/operation.go`). Part 13 says that the sender read a frame behind the return of its append. That is true of the frames that a copy gets, and the cures of 11 and 14 rest on it, but nothing there says that the other way exists. If somebody fed a copy from it, a power cut at the origin would leave an honest seal or beginning that ends a takeover as a conflict | any time | one sentence in part 13, and one at `stage`: this frame goes to the memory of A alone, never into a copy |
 
+**Cured 2026-12-31** ([the text](../spec/Takeover/21-a-node-that-comes-back.md#the-free-space)); the tests with `Shows` are turned round. Not reviewed yet.
+
+- **1:** cured. The facts say what each journal takes and what is free and wanted (`FactsSpace`, `AsksLast` one higher). The look and the plan add what a node lacks, slots too.
+- **2:** cured. A frame counts its bytes and 4 KiB, and a margin of work four times.
+- **3:** cured. The directory of the journals is asked too, and each file system once.
+- **4:** cured. The own report counts for each start that is left to a stopped node, as far as a look keeps them.
+- **5:** cured. The advice has no word of a stop, and part 21 says "no promise of this node".
+- **6:** cured. One sentence in part 13, and one at `Origin.stage`.
+
 Still open from before, and not made worse: [finding 16 of T15](REVIEW-ad5-t15.md#the-cure-of-11). `AsksLast` stops an older node beside a newer controller. An older controller beside a
 newer node goes on. If it knows `Began` at all, it reads kind 0 by the same rule and so refuses a seal too; the message is only less exact.
 
