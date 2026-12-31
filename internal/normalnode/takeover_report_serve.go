@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -126,17 +127,46 @@ func (w *whole) from(offset uint64) (out []byte) {
 // transfers are what one launch has of the things that go in parts, one each way. They are gone with it, and
 // whoever asked begins again.
 type transfers struct {
+	of    record.UUID // the attempt that all of it is of
 	out   *whole
 	holds *whole // the last look for ReportHolds. It stands until this node writes a frame (nodeReport.write, storeFrames)
 	in    incoming
+	// left are the questions that others came behind, the last one at the end. One step can ask several of a node, and if each needs longer
+	// than a try of the controller, one place would lose the answer to the second whenever the first is asked again.
+	left []incoming
 }
+
+// mostLeft is above what one step asks of a node, also with each question asked again a few times. What each left is small.
+const mostLeft = 8
 
 // incoming is a thing that comes. left is what it left once it was taken, for an ask that comes twice.
 type incoming struct {
-	key    string
-	digest record.Hash
-	have   []byte
-	left   *whole
+	key      string
+	digest   record.Hash
+	have     []byte
+	left     *whole
+	question bool // it has a name of its own (Look), so only a controller that has no answer yet asks by the same digest
+}
+
+// comes is where the thing that q is a part of gathers, or what it left.
+func (t *transfers) comes(q record.ReportAsk) *incoming {
+	key := keyOfReport(q)
+	is := func(in incoming) bool { return in.key == key && in.digest == q.Digest }
+	if is(t.in) {
+		return &t.in
+	}
+	was := t.in
+	t.in = incoming{key: key, digest: q.Digest, question: q.What >= record.ReportSurvey}
+	if i := slices.IndexFunc(t.left, is); i >= 0 {
+		t.in = t.left[i]
+		t.left = slices.Delete(t.left, i, i+1)
+	}
+	if was.question && was.left != nil {
+		if t.left = append(t.left, was); len(t.left) > mostLeft {
+			t.left = slices.Delete(t.left, 0, 1)
+		}
+	}
+	return &t.in
 }
 
 // keyOfReport tells the things of one attempt apart.
@@ -171,7 +201,10 @@ func (r *nodeReport) answer(ctx context.Context, q record.ReportAsk) record.Repo
 
 // wholeFor is what q asks for a part of. What this node holds is asked for again and again under one key, as frames come in between. But a
 // look for it can take longer than an ask may (Door.Report), and with a long journal each one does. Then the asker hears BUSY, and with a
-// look for each ask it would hear that for good. So the look stands until this node writes a frame: nobody else writes here behind C4.
+// look for each ask it would hear that for good. So the look stands until this node writes a frame for this attempt. Behind C4 the catch-up
+// gets no right for a frame any more. One that had it before can still wait there for a slow disk (CatchUp.ingest), and if it lands behind
+// the look, what is told here lacks it. That loses nothing: S5 reads both disks again and ends the attempt (surveys-differ), and the command
+// given again brings the frame.
 func (r *nodeReport) wholeFor(ctx context.Context, q record.ReportAsk) (*whole, error) {
 	parts, key := &r.memory().parts, keyOfReport(q)
 	had := &parts.out
@@ -216,10 +249,7 @@ func (r *nodeReport) gives(ctx context.Context, q record.ReportAsk) ([][]byte, e
 // takes puts one part behind those that are there, and uses the whole once its digest is right. A part that is there
 // already changes nothing, and one that comes too early neither: the answer says which one is next.
 func (r *nodeReport) takes(ctx context.Context, q record.ReportAsk) record.ReportPart {
-	in, key := &r.memory().parts.in, keyOfReport(q)
-	if in.key != key || in.digest != q.Digest {
-		*in = incoming{key: key, digest: q.Digest}
-	}
+	in := r.memory().parts.comes(q)
 	if in.left != nil {
 		return in.left.part(0)
 	}
@@ -241,13 +271,17 @@ func (r *nodeReport) takes(ctx context.Context, q record.ReportAsk) record.Repor
 	if err != nil {
 		return reportFailure(err)
 	}
-	in.left = wholeOf(key, left)
+	in.left = wholeOf(in.key, left)
 	return in.left.part(0)
 }
 
 func (r *nodeReport) uses(ctx context.Context, q record.ReportAsk, raw []byte) (left []byte, err error) {
 	if q.What >= record.ReportActivated {
-		return r.activates(ctx, q.What, raw)
+		left, err := r.activates(ctx, q.What, raw)
+		if err == nil && q.What == record.ReportServe {
+			r.memory().over()
+		}
+		return left, err
 	}
 	if q.What >= record.ReportManifest {
 		return r.installs(ctx, q.What, raw)

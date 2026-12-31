@@ -115,7 +115,7 @@ func TestABeginningThatIsNoConflict(t *testing.T) {
 	}
 }
 
-// The evidence of S5 has the digest once for both nodes. Each time that S5 is done both are asked under one new name, so
+// The evidence of S5 has the digest once for both nodes. Each time that S5 is done each is asked under a new name, so
 // neither answers with what it had made for another time.
 func TestTheEvidenceOfS5(t *testing.T) {
 	d := surveyed3(t)
@@ -140,14 +140,14 @@ func TestTheEvidenceOfS5(t *testing.T) {
 		return out
 	}
 	first := looks()
-	if len(first)%2 != 0 || first[0] != first[1] {
+	if len(first) != 2 || first[0] == first[1] {
 		t.Fatalf("the two nodes were asked under %v", first)
 	}
 	again, err := a.surveyCloses(t.Context())
 	if err != nil || !slices.ContainsFunc(again, func(e transition.Evidence) bool { return sameEvidence(e, digest[0]) }) {
 		t.Fatal(again, err)
 	}
-	if all := looks(); len(all) != len(first)+2 || all[len(all)-1] != all[len(all)-2] || slices.Contains(first, all[len(all)-1]) {
+	if all := looks(); len(all) != 4 || all[2] == all[3] || slices.Contains(first, all[2]) || slices.Contains(first, all[3]) {
 		t.Fatalf("asked again under %v", all)
 	}
 }

@@ -221,19 +221,10 @@ func (a *Attempt) standsBehind(ctx context.Context, r transition.Request, ev []t
 
 // Active is ReportActivated or ReportServe at one node.
 func (c Courier) Active(ctx context.Context, what uint8, at record.Launch, q record.ReportActive) (says record.ReportServing, err error) {
-	if q.Install.Look, err = c.NewID(); err != nil {
-		return says, err
-	}
-	raw, err := record.EncodeReportActive(q)
+	c = c.waitsAs("serve:", at)
+	left, err := c.question(ctx, what, at, func(look record.UUID) ([]byte, error) { q.Install.Look = look; return record.EncodeReportActive(q) })
 	if err != nil {
-		return says, err
-	}
-	left, err := c.push(ctx, at, record.ReportAsk{What: what}, raw)
-	if err = asks(at.Node, at, err); WaitReason(err) != "" && WaitReason(err) != noAnswerOf+at.Node.String() {
-		return says, &passing{"serve:" + at.Node.String(), err}
-	}
-	if err != nil {
-		return says, err
+		return says, c.names(err)
 	}
 	if says, err = record.DecodeReportServing(left); err != nil {
 		return says, person(serveInvalid+at.Node.String(), err)

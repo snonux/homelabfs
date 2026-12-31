@@ -2,7 +2,7 @@
 
 > **Summary (not normative; the text below decides).** What: the independent review of the repair "S2 ends also when a look at a
 > long journal lasts longer than an ask". When: before work on the asks of `S1` to `V1`, on their BUSY, or on what a node keeps of a
-> look. Sections: Findings, The questions, What ran, Not checked.
+> look. Sections: Findings, Cured, The questions, What ran, Not checked.
 
 Independent safety review of 2026-12-31: commits after ed2adf469 up to 515ca4329, on the merge 6426b9c5e. Tests and report only, no
 product code changed. The tests are `review_ad5_long_look_test.go` in `internal/normalnode`, `internal/recovery/participant` and
@@ -25,6 +25,18 @@ change, fail closed, and can hold a takeover, and so the volume, for good.
 | 5 | Low | **The kept look outlives its attempt.** `forgetsOther` drops the choice of another attempt and not this. It is never given to another one (the key has attempt and promise), but it stays in memory until the daemon ends or another attempt asks (`TestReviewLongLookOtherAttempt`). `out` does the same with up to 64 MiB, and did before | with the next change here | `forgetsOther` drops `parts` too, and `V1` all |
 | 6 | Low, text | **BUSY is more than work.** A node says it too while etcd is away and it does not know the asker yet, during an install, and at its end (`TestReviewLongLookBusyIsMore`). "Is at work" and the comment of `ErrDoorBusy` ("nothing is wrong") are not so there | with finding 2 | `reportRefusal` gives a short `Detail` for each |
 | 7 | Low | **`SurveyedPair` has the first fault itself.** If its own work lasts longer than an ask the result is dropped and the caller hears `ErrDoorBusy`, "ask again", each time. By reading; no caller in the daemon today | before anybody calls it | keep it, or wait for it |
+
+## Cured
+
+On 2026-12-31, not reviewed yet. The tests of 2 to 6 are turned round.
+
+- **1:** stays, and is said in the comment of `wholeFor` and in part 13. To compare the ends would wait for the lock of a slow disk in each ask, and a frame can still land behind it.
+- **2:** the door keeps such a failure for the next same ask, once, and it is in the log (`participant/unheard.go`).
+- **3:** the name stays while the last answer was BUSY (`takeover/kept_look.go`), and a node keeps what the last eight questions left. `S5` asked both nodes twice in one step, which would still never end, so it uses what it just had (`TestATakeoverAtSlowDisksEnds`, all questions from `S5` to `V1`).
+- **4:** the line goes when the node answers, and has the name of the wait behind it.
+- **5:** all parts go with the attempt, and at `V1` the report, the look and the choice.
+- **6:** `Detail` says why, also in the error of `SurveyedPair`.
+- **7:** stays, and is said at `SurveyedPair`: its result is all frames of both disks, too large to keep.
 
 ## The questions
 

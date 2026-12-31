@@ -60,7 +60,7 @@ func DecodeReportHoldings(data []byte) (h ReportHoldings, err error) {
 
 // ReportSaid is what one node of the pair keeps for the survey beside the two reports (ReportSurvey): what the other one says
 // outside of its report, and what S4 proved. Look is new for each time that the controller wants the survey, so that no node
-// answers with what its disk made earlier.
+// answers with what its disk made earlier. It stays while a node only says BUSY (takeover.Looks).
 type ReportSaid struct {
 	Look       UUID
 	Selected   uint64
