@@ -171,7 +171,7 @@ Status: specification, task RC02b of the recovery split, 2026-12-12.
 `PARTNER` step set, `I6`–`I10` and their failpoints in
 `internal/recovery/transition`, simulated in R10 with glue participants (see
 [SN04 implementation decisions](#sn04-implementation-decisions)). No real
-participant implements the `PARTNER` scopes yet. Every decision in this subsection is **decided 2026-12-12
+participant implements the `PARTNER` scopes; a daemon replaces B by [another way](23-a-new-partner.md) (trigger 7, the steps of `SEQUENCER`). Every decision in this subsection is **decided 2026-12-12
 under the owner's delegation; the owner may override.** It scopes the
 [step list](#transition-step-list-r10) for a `PARTNER` attempt so that the
 attempt follows RC03's
