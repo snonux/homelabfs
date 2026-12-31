@@ -48,6 +48,12 @@ func (o OpenOperation) Planned(plans []Plan) error {
 // Asked is the request as it was accepted.
 func (o OpenOperation) Asked() codec.Request { return o.req }
 
+// Planned says whether plans hold exactly the plan that a request names, as the broker asks before all else.
+func Planned(plans []Plan, req codec.Request) error {
+	_, err := planned(plans, req)
+	return err
+}
+
 // Obstacle says why a run that has no Authorizer and no inventory must leave the operation alone, or nothing. That the
 // records of the guest agree and that the plan of an exit is there is asked elsewhere.
 func (o OpenOperation) Obstacle() string {

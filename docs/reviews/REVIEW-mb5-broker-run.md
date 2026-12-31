@@ -1,7 +1,7 @@
 # Independent review: `broker-run` (task mb5)
 
 > **What:** the independent review of the command that answers the asks of a takeover on the host of the guests, with its findings, their cures and the verdict.
-> **When:** before curing a finding, or before `broker-run` is used on a real host. **Sections:** Findings; R1 to R7; The seven questions; Not checked. This summary is not normative; the text below decides.
+> **When:** before curing a finding, or before `broker-run` is used on a real host. **Sections:** Findings; R1 to R7; The seven questions; Cures; Not checked. This summary is not normative; the text below decides.
 
 2026-12-31, of `e45acb9e5` and `496c8fd2a`, against [part 11](../spec/Takeover/11-broker-process.md), [Looks and ends](../spec/Fence-store.md#looks-and-ends) and [runbook 06](../lab/Runbooks/06-takeover.md). My tests are `review_mb5_brokerrun_test.go` in `internal/fencebroker/brokerrun` and `internal/fencebroker/sshexec`.
 
@@ -19,7 +19,7 @@
 | R6 | An ask that was half there once is an error to the end; one that was cut on its way stays cut | low | before a real use |
 | R7 | The runbook has `broker-run` tried at a time when there is no plan for it | text | before the merge |
 
-**Seven tests are red:** two for R1, one each for R2 to R6. They have to be green, or be turned round, when these are cured.
+**Seven tests were red,** green since the cures: two for R1, one each for R2 to R6. They have to be green, or be turned round, when these are cured.
 
 ## R1: the lock for good
 
@@ -83,6 +83,11 @@ Section 2, step 12, has one run of `broker-run` with nothing asked, before there
 5. **`broker-end`, `broker-show`.** The same decisions. Only the reason differs in one case: an exit without proof **and** without plan is now named by its plan.
 6. **Command line.** Nothing is read before `-apply`, and no guest's name is taken in an argument. The enrolment has to make the exact allowlist, and the helper is the pinned one. The ask files themselves are not looked at for their owner, only their folders; that is enough.
 7. **Text.** R7, and the sentences named in R2, R4 and R6.
+
+## Cures (the author)
+
+- **R1:** a request that the broker cannot go on with for another reason than a refused look has its guest left alone, as beside it, and the run ends. The whole plan is compared before; an operation without its plan is ended after its 120 s. `TestAKillAtEachWrite` has no `Fatal` that is overwritten any more: the run has to end by itself.
+- **R2:** `broker-run` refuses a plan that does not fit its digest, before it asks anything. **R3:** a request without an answer ends the round. **R4, R5, R6:** as proposed; the asks go through a folder between. **R7** and the sentence on an inventory that finds more: in the text.
 
 ## Not checked
 

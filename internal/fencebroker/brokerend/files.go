@@ -97,6 +97,18 @@ func EncodePlan(run, recovery record.UUID, targets []fencebroker.PlanTarget) (ra
 	return raw, sum, err
 }
 
+// CheckDigest refuses a plan of form 1 whose plan_sha256 is not that of EncodePlan: somebody changed the guests or roles that were approved.
+// Not every plans file is from there, so DecodePlans does not ask.
+func CheckDigest(p fencebroker.Plan) error {
+	if p.Form != codec.Form1 {
+		return nil
+	}
+	if _, sum, err := EncodePlan(p.Run, p.Recovery, p.Targets); err != nil || sum != p.PlanSHA256 {
+		return errors.Join(fmt.Errorf("plans: the plan of run %v is not the one of its plan_sha256: it was changed, or not made by hfs-fence plan", p.Run), err)
+	}
+	return nil
+}
+
 // KindName is a kind as a plans file has it.
 func KindName(k fencebroker.RoleKind) string {
 	for name, is := range roleKinds {

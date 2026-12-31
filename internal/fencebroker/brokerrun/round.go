@@ -44,8 +44,12 @@ func (e *run) round(ctx context.Context, s brokerend.Store, b *fencebroker.Broke
 		}
 	}
 	for _, q := range v.now {
-		if err := e.answers(ctx, s, b, q); err != nil {
+		later, err := e.answers(ctx, s, b, q)
+		if err != nil {
 			return err
+		}
+		if later && q.Kind == brokerfiles.Submit { // its operation may be open now, and no other guest is stopped beside it
+			return nil
 		}
 	}
 	return nil
@@ -64,22 +68,22 @@ func (e *run) ended(s fencebroker.Reader, o fencebroker.OpenOperation) error {
 	return e.say("%s ended %v", what, step)
 }
 
-func (e *run) answers(ctx context.Context, s brokerend.Store, b *fencebroker.Broker, q brokerfiles.Ask) error {
+func (e *run) answers(ctx context.Context, s brokerend.Store, b *fencebroker.Broker, q brokerfiles.Ask) (later bool, _ error) {
 	c := &client{run: e, store: s, broker: b}
 	said, err := brokerfiles.Answer(ctx, e.Calls, q, c)
 	switch {
 	case errors.Is(err, brokerfiles.ErrLater):
 		if c.never {
-			e.left[q.Name] = err
+			e.tried[q.Name] = err
 		}
-		return e.say("%s is not answered yet: %v", q.Name, err)
+		return true, e.say("%s is not answered yet: %v", q.Name, err)
 	case err != nil:
-		return refusal(fmt.Errorf("%s: %w", q.Name, err))
+		return false, refusal(fmt.Errorf("%s: %w", q.Name, err))
 	}
 	if c.wrong {
 		e.wrong = append(e.wrong, fmt.Errorf("%s was answered with %s", q.Name, said))
 	}
-	return e.say("answered %s: %s", q.Name, said)
+	return false, e.say("answered %s: %s", q.Name, said)
 }
 
 // client is the broker as the answers want it, for one ask.
@@ -115,6 +119,11 @@ func (c *client) Submit(ctx context.Context, raw []byte) (exclusion.Result, erro
 	}
 	// The word that nothing is under way must be true: so only a request that was never accepted is answered with the error.
 	if _, missing := fencebroker.StepOf(c.store, d); !errors.Is(missing, fencebroker.ErrNotFound) {
+		if req, bad := codec.DecodeRequest(raw, codec.Form1); bad == nil && !errors.Is(err, fencebroker.ErrOpen) && ctx.Err() == nil {
+			// Only a refused look is worth another try. Else the 120 s would never end it, as nobody but this request goes on with it here.
+			c.never = true
+			c.watch.Fail(req.Target.VM, err)
+		}
 		return exclusion.Result{}, c.later(errors.Join(err, missing))
 	}
 	if !settled && !slices.ContainsFunc(refusals, func(r error) bool { return errors.Is(err, r) }) { // the store could not be written, say

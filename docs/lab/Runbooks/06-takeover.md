@@ -62,7 +62,7 @@ Each line is a sheet of its own with a second reader. Do not begin one before th
 10. **The inventory, while all runs:** `homelabfs fence-statement` in each guest, the statements to the host at once, and there `hfs-fence inventory`, first as a trial and later with the run of the plan:
    [the steps](../../spec/Takeover/11-broker-process.md#who-writes-the-inventory). Again for each guest that started again, and behind each change of a configuration. Without it the broker stops nothing, and with A lost it is too late.
 11. **The enrolment, while all runs,** by `hfs-fence preflight`: it says which process of the host is which launch. Again after each start of a guest. Bring it to the host, for root alone.
-12. **On the host, three folders for root alone** (0700), outside of the store and with no guest's name in their path: one for the asks and answers (`CALLS`), one for the approvals, one for the plans and inventories. Then one run of `broker-run` with nothing asked:
+12. **On the host, three folders for root alone** (0700), outside of the store and with no guest's name in their path: one for the asks and answers (`CALLS`), one for the approvals, one for the plans and inventories. Then one run of `broker-run` with nothing asked, over the trial inventory of step 10 and a plan from it by `hfs-fence plan` with an attempt that nobody has, both thrown away afterwards:
     it must say *nothing is open, and nothing is asked*.
 
 ## 3. One takeover

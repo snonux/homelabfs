@@ -83,20 +83,20 @@ way to the guests of the test. *Decided under the owner's delegation, the safest
 
 `hfs-fence broker-run -store DIR -copy DIR -plans FILE -enrolment FILE -inventory FILE -cluster FILE -calls DIR [-approvals DIR] [-end-unproven OPERATION] -apply`
 
-1. **One run answers every ask that lies in `CALLS/ask`** and has no answer, ends what is open as above, and ends. At most one ask at a time is a stop. With nothing asked and nothing open it takes no lock and reads no key. Each
+1. **One run answers every ask that lies in `CALLS/ask`** and has no answer, ends what is open as above, and ends. A request that stays open ends the round, so no other guest is stopped beside it. With nothing asked and nothing open it takes no lock and reads no key. Each
    file and folder is root's and writable by nobody else, as are the directories above it.
 2. **The plan** comes from `hfs-fence plan -run UUID -attempt UUID -allowlist FILE -inventory FILE -cluster FILE -out FILE`. It names each enrolled guest with all that the inventory finds there, and prints that for the person who
-   approves. Its `plan_sha256` is the digest of just that. So an approval is for these guests with these roles, and an inventory that finds more later is refused. A guest in the plan is no guest that may be stopped: that takes the approval.
+   approves. Its `plan_sha256` is the digest of just that, and `broker-run` refuses a plans file in which the two do not fit: make another plan and another approval, never edit it. So an approval is for these guests with these roles, and an inventory that finds more later is refused. A guest in the plan is no guest that may be stopped: that takes the approval.
 3. **The approval is the very file that the person wrote for the node** (`approval/ATTEMPT-NUMBER`), and **a person brings it** into `-approvals`, never the script that carries the asks. The request names its digest, length and number. The
    Authorizer reads the file anew at each look and wants the same attempt, run, plan and launch in it. **One number of an attempt is for one request**, whatever became of that and whatever the file says now: the requests in the store
    tell, so another run knows it too. To take an approval back, take the file away: nothing more is sent then.
-4. **What a person can still bring is waited for or left; what the broker or the host says is an answer.** A missing approval or inventory: the run waits without the lock, says for what, and goes on when it is there. A run that is not in the plans
-   file, no `-approvals`, an inventory that is missing for a question: the ask stays without an answer and the run names it at its end. A refusal is written as an answer, and the node goes on in its own way.
-   A request that was accepted and not ended is never answered with an error, as that would say that nothing is under way: the next run goes on with it.
+4. **What a person can still bring is waited for or left; what the broker or the host says is an answer.** A missing approval or inventory: the run waits without the lock, says for what, and goes on when it is there. A request or a run that the plans
+   file does not have, no `-approvals`, an inventory that is missing for a question: the ask stays without an answer and the run names it at its end. A refusal is written as an answer, and the node goes on in its own way.
+   A request that was accepted and not ended is never answered with an error, as that would say that nothing is under way: the next run goes on with it. If the broker cannot go on with it for another reason than a refused look, this run leaves its guest alone and ends.
 5. **Before a new request is recorded** it asks the host whether the launch guard is closed at **every** enrolled guest, and has the launch watched (`arm`). If nobody watches it and nobody saw its end, a stop would prove nothing: it refuses, and
    the guest runs on. So a guest that ended by itself before the first run is proven only by its [next start](04-rc14-rc15-rc04-accept-loss.md#a-later-start-of-the-guest).
-6. **A recorded exit whose documents went away** after the stop is kept as step 3 says, also one of this very run: it gives the lock back and waits, and each new broker process begins the 120 s anew. `-end-unproven` with the 16 digits that
-   `broker-show` prints gives up that one: it ends `UNKNOWN` after 120 s, unless the documents are there after all.
+6. **A recorded exit whose documents went away** after the stop is kept as step 3 says, also one of this very run: it gives the lock back and waits, and each new broker process begins the 120 s anew. An inventory that **is** there and finds a role that the plan does not have is no missing document: the exit then ends `UNKNOWN` after 120 s. `-end-unproven` with the 16 digits that
+   `broker-show` prints gives up that one, if its exit is recorded without a proof: it ends `UNKNOWN` after 120 s, unless the documents are there after all.
 7. **The exit code** is 0 only if nothing is open, each ask is answered, and no answer is an error or `UNKNOWN`. *No stop is recorded* is an ordinary answer.
 8. It is ended by Ctrl-C or killed at any time: the next run goes on. While it holds the lock no guest starts.
 
@@ -108,11 +108,13 @@ way to the guests of the test. *Decided under the owner's delegation, the safest
 **How the asks travel.** As root on the host, before each run, with `FENCE` of the controller's node; the approval is not among them:
 
 ```sh
-ssh NODE 'cd FENCE/ask && set -- $(ls) && [ $# -gt 0 ] && exec tar -cf - "$@"' | tar -xkof - -C CALLS/ask
+d=$(mktemp -d CALLS/new.XXXXXX)
+ssh NODE 'cd FENCE/ask && set -- $(ls) && [ $# -gt 0 ] && exec tar -cf - "$@"' | tar -xof - -C "$d" && mv -n "$d"/* CALLS/ask/
+rm -r "$d"
 hfs-fence broker-run ... -apply
 ```
 
-An ask that is half written has a name that `ls` does not show. And back, for each file in `CALLS/answer` that the node does not have: write it into `FENCE/answer` under a name that begins with `.new-`, as the user of the daemon with mode 0600, and rename it. The node takes a file only by its whole name. A run
+Nothing asked is an error of `tar`, and changes nothing. The folder between keeps an ask that was cut on its way out of `ask`; one that is half written at the node has a name that `ls` does not show. And back, for each file in `CALLS/answer` that the node does not have: write it into `FENCE/answer` under a name that begins with `.new-`, as the user of the daemon with mode 0600, and rename it. The node takes a file only by its whole name. A run
 answers all that is there in seconds, but for a stop. Asks of an attempt that is over go from `CALLS/ask` by hand, before the next run: **a request that lies there still counts if its approval does.**
 
 ## Who writes the inventory

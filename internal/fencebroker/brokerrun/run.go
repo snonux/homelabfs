@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"slices"
 	"time"
 
@@ -70,7 +69,7 @@ type run struct {
 	// fresh are the exits without a stored proof that this session began with, nil outside of one. The 120 s of each count from its start, so one
 	// that comes later is left to the next session.
 	fresh map[record.Hash]bool
-	left  map[string]error // asks by their names that this run does not answer
+	tried map[string]error // asks by their names that the broker could not answer, so this run leaves them
 	wrong []error          // what the operator has to know at the end, beside what is left
 	said  string           // the last wait
 }
@@ -80,13 +79,14 @@ type sight struct {
 	brokerend.Sight
 	now   []brokerfiles.Ask // can be answered in a session
 	waits []error           // for a document, or for the end of an operation
+	left  []error           // asks that this run does not answer, as things are now
 }
 
 func (v sight) work() bool { return len(v.now) > 0 || len(v.Can) > 0 }
 
 // Do ends when there is nothing left that it can do. Nil means that nothing is open, each ask is answered, and none with an error or UNKNOWN.
 func (r Run) Do(ctx context.Context) error {
-	e := &run{Run: r, left: map[string]error{}}
+	e := &run{Run: r, tried: map[string]error{}}
 	e.watch = brokerend.Watch{Synchronized: r.Synchronized, Clock: r.Clock, Plans: r.Plans,
 		Ready: func(o fencebroker.OpenOperation) bool { return e.ready(ctx, o) }}
 	first := true
@@ -99,8 +99,8 @@ func (r Run) Do(ctx context.Context) error {
 		if err != nil {
 			return e.end(err)
 		}
-		if first && r.Unproven != "" && !slices.ContainsFunc(v.Open, e.givenUp) {
-			return refusal(fmt.Errorf("no operation %s is open", r.Unproven))
+		if first && r.Unproven != "" && !slices.ContainsFunc(v.Open, func(o fencebroker.OpenOperation) bool { return e.givenUp(o) && o.Exit && !o.Proof }) {
+			return refusal(fmt.Errorf("no operation %s is open whose exit is recorded without a proof", r.Unproven))
 		}
 		first = false
 		switch {
@@ -127,11 +127,7 @@ func (e *run) end(err error) error { return errors.Join(append(e.wrong, err)...)
 
 // rest is the end of a run that can do nothing more.
 func (e *run) rest(v sight) error {
-	why := slices.Clone(v.Stays)
-	for _, name := range slices.Sorted(maps.Keys(e.left)) {
-		why = append(why, fmt.Errorf("%s is not answered: %w", name, e.left[name]))
-	}
-	if len(why) > 0 {
+	if why := append(slices.Clone(v.Stays), v.left...); len(why) > 0 {
 		return e.end(refusal(errors.Join(why...)))
 	}
 	if len(e.wrong) > 0 {
@@ -213,16 +209,16 @@ func (e *run) look(ctx context.Context, s fencebroker.Reader) (v sight, err erro
 		return v, refusal(err)
 	}
 	if unread != nil {
-		e.left["what cannot be read"] = unread
+		v.left = append(v.left, unread)
 	}
 	for _, q := range asks {
-		if e.left[q.Name] != nil {
-			continue
+		wait, never := error(nil), e.tried[q.Name]
+		if never == nil {
+			wait, never = e.needs(ctx, v.Sight, q)
 		}
-		wait, never := e.needs(ctx, v.Sight, q)
 		switch {
 		case never != nil:
-			e.left[q.Name] = never
+			v.left = append(v.left, fmt.Errorf("%s is not answered: %w", q.Name, never))
 		case wait != nil:
 			v.waits = append(v.waits, fmt.Errorf("%s: %w", q.Name, wait))
 		default:
@@ -244,7 +240,7 @@ func (e *run) needs(ctx context.Context, v brokerend.Sight, q brokerfiles.Ask) (
 		if !e.planned(s.Run) {
 			return nil, fmt.Errorf("the plans file has no run %v", s.Run)
 		}
-		return behind(v, func(o fencebroker.OpenOperation) bool { return o.Target.VM == s.Target.VM })
+		return e.behind(v, func(o fencebroker.OpenOperation) bool { return o.Target.VM == s.Target.VM })
 	case brokerfiles.Submit:
 		return e.needsStop(ctx, v, q.Body)
 	}
@@ -267,29 +263,29 @@ func (e *run) needsStop(ctx context.Context, v brokerend.Sight, raw []byte) (wai
 	if e.Approval == nil {
 		return nil, errNoApprovals
 	}
-	if !e.planned(req.Run) {
-		return nil, fmt.Errorf("the plans file has no run %v", req.Run)
+	if err := fencebroker.Planned(e.Plans, req); err != nil { // the broker would not even go on with it; what is open under it ends all the same
+		return nil, fmt.Errorf("the plans file: %w", err)
 	}
 	d := record.Hash(sha256.Sum256(raw))
-	if wait, never := behind(v, func(o fencebroker.OpenOperation) bool { return o.Request != d }); wait != nil || never != nil {
+	if wait, never := e.behind(v, func(o fencebroker.OpenOperation) bool { return o.Request != d }); wait != nil || never != nil {
 		return wait, never
 	}
 	own := func(o fencebroker.OpenOperation) bool { return o.Request == d }
 	if slices.ContainsFunc(v.Open, own) && !slices.ContainsFunc(v.Can, own) {
-		return behind(v, own)
+		return e.behind(v, own)
 	}
 	return e.documents(ctx, req), nil
 }
 
 // behind is for an ask that has to wait until the operations that which names have ended.
-func behind(v brokerend.Sight, which func(fencebroker.OpenOperation) bool) (wait, never error) {
+func (e *run) behind(v brokerend.Sight, which func(fencebroker.OpenOperation) bool) (wait, never error) {
 	for _, o := range v.Open {
 		if !which(o) {
 			continue
 		}
 		is := func(x fencebroker.OpenOperation) bool { return x.Request == o.Request }
 		err := fmt.Errorf("operation %x is open", o.Request[:8])
-		if !slices.ContainsFunc(v.Can, is) && !slices.ContainsFunc(v.Waits, is) {
+		if !slices.ContainsFunc(v.Can, is) && (e.Approval == nil || !slices.ContainsFunc(v.Waits, is)) {
 			return nil, fmt.Errorf("%w, and this run cannot end it", err)
 		}
 		wait = errors.Join(wait, err)

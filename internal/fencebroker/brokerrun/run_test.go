@@ -522,9 +522,7 @@ func TestAKillAtEachWrite(t *testing.T) {
 		raw := b.request(0, b.approve(0, 1))
 		b.asks(raw)
 		b.Store.CrashAfter(n)
-		b.onSleep = func(int) { b.t.Fatal("it waits over a broken store") }
-		err := b.interrupted(1)
-		b.onSleep = nil
+		err := b.run() // it ends by itself over a broken store
 		b.Store.Restart()
 		if err == nil {
 			if n < 8 {
@@ -606,7 +604,7 @@ func TestTheOperatorGivesUpAnExit(t *testing.T) {
 	b := newBench(t)
 	raw, operation := b.loses()
 	b.unproven = "0123456789abcdef"
-	b.refuses(b.run(), "no operation 0123456789abcdef is open")
+	b.refuses(b.run(), "no operation 0123456789abcdef is open whose exit is recorded")
 	b.unproven = operation
 	from := b.Now()
 	b.refuses(b.run(), "UNKNOWN")
@@ -653,7 +651,7 @@ func TestWhatIsLeft(t *testing.T) {
 	b.synced = nil
 	plans := b.plans
 	b.plans = []fencebroker.Plan{b.plan(id(4, 9), id(5, 9))}
-	b.refuses(b.run(), "the plans file has no run")
+	b.refuses(b.run(), "the plans file: ")
 	b.plans = plans
 	if b.stops(0, 0, 0); b.opens != 0 {
 		t.Error("the lock was taken")

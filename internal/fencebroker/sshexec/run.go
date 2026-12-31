@@ -55,6 +55,11 @@ func (c cli) brokerRun(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	for _, p := range approved {
+		if err := brokerend.CheckDigest(p); err != nil {
+			return err
+		}
+	}
 	host, err := c.way(enrolment, store, copied)
 	if err != nil {
 		return err
