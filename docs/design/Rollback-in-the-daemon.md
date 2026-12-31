@@ -4,7 +4,7 @@
 > takes, what each of `L1` to `L7` does with real disks and a real etcd, what stays shut for good, what is refused.
 > **When:** before work on `or3`, the restore of a set, an authority that begins with files, or S01 step 5 and S02 of `cb5`.
 > **Sections:** The short version; Why a new first authority; The steps; The commands in order (the runbook); As built with R6; The restored authority; What keeps the old history out;
-> Crashes; What is lost, and the word for it; A disk that is lost; What is refused; What changes in the spec; Slices; Decisions. This summary is not normative; the text below decides, and above it
+> Crashes; What is lost, and the word for it; A disk that is lost; What is refused; What changes in the spec; Slices; Seen in VMs; Decisions. This summary is not normative; the text below decides, and above it
 > [the rollback rules](../spec/Backup-policy/03-stale-clients-restore-sn09-sn10.md#rollback-through-restore_baseline) and
 > [`L1` to `L7`](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md#accept-loss-command).
 
@@ -322,7 +322,20 @@ Openly, with the slice that builds it (M7):
 | R4 | etcd: `L2`, `L7`, supersede, the refusals under a hold | contract tests over memory and a real etcd, races with a takeover before and behind `L2`. *Built 2026-12-31* (`internal/coord/rollback.go`); `rollback-plan` and `rollback-run` use it |
 | R5 | `rollback-state`, `rollback-shut`, `rollback-retire` | starts of a daemon on a shut directory, also one that had opened the file; a crash at each write. *Built 2026-12-31* (`internal/recovery/rollback/olddir`, `internal/cluster/shut.go`) |
 | R6 | plan with terms, approve, run, install; the machine | every step cut in two; the whole way with three real daemons; begin again before and behind the commit. *Built 2026-12-31*: [the commands](#the-commands-in-order), `internal/recovery/rollback`, `internal/daemoncli/rollback_plan.go` and `rollback_run.go` |
-| R7 | S01 step 5 and S02 in VMs with real ZFS and a Linux client | `cb5` |
+| R7 | S01 step 5 and S02 in VMs with real ZFS and a Linux client | *Passed 2026-12-31* on three FreeBSD VMs with a Rocky client: [what was seen](#seen-in-vms) |
+
+## Seen in VMs
+
+`TestLabRollbackThreeVMs` (`tools/cloud/takeover.sh`; 18 min, 2026-12-31, on `eb5a9b05b`, its first run). Daemons on ZFS datasets of their own, a real etcd, the stock Linux client, and only the commands above.
+
+- **Back to the set.** Two files were written after the set; the new volume has exactly the files of the set and takes writes at A and at C. From the first statement to the commit: 1 min 49 s.
+- **The old side.** `zfs diff` against a snapshot of the stopped volume: nothing changed in the journals and the data, and in the control directory only what shuts it. A daemon on it does not start.
+- **The client** kept its mounts and one open file: each gets `ESTALE`. It has to mount anew.
+- **An older etcd (S02),** a copy of before the rollback, put under the running new volume: all three gates closed, no write was confirmed, and `etcd-accept` was refused at each node (`ETCD_FORGOT_WHAT_THIS_NODE_SAW`).
+  A second rollback to the same set, with `--supersede` and `--served`, went through (2 min 34 s), and what the first new volume wrote counted as lost.
+- **A takeover behind it,** with A's power cut and a real broker: `FINISHED` 57 s after the command, and C's mount went on.
+
+Not shown there: a power cut in the middle of a rollback (each step is cut in two in one process only), a second pool, and a set that a tool laid out: the test did that. Two rollbacks to one set, never to two sets.
 
 Each slice is off by itself: nothing calls it, or a key that is off by default. R3 is the exception: it is on for the lab mount of all-origin volumes, which is
 off by default itself. R2, R4, R5 and R6 get an independent review.
