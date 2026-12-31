@@ -258,8 +258,8 @@ func TestReview6e3RandomRemovals(t *testing.T) {
 							}
 						}
 					})
-					// Since 6f2 B gives up in memory what lies below the start that it knows, so without its store the evidence can lack that.
-					if errors.Is(err, errNoStart) || errors.Is(err, origintxn.ErrWaiting) && part&(1<<roleB) == 0 {
+					// Since 6f2 B gives up in memory what lies below the start that it knows, so without any store the evidence can lack that.
+					if errors.Is(err, errNoStart) || errors.Is(err, origintxn.ErrWaiting) && part == 0 {
 						waited++
 						continue
 					}
