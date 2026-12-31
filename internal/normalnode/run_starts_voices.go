@@ -119,8 +119,9 @@ func (s *startRound) voiceOf(node record.UUID, x startState) *voice {
 }
 
 // question is what A asks node for now, nil for nothing, and whether node has left a start unanswered for longer than patience. It is
-// the start behind the last one that the node has. If it has all, A tells it of the agreed one
-// (or B of what it may forget) with the newest start again.
+// the start behind the last one that the node has. If it has yet to say that it noted the agreed one, A asks for the last one that it has
+// again: that needs no frame, and B may get the frames of the next one only once its pin goes by what all agree on after this word.
+// If it has all, A tells it of the agreed one (or B of what it may forget) with the newest start again.
 func (s *startRound) question(node record.UUID, x startState, now time.Time, patience time.Duration) (ask *record.OrderStart, late bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -135,6 +136,9 @@ func (s *startRound) question(node record.UUID, x startState, now time.Time, pat
 			return nil, false
 		}
 	} else {
+		if has := slices.IndexFunc(x.kept, func(k keepstore.KeptStart) bool { return k.Serial == v.at }); has >= 0 && v.noted != x.agreed.Digest {
+			i = has
+		}
 		late = v.asked.Digest == x.kept[i].Digest && now.Sub(v.since) > patience
 	}
 	k := x.kept[i]

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -296,5 +297,24 @@ func TestAThirdNodeComesAndGoes(t *testing.T) {
 		w.cut(both)
 		w.checks(both)
 		w.stop()
+	}
+}
+
+// A node that cannot prove the next start yet, as B with a full pin, can still say that it noted the agreed one: A asks it for one that it has.
+func TestTheWordOfANoteNeedsNoLaterStart(t *testing.T) {
+	b, hash := record.UUID{2}, record.Hash{9}
+	k := func(n byte) keepstore.KeptStart {
+		return keepstore.KeptStart{Authority: hash, Serial: uint64(n), Digest: record.Hash{n}}
+	}
+	x := startState{kept: []keepstore.KeptStart{k(1), k(2), k(3), k(4)}, agreed: k(2)}
+	v := &voice{at: 3, noted: record.Hash{1}, asked: k(4)}
+	s := &startRound{hash: hash, partner: b, voices: map[record.UUID]*voice{b: v}}
+	ask, _ := s.question(b, x, time.Now(), time.Minute)
+	if ask == nil || ask.Serial != 3 || ask.Agreed == nil || *ask.Agreed != x.agreed.Digest {
+		t.Fatalf("A asks for %+v", ask)
+	}
+	v.heard(record.OrderStartProven{Serial: 3, Digest: ask.Digest, Agreed: ask.Agreed})
+	if ask, _ = s.question(b, x, time.Now(), time.Minute); ask == nil || ask.Serial != 4 {
+		t.Fatalf("then A asks for %+v", ask)
 	}
 }

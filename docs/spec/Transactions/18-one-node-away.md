@@ -21,6 +21,8 @@ Status: 2026-12-31. Built, off by default ([the key](17-the-key.md)). *Decided u
    one that hangs does not hold B's answer. Each question names the agreed start of now (`OrderStart.Agreed`). The node notes that first and says so in its answer (`OrderStartProven.Agreed`).
    - *When A notes the next one.* Every node keeps it, **and** every node said that it noted the agreed one of before. So of any two nodes' agreed starts the earlier one is still kept by both,
      also if a power cut comes between a note and what it lets go. `Starts.DropOld` therefore keeps all from the last but one noted start on.
+   - *The word of the note needs no later start.* Until a node said it, A asks it for the last start that it already has. Else B, with a full pin, could not get the frames of the next start before
+     its pin moves, and that waits for this very word: a standstill (`TestTheWordOfANoteNeedsNoLaterStart`).
    - *Another digest* of any node ends the making of starts for this authority, also if A and B went on over that start meanwhile. The first word of a node for a start stands. What was answered stays: the journals have all of it from the agreed start on.
    - *The wire* (kinds 58 and 59) got these two fields in place, with no new number of features: no daemon in use ever sent them. A build of before cannot read the new form, and the session ends. So all nodes of a volume with the key run a build with it.
 

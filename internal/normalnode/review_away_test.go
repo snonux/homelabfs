@@ -379,7 +379,12 @@ func TestReviewAwayPinFull(t *testing.T) {
 			if pin == nil {
 				t.Fatal("no pin")
 			}
-			b.partnerPin = pin.Bytes + 40<<10
+			// The step to the next start is at most half of the pin, as in a daemon (startBytes, partnerPinDefault). With a pin smaller than one
+			// step B could never have the frames of the next start.
+			b.partnerPin = pin.Bytes + 300<<10
+			for _, n := range w.nodes {
+				n.r.roles.cfg.runs.starts.bytes = int(b.partnerPin / 2)
+			}
 			denied := 0
 			w.until("a full pin at B, and no room or a slot open at A", func() bool {
 				if p := w.nodes[roleB].r.PartnerPin(); p != nil && p.Full {
@@ -388,7 +393,7 @@ func TestReviewAwayPinFull(t *testing.T) {
 					}
 				}
 				if _, is := w.closure().machine.Holder(); !is {
-					name := fmt.Sprint("fill ", len(w.sofar()))
+					name := fmt.Sprint("fill ", len(w.sofar()), " ", denied)
 					x := w.asks(name)
 					if effect(x.status()) {
 						w.knows(name)
