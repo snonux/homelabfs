@@ -81,7 +81,7 @@
   - [docs/spec/Preferred-owner/](spec/Preferred-owner/) (2 parts, M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Preferred-owner-W6-wiring.md](spec/Preferred-owner-W6-wiring.md) (M): W6 placement request counters at frontend admission (off by default) and the remaining handoff slices.
 - [docs/spec/Transactions.md](spec/Transactions.md) (S): Cross-volume transactions.
-  - [docs/spec/Transactions/](spec/Transactions/) (14 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
+  - [docs/spec/Transactions/](spec/Transactions/) (15 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/spec/Volumes.md](spec/Volumes.md) (M): Volumes and replication-group boundaries.
 - [docs/spec/Public-claims.md](spec/Public-claims.md) (M): Ordinary public bindings and the durable claim ledger.
 - [docs/spec/Logical-views.md](spec/Logical-views.md) (S): Bounded committed owner RAM views.
@@ -194,7 +194,7 @@
 Frozen or superseded, one line per folder. Open a file only when a task names it.
 - [docs/todo-notes/](todo-notes/) (50 files): Notes of each task in TODO.md. (`CLAUDE.md` only points to `AGENTS.md`.)
 - [docs/Status-log.md](Status-log.md) (6 files): README status entries up to 2026-12-17, moved unchanged.
-- [docs/](./) (41 files): Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing, NFS5 daemon keys and `nfs-serve`, NFS6 Linux mount profile, NFS12 open-handle cache (tasks 455 to 955, h55). The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat). In `docs/reviews/`: reports of reviews.
+- [docs/](./) (42 files): Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing, NFS5 daemon keys and `nfs-serve`, NFS6 Linux mount profile, NFS12 open-handle cache (tasks 455 to 955, h55). The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat). In `docs/reviews/`: reports of reviews.
 - [docs/lab/results/](lab/results/) (199 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), NFS7 r1 to r8, old-workspaces r1 to r4, restart r2, fence r2; later runs are live.
 - [docs/lab/](lab/) (32 files): 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2, r3 and r5 and of Rocky's LAN name (`NFS7-lan-pin.md`).
 - [docs/spec/](spec/) (13 files): Specs of the removed retained-9p bridge (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4).

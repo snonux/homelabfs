@@ -51,6 +51,8 @@ type runs struct {
 	head    *record.SelectedRef // the last protected slot, ordinary or phase
 	given   bool                // a phase grant went out
 	wrote   int64               // bytes of all phase frames, in all streams
+	phases  []phaseStart        // of the slots that B may have, in their order
+	let     int64               // of wrote, what B let go (PartnerForgot)
 	row     row                 // what B lacks of it
 	order   record.UUID         // of B's word (PartnerSays); zero: none yet
 	off     error               // no run and no write of A's begins under this authority any more
@@ -165,14 +167,36 @@ func (m *Machine) Spent() bool { return m.gave || m.poisoned }
 // phase slots yet, must refuse. ExportTransfer can (transfer_mixed.go).
 func (m *Machine) GaveRun() bool { return m.runs.gave() }
 
-// RunBytes is what all phase frames have that A wrote under this authority. For work of A's
-// own B retains at most these: the fragment with its grant, the choice, the certificate and
-// the result.
+// phaseStart is one phase slot, and what all phase frames before it have.
+type phaseStart struct {
+	serial uint64
+	wrote  int64
+}
+
+// PartnerForgot says that B holds no phase slot before the one with serial below any more.
+func (m *Machine) PartnerForgot(below uint64) {
+	r := m.runs
+	if r == nil {
+		return
+	}
+	n := slices.IndexFunc(r.phases, func(p phaseStart) bool { return p.serial >= below })
+	if n < 0 {
+		n = len(r.phases)
+		r.let = r.wrote
+	} else {
+		r.let = r.phases[n].wrote
+	}
+	r.phases = slices.Delete(r.phases, 0, n)
+}
+
+// RunBytes is what all phase frames have that A wrote under this authority, but for the slots that
+// B let go. For work of A's own B retains at most these: the fragment with its grant, the choice,
+// the certificate and the result.
 func (m *Machine) RunBytes() int64 {
 	if m.runs == nil {
 		return 0
 	}
-	return m.runs.wrote
+	return m.runs.wrote - m.runs.let
 }
 
 // Head implements origintxn.Order.
@@ -479,6 +503,7 @@ func (t *turn) Grant(slot record.OrderedSlot, volume record.UUID, encode origint
 	if t.granted >= t.request.Slots {
 		return reject(fsapi.Invalid, "phase grant beyond the run's room")
 	}
+	before := t.m.runs.wrote
 	if err := t.m.counted(slot.Serial, func() error {
 		_, err := t.m.place(t.holder(), volume, encode)
 		return err
@@ -486,6 +511,7 @@ func (t *turn) Grant(slot record.OrderedSlot, volume record.UUID, encode origint
 		return err
 	}
 	t.m.gave, t.m.runs.given = true, true
+	t.m.runs.phases = append(t.m.runs.phases, phaseStart{slot.Serial, before})
 	t.slot, t.open, t.toB = slot, true, false
 	t.granted++
 	return nil

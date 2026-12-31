@@ -9,6 +9,7 @@ import (
 	"math"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/checkpoint/startproof"
@@ -60,6 +61,22 @@ type startsConfig struct {
 	old interface {
 		DropOld(ctx context.Context, successor record.Hash) error
 	}
+	round atomic.Pointer[startRound] // of the present round of the catch-up, for roomBelowStarts
+}
+
+// trimsBelowStarts: what lets a frame go is an agreed start, which lets A's memory role and its view
+// go on too (beyondStart, retireBelow). So a trim need not wait for them.
+func (r *runsConfig) trimsBelowStarts(o *CatchUpRetention) bool {
+	_, below := o.Leases.(*startLeaser)
+	return below && r != nil && r.starts != nil
+}
+
+// setStarts makes s what the carrier and A's view ask.
+func (c *CatchUp) setStarts(s *startRound) {
+	c.starts.Store(s)
+	if c.roles.runs != nil && c.roles.runs.starts != nil {
+		c.roles.runs.starts.round.Store(s)
+	}
 }
 
 // dropOld removes the starts and the evidence of takeovers that nobody asks for any more, once this node noted that all
@@ -80,25 +97,43 @@ func (c *startsConfig) dropOld(ctx context.Context, hash record.Hash) error {
 
 // startRound is what one round of the catch-up knows of the starts.
 type startRound struct {
-	hash record.Hash
-	run  *resyncRun // the latest one, or nil. Of the goroutine of the steps
-	next time.Time  // no try of A before it. Of that goroutine too
-	lack string     // of makeStart: what the last try found missing
+	hash    record.Hash
+	partner record.UUID // B
+	run     *resyncRun  // the latest one, or nil. Of the goroutine of the steps
+	next    time.Time   // no try of A before it. Of that goroutine too
+	lack    string      // of makeStart: what the last try found missing
 	// failed is the start that the last try of a node that is not A failed at, and wait the time from there to next.
 	failed record.Hash
 	wait   time.Duration
+	// retired is the slot of the last agreed start below which A's view gave up what it had, again when
+	// the next try is due, and broken a start that contradicts the view: then A makes no more. Of the
+	// steps and of run, as lack.
+	retired uint64
+	again   time.Time
+	keeps   time.Time // since when each try left something
+	broken  error
+	made    time.Time   // when A last tried to make one
+	told    time.Time   // when A last told B that all agree on the newest one
+	counted uint64      // of let, what A's Machine knows
+	stuck   atomic.Bool // the last step to a start, or below one, failed: a full view may expect no room
 
 	mu      sync.Mutex
 	asked   *record.OrderStart          // at a node that is not A: what A last asked for
 	pending keepstore.KeptStart         // at A: the start that not every node has answered
 	since   time.Time                   // when it began to ask for it
 	answers map[record.UUID]record.Hash // what each node said of it
+	let     uint64                      // B's roles hold no slot before it any more (OrderStartProven.Below)
 }
 
 // driveStarts is a step's part. Its work runs beside the steps, one at a time.
 func (c *CatchUp) driveStarts(ctx context.Context, r *catchUpRound, a record.NormalAuthority, hash record.Hash) {
 	cfg := c.roles.runs.starts
 	s := r.starts
+	if c.self == a.Sequencer {
+		if err := c.partnerLet(ctx, s, a); err != nil {
+			c.o.Report("start of a recovery", record.UUID{}, err)
+		}
+	}
 	if s.run != nil && !s.run.over() {
 		return
 	}
@@ -112,13 +147,23 @@ func (c *CatchUp) driveStarts(ctx context.Context, r *catchUpRound, a record.Nor
 		}
 		return
 	}
+	if s.broken != nil {
+		c.o.Report("start of a recovery", record.UUID{}, s.broken)
+		return
+	}
 	last, _ := cfg.store.Last()
-	if agreed, _ := cfg.store.Agreed(); last.Authority == hash && agreed.Digest != last.Digest {
+	agreed, _ := cfg.store.Agreed()
+	if s.retireDue(agreed, hash, time.Now()) {
+		c.runStart(ctx, r, func(ctx context.Context) error { return c.retireBelow(ctx, r, agreed) })
+		return
+	}
+	if last.Authority == hash && agreed.Digest != last.Digest {
 		c.runStart(ctx, r, func(ctx context.Context) error { return c.askForStart(ctx, r, a, last) })
 		return
 	}
-	if now := time.Now(); !now.Before(s.next) && c.startDue(r, last, hash) {
-		s.next = now.Add(cmp.Or(cfg.pause, startPause))
+	now, crowded := time.Now(), c.crowded(last, hash)
+	if (!now.Before(s.next) || crowded && now.Sub(s.made) >= startRetry) && (crowded || c.startDue(r, last, hash)) {
+		s.made, s.next = now, now.Add(cmp.Or(cfg.pause, startPause))
 		c.runStart(ctx, r, func(ctx context.Context) error { return c.makeStart(ctx, r, a) })
 	}
 }
@@ -146,6 +191,23 @@ func (c *CatchUp) startDue(r *catchUpRound, last keepstore.KeptStart, hash recor
 	return lastOf(r.own.OriginSource) >= covered+cmp.Or(c.roles.runs.starts.frames, startFrames)
 }
 
+// crowded: A's view, or the room for phases at B, is half full, and there is something behind the start last. So the
+// next one is due, however little A's stream has grown: without it A refuses every write, or transaction, in the end.
+func (c *CatchUp) crowded(last keepstore.KeptStart, hash record.Hash) bool {
+	cl, err := c.repl.roles.closureFor(hash)
+	if err != nil || cl.trust == nil {
+		return false
+	}
+	if at := cl.runs.gate.tight.Load(); at != 0 && (last.Authority != hash || at > last.Serial) {
+		return true
+	}
+	if !cl.view.HalfFull() {
+		return false
+	}
+	newest, ok := cl.published.Newest()
+	return ok && (last.Authority != hash || newest.Slot.Serial > last.Serial)
+}
+
 // makeStart is A's: the next start, from the last one that all nodes keep.
 func (c *CatchUp) makeStart(ctx context.Context, r *catchUpRound, a record.NormalAuthority) error {
 	p, err := c.startProver(ctx, r, a)
@@ -160,6 +222,7 @@ func (c *CatchUp) makeStart(ctx context.Context, r *catchUpRound, a record.Norma
 		r.starts.next = time.Time{} // the next one may be due already
 	}
 	if !errors.Is(err, startproof.ErrNoPlace) {
+		r.starts.stuck.Store(err != nil)
 		return err
 	}
 	if short == nil {
@@ -168,6 +231,7 @@ func (c *CatchUp) makeStart(ctx context.Context, r *catchUpRound, a record.Norma
 	if r.starts.lack = short.Error(); r.starts.lack != before {
 		return nil // the slot is not over, or a copy is a little behind
 	}
+	r.starts.stuck.Store(true)
 	return fmt.Errorf("no start for want of frames on this disk, and none at the last try: %w", short)
 }
 
@@ -189,11 +253,65 @@ func (c *CatchUp) proveStart(ctx context.Context, r *catchUpRound, a record.Norm
 			return err
 		}
 	}
+	below, err := c.forgetBelow(hash)
+	if err != nil {
+		return err
+	}
+	if m.Base == want.Digest { // it is kept here, or Agree had refused it
+		return c.transport.carrier.controlTo(ctx, a.Sequencer, record.OrderStartProven{Serial: want.Serial, Digest: want.Digest, Below: below})
+	}
 	own, err := p.prove(ctx, a, m)
 	if err != nil && (own == (record.Hash{}) || own == want.Digest) {
 		return err // A's own digest would say that the start is kept
 	}
-	return errors.Join(err, c.transport.carrier.controlTo(ctx, a.Sequencer, record.OrderStartProven{Serial: want.Serial, Digest: own}))
+	return errors.Join(err, c.transport.carrier.controlTo(ctx, a.Sequencer, record.OrderStartProven{Serial: want.Serial, Digest: own, Below: below}))
+}
+
+// forgetBelow lets B's roles forget what lies below the start of which this node noted that all agree. below is that
+// start's slot at B, and zero elsewhere.
+func (c *CatchUp) forgetBelow(hash record.Hash) (below uint64, err error) {
+	at, ok := c.roles.runs.starts.store.Agreed()
+	if !ok || at.Authority != hash {
+		return 0, nil
+	}
+	mine, err := c.repl.partnerForget(hash, at.Serial)
+	if !mine || err != nil {
+		return 0, err
+	}
+	return at.Serial, nil
+}
+
+// partnerLet is A's: it tells B that all agree on the newest start, until B says that it let go what lies below, and then
+// that room is free again (RunGate). The question for the next start would tell B too, but there may never be one: the
+// next one can wait for just this room.
+func (c *CatchUp) partnerLet(ctx context.Context, s *startRound, a record.NormalAuthority) error {
+	agreed, ok := c.roles.runs.starts.store.Agreed()
+	if !ok || agreed.Authority != s.hash {
+		return nil
+	}
+	s.mu.Lock()
+	let := min(s.let, agreed.Serial) // of more A knows nothing
+	s.mu.Unlock()
+	if let > s.counted {
+		cl, err := c.repl.roles.closureFor(s.hash)
+		if err != nil {
+			return err
+		}
+		if err := cl.serial.Sequence(ctx, func(context.Context) error {
+			cl.machine.PartnerForgot(let)
+			return nil
+		}); err != nil {
+			return err
+		}
+		s.counted = let
+	}
+	if last, _ := c.roles.runs.starts.store.Last(); let == agreed.Serial || last.Digest != agreed.Digest || time.Since(s.told) < startRetry {
+		return nil
+	}
+	s.told = time.Now()
+	// An error is no news: B is away, and all that A does without B waits and says so.
+	_ = c.transport.carrier.controlTo(ctx, a.OwnerPartner, record.OrderStart{Serial: agreed.Serial, Base: &agreed.Digest, Digest: agreed.Digest})
+	return nil
 }
 
 // askForStart asks every other node of a for the start last until each has answered, and notes that all agree. A
@@ -209,6 +327,7 @@ func (c *CatchUp) askForStart(ctx context.Context, r *catchUpRound, a record.Nor
 		if own, ok := answers[node]; !ok {
 			silent = append(silent, node)
 		} else if own != last.Digest {
+			s.stuck.Store(true)
 			c.o.Report("start of a recovery", node, madeStart{Authority: last.Authority, Serial: last.Serial, Digest: last.Digest}.differs(own))
 			return nil // for as long as this authority lasts
 		} else {
@@ -226,6 +345,9 @@ func (c *CatchUp) askForStart(ctx context.Context, r *catchUpRound, a record.Nor
 		ask.Base = &last.Predecessor
 	}
 	late := time.Since(s.since) > cmp.Or(cfg.pause, startPause)
+	if late {
+		s.stuck.Store(true) // until a start gives room (retireBelow)
+	}
 	for _, node := range silent {
 		err := fmt.Errorf("%w: no session", ErrNotReady)
 		if l, ok := c.repl.auth.Expected(node); ok {
@@ -289,6 +411,9 @@ func (c *CatchUp) heardStart(from record.UUID, authority record.Hash, payload an
 	case record.OrderStart:
 		s.asked = &p
 	case record.OrderStartProven:
+		if from == s.partner { // what another node says of B's roles would free room that B does not have
+			s.let = max(s.let, p.Below)
+		}
 		if _, said := s.answers[from]; !said && s.answers != nil && p.Serial == s.pending.Serial {
 			s.answers[from] = p.Digest // the first word stands
 		}

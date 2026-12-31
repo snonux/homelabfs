@@ -287,7 +287,7 @@ copy; the set is without repeats and in canonical order. This holds for `C1`, `I
 [joint admission](03-fr3-promotion-and-admission.md#em21-implementation-decisions),
 where the last selected slot is the boundary. A volume without such a slot adds
 nothing. If no volume has one, no promise can be built. So `D1` checks
-this and refuses with `NEEDS_OPERATOR(no-selected-slot)`, before anything is reserved
+this and refuses with `NEEDS_OPERATOR(no-selected-slot)` ([but under a successor](21-a-node-that-comes-back.md#before-the-commit)), before anything is reserved
 or gated: a volume that was never written has no takeover, and a person decides.
 
 Nobody may read the field as the proof of a stop or a close, or as the end of the

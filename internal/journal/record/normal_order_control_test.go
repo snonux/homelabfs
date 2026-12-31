@@ -50,7 +50,7 @@ func TestOrderControlRoundTrip(t *testing.T) {
 		{f.ao, OrderCertificates{Certificates: row}},
 		{f.ao, OrderStart{Serial: 1, Digest: Hash{7}}},
 		{f.ao, OrderStart{Serial: 9, Base: &Hash{7}, Digest: Hash{8}}},
-		{f.oa, OrderStartProven{Serial: 9, Digest: Hash{8}}},
+		{f.oa, OrderStartProven{Serial: 9, Digest: Hash{8}, Below: 9}},
 	} {
 		b, err := EncodeControl(c)
 		if err != nil {
@@ -123,7 +123,7 @@ func TestOrderControlVectors(t *testing.T) {
 		{"certificates", NormalControl{f.ao, OrderCertificates{Certificates: row}}, orderEnvelope(48, f.ao, []byte{0, 0, 0, 2}, length(row[0]), row[0], length(row[1]), row[1]), "fc4a8cb7b1553376bb4758885aa838bbabaa97785e5d714d5a17a1264eaa9307"},
 		{"first start", NormalControl{h, OrderStart{Serial: 3, Digest: Hash(digest)}}, orderEnvelope(58, h, serial, []byte{0}, digest), "003864340a933ca5eadb156ef0d745f8629c42a0f0e7564112ba52bb5d0c4026"},
 		{"next start", NormalControl{h, OrderStart{Serial: 3, Base: &base, Digest: Hash(digest)}}, orderEnvelope(58, h, serial, []byte{1}, base[:], digest), "7066bddebaa4e092fd7895abeb55df37a7d4cad5c1c6b7a2584373d95cda8a3f"},
-		{"proven", NormalControl{h, OrderStartProven{Serial: 3, Digest: Hash(digest)}}, orderEnvelope(59, h, serial, digest), "d7565095d08392d0095175e79dc05669e54c47609607b487ec45dcbb428edf83"},
+		{"proven", NormalControl{h, OrderStartProven{Serial: 3, Digest: Hash(digest), Below: 2}}, orderEnvelope(59, h, serial, digest, []byte{0, 0, 0, 0, 0, 0, 0, 2}), "4a7b3e6b9e6241bee65fa7450bcd0e09acd4246fb3dede7c9267e65c64eaa7fb"},
 	} {
 		sum := sha256.Sum256(c.wire)
 		if got := hex.EncodeToString(sum[:]); got != c.sum {

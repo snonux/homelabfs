@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/url"
 	"os"
 	"os/exec"
@@ -310,7 +309,7 @@ func TestTakeoverEtcdKilled(t *testing.T) {
 	}
 }
 
-// turns holds the transactions of two controllers until both are at etcd, and lets that of the node first in first.
+// turns holds the transactions of two controllers until both have come to etcd, and lets that of the node first in first.
 type turns struct {
 	mu         sync.Mutex
 	first      string
@@ -319,10 +318,10 @@ type turns struct {
 	once       [2]sync.Once
 }
 
-func (x *turns) comes(node string, is bool) (first bool) {
+func (x *turns) comes(node string) (first bool) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	if x.here[node] = is; len(x.here) == 2 && !slices.Contains(slices.Collect(maps.Values(x.here)), false) {
+	if x.here[node] = true; len(x.here) == 2 {
 		x.once[0].Do(func() { close(x.both) })
 	}
 	return node == x.first
@@ -334,15 +333,14 @@ func (x *turns) hears(ctx context.Context, request any, _ *grpc.UnaryServerInfo,
 		return handle(ctx, request)
 	}
 	node := a.Controller.Node.String()
-	first, wait := x.comes(node, true), []chan struct{}{x.both}
+	first, wait := x.comes(node), []chan struct{}{x.both}
 	if !first {
 		wait = append(wait, x.done)
 	}
 	for _, c := range wait {
 		select {
 		case <-c:
-		case <-ctx.Done(): // it asks again
-			x.comes(node, false)
+		case <-ctx.Done(): // it asks again, and has been here all the same: two that ask in turns would wait for each other for good
 			return nil, ctx.Err()
 		}
 	}

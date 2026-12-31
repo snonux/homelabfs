@@ -61,6 +61,9 @@ func (r *nodeReport) installed(ctx context.Context, what uint8, q record.ReportI
 		if err := r.stores(next, q.Manifest.Successor, q.Writes); err != nil {
 			return out, err
 		}
+		if err := r.prepares(ctx, b, next, q); err != nil {
+			return out, err
+		}
 		out.Stored = q.Manifest.Successor
 	}
 	out.At = ref

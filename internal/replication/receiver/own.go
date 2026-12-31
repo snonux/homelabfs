@@ -282,13 +282,17 @@ func (r *Receiver) appendOwn(ctx context.Context, data []byte) (record.NormalRef
 	return r.cfg.Own.Append(ctx, data)
 }
 
-func (r *Receiver) openOwn(ctx context.Context) error {
-	maxBytes := r.cfg.OwnLimits.Instance.Bytes
+// OpeningOf is the first frame of the stream own of self, for whoever has to have one there before a receiver writes.
+func OpeningOf(own record.OriginStream, self record.Launch, limits segment.OriginLimits) record.NormalRecord {
+	maxBytes := limits.Instance.Bytes
 	if maxBytes == 0 {
 		maxBytes = 64 << 20
 	}
-	open := record.NormalRecord{Stream: r.cfg.OwnStream, Sequence: 1, Operation: operationID(r.cfg.OwnStream, 1), Creator: r.cfg.Self, Payload: record.OriginOpen{Segment: r.cfg.OwnStream.Journal, MaximumBytes: uint64(max(maxBytes, 1024))}}
-	data, err := record.EncodeNormal(open)
+	return record.NormalRecord{Stream: own, Sequence: 1, Operation: operationID(own, 1), Creator: self, Payload: record.OriginOpen{Segment: own.Journal, MaximumBytes: uint64(max(maxBytes, 1024))}}
+}
+
+func (r *Receiver) openOwn(ctx context.Context) error {
+	data, err := record.EncodeNormal(OpeningOf(r.cfg.OwnStream, r.cfg.Self, r.cfg.OwnLimits))
 	if err != nil {
 		return err
 	}

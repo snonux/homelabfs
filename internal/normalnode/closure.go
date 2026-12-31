@@ -245,6 +245,10 @@ func (s *roleState) sequencer(a record.NormalAuthority, c *closure, baseline rec
 	view := publishingView{View: c.view, log: c.published}
 	if c.trust != nil {
 		view.later = func() bool { return s.makesRoom(c) }
+		if c.runs != nil {
+			view.later = func() bool { return s.order.repl.roomBelowStarts(c.hash) }
+			c.runs.later = view.later
+		}
 	}
 	config := sequencer.Config{Authority: a, Closure: hex.EncodeToString(a.Closure[:]), Stream: c.serial.Stream(), Baseline: baseline,
 		Planner: planner, View: view, Verifier: c.verifier, Ledger: c.serial.Ledger(), Frames: c.frames, Network: c.published, Budget: c.budget,

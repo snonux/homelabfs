@@ -65,9 +65,13 @@ func (l *coldLab) lastFrame(dir string) (name string, n uint64) {
 // none, and a negative size counts from the end. The daemon of the lab ended cleanly, and a guest that lost its power leaves no note of its ends.
 func (l *coldLab) cutsNext(m, size int) (dir string, cut uint64) {
 	l.t.Helper()
-	dirs := l.ownJournals(m)
-	dir = dirs[len(dirs)-1]
-	name, n := l.lastFrame(dir)
+	var name string
+	var n uint64
+	for _, d := range l.ownJournals(m) { // the youngest is the last one; one with its first frame alone was prepared at I3, and nobody writes there
+		if last, at := l.lastFrame(d); at > 1 {
+			dir, name, n = d, last, at
+		}
+	}
 	raw := l.nextFrame(name)
 	if size < 0 {
 		size += len(raw)
@@ -301,8 +305,9 @@ func TestAColdStartBehindOtherDamage(t *testing.T) {
 // Everything goes down once more in the middle of a cold start behind a cut write, and the power cuts one more write of the node that
 // writes the reports. The next cold start finishes, with both cut ends.
 func TestASecondColdStartBehindACutWrite(t *testing.T) {
-	for _, step := range []string{"C4", "S1", "S2", "S5", "I3"} {
+	for _, step := range []string{"C4", "S1", "S2", "S5", "I3", "I3+"} {
 		t.Run(step, func(t *testing.T) {
+			step, own := strings.CutSuffix(step, "+") // also the frame that I3 prepared is cut
 			l := newColdLab(t)
 			l.allDown()
 			l.cutsNext(2, 100)
@@ -326,6 +331,12 @@ func TestASecondColdStartBehindACutWrite(t *testing.T) {
 			l.noneServes(1, 2)
 			l.goesDown(1)
 			l.goesDown(2)
+			if prepared := l.ownJournals(1); own { // B was asked for I3, and C not yet
+				name, n := l.lastFrame(prepared[len(prepared)-1])
+				if err := os.Truncate(name, 50); err != nil || n != 1 {
+					t.Fatal(name, err)
+				}
+			}
 			l.cutsNext(2, 50)
 			l.cutsNext(1, 0)
 			l.rises(1, 51)

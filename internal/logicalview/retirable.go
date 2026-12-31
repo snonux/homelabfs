@@ -41,3 +41,45 @@ func (s *Store) Retirable(cut record.SelectedRef) (claims []Claim, files []stora
 	slices.SortFunc(files, func(a, b storage.Snapshot) int { return compareID(a.Image.Volume, b.Image.Volume) })
 	return claims, files, true
 }
+
+// NewestAt is the cut of the version that the view had at the slot serial: the newest one that it
+// keeps up to there. The slots between the two changed no file. ok is false if it keeps none, or
+// only the baseline, or gave that version up: an older one can still be pinned.
+func (s *Store) NewestAt(serial uint64) (cut record.SelectedRef, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, v := range s.versions {
+		if v.cut != nil && v.cut.Slot.Serial <= serial && (!ok || v.cut.Slot.Serial > cut.Slot.Serial) {
+			cut, ok = *cloneCut(v.cut), true
+		}
+	}
+	if d := s.frontiers.Durable; ok && d != nil && cut.Slot.Serial < d.Slot.Serial {
+		return record.SelectedRef{}, false
+	}
+	return cut, ok
+}
+
+// Selected is the cut from which the next stage descends (Descender), or nil before the first one.
+func (s *Store) Selected() *record.SelectedRef {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.selected == nil { // closed
+		return nil
+	}
+	return cloneCut(s.selected.cut)
+}
+
+// Open reports a staged claim of a slot up to serial that is not selected yet: the view may still show it.
+func (s *Store) Open(serial uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.pending
+	return p != nil && p.next.cut == nil && p.claim.Stage.Slot.Serial <= serial
+}
+
+// HalfFull reports that half of the claims or of the versions are taken: it is time to retire some.
+func (s *Store) HalfFull() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return 2*len(s.claims) >= s.config.Limits.Claims || 2*len(s.versions) > s.config.Limits.Versions
+}

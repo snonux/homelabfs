@@ -1,0 +1,56 @@
+# Cross-volume transactions, part 15: the memory below an agreed start (r15 slice 6f)
+
+> **What:** what A's view, its frames, its engine and the memory roles of A and B forget once all nodes agree on a start.
+> **When:** before changing `normalnode/run_retire.go`, `origintxn/forget.go`, `CatchUp.holds` or what makes a start due.
+
+Status: 2026-12-30. Items 1 to 6 are built, off by default: no daemon sets `runs`.
+[Part 12](12-a-checkpoint-while-a-runs.md), items 15 to 17, has what this rests on.
+
+1. **Why.** A's view keeps a claim for each write and a version for each write and transaction. It has room for few, and then
+   takes no write any more (`NO_SPACE`). Without transactions a published checkpoint lets them go
+   ([Core-client-retirement](../../design/Core-client-retirement.md)). With them A publishes none, so an agreed start takes its place.
+
+2. **What the view gives up** (`CatchUp.retireBelow`, at A, once for each agreed start of the authority that runs in each round of the catch-up). All claims up to the start's cut K and the versions
+   before the one that the view had at K, or nothing. K may be a slot without an effect; then the version is the newest one before it.
+   All of this holds, or it is tried again after a second:
+   - A noted that all agree, and reads the start whole from its own disk right before.
+   - The files at K are those of the start, apart from the receipts, whose epochs may differ (part 12, item 9). The start names the operation of
+     each claim that took effect.
+   - A's answers table has the whole answer of each slot, and A's memory role has let each slot of another origin go. A's own writes go too:
+     every node has them in the start, which is more than B's memory.
+   - Nobody took the closure from A. The turn runs under A's stream lock and with A's right.
+
+   The operations stay in the view's ledger, so a repeated request is refused as before. A's frames below that version go too, but for the certificate of a slot directly before a phase slot: the check of each later transaction reads the one before its session's. A reader or an origin that
+   asks for an older slot gets what the answers table has.
+
+3. **A difference ends it.** If the start has other files than the view, or lacks an operation that took effect, clients read something else than a recovery
+   would find. Then A gives nothing up and makes no more starts under this authority, and reports it at each step. So no trim goes beyond this start,
+   on which all agree already. A new round of the catch-up looks again, and finds the same.
+   A view that is only behind is no difference: all disks can have a slot, and so a start too, before A has B's last word about it. While a claim up to K is still
+   open, A tries it again. A transaction needs no such rule: a start has it only from its RESULT on, which A grants after the view shows it.
+
+4. **The memory roles and the trim.** A role lets a slot go once this node's own copy has its frames. A trim may take
+   those first, and then the copy could never prove them: for that reason a trim and the retirement exclude each other without starts. Below an agreed start a frame
+   that a trim took counts as held (`beyondStart`), at A and at B, also if the trim took only a part of the slot. What it was cannot be compared any more, and the agreed start decides there.
+   A frame that is still there is read as before, so another one at its place is an error, and the frame at the cut always stays.
+
+5. **When a start is due.** Also when half of the view's claims or versions are taken and something was published behind the last start, however
+   little A's stream grew. A full view says "not yet" (`UNAVAILABLE`) and not `NO_SPACE`, to a write and to a transaction, while a start may still come. It says `NO_SPACE`
+   once the last step failed: a node has not answered for a minute, frames are missing, the start cannot be read, or something kept the claims for a minute. Any other error of the turn says it at once; damage to the frames of a later slot is only reported.
+   Each start writes the images anew where they changed, so a view with room for few claims makes many. A daemon's 64 give one for each 32 writes.
+
+6. **The phases of transactions, and B's receipts** (`origintxn/forget.go`, `CatchUp.forgetPhases`, `Replication.partnerForget`). Below the agreed start's slot K, and never K itself:
+   - *A's engine and origin* forget each phase slot. These stay: the whole exchange of each open session's OPEN and of the affinity, which every later
+     transaction shows again; the grants that a later record names, which are the last floor of each session and the result of each request that no floor covers; and what a
+     slot that stays names. The view may show an older slot than K, if nothing after it had an effect. Then the verifier proves first that the view misses nothing up to K,
+     for nobody can walk there afterwards. If it proved more for a write that is still on its way, that proof is enough, and it stays: the write needs it. K never lies inside a transaction; if it did, nothing would go.
+   - *B's phase role* forgets each slot whose result it accepted, and B its receipts of A's own writes. B does it once it noted durably that all agree, before it answers, and only with its right as
+     the memory and without a seal. So the seal of B is whole only together with A's or B's own store of starts: a recovery that gets B's seal and neither of them waits, and says that a choice is missing. C's store alone may not know yet that all agree.
+   - *Late messages.* A grants slot K only after it has all of the slots before it, so nobody needs an answer about one of those. B ignores a repeat, and A's origin
+     refuses one: a grant that it took again would get a second choice.
+   - *The room at B.* A counts the bytes of the phases that B may hold, up to 64 MiB. B says in its answer below which slot it holds none any more (`OrderStartProven.Below`), and A
+     takes those off, but never above its own agreed start. The question for the next start tells B that all agree on this one. As the next may wait for just this room, A also asks B alone,
+     each second, with the start as its own base, until B has said so. A start is due too when the room is half taken or a transaction found none. Such a transaction gets `UNAVAILABLE`, and `NO_SPACE` as in item 5.
+
+7. **What still grows.** Small entries, as without transactions: the view's ledger of operations and the answers table, one for each slot, and the names of closed sessions. In A's engine
+   also each request that no floor covers, with its result; the client retires those.

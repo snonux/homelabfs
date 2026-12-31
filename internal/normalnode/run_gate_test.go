@@ -21,6 +21,9 @@ import (
 type phaseBytes int64
 
 func (b *phaseBytes) RunBytes() int64 { return int64(*b) }
+func (b *phaseBytes) Head() *record.SelectedRef {
+	return &record.SelectedRef{Slot: record.OrderedSlot{Serial: 7}}
+}
 
 // The gate refuses by name what has no room at B, in the view or on the disk, and a
 // refusal holds nothing back. What a run holds is not there for what can wait.
@@ -64,11 +67,33 @@ func TestRunGateRefusesByName(t *testing.T) {
 	remote := run
 	remote.Remote = true
 	enter(remote, fsapi.Unsupported)
+	tight := func(want uint64) {
+		t.Helper()
+		if got := gate.tight.Load(); got != want {
+			t.Fatalf("with %d bytes at B a start is wanted at %d, not %d", held, got, want)
+		}
+	}
+	tight(0)
 	held = phaseMemory - 1<<20 + 1
 	enter(run, fsapi.NoSpace)
-	held--
+	tight(7)
+	later := true
+	gate.c.Later = func() bool { return later } // a start may still give room
+	enter(run, fsapi.Unavailable)
+	later = false
+	enter(run, fsapi.NoSpace)
+	held, later = 0, true
+	huge := run
+	huge.Bytes = phaseMemory + 1
+	enter(huge, fsapi.NoSpace) // no start helps
+	gate.c.Later, held = nil, phaseMemory-1<<20
 	enter(run, nil)
 	gate.Leave(run)
+	tight(7)
+	held = phaseMemory / 2
+	enter(run, nil)
+	gate.Leave(run)
+	tight(0)
 	space.Free = 0
 	enter(origintxn.RunRequest{Remote: true}, nil) // it writes nothing
 	space.Free = floor + need
