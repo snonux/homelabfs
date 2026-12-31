@@ -282,23 +282,28 @@ func namesIn(ctx context.Context, disk evidenceDisk, dir string) (out []string, 
 }
 
 func (s reportSeals) read(ctx context.Context, name string, most int64) (_ []byte, retErr error) {
-	info, err := s.root.Stat(ctx, name)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode.IsRegular() || info.Size > most {
-		return nil, fmt.Errorf("normalnode: %s is no seal of a report, or there are too many: %w", name, survey.ErrTooLarge)
-	}
-	f, err := s.root.Open(ctx, name, os.O_RDONLY, 0)
+	f, size, err := s.open(ctx, name, most)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { retErr = errors.Join(retErr, f.Close()) }()
-	raw := make([]byte, info.Size)
+	raw := make([]byte, size)
 	if n, err := f.ReadAt(ctx, raw, 0); n != len(raw) {
 		return nil, errors.Join(err, io.ErrUnexpectedEOF)
 	}
 	return raw, nil
+}
+
+func (s reportSeals) open(ctx context.Context, name string, most int64) (vfs.File, int64, error) {
+	info, err := s.root.Stat(ctx, name)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !info.Mode.IsRegular() || info.Size > most {
+		return nil, 0, fmt.Errorf("normalnode: %s is no seal of a report, or there are too many: %w", name, survey.ErrTooLarge)
+	}
+	f, err := s.root.Open(ctx, name, os.O_RDONLY, 0)
+	return f, info.Size, err
 }
 
 var errSealDamaged = errors.New("normalnode: the seal of a report is damaged")

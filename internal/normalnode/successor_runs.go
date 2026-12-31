@@ -7,8 +7,10 @@ package normalnode
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"slices"
 	"sync/atomic"
@@ -17,7 +19,9 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
 	"git.buetow.org/homelabfs/internal/storage"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 // inheritedRuns is the part of a succession with transactions. A node that was started again behind the takeover has no start: it has
@@ -86,17 +90,35 @@ func (k *succession) image() *storage.Image {
 }
 
 func begunBefore(t origintxn.Takeover) bool {
-	if len(t.Predecessors) > 1 || t.Start != (record.Hash{}) {
-		return true
+	any := slices.ContainsFunc[[][]byte]
+	return begunBy(t, slices.ContainsFunc(t.Journals, func(j origintxn.Journal) bool { return any(j.Frames, slotted) }) ||
+		slices.ContainsFunc(t.Equivalents, func(e origintxn.Equivalent) bool { return any(e.Frames, slotted) })) // the copies of the lost node's journal are here
+}
+
+func begunBy(t origintxn.Takeover, frames bool) bool {
+	return frames || len(t.Predecessors) > 1 || t.Start != (record.Hash{})
+}
+
+func slotted(raw []byte) bool {
+	highest := map[record.Hash]uint64{}
+	return raise(highest, raw) == nil && len(highest) > 0
+}
+
+// keptEvidence is what the evidence for the authority hash names, and whether an authority before had a slot. The store of a daemon has not all of
+// it in memory for that.
+func keptEvidence(ctx context.Context, kept takeovers, hash record.Hash) (named namedStart, begun, ok bool, err error) {
+	var t origintxn.Takeover
+	if s, scans := kept.(interface {
+		Scan(context.Context, record.Hash, func([]byte) error) (origintxn.Takeover, bool, error)
+	}); scans {
+		t, ok, err = s.Scan(ctx, hash, func(raw []byte) error { begun = begun || slotted(raw); return nil })
+	} else if t, ok, err = kept.Load(ctx, hash); ok && err == nil {
+		begun = begunBefore(t)
 	}
-	slotted := func(frames [][]byte) bool {
-		return slices.ContainsFunc(frames, func(raw []byte) bool {
-			highest := map[record.Hash]uint64{}
-			return raise(highest, raw) == nil && len(highest) > 0
-		})
+	if err != nil {
+		return named, false, false, fmt.Errorf("%w: %w", errStoreUnread, err)
 	}
-	return slices.ContainsFunc(t.Journals, func(j origintxn.Journal) bool { return slotted(j.Frames) }) ||
-		slices.ContainsFunc(t.Equivalents, func(e origintxn.Equivalent) bool { return slotted(e.Frames) }) // the copies of the lost node's journal are here
+	return namedStart{hash, t.Start}, begunBy(t, begun), ok, nil
 }
 
 // lacksForRuns is lacksForServing under an authority with transactions, for what a person can know before anything is closed.
@@ -163,7 +185,7 @@ func (n *Node) takesRuns(ctx context.Context, hash record.Hash) error {
 	has, err := roles.beginsAt(*named)
 	if err == nil && !has {
 		var ok bool
-		if _, ok, err = n.brought(ctx, hash); err == nil && !ok {
+		if ok, err = n.brought(ctx, hash); err == nil && !ok {
 			return nil // it is looked for again
 		}
 		if err == nil {
@@ -203,23 +225,19 @@ func (s *roleState) beginsAt(named namedStart) (bool, error) {
 func (n *Node) takesEvidence(ctx context.Context, hash record.Hash) (*namedStart, error) {
 	roles := n.repl.roles
 	kept := roles.cfg.runs.takeovers
-	t, ok, err := kept.Load(ctx, hash)
+	named, begun, ok, err := keptEvidence(ctx, kept, hash)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errStoreUnread, err)
+		return nil, err
 	}
 	if !ok {
-		switch t, ok, err = n.besideSeals(ctx, hash); {
+		switch ok, err = n.besideSeals(ctx, hash, kept); {
 		case errors.Is(err, errEvidenceDamaged): // a base that a person brought is as good, and L1 of the next takeover compares it
 			damaged := err
-			if t, ok, err = n.brought(ctx, hash); err != nil || !ok {
+			if ok, err = n.brought(ctx, hash); err != nil || !ok {
 				err = errors.Join(damaged, err)
 			}
-		case err != nil:
-			return nil, err
-		case ok:
-			err = kept.Keep(ctx, t)
-		default:
-			t, ok, err = n.brought(ctx, hash)
+		case err == nil && !ok:
+			ok, err = n.brought(ctx, hash)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("normalnode: keep what authority %x began from: %w", hash[:6], err)
@@ -227,11 +245,14 @@ func (n *Node) takesEvidence(ctx context.Context, hash record.Hash) (*namedStart
 		if !ok {
 			return nil, nil
 		}
+		if named, begun, ok, err = keptEvidence(ctx, kept, hash); err != nil || !ok {
+			return nil, err
+		}
 	}
 	if roles.succeeds(hash) == nil {
-		roles.inherited.Store(&succession{hash: hash, runs: &inheritedRuns{begun: begunBefore(t)}, limits: settingsOf(roles.cfg).limits})
+		roles.inherited.Store(&succession{hash: hash, runs: &inheritedRuns{begun: begun}, limits: settingsOf(roles.cfg).limits})
 	}
-	return &namedStart{hash, t.Start}, nil
+	return &named, nil
 }
 
 // hasBaseOf is whether the next takeover finds here what the authority a began with.
@@ -250,27 +271,62 @@ func (s *roleState) keptRunsOf() *record.Hash {
 	return s.keptRuns.Load()
 }
 
-// besideSeals finds the evidence of the attempt that brought the authority hash, which the kept activation names.
-func (n *Node) besideSeals(ctx context.Context, hash record.Hash) (t origintxn.Takeover, ok bool, err error) {
+// besideSeals keeps the evidence of the attempt that brought the authority hash, which the kept activation names. ok is false if there is none.
+func (n *Node) besideSeals(ctx context.Context, hash record.Hash, kept takeovers) (ok bool, err error) {
 	if n.takeover.successors == nil {
-		return t, false, nil
+		return false, nil
 	}
 	x, ok, err := n.takeover.successors.KeptActivation()
 	if err != nil || !ok || x.Authority != hash {
-		return t, false, err
+		return false, err
 	}
-	t, _, err = reportSeals{n.takeover.root, x.Attempt}.readEvidence(ctx)
+	err = reportSeals{n.takeover.root, x.Attempt}.handsEvidence(ctx, kept, hash)
 	if errors.Is(err, fs.ErrNotExist) {
-		return t, false, nil
+		return false, nil
 	}
+	return err == nil, err
+}
+
+// handsEvidence brings what lies beside the seals into the store kept, a part at a time if that takes it so.
+func (s reportSeals) handsEvidence(ctx context.Context, kept takeovers, hash record.Hash) (retErr error) {
+	to, parts := kept.(interface {
+		KeepFrom(ctx context.Context, r io.Reader, size int64, successor, digest record.Hash) error
+	})
+	if !parts {
+		t, _, err := s.readEvidence(ctx)
+		if err != nil {
+			return err
+		}
+		if of, err := record.NormalAuthorityHash(t.Successor); err != nil || of != hash {
+			return errors.Join(fmt.Errorf("normalnode: what lies beside the seals of attempt %s is of authority %x: %w", s.attempt, of[:6], fsapi.Stale), err)
+		}
+		return kept.Keep(ctx, t)
+	}
+	f, size, err := s.open(ctx, s.evidence(), maxEvidence+sha256.Size)
 	if err != nil {
-		return t, false, err
+		return err
 	}
-	of, err := record.NormalAuthorityHash(t.Successor)
-	if err == nil && of != hash {
-		err = fmt.Errorf("normalnode: what lies beside the seals of attempt %s is of authority %x: %w", x.Attempt, of[:6], fsapi.Stale)
+	defer func() { retErr = errors.Join(retErr, f.Close()) }()
+	var digest record.Hash
+	size -= sha256.Size
+	if size <= 0 {
+		return fmt.Errorf("%w: %s", errEvidenceDamaged, s.evidence())
 	}
-	return t, err == nil, err
+	if n, err := f.ReadAt(ctx, digest[:], size); n != len(digest) {
+		return errors.Join(err, io.ErrUnexpectedEOF)
+	}
+	sum := sha256.New() // a node tries again and again, and need not write what is damaged
+	if _, err := io.Copy(sum, vfs.NewFileReader(ctx, f, size)); err != nil {
+		return err
+	}
+	if record.Hash(sum.Sum(nil)) != digest {
+		return fmt.Errorf("%w: %s", errEvidenceDamaged, s.evidence())
+	}
+	err = to.KeepFrom(ctx, vfs.NewFileReader(ctx, f, size), size, hash, digest)
+	if errors.Is(err, keepstore.ErrNotEvidence) {
+		return fmt.Errorf("%w: %s: %w", errEvidenceDamaged, s.evidence(), err)
+	}
+	return err
 }
 
 var errEvidenceDamaged = fmt.Errorf("%w: the evidence of a successor beside it", errSealDamaged)

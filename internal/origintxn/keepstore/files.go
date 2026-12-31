@@ -52,6 +52,8 @@ type files struct {
 	first  int      // the number of the first record that belongs to the store; those before it were removed
 	stale  []string // files of removed records that a cut left
 	err    error
+	// look reads a record at the opening and gives its size, for a kind that is not handed over in one piece.
+	look func(ctx context.Context, name string, room int64) (int64, error)
 }
 
 // open opens or creates the directory and hands each record to read once, in order. It syncs the
@@ -147,21 +149,31 @@ func (s *files) put(ctx context.Context, records [][]byte) error {
 		}
 	}
 	for _, f := range fresh {
-		if err := ctx.Err(); err != nil {
-			return err // what is written so far is a beginning, and is durable
+		if err := s.publish(ctx, f.digest, int64(len(f.raw)), func(ctx context.Context, name string) error {
+			return vfs.PublishFile(ctx, s.b, path.Join(s.dir, temporary), name, f.raw, nil)
+		}); err != nil {
+			return err
 		}
-		number := s.first + len(s.names)
-		if number > maxNumber {
-			return fmt.Errorf("keepstore: %w: record %d", ErrFull, number)
-		}
-		name := fmt.Sprintf("%0*d-%s%s", digits, number, f.digest, suffix)
-		// A publication is not cut by ctx: between its steps a sound store would become uncertain.
-		if err := vfs.PublishFile(context.WithoutCancel(ctx), s.b, path.Join(s.dir, temporary), path.Join(s.dir, name), f.raw, nil); err != nil {
-			s.err = fmt.Errorf("keepstore: %w: %w", ErrUncertain, err)
-			return s.err
-		}
-		s.names, s.sizes, s.bytes = append(s.names, name), append(s.sizes, int64(len(f.raw))), s.bytes+int64(len(f.raw))
 	}
+	return nil
+}
+
+// publish makes the next record durable by write, which gets its path. The caller made sure that it has room.
+func (s *files) publish(ctx context.Context, digest string, size int64, write func(ctx context.Context, name string) error) error {
+	if err := ctx.Err(); err != nil {
+		return err // what is written so far is a beginning, and is durable
+	}
+	number := s.first + len(s.names)
+	if number > maxNumber {
+		return fmt.Errorf("keepstore: %w: record %d", ErrFull, number)
+	}
+	name := fmt.Sprintf("%0*d-%s%s", digits, number, digest, suffix)
+	// A publication is not cut by ctx: between its steps a sound store would become uncertain.
+	if err := write(context.WithoutCancel(ctx), path.Join(s.dir, name)); err != nil {
+		s.err = fmt.Errorf("keepstore: %w: %w", ErrUncertain, err)
+		return s.err
+	}
+	s.names, s.sizes, s.bytes = append(s.names, name), append(s.sizes, size), s.bytes+size
 	return nil
 }
 
@@ -178,7 +190,7 @@ func (s *files) list(ctx context.Context) (retErr error) {
 	for {
 		entries, err := d.ReadDir(ctx, 256)
 		for _, e := range entries {
-			if e.Name == temporary || s.drops && e.Name == beginning {
+			if e.Name == temporary || s.drops && e.Name == beginning || s.look != nil && e.Name == arriving {
 				continue // of a write that was cut: never read, and the next write replaces it
 			}
 			if _, ok := numberOf(e.Name); !ok {
@@ -232,6 +244,14 @@ func numberOf(name string) (int, bool) {
 func (s *files) each(ctx context.Context, use func([]byte) error) (total int64, err error) {
 	s.sizes = nil
 	for _, name := range s.names {
+		if s.look != nil {
+			size, err := s.look(ctx, name, s.limits.Bytes-total)
+			if err != nil {
+				return 0, err
+			}
+			total, s.sizes = total+size, append(s.sizes, size)
+			continue
+		}
 		raw, err := s.one(ctx, name, s.limits.Bytes-total)
 		if err != nil {
 			return 0, err

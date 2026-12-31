@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
 	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
@@ -410,6 +412,48 @@ func TestALateTryWaits(t *testing.T) {
 	}{{0, 1, full, full, 1}, {time.Second, 1, nil, full, 1}, {2 * time.Second, 2, full, full, 2}, {lateRunsPause + 3*time.Second, 2, nil, nil, 3}, {lateRunsPause + 4*time.Second, 2, nil, nil, 4}} {
 		if err := l.takes(record.Hash{s.hash}, now.Add(s.after), try(s.gives)); !errors.Is(err, s.want) || tries != s.tries {
 			t.Fatalf("%+v: %v, %d tries", s, err, tries)
+		}
+	}
+}
+
+// What the evidence says is the same whether the store has it in memory at once or reads through it, also where only a frame shows that an
+// authority before had a slot.
+func TestEvidenceSaysTheSameReadThrough(t *testing.T) {
+	x, _, hash := toBeside(t)
+	made, _, err := x.node[0].seals.readEvidence(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(made.Predecessors) != 1 || made.Start != (record.Hash{}) || !begunBefore(made) {
+		t.Fatal("something else than a frame shows it")
+	}
+	none := made // nothing was ever written
+	none.Journals, none.Equivalents = slices.Clone(made.Journals), nil
+	for i := range none.Journals {
+		none.Journals[i].Frames = nil
+	}
+	for what, c := range map[string]struct {
+		t     origintxn.Takeover
+		begun bool
+	}{"with slots": {made, true}, "without": {none, false}} {
+		disk, err := vfs.NewSimulator(vfs.Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		store, err := keepstore.OpenTakeovers(t.Context(), disk, "takeovers", keepstore.Limits{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, ok, err := keptEvidence(t.Context(), store, hash); ok || err != nil {
+			t.Fatal(ok, err)
+		}
+		if err := store.Keep(t.Context(), c.t); err != nil {
+			t.Fatal(err)
+		}
+		for _, kept := range []takeovers{store, oneTakeover{c.t}} {
+			if named, begun, ok, err := keptEvidence(t.Context(), kept, hash); err != nil || !ok || named != (namedStart{authority: hash}) || begun != c.begun {
+				t.Errorf("%s, %T: %+v, %v, %v, %v", what, kept, named, begun, ok, err)
+			}
 		}
 	}
 }
