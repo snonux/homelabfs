@@ -186,7 +186,8 @@ Now A fills its copy itself (`copy_fill.go`, under [D2](../spec/Replication-prot
 A node that stops in order also sends what it has then and waits for the word of the copies, for at most 3 s (`handOver`). A crash does not need
 it. Not helped: a node that is killed with its own slot open ([holder](Core-client-io.md)).
 
-**Tests.** `copy_fill_test.go`, `own_frames_test.go`; `TestWritesGoOnWithoutTheLastFramesOfB` with real daemons.
+**Tests.** `copy_fill_test.go`, `own_frames_test.go`; `TestWritesGoOnWithoutTheLastFramesOfB` with real daemons, and
+`TestLabRowPartnerStopsThreeVMs` in VMs.
 
 ## A copy whose last frame was cut off
 
