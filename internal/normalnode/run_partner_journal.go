@@ -78,22 +78,34 @@ func (k *KeptPartners) never(hash record.Hash) (*keptSet, error) {
 }
 
 // TakeoverKept is what S4 rests on under an authority with transactions: the word about the set that B wrote, from the disk of this
-// node, which has the journals of both since S2. Each node reads it again at S5.
-func (n *Node) TakeoverKept(ctx context.Context, s takeover.Survey) (none survey.KeptWord, err error) {
-	r, done, err := n.reportFor(ctx, s.Promise)
-	if err != nil {
-		return none, err
-	}
-	defer done()
-	return r.keptWord(ctx)
+// node, which has the journals of both since S2. Each node reads it again at S5. The controller asks it of its own node, through the
+// door as every ask.
+func (n *Node) TakeoverKept(ctx context.Context, s takeover.Survey) (survey.KeptWord, error) {
+	id := n.lifetime.Identity()
+	return throughDoor(ctx, n, record.Launch{Node: id.Node, Incarnation: id.Incarnation}, s.Promise, record.ReportSurvey,
+		func(ctx context.Context, r *nodeReport) (survey.KeptWord, error) { return r.keptWord(ctx) })
 }
 
+// keptWord remembers the word for the attempt: the look can take longer than one ask, and the next one gets what it left. Behind S2
+// no record of a set comes any more.
 func (r *nodeReport) keptWord(ctx context.Context) (none survey.KeptWord, err error) {
+	if k := r.memory().kept; k != nil && k.attempt == r.promise.Transition {
+		return k.word, nil
+	}
 	d, _, err := r.standing(ctx)
 	if err != nil {
 		return none, err
 	}
-	return survey.KeptWordOf(r.authority, d.disk.Journals)
+	word, err := survey.KeptWordOf(r.authority, d.disk.Journals)
+	if err == nil {
+		r.memory().kept = &keptOf{r.promise.Transition, word}
+	}
+	return word, err
+}
+
+type keptOf struct {
+	attempt record.UUID
+	word    survey.KeptWord
 }
 
 // take puts the frames in the order of their digests: the roles give them in none.

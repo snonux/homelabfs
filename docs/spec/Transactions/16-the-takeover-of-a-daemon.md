@@ -63,7 +63,7 @@ Status: 2026-12-31. Design; the steps in item 8 say what is built. Until all are
    | 7b, first half | the evidence from the survey of the pair, whole journals only; the rule for a lost A (`RecoverInput.Lost`, `selection.OwnKept`); cut ends from the reports | 2026-12-31 (`run_pair_evidence.go`), which refuses a trimmed journal; no caller |
    | 7b, second half | the agreed start in the reports, and `AsksLast` raised; journals that a trim cut below it | |
    | 7c | the setting in the authority; `S4` always reads the set, as each node does at `S5`; `L1` to `M4` with it | 2026-12-31 (`takeover_choice_runs.go`); the plan still refuses each authority with transactions |
-   | 7d | `V1`: the roles of the successor with `runs` and the store at both nodes, over three nodes with real cuts; in the plan the room for B's set and for the evidence (256 MiB at the most, in memory and beside the seals), and the refusal of a trimmed journal, and then no block any more | |
+   | 7d | `V1`: the roles of the successor with `runs` and the store at both nodes, over three nodes with real cuts; in the plan the room for B's set and for the evidence (256 MiB at the most, in memory and beside the seals, where given up attempts have left theirs), a base from the store of takeovers, and the refusal of a trimmed journal, and then no block any more | |
    | 7e | the command for the third node | |
 
 9. **Not here:** the key that lets a daemon run transactions. It also needs a capacity policy in a daemon, so that B's pin can end (part 9), and the resync on request beside transactions.

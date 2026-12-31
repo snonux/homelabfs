@@ -158,7 +158,7 @@ func (j *stoppedJournal) reportSeals(ctx context.Context) (out []tornwitness.Ext
 			return err
 		}
 		as, err := filepath.Rel(root, name)
-		if err != nil {
+		if err != nil || normalnode.IsTakeoverEvidence(filepath.Base(as)) {
 			return err
 		}
 		raw, err := readRegular(name, maxRecordBook)

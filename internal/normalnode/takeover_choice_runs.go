@@ -17,13 +17,14 @@ import (
 	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
 	"git.buetow.org/homelabfs/internal/recovery/resolved"
+	"git.buetow.org/homelabfs/internal/recovery/survey"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// evidenceSuffix is of the file beside the seals of an attempt that has what its successor begins from. It is there and not in the store
+// evidenceFile is the file beside the seals of an attempt that has what its successor begins from. It is there and not in the store
 // of takeovers because an attempt can end without a successor, and that store takes only authorities of one line.
-const evidenceSuffix = ".evidence"
+const evidenceFile = "successor.evidence"
 
 // maxEvidence bounds that file: the frames of this survey, and what the authority before began from. A node has all of it in memory. The
 // plan has to count it before anything is closed (r15 slice 7d).
@@ -67,6 +68,12 @@ func (r *nodeReport) makesWithRuns(ctx context.Context, b bothDisks, q record.Re
 		return m, r.endOfRuns(ctx, err)
 	}
 	in, cut := start.history.LastDecided()
+	// The history rests on few certificates, where they stand for a choice. The recovery names the highest one that is on the disks.
+	said, err := survey.InputOf(b.Attempt(r.authority, r.promise), b.Reports)
+	if err != nil {
+		return m, err
+	}
+	in.Selections = said.Selections
 	s := resolved.Survey{Old: r.authority, Next: q.Successor, Promise: r.promise, Both: b.Both, Sets: resolved.SortedSets(b.Both, b.sets[0], b.sets[1]), Input: in,
 		Within: e.Equivalents[len(e.Equivalents)-1].Frames} // all of them are of the two journals of this survey
 	if s.Grants, err = grantsIn(e); err != nil {
@@ -155,13 +162,13 @@ func (r *nodeReport) holdsEvidence(ctx context.Context, m madeChoice) error {
 		return nil
 	}
 	_, err := r.seals.evidenceOf(ctx, m.says.Ledger)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, errOtherEvidence) {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, errOtherEvidence) || errors.Is(err, survey.ErrTooLarge) {
 		return endsHere("no-evidence", err)
 	}
 	return err
 }
 
-func (s reportSeals) evidence() string { return s.dir() + "/successor" + evidenceSuffix }
+func (s reportSeals) evidence() string { return s.dir() + "/" + evidenceFile }
 
 // evidenceOf reads the evidence with this digest.
 func (s reportSeals) evidenceOf(ctx context.Context, digest record.Hash) (none origintxn.Takeover, err error) {
