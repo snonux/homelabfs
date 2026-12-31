@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -334,8 +335,9 @@ func TestFloorNeedsTheWholeCopy(t *testing.T) {
 		ref(c, 4, record.NormalFragmentKind), ref(c, 5, record.NormalLifetimeReportKind), ref(c, 6, record.NormalChoiceKind), ref(c, 7, record.NormalResultKind), ref(c, 8, record.NormalBarrierKind)}
 	run := func(refs []record.NormalRef) *recovery.HistoryBase {
 		f := fresh()
+		w := &streamWalk{sums: sha256.New()}
 		for _, r := range refs {
-			f.took(r, []byte{byte(r.Sequence)})
+			f.took(r, w)
 		}
 		return f.base()
 	}

@@ -147,8 +147,6 @@
 - [docs/Integration-tests.md](Integration-tests.md) (S): Native integration scenarios, assertions and gates.
 - [docs/Lab-operations.md](Lab-operations.md) (M): Lab operations, scripts, results and current state; read before lab work.
 - [docs/Lab-replication.md](Lab-replication.md) (S): Lab replication from f3 to f2; read before recovery.
-- [docs/lab/results/20261223-guest-gate-r9/README.md](lab/results/20261223-guest-gate-r9/README.md) (S): NFS guest gate r9 (b55): G1 to G10 passed, 76 of 76; numbers, limits.
-- [docs/lab/results/20261229-snapshot-s01-vm/README.md](lab/results/20261229-snapshot-s01-vm/README.md) (S): S01 steps 1-3, 7 in VMs (cb5); what a Linux client feels.
 - [docs/lab/NFS7-window-plan.md](lab/NFS7-window-plan.md) (M): NFS7 (task a55) lab window plan: network, tools, send-queue test, hard mounts, NFS6 profile (r8 passed).
 - [docs/lab/Emergency-E01-E04-runbook.md](lab/Emergency-E01-E04-runbook.md) (S): EW1a/EW1b (tasks l15, e65) emergency lab profiles E01-E04: preconditions and steps (not run).
 - [docs/lab/Fence-store.md](lab/Fence-store.md) (M): Fence broker store (lb5): install store, copy and key on f3, check them, and act on an incident (not run).
@@ -157,6 +155,8 @@
 - [docs/lab/Old-workspaces-pair.md](lab/Old-workspaces-pair.md) (M): Run sheet: remove_old_workspaces on a local VM pair with ZFS (fl5, D6; r4 passed).
 - [docs/lab/Restart-pair.md](lab/Restart-pair.md) (M): Run sheet: one restart after a kill (mc5), VM pair (r2 and K2 PASS).
 - [docs/lab/Native-suite.md](lab/Native-suite.md) (M): Native suite on three nodes (205): parts, faults, verdicts, how to run it.
+- [docs/lab/Runbooks.md](lab/Runbooks.md) (S): **Tests on real hosts**: which, in what order, by which runbook, what blocks each.
+  - [docs/lab/Runbooks/](lab/Runbooks/) (6 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/lab/Security-suite.md](lab/Security-suite.md) (S): SEC01, 03, 09, 10 on three VMs with WireGuard and encrypted ZFS; what the hosts must filter.
 - [docs/lab/Fence-exercise-sheet.md](lab/Fence-exercise-sheet.md) (M): Run sheet of the fence exercise (7b5, passed): steps, STOP rules, rollback, f3-only facts, store test on ZFS.
 - [docs/lab/Power-cut-starts.md](lab/Power-cut-starts.md) (S): Power cuts at a start, stop and removal (6m5), in a VM.
@@ -195,6 +195,6 @@
 Frozen or superseded, one line per folder. Open a file only when a task names it.
 - [docs/todo-notes/](todo-notes/) (56 files): Notes of each task; `docs/Status-log.md`: README status entries. (`CLAUDE.md` points to `AGENTS.md`.)
 - [docs/](./) (49 files): Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing, NFS5 daemon keys and `nfs-serve`, NFS6 Linux mount profile, NFS12 open-handle cache (tasks 455 to 955, h55). The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat). In `docs/reviews/`: reports of reviews.
-- [docs/lab/results/](lab/results/) (199 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), NFS7 r1 to r8, old-workspaces r1 to r4, restart r2, fence r2; later runs are live.
+- [docs/lab/results/](lab/results/) (201 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), NFS7 r1 to r8, old-workspaces r1 to r4, restart r2 and K2, fence r2, guest gate r9 (76 of 76), S01 in VMs; later runs are live.
 - [docs/lab/](lab/) (32 files): 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2, r3 and r5 and of Rocky's LAN name (`NFS7-lan-pin.md`).
 - [docs/spec/](spec/) (14 files): Specs of the removed retained-9p bridge (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4, the plan of S4).

@@ -1,0 +1,130 @@
+# Runbook 06: a takeover on the lab (T16)
+
+> **What:** the last step of `ad5` (T16): the guest of A dies or is cut off on a real host, a person approves, and B and C go on; the rows F01, F02, F04, R01 and R09 of the [test matrix](../../Integration-tests.md).
+> **When:** not yet: four things are missing. What to do today is section 1; the rest is the frame for the sheet that has to be written then; for an agent that has only this repository.
+> **Sections:** State: blocked; 1, what can be done today; 2, the order from nothing to a first takeover; 3, one takeover; 4, the rows; Limits and stop rules; The way back; Evidence and report.
+> This summary is not normative; the text below decides, and for the protocol the [specs](../../spec/Takeover/19-the-successor.md) decide.
+
+Read [01, before every run](01-before-every-run.md) first. It is not repeated here.
+
+## State: blocked
+
+Every row below has passed or is covered in VMs (`tools/cloud/takeover.sh`, `tools/cloud/rows.sh`). There a test program plays the host that stops guests. **On a real host a takeover cannot finish today**, and no trick makes it: without the signed word of the fence broker the attempt waits, with the volume closed.
+
+| Missing | Why it is needed | What removes it |
+|---|---|---|
+| **A host with two storage devices** | The broker keeps its store and a copy on two pools. f3 has one device and gets no second one (Paul, 2026-12-25). A second pool on a partition or in a file does [not count](../Fence-store.md#f3-has-one-device), and `da0` of f3, the stick with keys, is never one | Paul names another host |
+| **The command that runs the broker** (`broker-run`, with the check of a person's approval) | It answers the files in `ask/`. `hfs-fence` has only `helper-sha256`, `preflight`, `exercise`, `store-check`, `broker-show`, `broker-end` and `launch` | Slices 6 to 9 of `mb5`. **Not built** |
+| **The command that writes the broker's inventory** | The broker refuses a stop if it does not know what the guest carries | In work since 2026-12-31. Look at `hfs-fence` without arguments and at the end of the [notes of mb5](../../todo-notes/mb5.md) |
+| **A network from the guests to an etcd outside of their host** | An etcd on the host whose guest is stopped is no witness. The lab's switch `hfslab` has no uplink and no NAT, and the guests have no default route | A reviewed change of the lab's network. No route or NAT by hand for a run |
+
+Also not built, and part of the same work: what carries `ask/` to the host and `answer/` back, and what gives each guest its launch file at each boot. In the VMs the test does both.
+And [two points](../../spec/Takeover/11-broker-process.md#c3-at-the-node) of the review of the broker's side that are due "before a real use": 3 and 6.
+
+**So an agent that comes here first checks this table.** If one line still holds, do section 1, write down which line, and stop.
+
+## 1. What can be done today
+
+On a machine with KVM, not on a lab host: `tools/cloud/takeover.sh`, as in [runbook 02, stage 1](02-three-nodes.md#stage-1-the-suites-with-kvm). It gives real times, which section 3 needs: how long the pair is stopped, how long each step takes.
+Without KVM one takeover takes about 20 minutes. Write the times with KVM to `docs/todo-notes/ad5.md`.
+
+## 2. The order from nothing to a first takeover
+
+Each line is a sheet of its own with a second reader. Do not begin one before the one above has passed.
+
+1. **The host's own proof that it can stop a guest**: the [fence exercise](../Fence-exercise-sheet.md) (`7b5`) on this host. Its helper has to be removed afterwards.
+2. **The store, its copy, the key and the launch guard**: [one window for all of it](../Fence-store.md#one-window-for-all-of-it), steps 1 to 12. From then on a guest starts only through the guard. `store-check` says `ok` on every line.
+   The pages name f3. For another host the tools and the enrolment need a reviewed change first.
+3. **etcd with roles**, reachable from all three guests, on a machine that is **not** the host whose guest will be stopped, with access control on: [the first authority in etcd](../../spec/Static-cluster.md#the-first-authority-in-etcd). The daemon, the controller and the operator have different users and certificates.
+4. **The guests**: 2 GiB of memory each, a pool each with 145 MiB free or more at B and C behind everything that they hold; that is for a small volume, and [up to 401 MiB](../../spec/Takeover/21-a-node-that-comes-back.md#the-free-space) at the limits. All three clocks right.
+5. **What the host hands into each guest**, before the first start of its daemon, for the daemon's user alone (0700, files 0600):
+   - `FENCE/allowlist`, the exact bytes of the broker's allowlist. `FENCE` lies outside of `control_dir`. The daemon makes `ask`, `answer` and `approval` itself.
+   - the launch file, in a memory file system, new at every boot of the guest.
+6. **The configuration, the same keys on all three, from the first start on.** They cannot be added later:
+
+   ```
+   all_origin, all_origin_authority (an absolute path), all_origin_cluster, all_origin_port,
+   all_origin_etcd_endpoints, _ca, _cert, _key (the daemon's own etcd user, never the controller's),
+   all_origin_client_io, all_origin_checkpoints, all_origin_retirement, all_origin_readiness, all_origin_admin,
+   all_origin_retention, all_origin_promises (with all_origin_promise_generation), all_origin_etcd_gate,
+   all_origin_takeover (with all_origin_takeover_etcd_cert and _key),
+   all_origin_takeover_fence_dir and all_origin_takeover_guest_launch
+   ```
+
+   With clients over NFS also `all_origin_nfs_lab_takeover`: [how](../../design/Lab-mount.md#over-a-takeover).
+7. **The first start** in the order of [Static cluster](../../spec/Static-cluster.md#daemons-that-can-be-taken-over): `node-init`, the registry, three daemons with `--ordered-formation-dir`, `authority-first-identity --ordered` on each, `authority-first --ordered --from-identities` on one, then **`authority-register` once, before** `authority-install` on each. The other way round the formation never begins.
+   `authority-first-identity` and `authority-first` need `--disposable-validation`; the others do not know it. The formation directory is empty, 0700, and has the same new UUID as its name on all three. **Then carry the files between the nodes:** each node's
+   `NODE.attestation.json`, and after that each node's `NODE.receipt.json`, unchanged into the directory of the other two, 0600, written under another name and then renamed
+   ([ordered first launch](../../spec/Replication-protocol-W1-config.md#ordered-first-launch)). Without them it never ends. `status` says when it has formed.
+8. **`takeover-floors --config FILE --volume UUID --new-guests`, once on each node, while all three run.** Forgotten, no takeover is possible, and with A lost it is too late.
+   `--new-guests` only for a new cluster: it is a person's word that no broker ever stopped these guests.
+9. **`takeover-plan` on B and on C**, exit code 0 and no block. Give it with the three names: `--volume`, `--lost-node` (A's node), `--authority` (they stand under `found` if you leave them out). Under `not_known` is what it cannot see; it is never to be taken for fine.
+
+## 3. One takeover
+
+Clients write at B and C all the time, each with a list of what was confirmed. A serves no clients of its own.
+
+| Step | Do | Must show |
+|---|---|---|
+| 1 | The fault of the row at A (section 4) | Clients at B and C wait. Nobody gets an error for a confirmed write |
+| 2 | At C: `takeover-start --config FILE --volume UUID --lost-node UUID --authority HASH` | JSON with `attempt`. A refusal names its reason: read it, change nothing |
+| 3 | Status, every few seconds: `echo '{"version":1,"operation":"replication-lag"}' \| nc -N -U CONTROL/replication-admin.sock`, part `takeover.controller`: `step`, `state`, `detail`, `needs`. FreeBSD's `nc` | The steps go on to `C3`. From here B and C confirm nothing |
+| 4 | `state` is `WAITING(approval:NODE)`: `approval` has the file, the guest and whether it is for a stop. The broker is started now, with a plan that names this attempt. **Compare the VM and the node with the sheet.** A person writes the file | One approval for one launch, never for two. **Before the first one no file is in `ask/`** |
+| 5 | From now on, until the end: the files in `ask/` go to the host, the answers come back into `answer/` under the same name, written under another name first and then renamed. Another approval may be asked for, one for each guest launch | An answer for each question |
+| 6 | The broker stops A's guest and signs | `vm list` on the host: A's guest `Stopped`; the log of the broker has the proof |
+| 7 | Wait | `over` true and `state` `FINISHED`. Then C takes writes again |
+| 8 | Read every file at C | Each has the last confirmed write of its client, or a later one that was sent |
+
+**The approval** is strict JSON, one line, written by the daemon's user as `approval/tmp` (0600) and then renamed to `approval/ATTEMPT-NUMBER`:
+
+```json
+{"version":1,"attempt":"UUID","number":1,"run":"UUID","plan_sha256":"HEX","target":{"vm":"UUID","node":"UUID","incarnation":"UUID","launch":"UUID"}}
+```
+
+`run` and `plan_sha256` are of the plan with which the broker was started; everything else stands in the status. It counts once. If it did not count, the status says why, and the next one has the next number.
+A question to the broker needs an approval too; then `stop` is false, and it stops nothing.
+
+**After it:** A comes back by a start of its guest through the guard with a grant, and `takeover-base` at C: [the return](../../spec/Takeover/21-a-node-that-comes-back.md#the-return). An attempt that shall not go on: `takeover-end`, and the next `takeover-start` names it with `--supersede`.
+
+## 4. The rows
+
+The row's text in the [matrix](../../Integration-tests.md) decides what a PASS is. No driver and no judge for the lab exists for any of them; both need a review before a run counts.
+
+| Row | The fault | What must be seen beside section 3 | In VMs |
+|---|---|---|---|
+| R01 | A dies hard with a write open: the daemon, later the guest (below) | Every confirmed write is there; the open one is there whole or not at all | `TestLabTakeoverThreeVMs` |
+| F01 | A lives, but its network to B, C and etcd is cut by a filter **inside A's guest** | A's process answers no read and no write after the transfer, also not once the filter is gone | `TestLabTakeoverCutOffThreeVMs` |
+| F02 | A's daemon, then A's guest is paused and goes on later with its old messages | **A guest that cannot be stopped leaves the takeover waiting. `FINISHED` with a hung A is a FAIL, not a success** | `rows.sh PausedOwner` |
+| F04 | etcd loses its leader, then its majority, and comes back | Leader: goes on. Majority: B and C close, and no takeover begins | `rows.sh EtcdAndLinks` |
+| R09 | All three guests go down at once, hard (below); they start in another order, A last | One `takeover-start --cold` at B or C; each earlier launch needs a proof ([the cold start](../../spec/Takeover/21-a-node-that-comes-back.md#the-cold-start)) | `TestLabTakeoverColdThreeVMs`, `rows.sh AllRestart` |
+
+Begin with R01, then F01. F02 last: it can leave a guest that hangs.
+
+**How to pause a guest (F02) and how to end one hard (R01, R09) is not decided.** No rule here [allows a hard stop](../Native-suite.md#2-a-hard-node-loss-and-what-replaces-it) of a guest. Until a reviewed sheet decides it, R01 is done with the daemon alone
+(SIGKILL of our own process), and a clean stop of a guest is neither R01 nor R09. For the pause: a signal to its process is what the broker's host has to survive, and nobody has tried it there.
+
+## Limits and stop rules
+
+Beside those of runbook 01:
+
+- **f3 stays out of it, and `r2` is never stopped.** A cut of the whole host (a part of R09 in the VMs) is never done on a host that carries anything else.
+- **Never end a guest by hand to help the takeover**, and never write a word of your own into `answer/`. Only the signed answer counts. A person who looks may know that a guest is dead ([how](../Fence-store.md#f3-has-one-device)); the takeover does not take that word, by design.
+- Never write an approval for a target that is not on the sheet. The broker stops the machine that the file names.
+- Do not start the daemons of B and C again, and do not reboot their guests, between `takeover-start` and the first confirmed write behind `FINISHED`.
+- A volume with more than about 15,000 small writes under one authority gets no takeover (256 MiB of work, of which a small write takes 17.5 KiB), nor one with 3,584 changes behind its last checkpoint
+  ([limits](../../spec/Takeover/13-building-the-messages.md)). Let the clients write slowly, and look at `takeover-plan` during the run, before the fault.
+- An attempt that waits longer than an hour at one step: copy the status and all three logs, then read `needs`. **It is not a reason to remove a file** in `ask`, `answer`, `approval` or the store.
+- A lost or doubtful record in the broker's store is an [incident](../Fence-store.md#incident). Create nothing again.
+
+## The way back
+
+- **Before `D2`** (the status says the step): `takeover-end` gives the attempt up. A node that it stopped stays stopped.
+- **After `D2`** there is no way back to the old authority. The volume serves again only behind an attempt that finishes. It is a disposable volume: if nothing helps, preserve all three pools and the store, and end the run as failed.
+- The guard, the store and the key are not removed after the first proof ([why](../Fence-store.md#close-the-guests-configurations)). So the window of section 2 needs Paul's word for a lasting change of that host, not only for a test.
+
+## Evidence and report
+
+- From each node: the configuration without certificates and keys, the daemon's log, the audit `replication-admin.audit.jsonl`, the status of each step with its time, the authority files and their hashes. From the host: `vm list` and the output of `broker-show` before and after. Of the store **nothing**: it holds the key.
+- The clients' lists of sent and confirmed writes, and the comparison behind the takeover.
+- Times: fault, command, pair stopped, approval, guest stopped, `FINISHED`, first write. Beside them those of the VMs with KVM.
+- `docs/todo-notes/ad5.md` and `205.md`: one dated line for each row. T16 in [the plan](../../design/Takeover-in-the-daemon.md) is done only with all five rows.

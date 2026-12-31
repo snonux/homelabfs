@@ -430,7 +430,7 @@ type retiredState struct {
 	last uint64 // the highest slot
 	// ends is how far the frames behind the retired claims go in each stream.
 	ends    map[record.OriginStream]uint64
-	read    time.Time // when the last pass began that read all copies whole, at least up to last
+	read    time.Time // since when every frame of the copies was read, at least up to last
 	damage  error     // of the last pass that could not
 	stopped bool      // errContradiction
 }
@@ -490,7 +490,7 @@ func (s *retiredState) refused(err error) {
 	s.damage = err
 }
 
-// copiesRead notes for the status how the reading of the copies ended that began then.
+// copiesRead notes for the status how the reading of the copies ended. Since began every frame of them was read.
 func (p *checkpointer) copiesRead(ctx context.Context, began time.Time, err error) {
 	if !p.ranged() || ctx.Err() != nil {
 		return // a pass that was stopped says nothing about a copy
