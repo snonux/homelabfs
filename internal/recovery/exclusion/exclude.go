@@ -77,7 +77,7 @@ func (e *Excluder) proven(attempt record.UUID, t codec.Target) (participant.Exch
 
 // prove comes back without an error only when the proof of g's end is in the log of the attempt, and its floor at both
 // nodes of the pair.
-func (e *Excluder) prove(ctx context.Context, c takeover.Case, g guest, all []guest) error {
+func (e *Excluder) prove(ctx context.Context, c takeover.Case, g guest, all []guest) (why error) {
 	x, ok, err := e.proven(c.Attempt, g.Target)
 	if err != nil {
 		return err
@@ -89,13 +89,16 @@ func (e *Excluder) prove(ctx context.Context, c takeover.Case, g guest, all []gu
 	if err != nil {
 		return err
 	}
-	var stale error // why the attestation of the open request is not taken
+	var stale error // why the open request gave no proof
 	if open != nil {
-		if stale = e.submit(ctx, c, g, *open); !errors.Is(stale, codec.ErrGuard) && !errors.Is(stale, errNotAbove) {
+		defer func() { e.refusalEnds(open.Nonce, why) }()
+		if stale = e.submit(ctx, c, g, *open); !errors.Is(stale, codec.ErrGuard) && !errors.Is(stale, errNotAbove) && !errors.Is(stale, ErrRefused) {
 			return stale
 		}
 		// The guest was stopped for this very request, and the guard went on since, as by a recovery launch, or the floor is not
-		// below the attestation. A recorded stop says what is true now, and is held against the same floor.
+		// below the attestation. Or the broker refused the request, perhaps for good, as the launch was stopped for somebody else. A
+		// recorded stop says what is true now, and is held against the same floor. Without an answer the request can be under way still,
+		// and then nothing is asked beside it.
 	}
 	err = e.question(ctx, c, g)
 	if n, bad := e.behind(c.Attempt, g, err); n != nil || bad != nil {
@@ -263,6 +266,17 @@ func (e *Excluder) submit(ctx context.Context, c takeover.Case, g guest, x parti
 	return err
 }
 
+// refusalEnds forgets that the broker refused a request, so that the next try sends it again, unless a question behind the refusal waits for its
+// answer: one ask lies there at a time, and the request would take its place each time.
+func (e *Excluder) refusalEnds(nonce record.Hash, why error) {
+	if errors.Is(why, ErrStillAsked) || errors.Is(why, ErrNotSent) {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.refused, nonce)
+}
+
 func (e *Excluder) drop(nonce record.Hash) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -270,21 +284,25 @@ func (e *Excluder) drop(nonce record.Hash) {
 }
 
 // sends gives how the operation of x ended. An attestation is kept until it is accepted. Whoever carries the files slowly brings no word
-// about its guard in the time of a call. Then the recorded stop is asked for, and each try comes that far only without a new submit.
+// about its guard in the time of a call. Then the recorded stop is asked for, and each try comes that far only without a new submit. So
+// it is with a refusal, up to the answer to the question behind it.
 func (e *Excluder) sends(ctx context.Context, x participant.Exchange) (Result, error) {
 	e.mu.Lock()
-	had := e.taken[x.Nonce]
+	had, refused := e.taken[x.Nonce], e.refused[x.Nonce]
 	e.mu.Unlock()
-	if had != nil {
-		return Result{Attestation: had}, nil
+	if had != nil || refused != nil {
+		return Result{Attestation: had}, refused
 	}
 	call, cancel := e.cfg.Clock.WithTimeout(ctx, stopTime)
 	defer cancel()
 	res, err := e.cfg.Broker.Submit(call, bytes.Clone(x.Sent))
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	if err == nil && !res.Unknown && len(res.Attestation) > 0 {
-		e.mu.Lock()
 		e.taken[x.Nonce] = bytes.Clone(res.Attestation)
-		e.mu.Unlock()
+	}
+	if errors.Is(err, ErrRefused) {
+		e.refused[x.Nonce] = err
 	}
 	return res, err
 }

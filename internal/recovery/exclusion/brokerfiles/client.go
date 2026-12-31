@@ -197,7 +197,7 @@ func (c *Client) answered(ctx context.Context, kind, name string, sent []byte) (
 		}
 		switch {
 		case err == nil && a.Error != "":
-			return answer{}, fmt.Errorf("the broker's host says: %s", a.Error)
+			return answer{}, fmt.Errorf("%w: the broker's host says: %s", exclusion.ErrRefused, a.Error)
 		case err == nil:
 			return a, nil
 		case !errors.Is(err, fs.ErrNotExist):
