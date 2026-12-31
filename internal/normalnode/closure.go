@@ -365,6 +365,7 @@ func (s *roleState) buildOrigin(a record.NormalAuthority, hash record.Hash, sess
 	if s.origin != nil && s.origin.hash == hash {
 		return nil // one origin per install, even after its session closed
 	}
+	s.own.Store(nil)
 	s.origin.release()
 	var source *fencedSource
 	cfg := origin.Config{Authority: a, Stream: originStream(a, s.local.Node, s.cfg.Journal), Launch: s.local, Session: session, Peer: s.carrier(), Resume: s.cfg.resumes()}
@@ -398,6 +399,7 @@ func (s *roleState) buildOrigin(a record.NormalAuthority, hash record.Hash, sess
 		return err
 	}
 	s.origin = &boundOrigin{origin: o, hash: hash, session: session, source: source}
+	s.bindOwn(a, hash, session)
 	return nil
 }
 
@@ -558,6 +560,7 @@ func (s *roleState) reset(keep record.Hash) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.keepsOwnOrigin(keep) {
+		s.own.Store(nil)
 		s.origin.release()
 		s.origin = nil
 	}
