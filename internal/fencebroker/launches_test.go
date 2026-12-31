@@ -50,9 +50,14 @@ func TestShowOfTheLaunches(t *testing.T) {
 			r.starts(r.Old(0))
 			r.put(fencebroker.PutStart(r.store, r.VM(0), r.Fresh(1), machine(1, 1)))
 		}, in(machine(1, 1)), []string{no, "NOT proven"}},
-		"UNKNOWN, no start": {func(r *rebooter) { r.unknownStop(r.Old(0), 1); r.giveUp(r.Old(0)); r.grant(r.Fresh(1)); r.starts(r.Fresh(1)) },
+		"UNKNOWN, no start": {func(r *rebooter) {
+			r.unknownStop(r.Old(0), 1)
+			r.giveUp(r.Old(0))
+			r.grant(r.Fresh(1))
+			r.starts(r.Fresh(1))
+		},
 			in(machine(1, 1)), []string{no, "no start recorded", "NOT proven: fencebroker: not found: no completed stop"}},
-		"an incident": {func(r *rebooter) { twice(r); r.put(fencebroker.PutIncident(r.store, r.VM(0))) }, in(machine(1, 1)), []string{no, "NOT proven: fencebroker: guard incident"}},
+		"an incident":    {func(r *rebooter) { twice(r); r.put(fencebroker.PutIncident(r.store, r.VM(0))) }, in(machine(1, 1)), []string{no, "NOT proven: fencebroker: guard incident"}},
 		"the same twice": {func(r *rebooter) { r.starts(r.Old(0)); r.starts(r.Old(0)) }, in(machine(1, 1)), []string{yes + " for the 0", "started 2 times: nothing proves"}},
 		"an open operation": {func(r *rebooter) {
 			twice(r)
