@@ -174,7 +174,7 @@ func (l *guestLook) launch(c Config) error {
 }
 
 // daemon asks the daemon of c what it has loaded, and compares the launch of the guest. It returns nil for one that is off. Then none starts
-// before release, so whatever starts loads the files that are there now, or later ones. That a daemon answers nothing says not that it is off: it may be
+// before release, so what starts later loads the files that are there now, or newer ones (one that has read them and has no lock yet is what the last line of the help is for). That a daemon answers nothing says not that it is off: it may be
 // starting or ending, or have no socket. The lock of its journal says it, which each one has from before its socket until behind it.
 func (l *guestLook) daemon(ctx context.Context, c Config) (loaded *admin.TakeoverLoaded, release func() error, err error) {
 	r, err := admin.Call(ctx, filepath.Join(c.ControlDir, serveAdminSocket), admin.Request{Version: 1, Operation: "replication-lag"})
