@@ -34,7 +34,7 @@ func EncodeNormal(r NormalRecord) ([]byte, error) {
 	if kind == 0 {
 		return nil, &Error{Unsupported, "normal payload type"}
 	}
-	if err := normalRecordContext(r); err != nil {
+	if _, err := normalRecordContext(r); err != nil {
 		return nil, err
 	}
 	header, err := marshal(normalHeader{r.Stream, r.Sequence, r.Operation, r.Creator, r.Observed})
@@ -103,12 +103,7 @@ func decodeNormal(data []byte) (r NormalRecord, grant *NormalRecord, err error) 
 		return r, nil, err
 	}
 	r = NormalRecord{h.Stream, h.Sequence, h.Operation, h.Creator, h.Observed, payload}
-	if p, ok := payload.(OriginFragment); ok {
-		grant, err = originFragmentContext(r, p)
-	} else {
-		err = normalRecordContext(r)
-	}
-	if err != nil {
+	if grant, err = normalRecordContext(r); err != nil {
 		return NormalRecord{}, nil, err
 	}
 	return r, grant, nil
@@ -422,10 +417,18 @@ func normalKind(payload any) uint16 {
 	return 0
 }
 
-func normalRecordContext(r NormalRecord) error {
+// normalRecordContext holds the payload against the header. It gives the grant that a fragment encloses, as it decodes that.
+func normalRecordContext(r NormalRecord) (grant *NormalRecord, err error) {
 	if r.Creator.Node != r.Stream.Origin {
-		return failure("normal creator is not stream origin")
+		return nil, failure("normal creator is not stream origin")
 	}
+	if p, ok := r.Payload.(OriginFragment); ok {
+		return originFragmentContext(r, p)
+	}
+	return nil, payloadContext(r)
+}
+
+func payloadContext(r NormalRecord) error {
 	switch p := r.Payload.(type) {
 	case NormalGrant:
 		if r.Creator != p.Authority.Sequencer || r.Operation != p.Operation || !sameOriginHistory(r.Stream, p.Origin) {
@@ -447,9 +450,6 @@ func normalRecordContext(r NormalRecord) error {
 		if r.Creator != p.Reporter {
 			return failure("normal close report issuer binding")
 		}
-	case OriginFragment:
-		_, err := originFragmentContext(r, p)
-		return err
 	case LifetimeReport, LifetimeSeal:
 		return lifetimeContext(r)
 	case SourceRelease, ReplicaPolicy:

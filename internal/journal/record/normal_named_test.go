@@ -1,6 +1,9 @@
 package record
 
 import (
+	"bytes"
+	"encoding/binary"
+	"hash/crc32"
 	"os"
 	"reflect"
 	"strings"
@@ -75,5 +78,33 @@ func TestEachKindHasAPayloadOfItsOwn(t *testing.T) {
 		if got := normalKind(normalPayload(kind)); got != kind {
 			t.Errorf("the payload of kind %d is that of kind %d", kind, got)
 		}
+	}
+}
+
+// A fragment is held against its header before the grant in it is decoded, as every other frame, by the encoder too.
+func TestAFragmentOfAnotherCreator(t *testing.T) {
+	g := normalFixture(t)
+	r := normalRecord(g, true, 8, OriginFragment{GrantBytes: []byte("no grant")})
+	if _, err := EncodeNormal(r); err == nil || !strings.Contains(err.Error(), "requires a grant frame") {
+		t.Fatal(err)
+	}
+	r.Creator = g.Authority.Sequencer
+	if _, err := EncodeNormal(r); err == nil || !strings.Contains(err.Error(), "creator is not stream origin") {
+		t.Fatal(err)
+	}
+	grant, err := EncodeNormal(normalRecord(g, false, 7, g))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := EncodeNormal(normalRecord(g, true, 8, OriginFragment{GrantBytes: grant}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := bytes.Index(raw, g.OriginLaunch.Node[:]) // the origin in the stream of the header
+	raw[at] ^= 1
+	raw[len(raw)-40] ^= 1 // and the grant is damaged
+	binary.BigEndian.PutUint32(raw[len(raw)-4:], crc32.Checksum(raw[:len(raw)-4], crc32.MakeTable(crc32.Castagnoli)))
+	if _, err := DecodeNormal(raw); err == nil || !strings.Contains(err.Error(), "creator is not stream origin") {
+		t.Fatal(err)
 	}
 }
