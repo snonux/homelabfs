@@ -59,7 +59,7 @@ func (o *CatchUpOptions) belowStarts(runs *runsConfig) error {
 //   - Replica, membership: the nodes of an authority stay the same, and a pass is only for the authority that is installed.
 //     A node that left with the one before holds nothing: the next authority has journals of its own.
 //   - Catch-up, transfer: what a node of the authority lacks is held by its own receiver checkpoint. One that comes back takes a
-//     start and no older frame, and no copy is filled or made anew from another node's.
+//     start and no older frame. What A passes on of a node that is gone (run_gone.go) lies above the agreed start.
 //   - Snapshot, backup, point in time: there are none without checkpoints.
 func nothingElse(context.Context, record.UUID) ([]retention.Pin, []retention.Category, error) {
 	return nil, []retention.Category{retention.CategoryReplica, retention.CategoryMembership, retention.CategoryCatchUp, retention.CategoryTransfer,

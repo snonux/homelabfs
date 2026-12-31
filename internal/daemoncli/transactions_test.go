@@ -58,9 +58,11 @@ func (s *catchUpCluster) waitsLonger() {
 	}
 }
 
-// inDoubt: a session ended while the write was on its way, which only a machine with the race detector is slow enough for (patient). Each write here can
-// be done again.
-func inDoubt(err error) bool { return proofRace && errors.Is(err, fsapi.IO) }
+// inDoubt: a session ended while the write was on its way, which only a machine with the race detector is slow enough for (patient). Or B needed
+// more than the minute that A gives it for a start (startPause), and a full view then says NO_SPACE until the start is there. Each write here can be done again.
+func inDoubt(err error) bool {
+	return proofRace && (errors.Is(err, fsapi.IO) || errors.Is(err, fsapi.NoSpace))
+}
 
 func txnServeOptions() serveOptions {
 	o := retentionServeOptions
@@ -149,7 +151,7 @@ func (s *txnCluster) asks(number uint64, from, to string) fsapi.TransactionOutco
 	q := s.request(number, from, to)
 	for end := time.Now().Add(max(s.limit, 20*time.Second)); ; time.Sleep(20 * time.Millisecond) {
 		out := waitFor(s, s.service().Execute(q))
-		if again := !out.Claimed && out.Code == fsapi.AuthorityUnavailable; !again || time.Now().After(end) {
+		if again := !out.Claimed && (out.Code == fsapi.AuthorityUnavailable || proofRace && out.Code == fsapi.ResourceLimit); !again || time.Now().After(end) {
 			return out
 		}
 	}
