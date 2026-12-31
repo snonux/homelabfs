@@ -18,16 +18,17 @@ import (
 
 // checkReplicaInspect validates the key. The rebuild begins at this node's checkpoint or with the
 // empty volume, and reads every journal from there on. So it goes with nothing that gives other
-// frames up, or puts another authority or emergency data beside them. Nobody has shown yet that
-// it goes with checkpoints of the format of all_origin_nameless_end.
+// frames up, or puts emergency data beside them. Behind a takeover it begins at what the successor
+// began with (normalnode/replica_base.go). Nobody has shown yet that it goes with checkpoints of
+// the format of all_origin_nameless_end.
 func checkReplicaInspect(c Config) error {
 	switch {
 	case !c.AllOriginReplicaInspect:
 		return nil
 	case !c.AllOriginClientIO: // it brings the catch-up, the admin socket and a baseline that every node knows
 		return errors.New("all_origin_replica_inspect requires all_origin_client_io")
-	case c.AllOriginNamelessEnd || c.AllOriginSnapshotHolder != "" || c.AllOriginTakeover || c.AllOriginEmergency || c.AllOriginTransition || c.AllOriginAcceptLoss || c.Trim:
-		return errors.New("all_origin_replica_inspect excludes all_origin_nameless_end, _snapshot_holder, _takeover, _emergency, _transition, _accept_loss and trim: it rebuilds the volume from this node's checkpoint and all frames behind it, and nobody has shown yet that it goes with these")
+	case c.AllOriginNamelessEnd || c.AllOriginSnapshotHolder != "" || c.AllOriginEmergency || c.AllOriginTransition || c.AllOriginAcceptLoss || c.Trim:
+		return errors.New("all_origin_replica_inspect excludes all_origin_nameless_end, _snapshot_holder, _emergency, _transition, _accept_loss and trim: it rebuilds the volume from this node's checkpoint and all frames behind it, and nobody has shown yet that it goes with these")
 	}
 	return nil
 }

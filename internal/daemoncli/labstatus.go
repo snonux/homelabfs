@@ -29,10 +29,17 @@ const (
 	labEnded  // for good
 	labNoPart // this node is B
 	labAlone  // at C: no session with a leading node
+	labAgain  // this node, C, started again, and no takeover came since
+	labAAgain // the same at A
+	labBAgain // the same at B, without which A and C go on
+	labBehind // the same, behind a takeover
 )
 
 // labWaits are the wait reasons of a volume that is not served here.
-var labWaits = map[labState]string{labStarts: "the lab export has not started", labAway: "node C is gone", labEnded: "the lab run is over", labAlone: "there is no leading node"}
+var labWaits = map[labState]string{labStarts: "the lab export has not started", labAway: "node C is gone", labEnded: "the lab run is over", labAlone: "there is no leading node",
+	labAgain: labAgainReason, labAAgain: labAgainReason, labBAgain: "this node is B and started again: A and C go on without it. If they do not serve, nothing is served until a takeover-start", labBehind: "this node started again behind a takeover, and serves only behind the next one"}
+
+const labAgainReason = "this node started again: nothing is served here until a takeover-start"
 
 // labClosed is the wait reason while the daemon stops: its loop does not see that.
 const labClosed = "the lab export is closed"

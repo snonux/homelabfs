@@ -372,6 +372,12 @@ func TestWhoShowsACut(t *testing.T) {
 		"the admin socket: a digest of the view that this node rebuilt from its disk, at a slot that A said is published": {
 			"catchup_inspect.go CatchUp.InspectReplica: view.Close",
 		},
+		"nobody by itself: the same rebuild begins with what the old authority left, read from this disk, and shows a slot only at a cut that A said is published": {
+			"replica_base.go viewRun.provenBase: view.Digest",
+			"replica_base.go CatchUp.baseDigest: view.Digest",
+			"replica_base.go viewRun.fromBase: view.Digest",
+			"replica_base.go viewRun.fromBase: view.Replay",
+		},
 		"nobody: A checks publication under Sequence before sealing": {
 			"serial_seal.go closure.firstHistory: view.Frontiers",
 			"published_seal.go closure.retainedReport: machine.Coverage",

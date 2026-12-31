@@ -71,7 +71,8 @@ type CatchUp struct {
 	self      record.Launch
 	repl      *Replication
 	roles     RoleConfig
-	follows   bool // this node can be in a whole takeover, so a journal of its own has to have a frame (FollowSuccessor)
+	takeover  *takeoverStart // of the node, nil without ReplicationConfig.Takeover (replica_base.go)
+	follows   bool           // this node can be in a whole takeover, so a journal of its own has to have a frame (FollowSuccessor)
 	journals  *SharedJournals
 	transport *catchUpTransport
 	holders   []receiver.StageSource // tests set in-process holders; production uses the transport
@@ -173,7 +174,7 @@ func (n *Node) StartCatchUp(o CatchUpOptions) (*CatchUp, error) {
 		return nil, err
 	}
 	c.journals.cuts.Store(n.takesCuts())
-	c.follows = n.takesCuts()
+	c.follows, c.takeover = n.takesCuts(), n.takeover
 	ctx, cancel := context.WithCancel(context.Background())
 	c.cancel = cancel
 	go c.run(ctx)

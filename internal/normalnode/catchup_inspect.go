@@ -47,6 +47,9 @@ type replicaViewer func(ctx context.Context, slot uint64) (*logicalview.Store, r
 // A's journal, for a person. Checkpoint is the one that the view began from, zero for the empty
 // volume, and CheckpointSlot the last slot that it covers: of the slots up to that one, no write
 // was repeated here.
+//
+// Base is the digest of what the authority began with, zero for a first one. Two nodes with the
+// same Digest and another Base are not alike: the next takeover holds their bases against each other.
 type ReplicaInspection struct {
 	Node                            record.UUID
 	Volume                          record.UUID
@@ -59,6 +62,7 @@ type ReplicaInspection struct {
 	Digest                          string
 	Objects                         int
 	Bytes                           uint64
+	Base                            record.Hash
 }
 
 // viewAt is replicaViewFrom, or what a test put in its place.
@@ -98,6 +102,17 @@ func (c *CatchUp) InspectReplica(ctx context.Context, volume record.UUID, slot u
 	if err != nil {
 		return out, err
 	}
+	a, hash, _, _ := c.repl.installedAt()
+	if err := c.takenOver(a, hash); err != nil {
+		return out, err
+	}
+	ctx, end := c.untilStopped(ctx, a, hash)
+	defer end()
+	defer func() {
+		if why := c.takenOver(a, hash); why != nil { // whatever came of it: no digest beside a takeover
+			out, err = ReplicaInspection{}, errors.Join(why, err)
+		}
+	}()
 	view, cut, from, err := c.viewAt(ctx, slot)
 	if view != nil {
 		defer func() {
@@ -120,11 +135,15 @@ func (c *CatchUp) InspectReplica(ctx context.Context, volume record.UUID, slot u
 	if err != nil {
 		return out, err
 	}
+	base, err := c.baseDigest(ctx, a, hash)
+	if err != nil {
+		return out, err
+	}
 	if c.current() != r {
 		return out, fmt.Errorf("%w: the authority or the round changed meanwhile", ErrNotReady)
 	}
 	out = ReplicaInspection{Node: c.self.Node, Volume: volume, Slot: slot, Certificate: cut.Certificate, Received: slot, Durable: slot, Applied: slot,
-		JournalReceived: received, JournalDurable: durable, Digest: seen.Digest, Objects: seen.Objects, Bytes: seen.Bytes}
+		JournalReceived: received, JournalDurable: durable, Digest: seen.Digest, Objects: seen.Objects, Bytes: seen.Bytes, Base: base}
 	if from != nil {
 		out.Checkpoint, out.CheckpointSlot = from.digest, from.slot()
 	}
@@ -179,12 +198,15 @@ func (c *CatchUp) certified(ctx context.Context, r *catchUpRound, cut record.Sel
 // from its first frame (viewStart.begins) to its end, and returns the ends. The one of the
 // certificate of cut must have exactly that frame, unless it ends what from covers.
 func (c *CatchUp) readJournals(ctx context.Context, r *catchUpRound, cut record.SelectedRef, from *viewStart) (map[record.OriginStream]uint64, error) {
-	if r.unknown != nil {
-		return nil, fmt.Errorf("normalnode: not every earlier journal of this node is known: %w", r.unknown)
+	if err := r.doubt(); err != nil {
+		return nil, fmt.Errorf("normalnode: not every earlier journal of this node is known: %w", err)
 	}
 	sources := map[record.OriginStream]*segment.OriginSource{r.own.Stream(): r.own.OriginSource}
 	for _, j := range r.earlier {
 		sources[j.Stream()] = j.OriginSource
+	}
+	for _, j := range r.torn { // the whole frames: what was cut off was never written (doubt)
+		sources[j.Stream] = j.Source
 	}
 	for _, s := range r.receiver.Copies() {
 		src, err := r.receiver.Copy(s)
@@ -247,6 +269,9 @@ func (c *CatchUp) AdminInspectReplica(ctx context.Context, volume string, slot u
 		Digest: i.Digest, Objects: i.Objects, Bytes: i.Bytes}
 	if i.Checkpoint != (record.Hash{}) {
 		out.Checkpoint = admin.CheckpointOfView{SHA256: hex.EncodeToString(i.Checkpoint[:]), Slot: i.CheckpointSlot}
+	}
+	if i.Base != (record.Hash{}) {
+		out.Base = hex.EncodeToString(i.Base[:])
 	}
 	return out, nil
 }

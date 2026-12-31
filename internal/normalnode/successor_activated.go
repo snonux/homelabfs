@@ -115,6 +115,19 @@ func (s *SuccessorFiles) KeptActivation() (record.SeenActivation, bool, error) {
 }
 
 func (s *SuccessorFiles) keptActivation() (x record.SeenActivation, ok bool, err error) {
+	if x, ok, err = s.readActivation(); err != nil || !ok {
+		return x, false, err
+	}
+	// Whoever wrote it may have ended before its own syncs.
+	path := s.name + activationSuffix
+	if err := s.syncBytes(path); err != nil {
+		return x, false, err
+	}
+	return x, true, s.syncNames(filepath.Dir(path))
+}
+
+// readActivation is what the file has now, and may not be durable. It needs no lock: the file is only ever replaced as a whole.
+func (s *SuccessorFiles) readActivation() (x record.SeenActivation, ok bool, err error) {
 	path := s.name + activationSuffix
 	raw, ok, err := readPrivateFile(path)
 	if err != nil {
@@ -130,11 +143,7 @@ func (s *SuccessorFiles) keptActivation() (x record.SeenActivation, ok bool, err
 	if x, err = record.DecodeSeenActivation(body); err != nil {
 		return x, false, fmt.Errorf("%w: %s: %w", ErrActivationFile, path, err)
 	}
-	// Whoever wrote it may have ended before its own syncs.
-	if err := s.syncBytes(path); err != nil {
-		return x, false, err
-	}
-	return x, true, s.syncNames(filepath.Dir(path))
+	return x, true, nil
 }
 
 // writeActivation replaces the file as a whole: a crash leaves the old one or the new one.

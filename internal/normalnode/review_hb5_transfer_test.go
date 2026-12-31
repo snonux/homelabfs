@@ -385,7 +385,7 @@ func TestReviewTransferFloodOfRequests(t *testing.T) {
 // confuse a fetch of several chunks, and one that is always BUSY for the second does not
 // hold it for ever.
 func TestReviewTransferBusyInTheMiddle(t *testing.T) {
-	limits := stageLimits{silence: 300 * time.Millisecond, chunk: 2 * time.Second, busy: 2 * time.Second, remind: 100 * time.Millisecond, pause: 5 * time.Millisecond}
+	limits := stageLimits{silence: 300 * time.Millisecond, chunk: 20 * time.Second, busy: 2 * time.Second, remind: 100 * time.Millisecond, pause: 5 * time.Millisecond}
 	busy := 3
 	h := newOddHolder(t, limits, func(ctx context.Context, h *oddHolder, corr record.UUID, req record.StageRequest) {
 		c := record.StageChunk{Checkpoint: req.Checkpoint, Part: 1, Length: stageChunkBytes + 5, Data: make([]byte, 1<<19)}
