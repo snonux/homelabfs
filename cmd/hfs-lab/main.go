@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"git.buetow.org/homelabfs/internal"
 	"git.buetow.org/homelabfs/internal/labrunner"
+	"git.buetow.org/homelabfs/internal/labrunner/powercycle"
 )
 
 func main() {
@@ -19,7 +21,11 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err := labrunner.CLI(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil {
+	run := labrunner.CLI
+	if len(os.Args) > 1 && strings.HasPrefix(os.Args[1], "power-") {
+		run = powercycle.CLI
+	}
+	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "hfs-lab:", err)
 		os.Exit(1)
 	}

@@ -61,7 +61,7 @@ all-origin path and source-aware recovery gates are in [Replication](Replication
 | [Performance](Performance.md) | Bounded concurrency, connection pools, fairness, and measurement |
 | [Recovery](Recovery.md) | Automatic recovery, failures, fencing, and manual escalation |
 | [Takeover state machine](spec/Takeover.md) | Closure recovery, durable promises, serving gates and approved native VM-only fence policy; implementation and validation pending |
-| [Isolated power lifecycle](spec/Power-lifecycle.md) | Quorum-preserving drain, graceful native guest stops, cold start, interrupted steps and simulated deadlines; unimplemented |
+| [Isolated power lifecycle](spec/Power-lifecycle.md) | Quorum-preserving drain, graceful native guest stops, cold start, interrupted steps and simulated deadlines; [a harness](Power-cycle-harness.md) for the full stop and start is tried in VMs |
 | [Emergency mode](Emergency-mode.md) | Single-node activation, exclusion, manual rejoin, and exit |
 | [Emergency protocol](spec/Emergency.md) | Independent generation/admission, approved native fence, restart, final pair barrier and retention; mandatory format upgrade and implementation pending |
 | [Kubernetes canaries](Kubernetes-and-migration.md) | Canary PV publication, pod relocation, guest access and future scope |

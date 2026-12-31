@@ -252,8 +252,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/mv3.md) · needs `lv3`, `tr3`
 
-- State: Not started.
-- Next: After `lv3` and `tr3`; three VMs will do for the harness.
+- State: The harness is built and tried in three VMs (2026-12-31): `hfs-lab power-off` and `power-on`, [its page](docs/Power-cycle-harness.md). It stops and starts nothing without a manifest.
+- Next: The run on real hosts ([runbook 08](docs/lab/Runbooks/08-power-off-and-on.md)). Not built: rolling maintenance of one node, several volumes on the same guests.
 
 ### ov3: Scripts for canary deployment, fencing, power and restore
 

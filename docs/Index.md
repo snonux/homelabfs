@@ -156,7 +156,7 @@
 - [docs/lab/Restart-pair.md](lab/Restart-pair.md) (M): Run sheet: one restart after a kill (mc5), VM pair (r2 and K2 PASS).
 - [docs/lab/Native-suite.md](lab/Native-suite.md) (M): Native suite on three nodes (205): parts, faults, verdicts, how to run it.
 - [docs/lab/Runbooks.md](lab/Runbooks.md) (S): **Tests on real hosts**: which, in what order, by which runbook, what blocks each.
-  - [docs/lab/Runbooks/](lab/Runbooks/) (7 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
+  - [docs/lab/Runbooks/](lab/Runbooks/) (8 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/lab/Security-suite.md](lab/Security-suite.md) (S): SEC01, 03, 09, 10 on three VMs with WireGuard and encrypted ZFS; what the hosts must filter.
 - [docs/lab/Fence-exercise-sheet.md](lab/Fence-exercise-sheet.md) (M): Run sheet of the fence exercise (7b5, passed): steps, STOP rules, rollback, f3-only facts, store test on ZFS.
 - [docs/lab/Power-cut-starts.md](lab/Power-cut-starts.md) (S): Power cuts at a start, stop and removal (6m5), in a VM.

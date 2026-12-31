@@ -416,7 +416,7 @@ func (s *nativeFaultSession) network(ctx context.Context) error {
 	lease.PipeConfigured = f.Action == "network-loss" || f.Action == "network-delay"
 	s.enrollment.Networks[f.ID] = lease
 	s.enrollment.Outstanding = ""
-	return replaceJSON(s.path, s.enrollment)
+	return ReplaceJSON(s.path, s.enrollment)
 }
 func (s *nativeFaultSession) status(ctx context.Context, socket string) (admin.Status, error) {
 	if socket == "" {
@@ -535,11 +535,11 @@ func (s *nativeFaultSession) beginEffect() error {
 		return errors.New("a prior native effect remains outstanding")
 	}
 	s.enrollment.Outstanding = s.req.Step
-	return replaceJSON(s.path, s.enrollment)
+	return ReplaceJSON(s.path, s.enrollment)
 }
 func (s *nativeFaultSession) endEffect() error {
 	s.enrollment.Outstanding = ""
-	return replaceJSON(s.path, s.enrollment)
+	return ReplaceJSON(s.path, s.enrollment)
 }
 
 func (s *nativeFaultSession) adminCall(ctx context.Context, socket string, request admin.Request) (admin.Response, error) {
