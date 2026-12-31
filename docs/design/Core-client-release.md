@@ -3,7 +3,7 @@
 > **What:** how A's memory role forgets finished slots, A's view then their claims and its frame store their frames (built, off by default), and how a copy whose last write was cut
 > off opens again (built, for every receiver), and what a node says about its copies (partly built); part of [Client I/O through the distributed core](Core-client-io.md).
 > **When:** before changing `internal/normalnode/client_release.go`, `replication/origin/forget.go`, `memory.Recipient.Release`, `receiver.Receiver.Holds`
-> `client_retire.go`, `copy_extent.go`, `receiver/lost.go` or `segment.OpenCutCopy`. **Sections:** when a slot may go and what it still answers (this part), After it: the view, The frames go, O's memory, A copy
+> `client_retire.go`, `copy_fill.go`, `copy_extent.go`, `receiver/lost.go` or `segment.OpenCutCopy`. **Sections:** when a slot may go and what it still answers (this part), After it: the view, The frames go, O's memory, A copy that stays behind, A copy
 > whose last frame was cut off, Before 6e (conditions 2 to 6 are built, 7 is for later), How a loss ends (way 1 is built). This summary is not normative; the text below decides.
 
 **What it is.** The key `all_origin_retirement` (needs `all_origin_checkpoints`) lets the memory
@@ -117,8 +117,8 @@ their bytes right before a pass):
 - after a pass that failed, until one succeeds, also while the next try runs; a pass that hangs counts as failed after 30 s. `last_pass` and the log say why;
 - after five good passes in a row that kept the claims over this same newest slot (`keptLimit`, about five minutes), until one takes them. The
   reason may stay: a frame that A's copy lacks, of a node that never comes back. Such a pass counts as failed, so `last_pass` and the log say why here too.
-  So a node that goes away just after a write, also by a clean stop, can stop the writes of all 63 changes later, until the next takeover. Nothing
-  confirmed is lost. Three daemons in one process stalled so in 2 of 3 runs; that this is the reason is read from the code;
+  A node that went away just after a write, also by a clean stop, stopped the writes of all 63 changes later in that way. Now A fills its copy from
+  its memory ([below](#a-copy-that-stays-behind)), and that is left only where a frame is missing there too;
 - without a producer, or once it is closed;
 - after a pass that saw this very slot as the newest one and left nothing to try: it made no room, so the next would not either;
 - without the key, and for a full ledger, volume or journal, whatever the passes do.
@@ -167,6 +167,26 @@ client path. With the key the heap of the origin grew by 59 KB over 16,000 opera
 
 **Tests.** `origin/forget_test.go`: `TestOriginForgetsReplied`, `TestOriginLateMessageAfterForget`, `TestOriginKeepsWhatIsInDoubt`,
 `TestOriginStillRefusesAfterForget`, `TestOriginMemoryIsFlat`. On the client path `client_forget_test.go`: a session lost at each message of a write.
+
+## A copy that stays behind
+
+A write is acknowledged from its origin's disk and A's memory; the next delivery, within about a second, brings the frames to A's disk. An origin that
+stops before it used to end all writes: no checkpoint over the gap, no claim given up, a full view after 63 slots, until a takeover.
+Now A fills its copy itself (`copy_fill.go`, under [D2](../spec/Replication-protocol/03-claims-recovery-async-obligations.md)):
+
+- **When.** A checkpoint pass finds the copy behind. Without a session with the origin it fills at once, else after 3 s without progress.
+- **From what.** The `FrameStore` (writes), the memory role (syncs) and the origin's own receiver checkpoints, which stand between the
+  writes. An origin sends them as PROGRESS before each DURABLE (`own_frames.go`), and the frame of a Sync that lost its session before its CANCEL. A keeps what its copy lacks: at most 512, or 512 KiB, of a journal, and 8 journals.
+- **No copy yet**: A fills before it lists the copies. If a takeover began the journal, A knows frame 1 by its hash in the manifest.
+- **If one is missing** nothing is written, and `last_pass` names the frame and its node; only a takeover helps then. That can be a frame that A
+  refused, a checkpoint before A's first bulk connection to that launch (about a second), or, before its delivery, an opening written since the
+  session began or the release of a trim. An origin that stops before A knows of any frame still ends the writes.
+- **Stopped in the middle**, the copy is a beginning of the journal, and the next pass goes on.
+
+A node that stops in order also sends what it has then and waits for the word of the copies, for at most 3 s (`handOver`). A crash does not need
+it. Not helped: a node that is killed with its own slot open ([holder](Core-client-io.md)).
+
+**Tests.** `copy_fill_test.go`, `own_frames_test.go`; `TestWritesGoOnWithoutTheLastFramesOfB` with real daemons.
 
 ## A copy whose last frame was cut off
 

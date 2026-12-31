@@ -200,6 +200,7 @@ func (s *SessionCarrier) control(ctx context.Context, l carrierLink, raw []byte)
 	}
 	switch c.Payload.(type) {
 	case record.SessionManifest:
+		s.noteJournal(l, c.Payload.(record.SessionManifest))
 		if err := s.peerManifest(ctx, l, raw); err != nil {
 			return err
 		}
@@ -248,6 +249,32 @@ func (s *SessionCarrier) control(ctx context.Context, l carrierLink, raw []byte)
 		return s.transaction(ctx, l, c)
 	}
 	return s.repl.Control(ctx, c)
+}
+
+// noteJournal keeps which frame l's peer names as the first of its journal. A manifest that
+// is refused ends the session, and then only the fill would ask, which holds a frame against it.
+func (s *SessionCarrier) noteJournal(l carrierLink, m record.SessionManifest) {
+	ref := firstFrame(m, l.launch)
+	if ref == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now := s.links[l.launch.Node]; now != nil && now.header.Session == l.header.Session {
+		now.journal = ref
+	}
+	if s.begun == nil {
+		s.begun = map[fsapi.UUID]record.NormalRef{}
+	}
+	s.begun[l.launch.Node] = *ref
+}
+
+// begins is the first frame of node's own journal, by the last manifest that named one.
+func (s *SessionCarrier) begins(node fsapi.UUID) (record.NormalRef, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ref, ok := s.begun[node]
+	return ref, ok
 }
 
 // peerManifest records the peer's manifest and sends READY unless the local

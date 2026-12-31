@@ -20,6 +20,7 @@ package normalnode
 // It decides nothing about releasing: that is the retention lease's part.
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -138,6 +139,7 @@ type checkpointer struct {
 	// a capture waits for the copies on A's disk.
 	slots    uint64
 	copyWait time.Duration
+	filler   func() *copyFiller // for the copies that stay behind (copy_fill.go), or nil
 	// The loops only (client_checkpoint_loop.go): when a pass is late, who hears
 	// of it, and whether the last pass began to write. telling orders the reports.
 	limit   time.Duration
@@ -571,13 +573,20 @@ func (p *checkpointer) gather(ctx context.Context, a record.NormalAuthority, gen
 		return nil, errors.New("normalnode: A's journal cannot be archived")
 	}
 	e.own = CheckpointStream{Stream: cl.serial.Stream(), Source: source}
+	var unfilled error
+	if !p.setHolds() { // a set waits for no copy: the gate is closed to all writes
+		unfilled = e.awaitNew(ctx, cl)
+	}
 	if e.others, err = p.o.Streams(ctx, a); err != nil {
 		return nil, err
 	}
 	if lost := e.uncovered(); lost != nil {
 		p.copiesRead(ctx, time.Time{}, lost) // the status names it, whatever complete says first
 	}
-	return e, e.complete()
+	if err := e.complete(); err != nil {
+		return e, cmp.Or(unfilled, err) // that one says why, and what helps
+	}
+	return e, nil
 }
 
 func (e *checkpointEvidence) streams() []CheckpointStream {

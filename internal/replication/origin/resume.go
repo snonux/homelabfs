@@ -44,11 +44,26 @@ func (o *Origin) Resume(ctx context.Context) error {
 	ends := o.ends
 	o.ends = nil
 	for _, id := range ends {
+		if err := o.sendLost(ctx, o.barriers[id]); err != nil {
+			return err
+		}
 		if err := o.sendCancel(ctx, id); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// sendLost sends the frame of a barrier that is to be cancelled, if this origin synced one: it
+// stays in the stream, and M may have missed it. It asks for nothing. CANCEL follows on the
+// same connection, and there is no DURABLE, which goes on another one: a barrier's frame is
+// never sent before its sync.
+func (o *Origin) sendLost(ctx context.Context, b *barrierOp) error {
+	peer, ok := o.cfg.Peer.(LostBarrierPeer)
+	if !ok || b == nil || b.frame == nil || !peer.KeepsLostBarrier(o.m) {
+		return nil
+	}
+	return o.cfg.Peer.Data(ctx, o.m, b.frame)
 }
 
 // closed reports that nothing about op is in doubt.

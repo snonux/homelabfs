@@ -85,11 +85,11 @@ operation was rolled back." So three answers must stay apart:
 | Event | New calls | Calls in flight |
 |---|---|---|
 | O's gate closes (session with M ended, failed sync) | `Unavailable` | write: `IO`, in doubt. Read: `Unavailable` |
-| B away, O is not A | go on: O's disk and A's memory hold them. Not for long if A's disk lacks B's last frames ([a full view](Core-client-release.md#the-frames-go-and-a-full-view-says-later-6c5e)) | go on |
+| B away, O is not A | go on: O's disk and A's memory hold them. A brings B's last frames to its own disk ([how, and what is left](Core-client-release.md#a-copy-that-stays-behind)) | go on |
 | B away, O is A | wait or `Unavailable` | in doubt |
 | Another node holds the slot for longer than `slotHolderWait` | write: `Unavailable`. Read: goes on | the same |
 | O stops cleanly | `Unavailable` | done, or `Unavailable`: not done |
-| C (third node) away | go on, with the same limit; its copy falls behind. What it had queued at A is withdrawn | same |
+| C (third node) away | go on, as with B; its copy falls behind. What it had queued at A is withdrawn | same |
 | A away | `Unavailable` on every node | in doubt |
 | A new authority on an empty volume | `Unavailable` until every node told A that its disk holds no earlier data | none |
 | A new authority over earlier data | `Unavailable`: refused (6a) | none |
@@ -458,7 +458,7 @@ operator's `BASELINE_REQUIRED` with a resync frees them. That is `hb5`; without 
 - **At 16 new slots**, a quarter of the view, not at every slot: at most three checkpoints
   for the 63 mutations. After a failure the pause doubles, up to 64 intervals.
 - **A waits for its own copy**, up to 10 s. A write is acknowledged from O's disk and A's memory,
-  and the frames reach A's disk a little later. Before that A publishes nothing over them.
+  and the frames reach A's disk a little later, or [A fills them in](Core-client-release.md#a-copy-that-stays-behind).
 
 **Built** (`internal/normalnode/client_checkpoint.go`; key off: no producer, no store, no file).
 `Machine.Between` says when A is between two slots, and `closure.pump` offers that moment to a
@@ -489,8 +489,8 @@ retirement, which came with 6c5d):
   The same cut keeps its checkpoint ID, so these tries do not pile up files.
   *Open, before 6c5:* a damaged checkpoint at the last slot of a full view. No new slot can replace
   it, and the tries only read it again.
-- *An origin gone right after its acknowledged write* stops the checkpoints, and the report names it.
-  It is not cured: the frames are on its disk and in A's memory. The way out is `ad5`.
+- *An origin gone right after its acknowledged write* stopped the checkpoints. Since 2026-12-30 A fills its
+  copy from its memory (link above). If a frame is missing there, the report names it, and the way out is `ad5`.
 - *A hang* of more than 30 s is in A's log, each one, whatever failed before, and again every hour
   that it lasts: at most 120 lines an hour. The producer's errors that differ only in a slot or a
   digest count as one. The observation has `Since`, `Proven` and `ProvenCut`, and takes `Current`

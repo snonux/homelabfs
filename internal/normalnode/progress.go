@@ -85,10 +85,10 @@ func (t *progressTable) take(from record.Launch, session record.UUID, frame []by
 	case !known && len(streams) >= maxStreams:
 		t.over[from] = true
 		return nil
+	case known && r.Stream == old.own && r.Sequence < old.sequence:
+		return nil // an older one, again on a new session (own_frames.go)
 	case known && f.Durable < old.durable:
 		return fmt.Errorf("normalnode: PROGRESS goes back from %d to %d", old.durable, f.Durable)
-	case known && r.Stream == old.own && r.Sequence < old.sequence:
-		return nil // an older frame of the same coverage
 	}
 	e := progressEntry{session: session, own: r.Stream, sequence: r.Sequence, durable: f.Durable, frame: slices.Clone(frame)}
 	if known && old.session == session {
@@ -255,6 +255,13 @@ func (t *progressTable) checkpoint(from record.Launch, stream record.OriginStrea
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return slices.Clone(t.latest[from][stream].frame)
+}
+
+// durable is how far from has stream by its latest checkpoint, 0 without one.
+func (t *progressTable) durable(from record.Launch, stream record.OriginStream) uint64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.latest[from][stream].durable
 }
 
 // keep forgets every lifetime that wanted refuses.
