@@ -51,6 +51,23 @@ type TakeoverFacts struct {
 	// Starts are the starts for transactions that it can begin a recovery at, nil if it has no transactions or cannot say it. A node that
 	// says them has Asks.
 	Starts *FactsStarts `wire:"tail"`
+	// Ends show a disk that was set back, nil if the node does not know all of its journals and starts. A node that says them has Asks.
+	Ends *FactsEnds `wire:"tail"`
+}
+
+// FactsEnds is what a node has of its own journals, and what it knows of those of others. If another node knows more of its journals or
+// of its starts than it has itself, its disk was set back.
+type FactsEnds struct {
+	Starts []UUID       `wire:"max=4096,sort"` // the launches of this node that its disk knows
+	Joined []Launch     `wire:"max=1024,sort"` // those of any node that it has a join record of, under the authority
+	Own    []JournalEnd `wire:"max=1024"`      // each journal of its own, up to its last frame
+	Named  []JournalEnd `wire:"max=1024"`      // of any journal the highest frame that it has a copy of or that a certificate names; none that a recovery wrote
+}
+
+// JournalEnd is a journal up to a frame.
+type JournalEnd struct {
+	Stream  OriginStream
+	Through uint64 `wire:"min=1"`
 }
 
 // FactsStarts is what a controller needs to know whether both nodes have the start that a survey would begin at.
@@ -135,7 +152,7 @@ const (
 
 func validateFacts(v TakeoverFacts) error {
 	if v.State != FactsTold {
-		if len(v.Authority)+len(v.Members)+len(v.Blocks)+len(v.Answered)+len(v.Launches)+len(v.Work) > 0 || v.Room || v.Gate || v.Etcd|v.Registry|v.Epoch|v.Term != 0 || v.Asks != 0 || v.Activated != nil || v.Space != nil || v.Starts != nil {
+		if len(v.Authority)+len(v.Members)+len(v.Blocks)+len(v.Answered)+len(v.Launches)+len(v.Work) > 0 || v.Room || v.Gate || v.Etcd|v.Registry|v.Epoch|v.Term != 0 || v.Asks != 0 || v.Activated != nil || v.Space != nil || v.Starts != nil || v.Ends != nil {
 			return failure("TakeoverFacts.State: facts of a node that told none")
 		}
 		if v.State == FactsRefused && v.Detail != "" {
@@ -162,6 +179,8 @@ func validateFacts(v TakeoverFacts) error {
 		return failure("TakeoverFacts.Starts: of a node that knows no ask")
 	case v.Starts != nil && v.Starts.check() != nil:
 		return v.Starts.check()
+	case v.Ends != nil && v.Asks == 0:
+		return failure("TakeoverFacts.Ends: of a node that knows no ask")
 	case len(v.Authority) == 0:
 		return nil
 	}

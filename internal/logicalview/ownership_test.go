@@ -319,3 +319,32 @@ func TestSelectedNoEffectRetainsResultWithoutPublishingCandidateBytes(t *testing
 		t.Fatal("no-effect did not advance selected cut")
 	}
 }
+
+// The view of an authority that has a successor closes with claims, a stage and handles, and gives its memory back. A pin holds it.
+func TestCloseSucceeded(t *testing.T) {
+	f := newViewFixture(t)
+	first := f.selectStage(t, f.stage(t, 50, []byte("first")))
+	if err := f.view.Publish(t.Context(), first); err != nil {
+		t.Fatal(err)
+	}
+	pin, err := f.view.PinVersion(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.stage(t, 51, []byte("open"))
+	requireError(t, f.view.Close(), fsapi.Busy)
+	requireError(t, f.view.CloseSucceeded(), fsapi.Busy)
+	if len(f.view.Claims()) == 0 {
+		t.Fatal("a refused close dropped the claims")
+	}
+	pin.Release()
+	requireError(t, f.view.Close(), fsapi.Busy)
+	for range 2 {
+		if err := f.view.CloseSucceeded(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := f.config.Budget.Usage().Used; got != (admission.Resources{}) {
+		t.Fatalf("close leaked %+v", got)
+	}
+}

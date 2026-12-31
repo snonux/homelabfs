@@ -25,6 +25,9 @@ type Command struct {
 	Supersedes []record.UUID
 	// NodesGone are the nodes of which the operator says that no controller runs there any more.
 	NodesGone []record.UUID
+	// OwnerStays: B alone is lost, and A lives. The attempt is led by A, which stays the sequencer, and the third node becomes the
+	// partner (partner.go).
+	OwnerStays bool
 	// OnB: the operator wants the controller at the node of B, though C is the better place.
 	OnB bool
 	// Cold: B is over too, and the operator says that the fence broker can prove the end of every launch before the present ones.
@@ -63,6 +66,8 @@ type Facts struct {
 	Space *record.FactsSpace
 	// Starts are those that it can begin a recovery at, nil without transactions, or if it cannot say it: then so too.
 	Starts *record.FactsStarts
+	// Ends show a disk that was set back (setBack), nil if it does not know all of its journals and starts, or for a build from before that is said.
+	Ends *record.FactsEnds
 }
 
 // seen is what a look without a line found.
@@ -95,6 +100,7 @@ func (c *Controller) lookAtBegun(ctx context.Context, l *lines, volume record.UU
 // look gives every line that it finds. own is the attempt that looks, zero before there is one. An
 // error is the end of ctx or of a log.
 func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s seen, l lines, err error) {
+	lost := c.asksLost(ctx, cmd)
 	here, err := c.cfg.Facts(ctx, c.self().Node)
 	if err != nil {
 		l.facts(err, BlockDiscovery, "see to this node", "this node")
@@ -119,18 +125,26 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 	if hash, err := record.NormalAuthorityHash(there.Authority); err == nil && hash == cmd.Authority { // else it tells about another one
 		c.tells(hash, there.Launches)
 	}
-	if cmd.Cold {
+	switch {
+	case cmd.OwnerStays:
+		s.pair = [2]record.Launch{here.By, there.By}
+	case cmd.Cold:
 		l.coldPair(&s, here, there)
-	} else {
+	default:
 		l.launches(&s, here, there)
 	}
 	l.together(append([]record.UUID{own}, cmd.Supersedes...), here, there)
 	l.rooms(here, there)
+	c.setBack(ctx, &l, here, there)
+	c.setBackByLost(ctx, &l, lost(), here, there)
 	l.starts(here, there)
 	l.preferC(cmd, s.authority, c.self().Node, other)
 	for _, f := range []Facts{here, there} {
 		if c.cfg.Close == nil || c.cfg.Close.Survey == nil { // such an attempt ends before there is a successor to serve
 			f.Blocks = slices.DeleteFunc(slices.Clone(f.Blocks), func(b Line) bool { return b.Name == BlockCannotServe })
+		}
+		if cmd.Cold {
+			f.Blocks = slices.DeleteFunc(slices.Clone(f.Blocks), func(b Line) bool { return b.Name == BlockJoinsClosed })
 		}
 		l.node(cmd, f)
 	}
@@ -170,11 +184,16 @@ func (l *lines) shape(cmd Command, f Facts, self record.Launch) (other record.UU
 	} else if len(a.Admitted) != 3 || !slices.Equal(v.Replicas, a.Admitted) {
 		l.add(BlockCopies, "none: the first version knows three nodes, each with a copy", "%d nodes are admitted, and the volume has %d copies", len(a.Admitted), len(v.Replicas))
 	}
-	if a.Sequencer.Node != cmd.LostNode {
-		l.add(BlockLostNode, name, "node %s is named, but the sequencer A is %s", cmd.LostNode, a.Sequencer.Node)
-	}
-	if a.Sequencer.Node == self.Node {
-		l.add(BlockOnA, "give it on one of the other two nodes", "this node is A, the one that a takeover replaces")
+	switch {
+	case cmd.OwnerStays:
+		l.ownerStays(cmd, a, self)
+	default:
+		if a.Sequencer.Node != cmd.LostNode {
+			l.add(BlockLostNode, name, "node %s is named, but the sequencer A is %s", cmd.LostNode, a.Sequencer.Node)
+		}
+		if a.Sequencer.Node == self.Node {
+			l.add(BlockOnA, "give it on one of the other two nodes; if B is the lost node and this one is well, say so (--owner-stays)", "this node is A, the one that a takeover replaces")
+		}
 	}
 	if !slices.Contains(a.Admitted, self.Node) {
 		l.add(BlockNotInS, "give it on a node of the authority", "this node is not one of the admitted nodes")
@@ -185,7 +204,7 @@ func (l *lines) shape(cmd Command, f Facts, self record.Launch) (other record.UU
 	if len(*l) > 0 {
 		return other, false
 	}
-	rest := slices.DeleteFunc(slices.Clone(a.Admitted), func(n record.UUID) bool { return n == a.Sequencer.Node || n == self.Node })
+	rest := slices.DeleteFunc(slices.Clone(a.Admitted), func(n record.UUID) bool { return n == cmd.LostNode || n == self.Node })
 	return rest[0], true
 }
 
@@ -225,7 +244,7 @@ func (l *lines) together(attempts []record.UUID, here, there Facts) {
 // preferC refuses a command at B unless the operator asks for it. An attempt whose controller is there can only be
 // replaced there, so the way stays open.
 func (l *lines) preferC(cmd Command, a record.NormalAuthority, self, other record.UUID) {
-	if a.OwnerPartner.Node != self || cmd.OnB || cmd.Cold { // behind a cold start neither node has anything in RAM
+	if a.OwnerPartner.Node != self || cmd.OnB || cmd.Cold || cmd.OwnerStays { // behind a cold start neither node has anything in RAM
 		return
 	}
 	l.add(BlockOnB, "give it on node "+other.String()+", which is C: if the daemon with the controller ends there, a later command can still go on, and at B none can, at no node. Only if the attempt that you name was begun here, or C cannot do it, say so (--on-b)",

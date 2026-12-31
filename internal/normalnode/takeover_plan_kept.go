@@ -86,7 +86,8 @@ type frameFacts struct {
 	said           []record.NormalRef // of record.SequencerJournals, the ends that go furthest
 	acted          uint64             // the last frame that serving a client needs, or that this does not know (idleKind)
 	dependencies   []factDependency
-	words          []factWord // of an own journal (planDisk.words)
+	words          []factWord         // of an own journal (planDisk.words)
+	choices        []record.NormalRef // of each journal the highest frame that a certificate names as the choice of its origin
 	launches       []record.UUID
 	creators       []record.Launch // of the frames of whichever node (Node.TakeoverCreators)
 	work           uint64
@@ -136,6 +137,9 @@ func (f *frameFacts) then(older frameFacts) {
 	for _, w := range older.words {
 		f.hears(w)
 	}
+	for _, c := range older.choices {
+		f.chosen(c)
+	}
 	for _, x := range older.denials {
 		if !slices.ContainsFunc(f.denials, func(y factDenial) bool { return x.cut == y.cut }) {
 			f.denials = append(f.denials, x)
@@ -166,6 +170,16 @@ func (f *frameFacts) hears(w factWord) {
 	}
 	f.words = slices.DeleteFunc(f.words, func(x factWord) bool { return x.stream == w.stream && x.last.Sequence < w.last.Sequence })
 	f.words = append(f.words, w)
+}
+
+// chosen keeps the highest one of each journal.
+func (f *frameFacts) chosen(c record.NormalRef) {
+	i := slices.IndexFunc(f.choices, func(x record.NormalRef) bool { return x.Stream == c.Stream })
+	if i < 0 {
+		f.choices = append(f.choices, c)
+	} else if c.Sequence > f.choices[i].Sequence {
+		f.choices[i] = c
+	}
 }
 
 // begins drops what an earlier authority or install left, and what is too old.
@@ -345,7 +359,7 @@ func (k *keptStream) settle() {
 		out = append(out, f)
 	}
 	k.spans = slices.DeleteFunc(out, func(f keptFacts) bool {
-		return len(f.dependencies)+len(f.words)+len(f.launches)+len(f.creators)+len(f.denials) > keptMost
+		return len(f.dependencies)+len(f.words)+len(f.launches)+len(f.creators)+len(f.denials)+len(f.choices) > keptMost
 	})
 }
 
@@ -424,7 +438,10 @@ func (d *planDisk) factsOf(s *planStream, raw []byte, n record.NamedFrame, hash 
 	} else if slot, named, err = slotOf(n.Payload); err != nil {
 		return f, err
 	}
-	_, selected := n.Payload.(record.SlotSelection)
+	certificate, selected := n.Payload.(record.SlotSelection)
+	if selected {
+		f.choices = []record.NormalRef{certificate.Choice}
+	}
 	if p, ok := n.Payload.(record.NormalResult); ok {
 		slot, named, selected = p.Selected.Slot, true, true
 	}

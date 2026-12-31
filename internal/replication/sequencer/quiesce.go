@@ -2,6 +2,7 @@ package sequencer
 
 import (
 	"context"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -31,6 +32,15 @@ func (m *Machine) InUse(operation record.UUID) bool { return m.inUse(operation) 
 // Coverage returns the durable origin coverage behind the visible cut, one
 // entry per stream in the codec's set order (see cover for its limits).
 func (m *Machine) Coverage() []record.SourceCoverage { return m.coverage() }
+
+// Chosen is the durable origin coverage behind the outstanding slot once its certificate is on A's
+// disk, and nil for no such slot. Coverage has it only when the slot is published.
+func (m *Machine) Chosen() []record.SourceCoverage {
+	if m.slot == nil || m.slot.phase != selected {
+		return nil
+	}
+	return slices.Clone(m.slot.evidence.Sources)
+}
 
 // DenyWaiting answers BUSY the dispatched request that waits for room in the
 // ledger, or for the proof of its predecessor above a run, and reports whether there was one. Nothing of it was granted or

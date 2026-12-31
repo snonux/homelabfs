@@ -1,0 +1,149 @@
+package daemoncli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"path/filepath"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/recovery/diskfill"
+)
+
+// disk-fill (docs/design/Fill-an-older-disk.md) brings the older disk of a stopped node C to where C was, before it starts on it. Nobody but the
+// operator calls it, and it needs all_origin_takeover, which is off by default.
+
+// diskFillLimits are the size limits of the journals. Zero is what every daemon has. Only tests set them, as serveOptions.journals.
+var diskFillLimits segment.OriginLimits
+
+type diskFillFlags struct {
+	config, a, b string
+	own          []string
+	confirm      bool
+}
+
+func parseDiskFill(args []string, stderr io.Writer) (v diskFillFlags, err error) {
+	f := flag.NewFlagSet("disk-fill", flag.ContinueOnError)
+	f.SetOutput(stderr)
+	f.StringVar(&v.config, "config", "", "this node's configuration file; its control_dir is the disk that is filled")
+	f.StringVar(&v.a, "a", "", "the control directory of A: a snapshot or a copy from after the stop of this node")
+	f.StringVar(&v.b, "b", "", "the same of B")
+	f.Func("own", "another disk of this node itself, on which it ran before; may be given more than once", func(dir string) error {
+		v.own = append(v.own, dir)
+		return nil
+	})
+	f.BoolVar(&v.confirm, "confirm", false, "write; without it the command only says what is missing")
+	if err := f.Parse(args); err != nil {
+		return v, err
+	}
+	if v.config == "" || v.a == "" || v.b == "" || f.NArg() != 0 {
+		return v, errors.New("disk-fill requires --config FILE --a DIR --b DIR, and takes --own DIR and --confirm")
+	}
+	for _, dir := range append([]string{v.a, v.b}, v.own...) {
+		if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+			return v, fmt.Errorf("%s: a directory is given as a clean absolute path", dir)
+		}
+	}
+	return v, nil
+}
+
+func runDiskFill(ctx context.Context, args []string, output, stderr io.Writer) (retErr error) {
+	v, err := parseDiskFill(args, stderr)
+	if err != nil {
+		return err
+	}
+	c, err := loadConfig(ctx, v.config)
+	if err != nil {
+		return err
+	}
+	if !c.AllOrigin || !c.AllOriginTakeover || c.AllOriginAuthority == "" {
+		return errors.New("disk-fill is for a node with all_origin_takeover and all_origin_authority: without a takeover it does not come back behind the fill")
+	}
+	if c.AllOriginNFSLabRestart || c.AllOriginRestored || c.AllOriginTransactions {
+		return errors.New("disk-fill is not built for a node with all_origin_nfs_lab_restart, all_origin_restored or all_origin_transactions")
+	}
+	d, err := oldDirectory(ctx, c, v.config)
+	if err != nil {
+		return err
+	}
+	h, err := diskfill.Hold(ctx, diskfill.Input{Control: c.ControlDir, Authority: c.AllOriginAuthority, Node: d.Node, Cluster: d.Cluster, A: v.a, B: v.b, Own: v.own, Limits: diskFillLimits})
+	if err != nil {
+		return err
+	}
+	defer func() { retErr = errors.Join(retErr, h.Close()) }()
+	p, err := h.Plan(ctx)
+	if err != nil {
+		return err
+	}
+	if err := printDiskFill(output, p, d.Node); err != nil {
+		return err
+	}
+	if p.Empty() {
+		_, err = fmt.Fprintln(output, "This disk lacks nothing that the others have. Nothing was changed.")
+		return err
+	}
+	if !v.confirm {
+		_, err = fmt.Fprintln(output, "Nothing was changed. The same command with --confirm brings it.")
+		return err
+	}
+	if _, err := fmt.Fprintln(output, "It is written now, frame by frame, and then all disks are read once more. That can take a while."); err != nil {
+		return err
+	}
+	if err := h.Run(ctx, p); err != nil {
+		return fmt.Errorf("the fill did not end, and this node does not start on this disk until it did. Give the same command again: %w", err)
+	}
+	next := "Start replication, and bring this node back by takeover-start --stops-recorded."
+	if p.Successor {
+		next = "Start replication. This node follows the other two then, without a takeover."
+	}
+	_, err = fmt.Fprintf(output, "Everything is there that these disks can show. %s\nKeep the other disks of this node, and never start it on one of them again.\n", next)
+	return err
+}
+
+func printDiskFill(output io.Writer, p diskfill.Plan, self fsapi.UUID) (err error) {
+	say := func(format string, args ...any) {
+		if err == nil {
+			_, err = fmt.Fprintf(output, format+"\n", args...)
+		}
+	}
+	say("The sequencer A is node %s now, and its partner B node %s.", p.A, p.B)
+	if p.Begun {
+		say("An earlier fill of this disk did not end.")
+	}
+	for _, j := range p.Journals {
+		what := "its copy of the journal " + j.Stream.Journal.String() + " of node " + j.Stream.Origin.String()
+		if j.Stream.Origin == self {
+			what = "its own journal " + j.Stream.Journal.String()
+		}
+		if j.Ends > j.Has {
+			say("%s ends at frame %d. Frames %d to %d come from %s.", what, j.Has, j.Has+1, j.Ends, j.From)
+		} else {
+			say("%s ends at frame %d. No other disk has more.", what, j.Has)
+		}
+		if j.Half() {
+			say("Behind it is half a frame, which was never written whole. It stays, and the takeover leaves it out.")
+		}
+	}
+	for _, id := range p.Launches {
+		say("This disk does not know the start %s of this node. It is recorded.", id)
+	}
+	for _, j := range p.Joins {
+		say("The join record of launch %s of node %s comes from another disk.", j.Daemon.Incarnation, j.Daemon.Node)
+	}
+	for _, id := range p.Silent {
+		say("No disk has a frame of the start %s of this node, and A granted it nothing (since the last takeover).", id)
+	}
+	for _, id := range p.Sets {
+		say("Snapshot set %s is not on this disk any more: restore nothing from this node's part of it.", id)
+	}
+	for _, ref := range p.Unseen {
+		say("Frame %d of the journal %s of B was certified and is on none of these disks. If B runs, it has it. If B is down, make sure that this is its disk since its stop.", ref.Sequence, ref.Stream.Journal)
+	}
+	if p.Bytes > 0 {
+		say("In all %d bytes.", p.Bytes)
+	}
+	return err
+}

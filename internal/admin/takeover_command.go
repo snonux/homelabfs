@@ -32,7 +32,7 @@ const (
 )
 
 // TakeoverRequest is what the operator names. Attempt is only for an end; LostNode, Authority, Supersede,
-// NodeGone, OnB, Cold and Recorded are only for a start, Etcd (its ID, 16 hexadecimal digits) and Revision only for an accept, NewGuests only for the floors. ExpectedNode has to be the node that is asked.
+// NodeGone, OnB, Cold, Recorded and OwnerStays are only for a start, Etcd (its ID, 16 hexadecimal digits) and Revision only for an accept, NewGuests only for the floors. ExpectedNode has to be the node that is asked.
 type TakeoverRequest struct {
 	Version      int      `json:"version"`
 	Operation    string   `json:"operation"`
@@ -49,6 +49,7 @@ type TakeoverRequest struct {
 	Revision     int64    `json:"revision,omitempty"`
 	NewGuests    bool     `json:"new_guests,omitempty"`
 	Recorded     bool     `json:"stops_recorded,omitempty"`
+	OwnerStays   bool     `json:"owner_stays,omitempty"`
 }
 
 // TakeoverReply is what became of a command. With Refused nothing was written and nobody was asked for a step. A start that
@@ -64,18 +65,19 @@ type TakeoverReply struct {
 
 // TakeoverAudit is what a command named, in its lines of the audit.
 type TakeoverAudit struct {
-	Volume    string   `json:"volume"`
-	Attempt   string   `json:"attempt,omitempty"`
-	LostNode  string   `json:"lost_node,omitempty"`
-	Authority string   `json:"authority,omitempty"`
-	Supersede []string `json:"supersede,omitempty"`
-	NodeGone  []string `json:"node_gone,omitempty"`
-	OnB       bool     `json:"on_b,omitempty"`
-	Cold      bool     `json:"cold,omitempty"`
-	Etcd      string   `json:"etcd,omitempty"`
-	Revision  int64    `json:"revision,omitempty"`
-	NewGuests bool     `json:"new_guests,omitempty"`
-	Recorded  bool     `json:"stops_recorded,omitempty"`
+	Volume     string   `json:"volume"`
+	Attempt    string   `json:"attempt,omitempty"`
+	LostNode   string   `json:"lost_node,omitempty"`
+	Authority  string   `json:"authority,omitempty"`
+	Supersede  []string `json:"supersede,omitempty"`
+	NodeGone   []string `json:"node_gone,omitempty"`
+	OnB        bool     `json:"on_b,omitempty"`
+	Cold       bool     `json:"cold,omitempty"`
+	Etcd       string   `json:"etcd,omitempty"`
+	Revision   int64    `json:"revision,omitempty"`
+	NewGuests  bool     `json:"new_guests,omitempty"`
+	Recorded   bool     `json:"stops_recorded,omitempty"`
+	OwnerStays bool     `json:"owner_stays,omitempty"`
 }
 
 // TakeoverHook carries a command out. It calls audit with "requested" before it does anything, which it leaves if that
@@ -144,7 +146,7 @@ func decodeTakeover(raw []byte) (r TakeoverRequest, err error) {
 	need := []string{r.ExpectedNode, r.Volume}
 	switch r.Operation {
 	case OpTakeoverStart:
-		exact = append(exact, "lost_node", "authority", "supersede", "node_gone", "on_b", "cold", "stops_recorded")
+		exact = append(exact, "lost_node", "authority", "supersede", "node_gone", "on_b", "cold", "stops_recorded", "owner_stays")
 		need = append(need, r.LostNode, r.Authority)
 	case OpEtcdAccept:
 		exact, need = append(exact, "etcd", "revision"), append(need, r.Etcd)
@@ -168,7 +170,7 @@ func decodeTakeover(raw []byte) (r TakeoverRequest, err error) {
 
 func (s *Server) auditTakeover(ctx context.Context, p Peer, r TakeoverRequest, outcome string) error {
 	return s.config.Audit(ctx, Event{Time: time.Now().UTC(), Peer: p, NodeID: s.config.NodeID, VolumeID: s.config.VolumeID, Generation: s.config.Generation, Operation: r.Operation, Outcome: outcome, ExpectedNode: r.ExpectedNode,
-		Takeover: &TakeoverAudit{Volume: r.Volume, Attempt: r.Attempt, LostNode: r.LostNode, Authority: r.Authority, Supersede: r.Supersede, NodeGone: r.NodeGone, OnB: r.OnB, Cold: r.Cold, Etcd: r.Etcd, Revision: r.Revision, NewGuests: r.NewGuests, Recorded: r.Recorded}})
+		Takeover: &TakeoverAudit{Volume: r.Volume, Attempt: r.Attempt, LostNode: r.LostNode, Authority: r.Authority, Supersede: r.Supersede, NodeGone: r.NodeGone, OnB: r.OnB, Cold: r.Cold, Etcd: r.Etcd, Revision: r.Revision, NewGuests: r.NewGuests, Recorded: r.Recorded, OwnerStays: r.OwnerStays}})
 }
 
 // ErrTakeoverUnknown: the command was sent, and no answer came. It may have done all that it was to do.

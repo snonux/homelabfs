@@ -114,7 +114,7 @@ func (d *Door) Ask(ctx context.Context, from record.Launch, r Request) (Response
 		return Response{}, err
 	}
 	done := d.ask(r)
-	resp, err := d.askWithin(ctx, r)
+	resp, err := d.askWithin(ctx, from, r)
 	since := done(err)
 	if err != nil {
 		return Response{}, &shownError{err, since}
@@ -123,7 +123,7 @@ func (d *Door) Ask(ctx context.Context, from record.Launch, r Request) (Response
 }
 
 // askWithin has the step run by itself and waits for it no longer than its time.
-func (d *Door) askWithin(ctx context.Context, r Request) (Response, error) {
+func (d *Door) askWithin(ctx context.Context, from record.Launch, r Request) (Response, error) {
 	r, err := r.own() // the caller may be gone, and use its bytes again, before the step ends
 	if err != nil {
 		return Response{}, err
@@ -138,7 +138,7 @@ func (d *Door) askWithin(ctx context.Context, r Request) (Response, error) {
 	}
 	came := make(chan result, 1)
 	go func() {
-		resp, err := d.askShown(ctx, r)
+		resp, err := d.askShown(ctx, from, r)
 		ended() // before anybody hears of it
 		came <- result{resp, err}
 	}()
@@ -220,7 +220,7 @@ func (d *Door) End() error {
 	return fmt.Errorf("%w: %s", ErrHangs, strings.Join(at, ", "))
 }
 
-func (d *Door) askShown(ctx context.Context, r Request) (Response, error) {
+func (d *Door) askShown(ctx context.Context, from record.Launch, r Request) (Response, error) {
 	if err := d.emergency(); err != nil {
 		return Response{}, err
 	}
@@ -235,6 +235,9 @@ func (d *Door) askShown(ctx context.Context, r Request) (Response, error) {
 	// The header is compared here, where only the controller gets.
 	if c, knows := d.node.closures[r.Closes[0].Predecessor]; knows && r.Closure != (record.UUID{}) && r.Closure != c.Authority.Closure {
 		return Response{}, fmt.Errorf("%w: a header with closure %v, and the predecessor is of %v", ErrInvalid, r.Closure, c.Authority.Closure)
+	}
+	if c, knows := d.node.closures[r.Closes[0].Predecessor]; knows && r.Trigger == transition.TriggerReplace && from != c.Authority.Sequencer {
+		return Response{}, fmt.Errorf("%w: the partner alone is replaced, and launch %v that asks is not the sequencer %v", ErrInvalid, from, c.Authority.Sequencer)
 	}
 	// All four steps are answered alike at a held node and at one that serves (6i-6): its roles have the very
 	// rights that the step stops and closes, and count the grants of A where C2 reads them.

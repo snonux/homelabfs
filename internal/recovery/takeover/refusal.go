@@ -26,6 +26,8 @@ const (
 	BlockAuthority   = "OTHER_AUTHORITY"
 	BlockLostNode    = "LOST_NODE_NOT_A"
 	BlockOnA         = "COMMAND_ON_A"
+	BlockLostNotB    = "LOST_NODE_NOT_B"
+	BlockNotOnA      = "COMMAND_NOT_ON_A"
 	BlockNotInS      = "NODE_NOT_IN_S"
 	BlockCopies      = "NOT_THREE_COPIES"
 	BlockVolumes     = "MORE_THAN_ONE_VOLUME"
@@ -76,6 +78,7 @@ const (
 	BlockAskLog           = "NEEDS_OPERATOR(" + reasonAsksDamaged + ")"
 	BlockOnB              = "COMMAND_ON_B"
 	BlockCannotFence      = "CANNOT_FENCE"
+	BlockSetBack          = "NEEDS_OPERATOR(disk-set-back)"
 )
 
 // reasonUnknown: nobody could look whether there is an emergency. That is no emergency, and no leave.
@@ -119,7 +122,7 @@ var (
 )
 
 // RestartCost is said wherever somebody could think of a restart, or could need one.
-const RestartCost = "Do not stop or restart a daemon for it: only the present launch of B has the RAM of the old authority, so without that launch no takeover of it can ever be made, and a launch of C that is over needs an exclusion of its own"
+const RestartCost = "Do not stop or restart a daemon for it: only the present launch of B (with --owner-stays that of A) has the RAM of the old authority, so without that launch no takeover of it can ever be made, and a launch of C that is over needs an exclusion of its own"
 
 // NeedsGate is for a node without the etcd gate. The key takes effect at a start, and there is no second one in a cluster of
 // daemons that can be taken over.
@@ -308,7 +311,7 @@ func (s Stand) needs() string {
 	case !s.Over:
 		return "nothing while it runs: it tries again by itself. To give it up: takeover-end. " + RestartCost
 	case s.Finished:
-		return "nothing: B and C serve the successor authority. The lost node stays out until it is brought back (T14)"
+		return "nothing: both nodes of the new pair serve the successor authority. The lost node stays out until it is brought back (T14)"
 	case s.Dir != "":
 		return NeedsMoved(s.Dir)
 	case s.Reason == closeNotBuilt:
@@ -324,7 +327,7 @@ func (s Stand) needs() string {
 	case s.Reason == reasonUnknownAttempt:
 		return "a person: an attempt began at this node, and nothing here says any more how far it came. A later takeover-start has to name the attempt that etcd has, if it has one (--supersede). " + RestartCost
 	case s.Reason == reasonRestarted:
-		return "a person: this attempt goes no further. If this is the node of B, there is no way on, at no node; if it is C, " + again + ". " + RestartCost
+		return "a person: this attempt goes no further. If this is the node of B (with --owner-stays that of A), there is no way on, at no node; if it is C, " + again + ". " + RestartCost
 	case !s.Person:
 		return "nobody needs to look; " + again
 	}

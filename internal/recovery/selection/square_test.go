@@ -77,11 +77,11 @@ func (r *random) slot(serial uint64) {
 	}
 }
 
-// closes gives the disks and the reports of all nodes, or of all but the sequencer's.
+// closes gives the disks and the reports of all nodes, of all but the sequencer's, or of all but the owner partner's.
 func (r *random) closes(slots uint64) {
 	in := &r.in
 	in.Frontier = selection.Frontier{Through: slots, Basis: selection.FrontierSurvey}
-	lost := r.one(2)
+	lost, lostPartner := r.one(2), r.one(2)
 	for n := range byte(3) {
 		node := record.UUID{n + 1}
 		in.Admitted = append(in.Admitted, node)
@@ -92,6 +92,14 @@ func (r *random) closes(slots uint64) {
 			for _, l := range mine {
 				in.Excluded = append(in.Excluded, l)
 				in.Equivalents = append(in.Equivalents, selection.Equivalent{Missing: l, IssuedThrough: slots, Proof: selection.FrontierLostSequencer})
+			}
+			continue
+		}
+		if n == 1 && !lost && lostPartner {
+			in.Frontier.Basis, in.LostPartner = selection.FrontierLostPartner, &node
+			for _, l := range mine {
+				in.Excluded = append(in.Excluded, l)
+				in.Equivalents = append(in.Equivalents, selection.Equivalent{Missing: l, IssuedThrough: slots, Proof: selection.FrontierLostPartner})
 			}
 			continue
 		}
@@ -207,7 +215,7 @@ func (r *random) breaks() {
 // The index of Select changes no field of any decision: random histories, whole and broken, against the walk through
 // everything for each slot (squaretest).
 func TestSelectIsTheSameAsSlotBySlot(t *testing.T) {
-	ready, seen := 0, map[selection.Reason]int{}
+	ready, partner, seen := 0, 0, map[selection.Reason]int{}
 	for seed := range uint64(6000) {
 		r := newRandom(seed)
 		slots := uint64(1 + r.IntN(9))
@@ -225,14 +233,16 @@ func TestSelectIsTheSameAsSlotBySlot(t *testing.T) {
 		}
 		d := squaretest.Same(t, r.in)
 		if d.Ready() {
-			ready++
+			if ready++; r.in.LostPartner != nil {
+				partner++
+			}
 		}
 		for _, b := range d.Blocks {
 			seen[b.Reason]++
 		}
 	}
-	t.Logf("%d with a cut; blocks: %v", ready, seen)
-	if ready < 200 || len(seen) < 7 { // no disk here has a mark, so doubtful-disk can be missing
+	t.Logf("%d with a cut, %d of them without the disk of the partner; blocks: %v", ready, partner, seen)
+	if ready < 200 || partner < 50 || len(seen) < 7 { // no disk here has a mark, so doubtful-disk can be missing
 		t.Fatal("the histories do not reach every answer")
 	}
 }

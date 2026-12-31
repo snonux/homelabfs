@@ -213,6 +213,8 @@ all three nodes.
    authority. Oracle: C's view holds K1–K4 exactly once; the authority,
    generation and pins are unchanged; C published nothing while it was
    recovery-only.
+   *With daemons (2026-12-31):* C is filled offline by
+   [`disk-fill`](../../design/Fill-an-older-disk.md) and comes back over a takeover.
 5. **Intentional rollback** through
    [RESTORE_BASELINE](../Backup-policy.md#rollback-through-restore_baseline).
    Stop the closure and exclude every launch with `guard-recorded-stop`

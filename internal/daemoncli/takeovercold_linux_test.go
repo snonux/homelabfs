@@ -105,15 +105,20 @@ func (l *coldLab) cold(m int, more ...string) (attempt string) {
 	return attempt
 }
 
-// servesAgain: B and C serve the successor, C takes writes, and it has each one that a client was told of before.
-func (l *coldLab) servesAgain() {
+// pairServes waits until B and C serve each other and etcd's word is at C.
+func (l *coldLab) pairServes() {
 	l.t.Helper()
-	p := l.p
-	x := &activated{surveying: &surveying{lead: &lead{controller: &controller{t: l.t, s: l.serveCluster}, p: p}}}
-	p.await("the pair serves", func() bool {
+	l.p.await("the pair serves", func() bool {
 		return l.serves[2].etcdGate.keeper.Status().State == etcdgate.Open &&
 			l.serves[1].node.Replication().Ready() == nil && l.serves[2].node.Replication().Ready() == nil && l.serves[1].node.Replication().FirstWriteWait() == nil
 	})
+}
+
+// servesAgain: B and C serve the successor, C takes writes, and it has each one that a client was told of before.
+func (l *coldLab) servesAgain() {
+	l.t.Helper()
+	x := &activated{surveying: &surveying{lead: &lead{controller: &controller{t: l.t, s: l.serveCluster}, p: l.p}}}
+	l.pairServes()
 	x.goesOn()
 	x.kept()
 }

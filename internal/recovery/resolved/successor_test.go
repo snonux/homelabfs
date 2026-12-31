@@ -66,6 +66,16 @@ func TestSuccessor(t *testing.T) {
 	}
 }
 
+// A stays in its launch, and the third node becomes the partner.
+func TestSuccessorWithTheOldSequencer(t *testing.T) {
+	old, p, pair := closed(t)
+	stays := [2]record.Launch{old.Sequencer, pair[1]}
+	next, err := Successor(old, p, id(27), stays, []record.Hash{{6}})
+	if err != nil || next.Sequencer != old.Sequencer || next.OwnerPartner != pair[1] || CheckSuccessor(old, next, p, [2]record.Launch{pair[1], old.Sequencer}) != nil {
+		t.Fatalf("%+v, %v", next, err)
+	}
+}
+
 func TestNoSuccessor(t *testing.T) {
 	old, p, pair := closed(t)
 	other := p
@@ -77,10 +87,14 @@ func TestNoSuccessor(t *testing.T) {
 		pair   [2]record.Launch
 		fences []record.Hash
 	}{
-		"a promise about another authority": {other, pair, []record.Hash{{6}}},
-		"the epoch of the old one":          {early, pair, []record.Hash{{6}}},
-		"the lost node is the partner":      {p, [2]record.Launch{pair[0], launch(1)}, []record.Hash{{6}}},
-		"nothing shows that A is over":      {p, pair, nil},
+		"a promise about another authority":        {other, pair, []record.Hash{{6}}},
+		"the epoch of the old one":                 {early, pair, []record.Hash{{6}}},
+		"the lost node is the partner":             {p, [2]record.Launch{pair[0], launch(1)}, []record.Hash{{6}}},
+		"nothing shows that A is over":             {p, pair, nil},
+		"A stays with the old partner":             {p, [2]record.Launch{launch(1), pair[0]}, []record.Hash{{6}}},
+		"A stays with itself":                      {p, [2]record.Launch{launch(1), launch(1)}, []record.Hash{{6}}},
+		"a later launch of A stays":                {p, [2]record.Launch{{Node: id(1), Incarnation: id(77)}, pair[1]}, []record.Hash{{6}}},
+		"A stays and nothing shows that B is over": {p, [2]record.Launch{launch(1), pair[1]}, nil},
 	} {
 		if _, err := Successor(old, x.p, id(27), x.pair, x.fences); !errors.Is(err, ErrSuccessor) {
 			t.Errorf("%s: %v", name, err)

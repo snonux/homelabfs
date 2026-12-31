@@ -208,7 +208,8 @@ most 32 × 2 × 8 KiB = 512 KiB (grant values are already far smaller).
 
 - **Attempt** (`transitions/`): `Format`, `Cluster`, `Attempt`, `Controller`
   (node and incarnation), `Trigger` (1 sequencer, 2 partner, 3 cold; 4 placement and 5 admit
-  assigned by EM20 and accepted by the reservation code since EM21; 6 a [rollback](#rollback), never from `Reserve`),
+  assigned by EM20 and accepted by the reservation code since EM21; 6 a [rollback](#rollback), never from `Reserve`;
+  7 a [new partner beside an owner that stays](Takeover/23-a-new-partner.md), reserved like 1),
   `Members` (volume UUIDs, ascending, 1 to 32), `Predecessors` (lowercase hex
   `NormalAuthorityHash` of each predecessor authority, ascending),
   `Supersedes` (attempt UUIDs, ascending, 0 to 32), `PolicyRevision`, and

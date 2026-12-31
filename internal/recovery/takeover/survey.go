@@ -31,7 +31,7 @@ type SurveyConfig struct {
 	// Ask sends one ask (ReportSessions). It returns when ctx ends.
 	Ask func(context.Context, ReportCall) (record.ReportPart, error)
 	// Equivalents proves what stands for the report of each launch of c.Missing (S4). Nil proves nothing: then the attempt
-	// waits for a report that a lost A never gives (WithoutSequencer).
+	// waits for a report that the lost node never gives (WithoutSequencer, Command.OwnerStays).
 	Equivalents func(context.Context, Survey) ([]selection.Equivalent, error)
 }
 
@@ -45,6 +45,8 @@ type Survey struct {
 	Excluded  []record.Launch // every old launch but the two that report. C4 closed each
 	Missing   []record.Launch // those of them that no report speaks of
 	Cold      bool            // Command.Cold: no B lives that could say what it accepted
+	// OwnerStays is Command.OwnerStays: the node without a report is B, and A has one.
+	OwnerStays bool
 }
 
 // surveyed is what this process knows of the survey. All of it is at the nodes too.
@@ -389,7 +391,7 @@ func (a *Attempt) surveyNow(ctx context.Context) (s Survey, err error) {
 	if err != nil {
 		return s, err
 	}
-	s.Authority, s.Cold = a.seen.authority, a.cmd.Cold
+	s.Authority, s.Cold, s.OwnerStays = a.seen.authority, a.cmd.Cold, a.cmd.OwnerStays
 	if _, s.Promise, err = a.courier(); err != nil {
 		return s, err
 	}

@@ -101,8 +101,8 @@ type Config struct {
 	// Allowlist are the exact bytes that this node was given. They pin the broker's key and the guests.
 	Allowlist []byte
 	// Runs are all daemon launches that ever had a right or a view under the authority, of every node: also a C that was
-	// started again before anybody took part in a takeover, and a later launch of A. A join record is at B or C before a launch
-	// gets a right, so the records of these two are this list. If one of them cannot be read, that is an error.
+	// started again before anybody took part in a takeover, and a later launch of the lost node. A join record is at another node
+	// before a launch gets a right, so the records of the two of the pair are this list. If one of them cannot be read, that is an error.
 	Runs func(context.Context, record.NormalAuthority) ([]Run, error)
 	// Creators are the launches that wrote the frames in the journals and copies of this node under the authority. Each has
 	// to be one of Runs. An error if one cannot be read.

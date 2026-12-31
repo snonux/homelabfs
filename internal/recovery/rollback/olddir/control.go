@@ -32,7 +32,7 @@ const (
 // plain are the files and trees that name nothing which has to be told: the launches are read from their names, a formation has its own reader,
 // and the records of the etcd gate and the floors of the guests name an authority, a launch or a guest that is known from elsewhere.
 var plain = []string{"node.json" + tmp, "cluster.json", "cluster.json" + tmp, "incarnations", "launch-order-v1", "formation-v1", "journal-ends-v1", "journal-ends-v1" + tmp,
-	"replication-admin.audit.jsonl", bookName + ".pin-doubt", participant.GateDirectory, participant.FloorDirectory}
+	"replication-admin.audit.jsonl", bookName + ".pin-doubt", cluster.FillDoneName, participant.GateDirectory, participant.FloorDirectory}
 
 func isPlain(name string) bool {
 	return slices.Contains(plain, name) || strings.HasPrefix(name, "admin-") && strings.HasSuffix(name, ".audit.jsonl")

@@ -7,6 +7,8 @@ package normalnode
 // takeover_unopened.go.
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -20,6 +22,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
@@ -114,6 +117,7 @@ type planDisk struct {
 	wrote         map[record.UUID]bool // the launches of this node that have a frame here
 	begun         int                  // the starts of this node, as a report has one record for each
 	starts        error                // why they cannot be listed
+	lives         []record.UUID        // those starts
 	checkpoint    *planCheckpoint      // the current one, if it can be used
 	checkpointErr error                // why the one that is there cannot be
 	unverified    int64                // the bytes of its baseline that are left to read
@@ -210,6 +214,7 @@ func (n *Node) planDiskFrom(ctx context.Context, a record.NormalAuthority, hash 
 	}
 	if n.takeover != nil && n.takeover.root != nil {
 		starts, err := cluster.Launches(ctx, n.takeover.root)
+		d.lives = starts
 		if d.begun = len(starts); err != nil && !onlyTheEnd(err) {
 			d.starts = err
 		}
@@ -440,6 +445,39 @@ func (d planDisk) works() (out []record.JournalWork) {
 	}
 	if more := d.runs.more(); more > 0 && !d.closed {
 		out = append(out, record.JournalWork{Stream: d.runs.journal(d.authority, d.hash), Bytes: uint64(more)})
+	}
+	return out
+}
+
+// ends is what shows a disk that was set back, here or at another node (takeover.Facts.Ends), nil if something here is not known.
+func (d planDisk) ends() *record.FactsEnds {
+	if d.hangs != nil || !d.all() || d.starts != nil || len(d.lives) > record.MaxReportStarts {
+		return nil
+	}
+	out, named := &record.FactsEnds{Starts: slices.Clone(d.lives)}, map[record.OriginStream]uint64{}
+	slices.SortFunc(out.Starts, func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
+	for _, j := range d.joined {
+		out.Joined = append(out.Joined, j.Daemon)
+	}
+	out.Joined = takeover.Distinct(out.Joined)
+	for _, s := range d.streams {
+		if s.stream.Origin == d.self && s.end > 0 {
+			out.Own = append(out.Own, record.JournalEnd{Stream: s.stream, Through: s.end})
+		} else if s.workEnd != nil {
+			named[s.stream] = max(named[s.stream], s.workEnd.Sequence)
+		}
+		for _, c := range s.facts.choices {
+			named[c.Stream] = max(named[c.Stream], c.Sequence)
+		}
+	}
+	for stream, through := range named {
+		out.Named = append(out.Named, record.JournalEnd{Stream: stream, Through: through})
+	}
+	slices.SortFunc(out.Named, func(a, b record.JournalEnd) int {
+		return cmp.Or(bytes.Compare(a.Stream.Origin[:], b.Stream.Origin[:]), bytes.Compare(a.Stream.Journal[:], b.Stream.Journal[:]))
+	})
+	if len(out.Joined) > record.MaxFactsLaunches || len(out.Own) > record.MaxFactsJournals || len(out.Named) > record.MaxFactsJournals {
+		return nil
 	}
 	return out
 }

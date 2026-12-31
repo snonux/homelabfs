@@ -63,7 +63,7 @@ func (r Request) check() error {
 		return bad("identity")
 	case !isStep(r.Key.Code):
 		return bad("step")
-	case r.Trigger != transition.TriggerSequencer && r.Trigger != transition.TriggerCold:
+	case !r.Trigger.OfTakeover():
 		return bad("trigger") // PARTNER gives these steps another scope (RC02b)
 	}
 	return checkCloses(r.Closes, r.Key.Attempt, hasPromise(r.Key.Code))

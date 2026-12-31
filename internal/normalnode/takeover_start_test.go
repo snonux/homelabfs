@@ -98,6 +98,9 @@ var asker = record.Launch{Node: id(3), Incarnation: id(31)}
 
 type askedAttempt struct{}
 
+// ownerStays is in the context of an ask of an attempt that the sequencer leads.
+type ownerStays struct{}
+
 // askDoor sends r as the controller of its attempt, which has all volumes reserved meanwhile.
 func askDoor(ctx context.Context, d *participant.Door, r participant.Request) (participant.Response, error) {
 	return d.Ask(context.WithValue(ctx, askedAttempt{}, r.Key.Attempt), asker, r)
@@ -116,12 +119,15 @@ func countersOf(attempt record.UUID) uint64 {
 // attemptsOver has every attempt over an authority, at the counters of heldNode.ask.
 type attemptsOver struct{ *heldNode }
 
-func (e *attemptsOver) GetAttempt(_ context.Context, attempt fsapi.UUID) (coord.AttemptRecord, error) {
+func (e *attemptsOver) GetAttempt(ctx context.Context, attempt fsapi.UUID) (coord.AttemptRecord, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	hash, err := record.NormalAuthorityHash(e.auth)
 	counters := cluster.History{Epoch: countersOf(attempt), CoordinatorTerm: countersOf(attempt)}
 	a := coord.Attempt{Attempt: attempt, Controller: coord.Launch{Node: asker.Node, Incarnation: asker.Incarnation}, Trigger: coord.TriggerSequencer, Predecessors: []string{hex.EncodeToString(hash[:])}}
+	if ctx.Value(ownerStays{}) != nil {
+		a.Controller, a.Trigger = coord.Launch(e.auth.Sequencer), coord.TriggerReplace
+	}
 	for _, v := range e.auth.Volumes {
 		a.Members = append(a.Members, v.Volume)
 		a.Reserved = append(a.Reserved, coord.MemberReservation{Volume: v.Volume, History: counters})

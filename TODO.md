@@ -98,21 +98,21 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/8r3.md) · needs `hb5`
 
 - State: Its parts are the tasks `hb5` and `rc5`.
-- Next: Close it when `hb5` is done; check its goal in the notes first.
+- Next: Close it when `hb5` is done; check its goal in the notes first. Open: a checkpoint of A reads the whole history, so on a long journal it takes longer than the view has room for, and writes are refused meanwhile (newest note).
 
 ### mb5: Launch guard: a VM starts only where its volume is allowed
 
 [notes](docs/todo-notes/mb5.md)
 
 - State: G1 and G2 merged; the guard is off. The variant `mb5-5c-on` is parked for good (needs a second disk, which f3 does not get).
-- Next: Takeover side and broker process (slices 6 to 9), after `ad5` has a real caller.
+- Next: The broker process (slices 6 to 9) with a command that writes its inventory, which takes all-origin volumes since 2026-12-31. Not on f3.
 
 ### 205: Native suite: failures, recovery and durability with three real nodes
 
 **lab** · [notes](docs/todo-notes/205.md) · needs `9d5`, `ad5`, `hb5`
 
-- State: Driver and judge done ([run sheet](docs/lab/Native-suite.md)); its 8 parts held on three FreeBSD VMs. With writing clients, a takeover and a resync, fifteen rows have tests that run in VMs (`tools/cloud/rows.sh`): all of R, F and D04 and D05 but R06 and F01's own (`tools/cloud/takeover.sh`), each within the limits that the run sheet names.
-- Next: R06 (several volumes). A new partner beside a living owner (the rest of R03 and F05) is not built. The last step is the lab, once Paul decides how lab work goes on.
+- State: Driver and judge done ([run sheet](docs/lab/Native-suite.md)); its 8 parts held on three FreeBSD VMs. With writing clients, a takeover and a resync, seventeen rows have tests that run in VMs (`tools/cloud/rows.sh`): all of R, F and D04 and D05 but F01's own (`tools/cloud/takeover.sh`), each within the limits that the run sheet names.
+- Next: Of F05 a fourth node is left (`nr3`). The last step is the lab, once Paul decides how lab work goes on.
 
 ## 2. One server: features that are built and wait for their last proof
 
@@ -194,8 +194,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/n15.md) · needs `205`
 
-- State: Its first part is there: A can stop its new grants and answer `I6` (`Replication.Quiesce`), and nobody asks it. The conditions are in the last table of [Takeover part 17](docs/spec/Takeover/17-moving-a-replica.md#conditions-for-n15); N1, N2, N7 and N8 are kept, the last three in the library.
-- Next: After `205`, which waits for `ad5` and `hb5`. N4, N5 and N9 build on steps T18, T9 and T12 of `ad5`.
+- State: **If B is lost, C becomes the partner of the A that runs** (`takeover-start --owner-stays`, [Takeover part 23](docs/spec/Takeover/23-a-new-partner.md), off by default, 2026-12-31), by the steps of a takeover and with its pause. That is all that three nodes need. A move to a fourth node is not wired: A can stop its new grants and answer `I6` (`Replication.Quiesce`), and nobody asks it. The conditions are in the last table of [Takeover part 17](docs/spec/Takeover/17-moving-a-replica.md#conditions-for-n15); N1, N2, N7 and N8 are kept, the last three in the library.
+- Next: The move to a fourth node, with `nr3`: N3 to N6 and N9. The steps T9, T12 and T18 of `ad5` that they build on are there. Then transactions with `--owner-stays`.
 
 ### nr3: Admit a new node and change a replica set
 
@@ -289,7 +289,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/cb5.md)
 
 - State: Started. Steps 1 to 3, 5 and 7 of S01 and all of S02 pass in VMs with real ZFS, the first three with a real Linux client ([result](docs/lab/results/20261229-snapshot-s01-vm/README.md)), the end of a set after a crash of A by a [takeover beside the barrier](docs/spec/Checkpoints-W3-producer.md#a-set-beside-clients) ([notes](docs/todo-notes/cb5.md)).
-- Next: Waits. Step 4 of S01 needs a way back for a C with an older disk (`hb5`, `8r3`; the snapshot keys go with neither its restart nor `replica-resync`). Then S01 is whole in VMs.
+- Also: step 4, a C with an older disk. A takeover refuses it before anything is stopped, and [`disk-fill`](docs/design/Fill-an-older-disk.md) brings it to where C was ([review](docs/reviews/REVIEW-cb5-disk-fill.md)), in VMs with `zfs rollback` too.
+- Next: Nothing for S01 and S02 but step 6 in VMs, which is shown in one process. Open: a disk of the partner that was set back.
 
 ### sr3: Emergency, membership, snapshot, security and operations
 
