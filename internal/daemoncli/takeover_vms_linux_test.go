@@ -46,6 +46,8 @@ type takeoverVMs struct {
 	gone   [3]bool     // the VM has lost its power, or its daemon was ended
 	// at is the node whose controller works and which has the client afterwards, lost the one that is replaced, and next the third one.
 	at, lost, next int
+	volumes        []record.UUID                    // on the VMs, this one and the others
+	memory         string                           // that Go may use in a daemon, "" for its own choice
 	runs           byte                             // of the broker, so far
 	again          [3]int                           // how often the daemon was started again
 	earlier        [3]string                        // what the launches of the daemon before the present one said: the writes of their clients count for good
@@ -70,13 +72,25 @@ func newTakeoverVMs(t *testing.T, changes ...func(*takeoverVMs)) *takeoverVMs {
 func newTakeoverVMsWith(t *testing.T, export func(*Config, string), clients bool, changes ...func(*takeoverVMs)) *takeoverVMs {
 	t.Helper()
 	x := &takeoverVMs{labVMs: newLabVMs(t, export), at: 2, lost: 0, next: 1}
+	x.volumes = []record.UUID{x.volume}
 	for _, change := range changes {
 		change(x)
 	}
+	x.launchesAll(clients)
+	x.forms(x.formOrdered())
+	return x
+}
+
+// launchesAll starts the VMs, unless another volume is on them, and the three daemons of this volume in them.
+func (x *takeoverVMs) launchesAll(clients bool) {
+	x.t.Helper()
+	t := x.t
 	var all sync.WaitGroup
-	all.Go(func() { x.build(); x.buildDaemon() }) // while the VMs start
-	x.starts3()
-	all.Wait()
+	if x.fences == nil {
+		all.Go(func() { x.build(); x.buildDaemon() }) // while the VMs start
+		x.starts3()
+		all.Wait()
+	}
 	if t.Failed() {
 		t.FailNow()
 	}
@@ -91,12 +105,19 @@ func newTakeoverVMsWith(t *testing.T, export func(*Config, string), clients bool
 	if t.Failed() {
 		t.FailNow()
 	}
-	var members []fencehost.Member
-	for m := range x.configs {
-		members = append(members, fencehost.Member{Node: nodeOf(t, x.configs[m]), Roles: []fencebroker.Role{{Kind: fencebroker.RoleReplica, Subject: uuidN(7)}}})
-	}
-	if err := x.fences.Enrol(uuidN(1), members...); err != nil {
-		t.Fatal(err)
+	first := x.etcd == nil
+	if first {
+		var members []fencehost.Member
+		var roles []fencebroker.Role
+		for _, volume := range x.volumes {
+			roles = append(roles, fencebroker.Role{Kind: fencebroker.RoleReplica, Subject: volume})
+		}
+		for m := range x.configs {
+			members = append(members, fencehost.Member{Node: nodeOf(t, x.configs[m]), Roles: roles})
+		}
+		if err := x.fences.Enrol(uuidN(1), members...); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for m := range x.configs {
 		all.Go(func() { x.handsIn(m) })
@@ -119,23 +140,32 @@ func newTakeoverVMsWith(t *testing.T, export func(*Config, string), clients bool
 		}
 	}
 	x.etcd = x.configure()
-	x.etcd.withRoles(t)
+	if first {
+		x.etcd.withRoles(t)
+	}
 	t.Cleanup(x.clean)
 	x.flags = x.formationDirs()
 	for m := range x.configs {
 		x.launches(m, clients && m != 0)
 	}
-	x.auth = x.formOrdered()
+}
+
+// forms takes the authority that the daemons formed with.
+func (x *takeoverVMs) forms(a record.NormalAuthority) {
+	x.t.Helper()
+	x.auth = a
 	var err error
-	if x.hash, err = record.NormalAuthorityHash(x.auth); err != nil {
-		t.Fatal(err)
+	if x.hash, err = record.NormalAuthorityHash(a); err != nil {
+		x.t.Fatal(err)
 	}
-	return x
 }
 
 func (x *takeoverVMs) launches(m int, client bool) {
 	x.t.Helper()
 	x.daemon = "env " + vmDaemon + "=1 "
+	if x.memory != "" {
+		x.daemon += memoryLimitName + "=" + x.memory + " "
+	}
 	if client {
 		x.daemon += vmClient + "=" + x.client(m) + " "
 	}
@@ -295,7 +325,7 @@ func (x *takeoverVMs) goesOn(m, more int) {
 }
 
 func (x *takeoverVMs) named() string {
-	return " --config " + x.dir + "/config.json --volume " + uuidN(7).String() + " --lost-node " + nodeOf(x.t, x.configs[x.lost]).String() + " --authority " + hexHash(x.hash)
+	return " --config " + x.dir + "/config.json --volume " + x.volume.String() + " --lost-node " + nodeOf(x.t, x.configs[x.lost]).String() + " --authority " + hexHash(x.hash)
 }
 
 // plan are the names of what stands in the way of a takeover at node m.
@@ -456,7 +486,7 @@ func (x *takeoverVMs) brokerStops(m int) {
 	next.Epoch, next.CoordinatorTerm = old.Epoch+1, 2
 	raw, err := codec.EncodeRequest(codec.Request{Form: codec.Form1, Run: run, PolicySHA256: codec.PolicyDigest(), AllowlistSHA256: sha256.Sum256(x.fences.Allowlist()), Recovery: recovery, Target: target,
 		Form1:              codec.Form1Binding{PlanSHA256: plan, Predecessors: []record.Authority{old}, Successors: []record.Authority{next}},
-		ServingGenerations: []record.UUID{uuidN(7)}, Nonce: record.Hash{5, x.runs}, Authorization: record.Artifact{Kind: 6, ID: uuidN(200 + x.runs), Length: 1, SHA256: sha256.Sum256(paper)}})
+		ServingGenerations: []record.UUID{x.volume}, Nonce: record.Hash{5, x.runs}, Authorization: record.Artifact{Kind: 6, ID: uuidN(200 + x.runs), Length: 1, SHA256: sha256.Sum256(paper)}})
 	if err != nil {
 		x.t.Fatal(err)
 	}
@@ -494,7 +524,7 @@ func (x *takeoverVMs) joins(m int) {
 	}
 	x.saysLaunch(m)
 	var r admin.TakeoverReply
-	if err := json.Unmarshal(x.homelabfs(x.at, "takeover-base --config "+x.dir+"/config.json --volume "+uuidN(7).String()), &r); err != nil || len(r.Files) != 2 {
+	if err := json.Unmarshal(x.homelabfs(x.at, "takeover-base --config "+x.dir+"/config.json --volume "+x.volume.String()), &r); err != nil || len(r.Files) != 2 {
 		x.t.Fatalf("%+v, %v", r, err)
 	}
 	for _, name := range r.Files {
@@ -564,7 +594,7 @@ func (x *takeoverVMs) opened() {
 func (x *takeoverVMs) newGuests() {
 	x.t.Helper()
 	for m := range x.configs {
-		x.homelabfs(m, "takeover-floors --config "+x.dir+"/config.json --volume "+uuidN(7).String()+" --new-guests")
+		x.homelabfs(m, "takeover-floors --config "+x.dir+"/config.json --volume "+x.volume.String()+" --new-guests")
 	}
 	x.until("a plan without a block", x.unblocked)
 }

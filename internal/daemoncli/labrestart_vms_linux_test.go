@@ -44,7 +44,11 @@ func (v *labVMs) register() {
 	v.putFile(0, "exchange/first.crt", cert)
 	v.putFile(0, "exchange/first.key", key)
 	x := v.dir + "/exchange/"
-	v.homelabfs(0, "authority-register --config "+v.dir+"/config.json --authority "+x+"source --cluster "+uuidN(1).String()+" --etcd-cert "+x+"first.crt --etcd-key "+x+"first.key")
+	also := ""
+	for _, name := range v.also {
+		also += " --also " + name
+	}
+	v.homelabfs(0, "authority-register --config "+v.dir+"/config.json --authority "+x+"source --cluster "+uuidN(1).String()+" --etcd-cert "+x+"first.crt --etcd-key "+x+"first.key"+also)
 	v.on(0, nil, "rm "+x+"first.crt "+x+"first.key")
 }
 

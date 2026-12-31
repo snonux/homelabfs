@@ -69,7 +69,11 @@ func TestTakeoverVMDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	if dir != "" {
-		x := &vmLoad{serve: serve, dir: dir, name: filepath.Base(dir)}
+		volume, err := fsapi.ParseUUID(c.VolumeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		x := &vmLoad{serve: serve, dir: dir, name: filepath.Base(dir), volume: volume}
 		go x.writes(ctx)
 		go x.answers(ctx)
 		go x.rows(ctx)
@@ -124,10 +128,11 @@ func (d *vmDelivery) ends(ctx context.Context) {
 type vmLoad struct {
 	serve     *replicationServe
 	dir, name string
+	volume    fsapi.UUID
 }
 
 func (x *vmLoad) call(ctx context.Context, c fsapi.Command) (fsapi.Result, error) {
-	c.Mount = uuidN(7)
+	c.Mount = x.volume
 	request := fsapi.NewRequest(clientRoot)
 	if err := x.serve.node.Client().Dispatch(ctx, request, c); err != nil {
 		return fsapi.Result{}, err
