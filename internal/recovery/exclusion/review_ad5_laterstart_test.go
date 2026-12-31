@@ -152,22 +152,22 @@ func TestReviewShowsASecondStartOfTheSameLaunchProvesNothing(t *testing.T) {
 	}
 }
 
-// Shows: a broker from before the later start refuses each question of a new node. So an ordinary takeover, which it could serve, waits with the volume closed, and
-// the look before that says nothing. It goes on once the broker is a new one.
-func TestReviewShowsAnOlderBrokerHoldsEveryTakeover(t *testing.T) {
+// Finding 1, closed: a broker from before the later start cannot read the question of a new node. It is asked again in the same try for what it can say, and an
+// ordinary takeover goes through as before: one question that it can read about A, the approved stop, and none more.
+func TestReviewAnOlderBrokerServesATakeover(t *testing.T) {
 	b := newBench(t)
-	b.rig.Before = func(_ string, sent any) error {
-		if q, ok := sent.(codec.StopQuestion); ok && q.LaterStart {
-			return fmt.Errorf("%w: malformed: question about a stop", exclusion.ErrRefused)
-		}
-		return nil
-	}
+	b.older(false)
 	if err := b.exc.Look(t.Context(), b.auth, [2]record.Launch{daemonB, daemonC}); err != nil {
-		t.Fatal("the look says it:", err)
+		t.Fatal(err)
 	}
 	c := b.attempt(9)
-	b.waits(c, 6, waitA, "malformed")
-	b.counts(0, 0, 0)
-	b.rig.Before = nil
+	b.waits(c, 1, waitA, "is stored")
+	b.counts(1, 0, 0)
 	b.finish(c)
+	b.counts(1, 1, 1)
+	if _, err := b.again(c); err != nil {
+		t.Fatal(err)
+	}
+	b.counts(2, 1, 1)
+	b.lesser(2, false)
 }

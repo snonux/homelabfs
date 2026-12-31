@@ -202,7 +202,7 @@ func (e *Excluder) alone(ctx context.Context, c takeover.Case, g guest, guests [
 			err = e.question(ctx, c, o)
 		}
 		if errors.Is(err, ErrNotStopped) {
-			return waitClose(g.node(), "exclusion: two launches of the guest of node %v have no recorded stop, %v and %v, and neither is over by a later start: no stop proves both", g.node(), g.Launch.Launch, o.Launch.Launch)
+			return waitClose(g.node(), "exclusion: two launches of the guest of node %v have no recorded stop, %v and %v, and neither is over by a later start: no stop proves both (%v)", g.node(), g.Launch.Launch, o.Launch.Launch, err)
 		}
 		if err != nil {
 			return err
@@ -315,14 +315,17 @@ func (e *Excluder) question(ctx context.Context, c takeover.Case, g guest) error
 	if err != nil {
 		return err
 	}
-	call, cancel := e.cfg.Clock.WithTimeout(ctx, shortTime)
-	defer cancel()
-	answer, err := e.cfg.Broker.RecordedStop(call, q)
-	if errors.Is(err, ErrNotSent) || errors.Is(err, ErrStillAsked) {
-		e.mu.Lock()
-		e.open[q.Nonce] = q
-		delete(e.next, of{c.Attempt, g.Target, g.again})
-		e.mu.Unlock()
+	answer, err := e.sendQuestion(ctx, c.Attempt, g, q)
+	if q.LaterStart && errors.Is(err, ErrNotUnderstood) && ctx.Err() == nil {
+		// An older broker. What it can read takes less for an end, so its answer is no weaker, and it means what it meant to a node of its build.
+		// The next question has the new form again, as the broker can be another one by then.
+		q.LaterStart = false
+		if q, err = e.draw(ctx, c.Attempt, g, q); err != nil {
+			return err
+		}
+		if answer, err = e.sendQuestion(ctx, c.Attempt, g, q); err != nil {
+			err = fmt.Errorf("%w, so it was asked for less: %w", ErrNotUnderstood, err)
+		}
 	}
 	e.mu.Lock()
 	e.unstopped[of{c.Attempt, g.Target, g.again}] = errors.Is(err, ErrNotStopped)
@@ -345,8 +348,22 @@ func (e *Excluder) question(ctx context.Context, c takeover.Case, g guest) error
 	return e.accept(ctx, c, g, q.Nonce, answer)
 }
 
+// sendQuestion asks once. A question that still waits for its answer, or never left, is kept for the next try.
+func (e *Excluder) sendQuestion(ctx context.Context, attempt record.UUID, g guest, q codec.StopQuestion) ([]byte, error) {
+	call, cancel := e.cfg.Clock.WithTimeout(ctx, shortTime)
+	defer cancel()
+	answer, err := e.cfg.Broker.RecordedStop(call, q)
+	if errors.Is(err, ErrNotSent) || errors.Is(err, ErrStillAsked) {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.open[q.Nonce] = q
+		delete(e.next, of{attempt, g.Target, g.again})
+	}
+	return answer, err
+}
+
 // ask gives the question to send, which is in the log. It is a new one, with a new nonce, unless the last one still waits for its
-// answer or surely never left this node, and the floor is still the same.
+// answer or surely never left this node, and the floor is still the same. That one can be in the older form.
 func (e *Excluder) ask(ctx context.Context, c takeover.Case, g guest) (q codec.StopQuestion, err error) {
 	floor, err := e.floor(ctx, c, g)
 	if err != nil {
@@ -369,17 +386,24 @@ func (e *Excluder) ask(ctx context.Context, c takeover.Case, g guest) (q codec.S
 	}
 	q = codec.StopQuestion{Run: run, Attempt: c.Attempt, Promise: sha256.Sum256(c.Promise), Target: g.Target, Views: g.views, Floor: floor, HostBoot: c.Cold, LaterStart: true}
 	if old, ok := e.again(last); ok {
-		if q.Nonce = last; bytes.Equal(participant.QuestionBytes(old), participant.QuestionBytes(q)) {
-			return q, nil
+		same := q
+		same.Nonce, same.LaterStart = last, old.LaterStart
+		if bytes.Equal(participant.QuestionBytes(old), participant.QuestionBytes(same)) {
+			return same, nil
 		}
 	}
 	if err := e.pause(c.Attempt, g, n); err != nil {
 		return q, err
 	}
+	return e.draw(ctx, c.Attempt, g, q)
+}
+
+// draw gives q a nonce of its own and stores it.
+func (e *Excluder) draw(ctx context.Context, attempt record.UUID, g guest, q codec.StopQuestion) (_ codec.StopQuestion, err error) {
 	if q.Nonce, err = e.nonce(); err != nil {
 		return q, err
 	}
-	return q, e.cfg.Asks.StoreSent(ctx, c.Attempt, participant.Exchange{Question: true, Again: g.again, Target: g.Target, Nonce: q.Nonce, Sent: participant.QuestionBytes(q)})
+	return q, e.cfg.Asks.StoreSent(ctx, attempt, participant.Exchange{Question: true, Again: g.again, Target: g.Target, Nonce: q.Nonce, Sent: participant.QuestionBytes(q)})
 }
 
 // again takes a question that is to be sent as it is, once.
