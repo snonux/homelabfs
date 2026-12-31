@@ -167,10 +167,20 @@ func validName(s string) bool {
 	return len(s) >= 1 && len(s) <= 255 && s != "." && s != ".." && !strings.ContainsAny(s, "/\x00")
 }
 
-// leavesOut reports whether the last field v of a whole message is not there. It came later than the message: a build before it
-// does not write it, and one that has nothing to say in it neither, so each message has one form.
-func (w *wire) leavesOut(v reflect.Value) bool {
-	return w.err == nil && (w.decoding && w.offset == len(w.data) || !w.decoding && v.IsZero())
+// leavesOut reports whether field i of the whole message v is not there, nor any behind it. Such last fields came later than the message:
+// a build before them does not write them, and one that has nothing to say in them neither, so each message has one form.
+func (w *wire) leavesOut(v reflect.Value, i int) bool {
+	return w.err == nil && (w.decoding && w.offset == len(w.data) || !w.decoding && saysNothing(v, i))
+}
+
+// saysNothing reports whether all fields of v from i on are zero.
+func saysNothing(v reflect.Value, i int) bool {
+	for ; i < v.NumField(); i++ {
+		if !v.Field(i).IsZero() {
+			return false
+		}
+	}
+	return true
 }
 
 func (w *wire) value(v reflect.Value, tag string) {
@@ -214,14 +224,14 @@ func (w *wire) value(v reflect.Value, tag string) {
 				}
 				continue
 			}
-			if tag == "tail" && w.leavesOut(v.Field(i)) {
+			if tag == "tail" && w.leavesOut(v, i) {
 				continue
 			}
 			if tag == "-" { // not of the walk: who encodes the frame sees to it
 				continue
 			}
 			w.value(v.Field(i), tag)
-			if tag == "tail" && v.Field(i).IsZero() {
+			if tag == "tail" && saysNothing(v, i) && (!w.decoding || w.offset == len(w.data)) {
 				w.bad("a last field that says nothing")
 			}
 			if w.err != nil {
