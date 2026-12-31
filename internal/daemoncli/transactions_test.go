@@ -340,3 +340,16 @@ func TestTheKeyOfTransactions(t *testing.T) {
 		}
 	}
 }
+
+// tells logs why the sessions of each daemon ended, and what the daemons said.
+func (s *txnCluster) tells() {
+	s.t.Helper()
+	for m, r := range s.serves {
+		if r != nil {
+			s.t.Logf("daemon %d: the carrier: %v", m, r.node.Carrier().LastError())
+		}
+	}
+	for m, l := range s.logs {
+		s.t.Logf("daemon %d:\n%s", m, l.String())
+	}
+}
