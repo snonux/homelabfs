@@ -68,6 +68,8 @@ type State struct {
 	Attempt  string   `json:"attempt,omitempty"`
 	Verified []string `json:"verified,omitempty"`
 	Notes    []string `json:"notes,omitempty"`
+	// Done is there once the last look of STOPPED or SERVING has passed.
+	Done bool `json:"done,omitempty"`
 }
 
 // ErrOther is a state that belongs to another manifest.
@@ -123,7 +125,7 @@ func (s *store) save() error {
 
 // enter writes the phase.
 func (s *store) enter(p Phase, now time.Time) error {
-	s.Phase, s.Since = p, now
+	s.Phase, s.Since, s.Done = p, now, false
 	return s.save()
 }
 
@@ -137,7 +139,7 @@ func (s *store) tries(op, target string) (n int) {
 	return n
 }
 
-// did says whether this step showed its effect in an earlier call or in this one.
-func (s *store) did(op, target string) bool {
-	return slices.ContainsFunc(s.Steps, func(d Done) bool { return d.Op == op && d.Target == target && d.Saw != "" })
+// asked says whether this step was ever begun, also in an earlier call, and whatever came of it.
+func (s *store) asked(op, target string) bool {
+	return slices.ContainsFunc(s.Steps, func(d Done) bool { return d.Op == op && d.Target == target })
 }

@@ -40,6 +40,7 @@ type cluster struct {
 	status  func(node string, l *admin.ReplicationLag)
 	plan    func(p *admin.TakeoverPlan) error
 	seeing  func(t Target) (string, error) // instead of the state
+	mute    string                         // the node whose daemon gives no status
 	lag     int                            // frames that a pass copies, 0 for all
 }
 
@@ -79,6 +80,11 @@ func newCluster(t *testing.T) *cluster {
 		c.up[x.Name], c.starts[x.Name] = true, 1
 	}
 	return c
+}
+
+// guestID is the launch of a guest, of "ga-2" for the second one of A.
+func guestID(name string) string {
+	return fmt.Sprintf("%s0000000-0000-4000-8000-0000000000%s", name[3:], map[byte]string{'a': "aa", 'b': "bb", 'c': "cc"}[name[1]])
 }
 
 func (c *cluster) runner() *Runner {
@@ -141,7 +147,11 @@ func (c *cluster) Run(ctx context.Context, t Target, op string) ([]byte, error) 
 		if !c.up[t.Name] {
 			return []byte("down\n"), nil
 		}
-		return fmt.Appendf(nil, "up %s-%d\n", t.Name, c.starts[t.Name]), nil
+		id := fmt.Sprint(t.Name, "-", c.starts[t.Name])
+		if t.Kind == Guest {
+			id = guestID(id)
+		}
+		return fmt.Appendf(nil, "up %s\n", id), nil
 	case Status:
 		return c.says(t)
 	case Plan:
@@ -232,7 +242,7 @@ func (c *cluster) rules(t Target, op string) {
 }
 
 func (c *cluster) says(t Target) ([]byte, error) {
-	if !c.runs(t.Node) {
+	if !c.runs(t.Node) || t.Node == c.mute {
 		return nil, errors.New("connection refused")
 	}
 	l := admin.ReplicationLag{Enabled: true, Passes: c.passes, Converged: true, Takeover: &admin.Takeover{Loaded: &admin.TakeoverLoaded{Volume: vol}},
@@ -245,7 +255,7 @@ func (c *cluster) says(t Target) ([]byte, error) {
 				l.Takeover.Controller.State = "FINISHED"
 			} else if c.steps == 3 && (c.up["ga"] || c.starts["ga"] == 1) {
 				l.Takeover.Controller.State = "WAITING(approval)"
-				l.Takeover.Controller.Approval = &admin.TakeoverApproval{File: "approval/x-2", Stop: true, Node: nodeA, Launch: fmt.Sprint("ga-", c.starts["ga"])}
+				l.Takeover.Controller.Approval = &admin.TakeoverApproval{File: "approval/x-2", Stop: true, Node: nodeA, Launch: guestID(fmt.Sprint("ga-", c.starts["ga"]))}
 			}
 		}
 	}

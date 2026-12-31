@@ -45,6 +45,8 @@ type Runner struct {
 
 	*store
 	end time.Time
+	// changed is the first file that was found to be another one than the reviewed. Nothing that it was to say is known.
+	changed error
 }
 
 // Report is how a call ended.
@@ -65,10 +67,13 @@ type Report struct {
 type seen struct {
 	up, known bool
 	id        string
+	why       string // it is not known
 }
 
 func (s seen) String() string {
 	switch {
+	case !s.known && s.why != "":
+		return "unknown: " + s.why
 	case !s.known:
 		return "unknown"
 	case s.up:
@@ -134,7 +139,8 @@ func (r *Runner) observe(ctx context.Context, t Target) seen {
 	defer cancel()
 	out, err := r.Executor.Run(ctx, t, Observe)
 	if err != nil {
-		return seen{}
+		r.reviewed(err)
+		return seen{why: err.Error()}
 	}
 	switch text := strings.TrimSpace(string(out)); {
 	case text == "down":
@@ -143,6 +149,12 @@ func (r *Runner) observe(ctx context.Context, t Target) seen {
 		return seen{known: true, up: true, id: text[3:]}
 	}
 	return seen{}
+}
+
+func (r *Runner) reviewed(err error) {
+	if r.changed == nil && errors.Is(err, ErrChanged) {
+		r.changed = fmt.Errorf("%w: %w", ErrOperator, err)
+	}
 }
 
 func seconds(n int) time.Duration { return time.Duration(n) * time.Second }
@@ -179,11 +191,16 @@ func (r *Runner) brings(ctx context.Context, t Target, op string, limit int) (se
 	want := op == Start
 	is := func(s seen) bool { return s.known && s.up == want }
 	now := r.observe(ctx, t)
+	if !now.known && want { // as in a guest that boots
+		if _, err := r.until(ctx, r.left(limit), func() bool { now = r.observe(ctx, t); return now.known || r.changed != nil }); err != nil {
+			return now, err
+		}
+	}
 	if is(now) {
 		return now, r.found(op, t, now)
 	}
 	if !now.known && want {
-		return now, fmt.Errorf("%w: nobody can say whether %s runs, so it is not started", ErrOperator, t.Name)
+		return now, fmt.Errorf("%w: nobody can say whether %s runs, so it is not started: %s", ErrOperator, t.Name, now)
 	}
 	if r.tries(op, t.Name) >= maxTries {
 		return now, fmt.Errorf("%w: %s of %s showed no effect %d times", ErrOperator, op, t.Name, maxTries)
@@ -246,6 +263,7 @@ func (r *Runner) status(ctx context.Context, t Target) (admin.ReplicationLag, er
 	defer cancel()
 	raw, err := r.Executor.Run(ctx, t, Status)
 	if err != nil {
+		r.reviewed(err)
 		return admin.ReplicationLag{}, err
 	}
 	return readStatus(raw)
@@ -284,11 +302,8 @@ func (r *Runner) against(looks map[string]look) (out []string) {
 // report is how the call ended, with a last look at every target.
 func (r *Runner) report(ctx context.Context, last Phase, err error) (Report, error) {
 	behind := !slices.Contains([]Phase{Planned, Quiescing, Draining}, r.Phase)
-	rep := Report{Run: r.Run, Phase: r.Phase, Complete: err == nil && r.Phase == last, Drained: behind && r.Cut != nil && len(r.Unclean) == 0, Unclean: r.Unclean,
+	rep := Report{Run: r.Run, Phase: r.Phase, Drained: behind && r.Cut != nil && len(r.Unclean) == 0, Unclean: r.Unclean,
 		Up: []string{}, Down: []string{}, Unknown: []string{}, Verified: r.Verified, Notes: r.Notes}
-	if err != nil {
-		rep.Why = err.Error()
-	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*seconds(r.Manifest.Limits.Observe)) // for all of them: what did not answer by then is unknown
 	defer cancel()
 	for _, t := range r.Manifest.Targets {
@@ -301,6 +316,10 @@ func (r *Runner) report(ctx context.Context, last Phase, err error) (Report, err
 			rep.Down = append(rep.Down, t.Name)
 		}
 	}
+	if err = errors.Join(r.changed, err); err != nil {
+		rep.Why = err.Error()
+	}
+	rep.Complete = err == nil && r.Phase == last
 	return rep, errors.Join(err, r.close())
 }
 
@@ -309,11 +328,15 @@ func (r *Runner) Look(ctx context.Context) (Report, error) {
 	if err := r.begin(false); err != nil {
 		return Report{}, err
 	}
-	last := Stopped
-	if r.Phase == Serving {
-		last = Serving
-	}
-	return r.report(ctx, last, nil)
+	rep, err := r.report(ctx, r.Phase, nil)
+	rep.Complete = rep.Complete && r.Done
+	return rep, err
+}
+
+// ends is behind the last look of a power-off or of a start.
+func (r *Runner) ends() error {
+	r.Done = true
+	return r.save()
 }
 
 func (r *Runner) note(text string) {

@@ -54,7 +54,7 @@ func (r *Runner) On(ctx context.Context) (Report, error) {
 			return r.report(ctx, Serving, err)
 		}
 	}
-	return r.report(ctx, Serving, nil)
+	return r.report(ctx, Serving, r.ends())
 }
 
 func (r *Runner) startsCoordination(ctx context.Context) error {
@@ -173,7 +173,10 @@ func (r *Runner) recovers(ctx context.Context) error {
 	if err := r.pairLives(ctx); err != nil {
 		return err
 	}
-	if s := r.observe(ctx, sequencer); !s.known || s.up {
+	switch s := r.observe(ctx, sequencer); {
+	case !s.known: // as while the broker stops its guest
+		return fmt.Errorf("%w: %s is %s; it has to be down until the pair has taken over", ErrWaiting, sequencer.Name, s)
+	case s.up:
 		return fmt.Errorf("%w: %s is %s; it stays down until the pair has taken over", ErrOperator, sequencer.Name, s)
 	}
 	if s := r.observe(ctx, lost); s.known && s.up && r.Now[lost.Name] == "" { // a person started it, and said so
@@ -337,6 +340,9 @@ func (r *Runner) returns(ctx context.Context) error {
 func (r *Runner) opens(ctx context.Context) error {
 	leader := r.Manifest.daemon(Leader)
 	if held := r.against(r.looks(ctx, []Target{leader})); len(held) != 0 {
+		if err := r.pairLives(ctx); err != nil {
+			return err
+		}
 		return fmt.Errorf("%w: the volume does not serve: %v", ErrWaiting, held)
 	}
 	for _, t := range r.Manifest.of(Client) {

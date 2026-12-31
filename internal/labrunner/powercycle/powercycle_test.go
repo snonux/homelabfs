@@ -359,7 +359,7 @@ func TestStartsThatAreRefused(t *testing.T) {
 		fails(t, rep, err, ErrOperator, "da is up")
 	})
 	t.Run("the takeover asks for the stop of another launch", func(t *testing.T) {
-		for _, a := range []admin.TakeoverApproval{{Stop: true, Node: nodeA, Launch: "ga-1"}, {Stop: true, Node: nodeB, Launch: "ga-2"}} {
+		for _, a := range []admin.TakeoverApproval{{Stop: true, Node: nodeA, Launch: guestID("ga-1")}, {Stop: true, Node: nodeB, Launch: guestID("ga-2")}} {
 			c := stopped(t)
 			c.status = func(_ string, l *admin.ReplicationLag) {
 				if x := l.Takeover.Controller; x != nil && x.Attempt != "" {
@@ -367,7 +367,7 @@ func TestStartsThatAreRefused(t *testing.T) {
 				}
 			}
 			rep, err := c.runner().On(t.Context())
-			fails(t, rep, err, ErrOperator, "the only stop here is that of launch ga-2 of ga")
+			fails(t, rep, err, ErrOperator, "the only stop here is that of launch "+guestID("ga-2")+" of ga")
 		}
 	})
 	t.Run("the takeover fails", func(t *testing.T) {
@@ -705,7 +705,7 @@ func TestThePairGoesDownInTheTakeover(t *testing.T) {
 	c.up["gb"], c.up["db"], c.starts["gb"], waits = true, true, 3, false
 	rep, err = c.runner().On(t.Context())
 	if err != nil { // it may have finished by then, and else it asks
-		fails(t, rep, err, ErrOperator, "gb runs in launch gb-3, and was started in gb-2")
+		fails(t, rep, err, ErrOperator, "gb runs in launch "+guestID("gb-3")+", and was started in "+guestID("gb-2"))
 	}
 	r := c.runner()
 	r.Again = []string{"gb"}
@@ -726,15 +726,15 @@ func TestAPersonStartedAllGuestsAgain(t *testing.T) {
 	}
 	c.status = func(_ string, l *admin.ReplicationLag) {
 		if x := l.Takeover.Controller; c.starts["ga"] == 3 && x != nil && x.Attempt != "" {
-			x.Over, x.State, x.Approval = false, "WAITING", &admin.TakeoverApproval{Stop: true, Node: nodeA, Launch: "ga-3"}
+			x.Over, x.State, x.Approval = false, "WAITING", &admin.TakeoverApproval{Stop: true, Node: nodeA, Launch: guestID("ga-3")}
 		}
 	}
 	rep, err := c.runner().On(t.Context())
-	fails(t, rep, err, ErrOperator, "ga-2")
+	fails(t, rep, err, ErrOperator, guestID("ga-2"))
 	r := c.runner()
 	r.Again = []string{"ga", "gb", "gc"}
 	rep, err = r.On(t.Context())
-	fails(t, rep, err, ErrWaiting, "launch ga-3, stop true")
+	fails(t, rep, err, ErrWaiting, "launch "+guestID("ga-3")+", stop true")
 }
 
 func TestFilesAreTheReviewedOnes(t *testing.T) {
@@ -765,6 +765,16 @@ func TestFilesAreTheReviewedOnes(t *testing.T) {
 	write("echo up x")
 	if out, err := (Commands{m}).Run(t.Context(), m.Targets[0], Observe); !errors.Is(err, ErrChanged) || len(out) != 0 {
 		t.Fatalf("%q, %v", out, err)
+	}
+}
+
+func TestProgramsThatHideAnother(t *testing.T) {
+	for _, argv := range [][]string{{"/bin/sh", "-c", "x"}, {"/usr/bin/env", "/home/x/stop"}, {"/usr/bin/python3.14", "/x"}, {"/usr/bin/timeout", "9", "/x"}, {"/usr/bin/sudo", "/x"}} {
+		m := manifest("/x")
+		m.Targets[0].Commands[Stop] = argv
+		if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "runs what it is handed") {
+			t.Errorf("%v: %v", argv, err)
+		}
 	}
 }
 
@@ -846,5 +856,203 @@ func TestTheCommandLine(t *testing.T) {
 	out.Reset()
 	if err := CLI(t.Context(), []string{"power-status", "-manifest", file}, &out, &said); err != nil || !strings.Contains(out.String(), `"complete": false`) {
 		t.Fatal(err)
+	}
+}
+
+// A was asked to end by an earlier call. It gives no status any more, or ends only in the next drain: the power-off goes on, and is no clean one.
+func TestTheSequencerEndsLate(t *testing.T) {
+	asked := func(t *testing.T) *cluster {
+		c := newCluster(t)
+		c.before = func(x Target, op string) (bool, error) { return x.Name != "da" || op != Stop, nil }
+		rep, err := c.runner().Off(t.Context())
+		fails(t, rep, err, ErrWaiting, "stop of da had no effect")
+		c.before = nil
+		return c
+	}
+	t.Run("no status", func(t *testing.T) {
+		c := asked(t)
+		c.mute = nodeA
+		if rep := c.off(c.runner()); rep.Drained || !strings.Contains(strings.Join(rep.Unclean, " "), "gives no status") {
+			t.Fatalf("%+v", rep)
+		}
+	})
+	t.Run("in the drain", func(t *testing.T) {
+		c := asked(t)
+		c.up["user"] = true
+		rep, err := c.runner().Off(t.Context())
+		fails(t, rep, err, ErrWaiting, "user is up")
+		c.up["da"] = false
+		if rep := c.off(c.runner()); rep.Drained || !strings.Contains(strings.Join(rep.Unclean, " "), "da ended late") {
+			t.Fatalf("%+v", rep)
+		}
+	})
+}
+
+// What nobody can say, or ends by itself, around the first stop.
+func TestAroundTheFirstStop(t *testing.T) {
+	unknown := func(c *cluster, name string) {
+		c.seeing = func(x Target) (string, error) {
+			if x.Name == name {
+				return "?", nil
+			}
+			return "", nil
+		}
+	}
+	t.Run("the partner is unknown before it", func(t *testing.T) {
+		c := newCluster(t)
+		rep, err := c.saying(string(StorageStopping), func() { unknown(c, "db") }).Off(t.Context())
+		fails(t, rep, err, ErrWaiting, "nobody can say whether db runs")
+		if !c.up["da"] {
+			t.Fatal(c.order())
+		}
+	})
+	t.Run("the partner is unknown in the drain", func(t *testing.T) {
+		c := newCluster(t)
+		rep, err := c.saying(string(Draining), func() { unknown(c, "db") }).Off(t.Context())
+		fails(t, rep, err, ErrWaiting, "nobody can say whether db runs")
+	})
+	t.Run("the sequencer ends by itself before it", func(t *testing.T) {
+		c := newCluster(t)
+		rep, err := c.saying(string(StorageStopping), func() { c.up["da"] = false }).Off(t.Context())
+		fails(t, rep, err, ErrOperator, "da went down before the first stop")
+		if !c.up["db"] || !c.up["dc"] {
+			t.Fatal(c.order())
+		}
+	})
+	t.Run("no time for the last look", func(t *testing.T) {
+		c := newCluster(t)
+		c.lag = 0
+		c.copied = map[string]uint64{nodeA: 90, nodeB: 40, nodeC: 50}
+		r := c.runner()
+		r.Say = func(s string) {
+			if s == string(StorageStopping) {
+				r.end = c.now.Add(100 * time.Second) // enough for the stop, and not for the look
+			}
+		}
+		rep, err := r.Off(t.Context())
+		fails(t, rep, err, ErrDeadline, "the last look")
+		if !c.up["da"] {
+			t.Fatal(c.order())
+		}
+	})
+	t.Run("the leader is unknown behind it", func(t *testing.T) {
+		c := newCluster(t)
+		c.after = func(x Target, op string) error {
+			if x.Name == "da" && op == Stop {
+				unknown(c, "dc")
+			}
+			return nil
+		}
+		rep, err := c.runner().Off(t.Context())
+		fails(t, rep, err, ErrWaiting, "nobody can say whether dc runs")
+		c.seeing = nil
+		if rep := c.off(c.runner()); rep.Drained {
+			t.Fatalf("%+v", rep)
+		}
+	})
+	t.Run("both of the pair end behind it", func(t *testing.T) {
+		c := newCluster(t)
+		c.after = func(x Target, op string) error {
+			if x.Name == "da" && op == Stop {
+				c.up["db"], c.up["dc"] = false, false
+			}
+			return nil
+		}
+		if rep := c.off(c.runner()); rep.Drained {
+			t.Fatalf("%+v", rep)
+		}
+	})
+}
+
+// The attempt that the leader ended before the power-off is none of this start.
+func TestAnAttemptFromBeforeThePowerOff(t *testing.T) {
+	c := newCluster(t)
+	c.status = func(_ string, l *admin.ReplicationLag) {
+		if x := l.Takeover.Controller; x != nil && x.Attempt == "" {
+			x.Attempt, x.State, x.Over = "of-last-year", "FINISHED", true
+		}
+	}
+	c.off(c.runner())
+	c.on(c.runner())
+	if !strings.Contains(c.order(), "takeover dc") {
+		t.Fatal(c.order())
+	}
+}
+
+func TestAPlanThatFails(t *testing.T) {
+	c := newCluster(t)
+	c.plan = func(*admin.TakeoverPlan) error { return errors.New("exit status 2") }
+	rep, err := c.runner().Off(t.Context())
+	fails(t, rep, err, ErrWaiting, "exit status 2")
+	if len(c.did) != 0 {
+		t.Fatal(c.order())
+	}
+}
+
+// The partner is not what this start gave it, or ends while the node that came back takes its copies.
+func TestThePairIsLookedAtToTheEnd(t *testing.T) {
+	c := newCluster(t)
+	c.off(c.runner())
+	c.status = func(_ string, l *admin.ReplicationLag) {
+		if x := l.Takeover.Controller; x != nil && x.Attempt != "" {
+			x.Over, x.State, x.Approval = false, "WAITING(survey)", nil
+		}
+	}
+	c.after = func(_ Target, op string) error {
+		if op == Takeover {
+			c.starts["gb"]++
+		}
+		return nil
+	}
+	rep, err := c.runner().On(t.Context())
+	fails(t, rep, err, ErrOperator, "gb runs in launch "+guestID("gb-3"))
+
+	c = newCluster(t)
+	c.off(c.runner())
+	c.after = func(x Target, op string) error {
+		if x.Name == "da" && op == Start {
+			c.up["db"] = false
+		}
+		return nil
+	}
+	rep, err = c.runner().On(t.Context())
+	fails(t, rep, err, ErrOperator, "db went down in the takeover")
+}
+
+// A start that is refused, as without a grant, says so at once and does not wait for the whole limit.
+func TestARefusedStartIsSaidSoon(t *testing.T) {
+	c := newCluster(t)
+	c.off(c.runner())
+	c.before = func(x Target, op string) (bool, error) {
+		if x.Name == "gb" && op == Start {
+			return false, errors.New("the guard has no grant")
+		}
+		return true, nil
+	}
+	began := c.now
+	rep, err := c.runner().On(t.Context())
+	fails(t, rep, err, ErrWaiting, "the guard has no grant")
+	if d := c.now.Sub(began); d > time.Minute {
+		t.Fatalf("it took %s", d)
+	}
+}
+
+type hangs struct{ Executor }
+
+func (h hangs) Run(ctx context.Context, _ Target, _ string) ([]byte, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestTheReportEnds(t *testing.T) {
+	c := newCluster(t)
+	c.m.Limits.Observe = 1
+	c.off(c.runner())
+	r := c.runner()
+	r.Executor = hangs{c}
+	began := time.Now()
+	rep, err := r.Look(t.Context())
+	if d := time.Since(began); err != nil || len(rep.Unknown) != len(c.m.Targets) || d > 5*time.Second {
+		t.Fatalf("%s, %+v, %v", d, rep, err)
 	}
 }

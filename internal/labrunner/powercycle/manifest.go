@@ -198,6 +198,9 @@ func (m Manifest) checkTargets() (errs []error) {
 // system are the folders whose programs come with the machine.
 var system = []string{"/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/"}
 
+// hides are the programs that run another one, which files would not see.
+var hides = regexp.MustCompile(`^(a?sh|bash|dash|zsh|m?ksh|t?csh|fish|busybox|env|python[0-9.]*|perl[0-9.]*|ruby|lua|tclsh|expect|php|node|[gmn]?awk|sudo|doas|su|xargs|find|nohup|timeout|time|setsid|nice|stdbuf|script|daemon)$`)
+
 func (m Manifest) checkFiles() (errs []error) {
 	has := map[string]bool{}
 	for _, f := range m.Files {
@@ -208,6 +211,9 @@ func (m Manifest) checkFiles() (errs []error) {
 	}
 	for _, t := range m.Targets {
 		for op, argv := range t.Commands {
+			if len(argv) != 0 && hides.MatchString(filepath.Base(argv[0])) {
+				errs = append(errs, fmt.Errorf("target %q: %s: %s runs what it is handed, and nobody would compare that; call the script by its own name", t.Name, op, argv[0]))
+			}
 			if len(argv) != 0 && !has[argv[0]] && !slices.ContainsFunc(system, func(dir string) bool { return strings.HasPrefix(filepath.Clean(argv[0]), dir) }) {
 				errs = append(errs, fmt.Errorf("target %q: %s: files does not name %s", t.Name, op, argv[0]))
 			}

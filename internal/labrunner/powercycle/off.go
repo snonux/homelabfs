@@ -42,7 +42,7 @@ func (r *Runner) Off(ctx context.Context) (Report, error) {
 			return r.report(ctx, Stopped, err)
 		}
 	}
-	return r.report(ctx, Stopped, nil)
+	return r.report(ctx, Stopped, r.ends())
 }
 
 // plans looks at everything before the first effect: all of it has to run, and the daemons have to serve.
@@ -55,6 +55,9 @@ func (r *Runner) plans(ctx context.Context) error {
 		}
 		if !s.known || !s.up {
 			return fmt.Errorf("%w: %s is %s; a power-off begins with a cluster that runs", ErrOperator, t.Name, s)
+		}
+		if t.Kind == Guest && isUUID(s.id) != nil { // the takeover names the guest that it stops by it
+			return fmt.Errorf("%w: observe of %s says %q; it has to say the launch that the fence broker gave the guest", ErrOperator, t.Name, s.id)
 		}
 		if t.Kind == Daemon || t.Kind == Guest {
 			r.Ran[t.Name] = s.id
@@ -168,7 +171,13 @@ func (r *Runner) drains(ctx context.Context) error {
 		return err
 	}
 	if slices.Contains(r.Unclean, powerWent) {
-		return nil
+		now := r.sameDaemons(ctx)
+		if len(now.gone) == 3 {
+			return nil
+		}
+		if len(now.run) == 3 { // they never went down: that look was wrong
+			r.Unclean = slices.DeleteFunc(r.Unclean, func(s string) bool { return s == powerWent })
+		}
 	}
 	if err := r.quiesces(ctx); err != nil { // a client that came back
 		return err
@@ -176,6 +185,9 @@ func (r *Runner) drains(ctx context.Context) error {
 	now := r.sameDaemons(ctx)
 	if len(now.gone) == 3 {
 		return r.unclean(powerWent)
+	}
+	if a := r.Manifest.daemon(Sequencer).Name; now.gone[a] && len(now.run) == 2 && r.asked(Stop, a) {
+		return r.unclean(a + " ended late, by a stop of an earlier call, and the drain behind that call was not complete")
 	}
 	if err := now.whole(); err != nil {
 		return err
@@ -232,12 +244,17 @@ func (r *Runner) stopsStorage(ctx context.Context) error {
 		t := r.Manifest.daemon(role)
 		is := r.observe(ctx, t)
 		if is.known && !is.up {
-			if role == Sequencer && r.Cut != nil && r.tries(Stop, t.Name) == 0 && !r.did(Stop, t.Name) { // it ended by itself
+			if role == Sequencer && r.Cut != nil && !r.asked(Stop, t.Name) { // it ended by itself
 				now := r.sameDaemons(ctx)
 				if len(now.gone) != 3 {
 					return now.whole()
 				}
 				if err := r.unclean("all daemons went down behind the drain, before the last look at it"); err != nil {
+					return err
+				}
+			}
+			if role != Sequencer && len(r.Unclean) == 0 && !r.asked(Stop, t.Name) {
+				if err := r.unclean(t.Name + " ended by itself behind the first stop, so nobody knows what it had last"); err != nil {
 					return err
 				}
 			}
@@ -274,8 +291,14 @@ func (r *Runner) lastLook(ctx context.Context) error {
 	if err := now.whole(); err != nil {
 		return err
 	}
-	if r.tries(Stop, r.Manifest.daemon(Sequencer).Name) != 0 {
-		return nil // it was asked to end, and may take no part in a drain any more
+	if a := r.Manifest.daemon(Sequencer); r.asked(Stop, a.Name) { // by an earlier call: it can be about to end, and then it takes no part in a look
+		answers, err := r.until(ctx, r.Manifest.Limits.Observe, func() bool { _, err := r.status(ctx, a); return err == nil })
+		if err != nil {
+			return err
+		}
+		if !answers {
+			return r.unclean(a.Name + " was asked to end by an earlier call and gives no status, so nobody knows what went on since")
+		}
 	}
 	if err := r.room(r.Manifest.Limits.Drain, "the last look before the first stop"); err != nil {
 		return err
@@ -285,7 +308,7 @@ func (r *Runner) lastLook(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if cut == nil || !slices.Equal(cut.Tails, r.Cut.Tails) {
+	if cut == nil || r.Cut == nil || !slices.Equal(cut.Tails, r.Cut.Tails) {
 		again = append(held, "the journals went on")
 	}
 	for _, t := range r.Manifest.of(Client) { // behind the looks, so that a mount in between is seen
