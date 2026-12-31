@@ -472,7 +472,9 @@ func TestAFrameOfAnotherLaunch(t *testing.T) {
 
 // The other nodes write on while a node stops. It hands over what it had then, and ends.
 func TestAStopUnderWritesEnds(t *testing.T) {
-	c := newCatchUpWorldWith(t, 20534, CatchUpOptions{Interval: time.Hour}, catchUpLimits, func(*catchUpWorld) {})
+	// The interval is also the one at which a copy confirms. If its first word covers only a part
+	// of the three frames, the hand-over waits for the next, as in the daemon.
+	c := newCatchUpWorldWith(t, 20534, CatchUpOptions{Interval: receiver.DefaultInterval / 4}, catchUpLimits, func(*catchUpWorld) {})
 	c.openAll()
 	c.write(roleB, 3)
 	c.until("rounds everywhere", func() bool {
