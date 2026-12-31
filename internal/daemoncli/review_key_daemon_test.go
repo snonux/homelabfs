@@ -47,7 +47,7 @@ func (s *txnCluster) again(settings record.Hash, edit func(m int, journal string
 	s.t.Helper()
 	s.reboot(edit)
 	s.settings = settings
-	s.start(retentionServeOptions)
+	s.start(txnServeOptions())
 	s.auth = s.install(0, 1)
 }
 
@@ -59,7 +59,7 @@ func TestReviewKeyChangesOverData(t *testing.T) {
 				s := newTxnCluster(t)
 				s.setKey(first, first, first)
 				s.settings = record.Hash{}
-				s.run(retentionServeOptions)
+				s.run(txnServeOptions())
 				s.file(1, "a", "x")
 				s.file(2, "b", "y")
 				if first {
@@ -92,7 +92,7 @@ func TestReviewKeyMixtures(t *testing.T) {
 				s := newTxnCluster(t)
 				s.setKey(mix&1 != 0, mix&2 != 0, mix&4 != 0)
 				s.settings = settings
-				s.start(retentionServeOptions)
+				s.start(txnServeOptions())
 				s.install(0, 1)
 				if s.grants(700 * time.Millisecond) {
 					t.Fatal("A grants writes")
@@ -108,7 +108,7 @@ func TestReviewKeyStopsWhileTransactionsRun(t *testing.T) {
 	for _, order := range [][]int{{0, 1, 2}, {1, 0, 2}, {2, 1, 0}} {
 		t.Run(fmt.Sprint(order), func(t *testing.T) {
 			s := newTxnCluster(t)
-			s.run(retentionServeOptions)
+			s.run(txnServeOptions())
 			s.register()
 			for n := range 24 {
 				s.await("a file", func() bool {
@@ -188,7 +188,7 @@ func TestReviewKeyCAwayAndBack(t *testing.T) {
 	body := func(n int) []byte { return bytes.Repeat([]byte{byte('a' + n%26)}, size) }
 	s := newTxnCluster(t)
 	mark := filepath.Join(t.TempDir(), "cut")
-	o := retentionServeOptions
+	o := txnServeOptions()
 	o.network = func(c Config, below transport.Network) transport.Network {
 		if c.NodeID == s.configs[2].NodeID {
 			return cutNet{below, mark}
@@ -228,7 +228,10 @@ func TestReviewKeyCAwayAndBack(t *testing.T) {
 			no++
 		case errors.Is(err, fsapi.Unavailable): // until A and B have the next start
 			time.Sleep(10 * time.Millisecond)
+		case inDoubt(err):
+			n-- // the same write once more
 		default:
+			s.tells()
 			t.Fatalf("change %d: %v", n, err)
 		}
 	}
@@ -287,7 +290,7 @@ func (s *txnCluster) renameOnce(from, to string, number uint64) fsapi.Transactio
 // 62 changes until A and B made starts alone, part 18).
 func TestReviewKeyCStartedAgain(t *testing.T) {
 	s := newTxnCluster(t)
-	s.run(retentionServeOptions)
+	s.run(txnServeOptions())
 	s.register()
 	file := s.must(2, createCommand(s.root(2), "a")).Attr.Object
 	s.stopOne(2)
@@ -299,7 +302,7 @@ func TestReviewKeyCStartedAgain(t *testing.T) {
 	if err := normalnode.InstallAuthorityFile(s.configs[2].AllOriginAuthority, s.auth); err != nil {
 		t.Fatal(err)
 	}
-	s.startOne(2, retentionServeOptions)
+	s.startOne(2, txnServeOptions())
 	var err error
 	n := 0
 	for ; err == nil && n < 200; n++ {
@@ -338,7 +341,7 @@ func TestReviewKeyOneWriter(t *testing.T) {
 						writeAllOrigin(t, configName(s.configs[m]), s.configs[m])
 					}
 				}
-				s.run(retentionServeOptions)
+				s.run(txnServeOptions())
 				file := s.must(1, createCommand(s.root(1), "one")).Attr.Object
 				codes, began := map[string]int{}, time.Now()
 				for n := range 200 {
@@ -353,8 +356,8 @@ func TestReviewKeyOneWriter(t *testing.T) {
 							break
 						}
 						codes[err.Error()]++
-						if time.Since(first) > 8*time.Second {
-							t.Fatalf("change %d is refused for 8 s with every node there: %v; %v", n, err, codes)
+						if limit := max(s.limit, 8*time.Second); time.Since(first) > limit { // more with the race detector
+							t.Fatalf("change %d is refused for %v with every node there: %v; %v", n, limit, err, codes)
 						}
 						time.Sleep(10 * time.Millisecond)
 					}
@@ -376,7 +379,7 @@ func TestReviewKeyWithReadiness(t *testing.T) {
 				s.configs[m].AllOriginReadiness, s.configs[m].AllOriginTransactions = true, key
 				writeAllOrigin(t, configName(s.configs[m]), s.configs[m])
 			}
-			s.start(retentionServeOptions)
+			s.start(txnServeOptions())
 			s.auth = s.install(0, 1)
 			if s.grants(2 * time.Second) {
 				t.Error("the volume opened: part 17 item 4 says that it stays closed")
@@ -390,7 +393,7 @@ func TestReviewKeyWithReadiness(t *testing.T) {
 // the node held data, and none of the new volume would be agreed on.
 func TestReviewKeyOldStartsBesideNewJournals(t *testing.T) {
 	s := newTxnCluster(t)
-	s.run(retentionServeOptions)
+	s.run(txnServeOptions())
 	s.register()
 	file := s.must(1, createCommand(s.root(1), "a")).Attr.Object
 	for n := range 100 {
@@ -421,7 +424,7 @@ func TestReviewKeyVersionInventory(t *testing.T) {
 		s := newTxnCluster(t)
 		s.setKey(key, key, key)
 		s.settings = record.Hash{}
-		s.run(retentionServeOptions)
+		s.run(txnServeOptions())
 		s.file(1, "a", "x")
 		s.stop()
 		c := s.configs[1]
@@ -440,7 +443,7 @@ func TestReviewKeyVersionInventory(t *testing.T) {
 // the store whole again it starts.
 func TestReviewKeyDamagedStoreFailsTheStart(t *testing.T) {
 	s := newTxnCluster(t)
-	s.run(retentionServeOptions)
+	s.run(txnServeOptions())
 	s.register()
 	file := s.must(1, createCommand(s.root(1), "a")).Attr.Object
 	for n := range 90 {
@@ -465,7 +468,7 @@ func TestReviewKeyDamagedStoreFailsTheStart(t *testing.T) {
 			t.Fatal(err)
 		}
 		ctx, cancel := context.WithCancel(t.Context())
-		serve, err := startReplicationServe(ctx, c, slog.New(slog.DiscardHandler), retentionServeOptions)
+		serve, err := startReplicationServe(ctx, c, slog.New(slog.DiscardHandler), txnServeOptions())
 		if err != nil {
 			cancel()
 			return err

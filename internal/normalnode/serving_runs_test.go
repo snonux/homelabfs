@@ -600,6 +600,13 @@ func TestWhoRunsTheService(t *testing.T) {
 		"gives it to a caller in this process, whose calls ask for the rights with the lock": {
 			"run_key.go Node.transactions: runs.service",
 		},
+		"asks as such a caller, for the command (r15)": {
+			"run_command.go transactAsk.once: service.Cancel",
+			"run_command.go transactAsk.once: service.Execute",
+			"run_command.go transactAsk.once: service.GetStatus",
+			"run_command.go transactAsk.once: service.RegisterSession",
+			"run_command.go transactAsk.once: service.RetireSession",
+		},
 		"ends it, or tells": {
 			"run_retire.go CatchUp.takeBelow: service.Before",    // reads its memory
 			"run_retire.go closure.forgetPhases: service.Forget", // its memory below an agreed start, under its own lock
