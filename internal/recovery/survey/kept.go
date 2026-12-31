@@ -10,16 +10,30 @@ import (
 // ErrKept: the records of what the partner kept do not belong together. No launch writes such ones.
 var ErrKept = fmt.Errorf("%w: what the owner partner kept in memory", ErrInput)
 
-// KeptWord says if a set is whole, and how many frames it has.
+// KeptWord says if all is there that the partner accepted of the sequencer's own work: as a set, which has so many frames, or in the copies
+// of the sequencer's journals (Journals).
 type KeptWord struct {
 	Whole  bool
 	Frames int
 }
 
-// KeptWordOf is that of the set in journals.
+// KeptWordOf is that of journals.
 func KeptWordOf(a record.NormalAuthority, journals []Journal) (KeptWord, error) {
-	frames, whole, err := Kept(a, journals)
+	frames, whole, err := OwnWork(a, journals)
 	return KeptWord{whole, len(frames)}, err
+}
+
+// OwnWork is the set of Kept, or none and whole if the copies have it all. Both are read in any case, as one that does not fit is a
+// contradiction.
+func OwnWork(a record.NormalAuthority, journals []Journal) (frames [][]byte, whole bool, err error) {
+	ends, err := Journals(a, journals)
+	if err == nil {
+		frames, whole, err = Kept(a, journals)
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return frames, whole || ends != nil, nil
 }
 
 // Kept is what the partner of a had in memory of the sequencer's own work when it ended, from its own journal in journals

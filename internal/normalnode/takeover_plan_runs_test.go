@@ -132,7 +132,7 @@ func TestThePlanWantsTheMemoryOfB(t *testing.T) {
 		t.Helper()
 		var l planLines
 		planFacts{authority: m.old, runs: true, disk: d}.transactionBlock(&l)
-		if got := len(l) == 1 && l[0].Name == BlockTransaction && strings.Contains(l[0].Reason, "this node is B"); got != want || !want && len(l) > 0 {
+		if got := len(l) == 1 && l[0].Name == BlockTransaction && strings.Contains(l[0].Reason, "does not know what the lost node did last") && strings.Contains(l[0].Reason, "takeover-journals"); got != want || !want && len(l) > 0 {
 			t.Errorf("%s: %+v, %+v", what, l, d.doubt())
 		}
 	}

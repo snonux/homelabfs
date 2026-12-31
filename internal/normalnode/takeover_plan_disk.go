@@ -104,11 +104,13 @@ type planDisk struct {
 	joinsClosed   error              // why no new launch of joinsOf may join any more
 	joinsOf       record.UUID
 	streams       []planStream
-	slot          uint64 // the highest that a frame or a cut of A names
-	selected      uint64 // the highest of which a certificate is known here
-	began         bool   // the authorities before this one had one, as far as this node has what this one began with
-	transaction   string // the first frame of one, or empty
-	keptWhole     bool   // B's journal has the end of what it kept in memory (record.PartnerKept)
+	slot          uint64             // the highest that a frame or a cut of A names
+	selected      uint64             // the highest of which a certificate is known here
+	began         bool               // the authorities before this one had one, as far as this node has what this one began with
+	transaction   string             // the first frame of one, or empty
+	keptWhole     bool               // B's journal has the end of what it kept in memory (record.PartnerKept)
+	chose         []record.UUID      // see frameFacts
+	said          []record.NormalRef // where A's journals end, if B's journal says that the copies have all of them (record.SequencerJournals)
 	runs          planRuns
 	dependencies  []transition.Dependency
 	work          int64                // the same of all that a report of this disk reads

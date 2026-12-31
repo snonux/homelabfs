@@ -56,7 +56,7 @@ func pairEvidence(old, next record.NormalAuthority, b survey.Both, before *origi
 			return none, err
 		}
 	}
-	kept, whole, err := survey.Kept(old, journals)
+	kept, whole, err := survey.OwnWork(old, journals)
 	switch {
 	case err != nil:
 		return none, err

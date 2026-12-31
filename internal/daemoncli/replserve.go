@@ -126,6 +126,7 @@ type replicationServe struct {
 	store            *vfs.OS  // a checkpoint producer's: the journal root again, or nil
 	inUse            *os.File // holds the journal's directory against a start with trim
 	log              *slog.Logger
+	tookJournals     bool // only the dial loop
 	opts             serveOptions
 	roles            *normalnode.RoleConfig // the role state handed to Start
 	unused           fsapi.UUID             // the journal ID that continueJournal replaced, or zero
