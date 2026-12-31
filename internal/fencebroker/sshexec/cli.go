@@ -36,6 +36,7 @@ const usage = `usage:
   hfs-fence broker-run -store DIR -copy DIR -plans FILE -enrolment FILE -inventory FILE -cluster FILE -calls DIR [-approvals DIR] [-end-unproven OPERATION] -apply
   hfs-fence inventory -run UUID -allowlist FILE -cluster FILE -statement FILE [-statement FILE]... -out FILE
   hfs-fence plan -run UUID -attempt UUID -allowlist FILE -inventory FILE -cluster FILE -out FILE
+  hfs-fence grant -store DIR -copy DIR [-approval FILE -apply]
   hfs-fence launch -store DIR -copy DIR -name NAME [-launch UUID -incarnation UUID]`
 
 var runPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
@@ -46,7 +47,7 @@ var ErrUnknownOutcome = errors.New("sshexec: outcome UNKNOWN; preserve the guest
 // CLI runs the hfs-fence command.
 func CLI(ctx context.Context, args []string, out io.Writer) error {
 	return cli{out: out, clock: SystemClock{}, client: func(s SSH) *Client { return NewClient(s) }, host: filestore.SystemHost(), read: filestore.Read, open: openStore, file: filestore.ReadFile, synced: brokerend.Synchronized, kernel: launchguard.ReadKernel, launch: launchAsRoot,
-		folder: filestore.CheckFolder, found: collateral.New, local: func(c fencebroker.Clock, e Enrolment) (brokerrun.Host, error) { return NewLocal(c, e) }}.run(ctx, args)
+		folder: filestore.CheckFolder, found: collateral.New, local: func(c fencebroker.Clock, e Enrolment) (brokerrun.Host, error) { return NewLocal(c, e) }, down: downHere}.run(ctx, args)
 }
 
 type cli struct {
@@ -63,6 +64,7 @@ type cli struct {
 	folder func(name string) error
 	found  func(inventory, clusterFile string) collateral.Source
 	local  func(fencebroker.Clock, Enrolment) (brokerrun.Host, error)
+	down   func(context.Context, codec.EnrolledTarget) error
 }
 
 func (c cli) run(ctx context.Context, args []string) error {
@@ -85,6 +87,8 @@ func (c cli) run(ctx context.Context, args []string) error {
 		return c.brokerRun(ctx, args[1:])
 	case "plan":
 		return c.plan(ctx, args[1:])
+	case "grant":
+		return c.grant(ctx, args[1:])
 	case "exercise":
 		return c.exercise(ctx, args[1:])
 	case "inventory":
