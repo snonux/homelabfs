@@ -5,7 +5,7 @@
 # only cut off and a slow disk at B, and TestLabTakeoverTwiceThreeVMs, in which A comes back and
 # then B is lost, and TestLabTakeoverControllerDiesThreeVMs, and TestLabTakeoverMountThreeVMs, in which
 # the Rocky VM r0 has the volume mounted at C, and TestLabTakeoverColdThreeVMs and TestLabTakeoverHostCutThreeVMs, in which
-# all three nodes were down and B and C start again, and TestLabTakeoverSuccessorColdThreeVMs, the same behind a takeover, and TestLabTakeoverSetThreeVMs, in which A dies while a snapshot set is held. About 20 minutes for each takeover. What is missing is made. etcd runs on this machine,
+# all three nodes were down and B and C start again, and TestLabTakeoverSuccessorColdThreeVMs, the same behind a takeover, and TestLabTakeoverSetThreeVMs, in which A dies while a snapshot set is held, and TestLabTakeoverCommitThreeVMs, in which C dies right behind the commit. About 20 minutes for each takeover. What is missing is made. etcd runs on this machine,
 # so it outlives A. The fence host of the test (internal/recovery/exclusion/fencehost) has to start
 # the VMs itself, as a proof of a stop needs the process from its start: the VMs must be off before,
 # and are off afterwards. Each test leaves its folder /hfsdata0/m1-TIME on every VM.
@@ -41,6 +41,6 @@ fi
 $VM ssh r0 'command -v mount.nfs >/dev/null || dnf -y -q install nfs-utils'
 
 log=$(mktemp "${TMPDIR:-/tmp}/takeover.XXXX")
-HFS_M1_VMS="n0 n1 n2 r0" go test -count=1 -timeout 330m -v -run '^TestLabTakeover(CutOff|Twice|ControllerDies|Mount|Cold|HostCut|SuccessorCold|Set)?ThreeVMs$' "$@" ./internal/daemoncli 2>&1 7>&- | tee "$log"
-[ "$(grep -cE '^--- PASS: TestLabTakeover(CutOff|Twice|ControllerDies|Mount|Cold|HostCut|SuccessorCold|Set)?ThreeVMs' "$log")" = 9 ] || { echo "NOT GREEN, log $log"; exit 1; }
+HFS_M1_VMS="n0 n1 n2 r0" go test -count=1 -timeout 330m -v -run '^TestLabTakeover(CutOff|Twice|ControllerDies|Mount|Cold|HostCut|SuccessorCold|Set|Commit)?ThreeVMs$' "$@" ./internal/daemoncli 2>&1 7>&- | tee "$log"
+[ "$(grep -cE '^--- PASS: TestLabTakeover(CutOff|Twice|ControllerDies|Mount|Cold|HostCut|SuccessorCold|Set|Commit)?ThreeVMs' "$log")" = 10 ] || { echo "NOT GREEN, log $log"; exit 1; }
 echo "PASS, log $log"
