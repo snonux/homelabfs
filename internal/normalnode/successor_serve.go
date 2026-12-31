@@ -93,10 +93,12 @@ func (n *Node) lacksForServing(etcd ActivationReader) error {
 		return fmt.Errorf("%w: no client for etcd", ErrServeNotBuilt)
 	case n.repl.etcdGate == nil:
 		return fmt.Errorf("%w: a successor is read only behind the etcd gate", ErrServeNotBuilt)
-	case n.client == nil || n.repl.roles == nil || n.repl.roles.cfg.runs != nil || !n.speaks():
-		return fmt.Errorf("%w: it needs the client path, roles with rights and shared journals, and takes over no transactions", ErrServeNotBuilt)
+	case n.client == nil || n.repl.roles == nil || !n.speaks():
+		return fmt.Errorf("%w: it needs the client path, and roles with rights and shared journals", ErrServeNotBuilt)
 	case n.client.reserved() && !n.client.survives:
 		return fmt.Errorf("%w: a mount of the authority before would go on under this one", ErrServeNotBuilt)
+	case n.repl.roles.cfg.runs != nil:
+		return n.lacksForRuns()
 	case n.takeover.successors == nil:
 		return fmt.Errorf("%w: %w", ErrServeNotBuilt, n.takeover.noSuccessor)
 	}
@@ -238,7 +240,9 @@ func (v *successorServer) serves(ctx context.Context, r *serveRun) (Served, erro
 		err = v.n.join(ctx, s.Authority, s.Hash) // under the successor this launch has other rights, and another takeover closes them
 	}
 	if err == nil {
-		_, err = v.n.saveBase(ctx, s.Hash, k)
+		if k.view != nil {
+			_, err = v.n.saveBase(ctx, s.Hash, k)
+		}
 	}
 	if err == nil {
 		k.before, err = v.lineage(s.Hash)
@@ -248,6 +252,9 @@ func (v *successorServer) serves(ctx context.Context, r *serveRun) (Served, erro
 	}
 	if err := v.untilFree(ctx, r, func() error { return v.enters(ctx, s, k) }); err != nil {
 		return Served{}, err
+	}
+	if k.runs != nil {
+		_ = v.n.takesRuns(ctx, s.Hash) // it is durable beside the seals, and no serving waits for a second place: TakeLateBase tries again, and says why
 	}
 	if v.n.repl.local == s.Authority.OwnerPartner { // only it takes calls of clients
 		v.writer.Go(func() { v.writesFirst(v.ctx, s.Hash, k) })
@@ -360,21 +367,25 @@ func (v *successorServer) inherits(ctx context.Context, r *serveRun, p record.Tr
 		return nil, err
 	}
 	defer done()
-	view, gone, err := report.inherits(ctx, r.s)
+	k, gone, err := report.inherits(ctx, r.s)
 	if err != nil {
 		return nil, err
 	}
-	k := &succession{hash: r.s.Hash, view: view, limits: report.settings.limits}
-	for _, l := range gone {
-		if l.Node != r.s.Authority.Sequencer.Node && l.Node != r.s.Authority.OwnerPartner.Node {
-			k.gone = append(k.gone, l.Node)
-		}
-	}
+	k.gone = goneOf(r.s.Authority, gone)
 	return k, nil
 }
 
-// inherits gives the view that s names, and the launches that S4 gave up.
-func (r *nodeReport) inherits(ctx context.Context, s ActivatedSuccessor) (*nextview.View, []record.Launch, error) {
+func goneOf(a record.NormalAuthority, gone []record.Launch) (out []record.UUID) {
+	for _, l := range gone {
+		if l.Node != a.Sequencer.Node && l.Node != a.OwnerPartner.Node {
+			out = append(out, l.Node)
+		}
+	}
+	return out
+}
+
+// inherits gives what s names, and the launches that S4 gave up.
+func (r *nodeReport) inherits(ctx context.Context, s ActivatedSuccessor) (*succession, []record.Launch, error) {
 	b, err := r.pair(ctx, s.Survey)
 	if err != nil {
 		return nil, nil, err
@@ -386,14 +397,35 @@ func (r *nodeReport) inherits(ctx context.Context, s ActivatedSuccessor) (*nextv
 	if err != nil {
 		return nil, nil, err
 	}
-	view, err := r.viewUnder(ctx, b, s.Survey, s.Authority, had)
+	k, digest, through, err := r.leaves(ctx, b, s, had)
 	if err != nil {
 		return nil, nil, err
 	}
-	if through, _ := view.Through(); view.Digest() != s.View || through != s.Through {
-		return nil, nil, endsHere("view-differs", fmt.Errorf("the view up to slot %d is %x, and both nodes agreed on %x up to %d", through, view.Digest(), s.View, s.Through))
+	if digest != s.View || through != s.Through {
+		return nil, nil, endsHere("view-differs", fmt.Errorf("the view up to slot %d is %x, and both nodes agreed on %x up to %d", through, digest, s.View, s.Through))
 	}
-	return view, b.Basis.GivenUp, nil
+	return k, b.Basis.GivenUp, nil
+}
+
+// leaves makes it once more of this disk, with its name and the last slot of the old authority.
+func (r *nodeReport) leaves(ctx context.Context, b bothDisks, s ActivatedSuccessor, had record.Hash) (k *succession, digest record.Hash, through uint64, err error) {
+	on, err := r.withRuns()
+	if err != nil {
+		return nil, digest, 0, err
+	}
+	if on {
+		m, err := r.runsUnder(ctx, b, s.Survey, s.Authority, had)
+		if err != nil {
+			return nil, digest, 0, err
+		}
+		return &succession{hash: s.Hash, runs: &inheritedRuns{start: m.start, begun: m.start.base > 0 || begunBefore(m.taken)}, limits: r.settings.limits}, nextview.DigestOf(m.says.History, m.says.Ledger), m.says.Through, nil
+	}
+	view, err := r.viewUnder(ctx, b, s.Survey, s.Authority, had)
+	if err != nil {
+		return nil, digest, 0, err
+	}
+	through, _ = view.Through()
+	return &succession{hash: s.Hash, view: view, limits: r.settings.limits}, view.Digest(), through, nil
 }
 
 // viewUnder makes the view that next begins with once more, if this disk still makes the recovery that has the digest had.

@@ -1,0 +1,175 @@
+package normalnode
+
+// What the roles begin with under the successor of a takeover with transactions (r15, 7d;
+// docs/spec/Transactions/16-the-takeover-of-a-daemon.md). It is the history that both nodes chose at L1 (takeover_choice_runs.go), made once
+// more of this disk. What it rests on is durable beside the seals of the attempt since M2. From the activation on, when the attempt is
+// sure to have its successor, it goes into the store of takeovers too, where a later takeover and the starts look for it.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"slices"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/origintxn"
+	"git.buetow.org/homelabfs/internal/storage"
+)
+
+// inheritedRuns is the part of a succession with transactions. A node that was started again behind the takeover has no start: it has
+// no role under this authority, and only knows that what it began with is here.
+type inheritedRuns struct {
+	start *runStart
+	begun bool // an authority before had a slot, as nextview.View.Began
+}
+
+func (k *succession) began() bool {
+	switch {
+	case k == nil:
+		return false
+	case k.runs != nil:
+		return k.runs.begun
+	}
+	return k.view != nil && k.view.Began()
+}
+
+// image are the files of the one volume that the authority before left, nil if this node has none of it.
+func (k *succession) image() *storage.Image {
+	switch {
+	case k == nil:
+		return nil
+	case k.view != nil:
+		image := k.view.Inherited().Files.Image
+		return &image
+	case k.runs == nil || k.runs.start == nil || len(k.runs.start.history.Images()) == 0:
+		return nil
+	}
+	return &k.runs.start.history.Images()[0].Image
+}
+
+func begunBefore(t origintxn.Takeover) bool {
+	if len(t.Predecessors) > 1 || t.Start != (record.Hash{}) {
+		return true
+	}
+	slotted := func(frames [][]byte) bool {
+		return slices.ContainsFunc(frames, func(raw []byte) bool {
+			highest := map[record.Hash]uint64{}
+			return raise(highest, raw) == nil && len(highest) > 0
+		})
+	}
+	return slices.ContainsFunc(t.Journals, func(j origintxn.Journal) bool { return slotted(j.Frames) }) ||
+		slices.ContainsFunc(t.Equivalents, func(e origintxn.Equivalent) bool { return slotted(e.Frames) }) // the copies of the lost node's journal are here
+}
+
+// lacksForRuns is lacksForServing under an authority with transactions, for what a person can know before anything is closed.
+func (n *Node) lacksForRuns() error {
+	roles := n.repl.roles
+	runs := roles.cfg.runs
+	switch {
+	case runs.takeovers == nil:
+		return fmt.Errorf("%w: transactions without the store of what a successor began from", ErrServeNotBuilt)
+	case !runs.ownWrites || !runs.othersWrites:
+		return fmt.Errorf("%w: transactions whose recovery does not read ordinary writes, and the successor begins with one", ErrServeNotBuilt)
+	case n.repl.snapshot != nil:
+		return fmt.Errorf("%w: transactions beside the snapshot barrier", ErrServeNotBuilt)
+	case n.client.reserved():
+		return fmt.Errorf("%w: a mount that outlives the takeover asks what became of its calls, and with transactions nobody tells it", ErrServeNotBuilt)
+	}
+	if err := roles.secondErr(); err != nil {
+		return fmt.Errorf("%w: %w", ErrServeNotBuilt, err)
+	}
+	return nil
+}
+
+// runsUnder is viewUnder with transactions.
+func (r *nodeReport) runsUnder(ctx context.Context, b bothDisks, agreed record.Hash, next record.NormalAuthority, had record.Hash) (m madeChoice, err error) {
+	if m, err = r.makesWithRuns(ctx, b, record.ReportChoice{Survey: agreed, Successor: next}); err != nil {
+		return m, err
+	}
+	if m.says.Recovery != had {
+		return m, endsHere("recovery-differs", errors.New("this disk makes another recovery now than the one that it wrote"))
+	}
+	return m, r.holdsEvidence(ctx, m)
+}
+
+// evidenceThere is whether evidence is beside the seals, by its name.
+func (r *nodeReport) evidenceThere(ctx context.Context) error {
+	_, err := r.seals.root.Stat(ctx, r.seals.evidence())
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w: %s", errUnprepared, r.seals.evidence())
+	}
+	return err
+}
+
+// takesRuns puts what the authority hash began with into the store of takeovers, if it is not there yet and this node has it beside the
+// seals of the attempt. Only the two nodes of the pair ever have it there. Without it a node keeps copies all the same.
+func (n *Node) takesRuns(ctx context.Context, hash record.Hash) error {
+	roles := n.repl.roles
+	if roles.cfg.runs == nil || roles.cfg.runs.takeovers == nil {
+		return nil
+	}
+	if k := roles.keptRuns.Load(); k != nil && *k == hash {
+		return nil
+	}
+	kept := roles.cfg.runs.takeovers
+	t, ok, err := kept.Load(ctx, hash)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errStoreUnread, err)
+	}
+	if !ok {
+		if t, ok, err = n.besideSeals(ctx, hash); err != nil || !ok {
+			return err
+		}
+		if err := kept.Keep(ctx, t); err != nil {
+			return fmt.Errorf("normalnode: keep what authority %x began from: %w", hash[:6], err)
+		}
+	}
+	if roles.succeeds(hash) == nil {
+		roles.inherited.Store(&succession{hash: hash, runs: &inheritedRuns{begun: begunBefore(t)}, limits: settingsOf(roles.cfg).limits})
+	}
+	roles.keptRuns.Store(&hash)
+	return nil
+}
+
+// hasBaseOf is whether the next takeover finds here what the authority a began with.
+func (s *roleState) hasBaseOf(a record.NormalAuthority, hash record.Hash) bool {
+	if on, _ := a.Runs(); on {
+		k := s.keptRunsOf()
+		return k != nil && *k == hash
+	}
+	return s.succeeds(hash) != nil
+}
+
+func (s *roleState) keptRunsOf() *record.Hash {
+	if s == nil {
+		return nil
+	}
+	return s.keptRuns.Load()
+}
+
+// besideSeals finds the evidence of the attempt that brought the authority hash, which the kept activation names.
+func (n *Node) besideSeals(ctx context.Context, hash record.Hash) (t origintxn.Takeover, ok bool, err error) {
+	if n.takeover.successors == nil {
+		return t, false, nil
+	}
+	x, ok, err := n.takeover.successors.KeptActivation()
+	if err != nil || !ok || x.Authority != hash {
+		return t, false, err
+	}
+	t, _, err = reportSeals{n.takeover.root, x.Attempt}.readEvidence(ctx)
+	if errors.Is(err, fs.ErrNotExist) {
+		return t, false, nil
+	}
+	if err != nil {
+		return t, false, err
+	}
+	of, err := record.NormalAuthorityHash(t.Successor)
+	if err == nil && of != hash {
+		err = fmt.Errorf("normalnode: what lies beside the seals of attempt %s is of authority %x: %w", x.Attempt, of[:6], fsapi.Stale)
+	}
+	return t, err == nil, err
+}
+
+var errEvidenceDamaged = fmt.Errorf("%w: the evidence of a successor beside it", errSealDamaged)

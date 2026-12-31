@@ -14,6 +14,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 )
 
 // ErrKeepsCopies: this launch came behind a takeover, and only keeps copies under this authority.
@@ -75,8 +76,8 @@ func (n *Node) FollowSuccessor(ctx context.Context, etcd ActivationReader) (bool
 
 func (n *Node) follows(ctx context.Context, etcd ActivationReader, c AuthorityChoice) error {
 	t, a := n.takeover, c.Authority
-	unjoined := n.join(ctx, a, c.Hash) // as before any install: the next takeover may have to stop this very launch
-	unbased := n.takesBase(c.Hash)     // also if something holds this node, as it can take part in a takeover
+	unjoined := n.join(ctx, a, c.Hash)     // as before any install: the next takeover may have to stop this very launch
+	unbased := n.takesBase(ctx, a, c.Hash) // also if something holds this node, as it can take part in a takeover
 	if err := errors.Join(unjoined, unbased); err != nil {
 		return err
 	}
@@ -99,10 +100,13 @@ func (n *Node) follows(ctx context.Context, etcd ActivationReader, c AuthorityCh
 
 // takesBase takes what the authority hash began with, if its file is there and this node does not have it yet. Without it the node
 // keeps copies too, but can be of no pair (ErrNoBase).
-func (n *Node) takesBase(hash record.Hash) error {
+func (n *Node) takesBase(ctx context.Context, a record.NormalAuthority, hash record.Hash) error {
 	roles := n.repl.roles
 	if roles == nil || roles.succeeds(hash) != nil {
 		return nil
+	}
+	if on, _ := a.Runs(); on {
+		return n.takesRuns(ctx, hash)
 	}
 	base, err := n.takeover.successors.base(hash)
 	if err == nil && base != nil {
@@ -111,7 +115,8 @@ func (n *Node) takesBase(hash record.Hash) error {
 	return err
 }
 
-// TakeLateBase is for a node that follows a successor whose base came later than its authority.
+// TakeLateBase is for a node that follows a successor whose base came later than its authority, and with transactions for every node that
+// has not kept yet what its authority began from.
 func (n *Node) TakeLateBase() error {
 	if n.takeover == nil || n.takeover.successors == nil {
 		return nil
@@ -119,10 +124,14 @@ func (n *Node) TakeLateBase() error {
 	n.installMu.Lock() // before the look, as this node can enter the authority after this one meanwhile
 	defer n.installMu.Unlock()
 	hash, ok := n.repl.installedHash()
+	a, installed, _, still := n.repl.installedAt()
+	if on, _ := a.Runs(); ok && still && installed == hash && on && !takeover.First(a) && n.repl.roles != nil {
+		return n.takesRuns(context.Background(), hash)
+	}
 	if !ok || !n.repl.onlyCopies(hash) {
 		return nil
 	}
-	return n.takesBase(hash)
+	return n.takesBase(context.Background(), a, hash)
 }
 
 // HasStoredSuccessor says whether a successor lies beside the authority file, by its name only.

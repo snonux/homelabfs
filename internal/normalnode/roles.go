@@ -224,6 +224,8 @@ type roleState struct {
 
 	// inherited is what the successor of a takeover begins with, nil without one (succession). Set before its install.
 	inherited atomic.Pointer[succession]
+	// keptRuns is the authority with transactions of which this node's store of takeovers has what it began from (takesRuns).
+	keptRuns atomic.Pointer[record.Hash]
 }
 
 // boundOrigin is this node's origin for one installed authority, bound to

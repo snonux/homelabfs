@@ -242,7 +242,11 @@ func (b *roleBus) claim(o int, name string) (record.Request, Planning) {
 	v := w.authority.Volumes[0]
 	root := fsapi.ObjectID{Home: v.Volume, Allocation: sim.UUID(1, "root")}
 	alloc := fsapi.ObjectID{Home: v.Volume, Allocation: sim.UUID(w.seed, "alloc/"+name)}
-	wire := record.Request{Operation: sim.UUID(w.seed, "op/"+name), Origin: originStream(w.authority, w.nodes[o].launch.Node, sim.UUID(w.seed, fmt.Sprintf("journal/%d", o))),
+	journal := sim.UUID(w.seed, fmt.Sprintf("journal/%d", o))
+	if roles := w.nodes[o].r.roles; roles != nil { // of this node, also behind a takeover, which gives it another role
+		journal = roles.cfg.Journal
+	}
+	wire := record.Request{Operation: sim.UUID(w.seed, "op/"+name), Origin: originStream(w.authority, w.nodes[o].launch.Node, journal),
 		Credentials: record.Credentials{UID: roleOwner.UID, GID: roleOwner.GID},
 		Document: record.RequestDocument{Class: 2, Internal: &record.InternalRequest{Version: 1, NamespaceVolume: v.Volume, View: w.view,
 			ID: record.RequestID{Session: fsapi.SessionID{Principal: fsapi.Principal{Realm: sim.UUID(w.seed, "realm"), Subject: "u"}, Anchor: v.Volume, Nonce: sim.UUID(w.seed, "nonce/"+name)}, Number: 1}}}}

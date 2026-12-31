@@ -53,7 +53,7 @@ func (n *Node) beganWith(a record.NormalAuthority) bool {
 		return false
 	}
 	k := n.repl.roles.succeeds(hash)
-	return k != nil && k.view != nil && k.view.Began()
+	return k.began()
 }
 
 // openedUnder is for a successor under which no slot was selected yet, as behind an end between the commit and the first write. The promise

@@ -131,9 +131,7 @@ func (n *Node) planMemory(hash record.Hash) (d planDisk) {
 		d.self = n.repl.local.Node
 	}
 	if n.repl != nil {
-		if k := n.repl.roles.succeeds(hash); k != nil && k.view != nil {
-			d.began = k.view.Began()
-		}
+		d.began = n.repl.roles.succeeds(hash).began()
 	}
 	if n.client != nil {
 		if cut := n.client.newest(hash); cut != nil {

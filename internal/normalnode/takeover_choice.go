@@ -15,6 +15,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/recovery/resolved"
 	"git.buetow.org/homelabfs/internal/recovery/selection"
@@ -128,7 +129,9 @@ type madeChoice struct {
 	says     record.ReportChosen
 	recovery record.NormalRecovery
 	both     bothDisks
-	evidence []byte // what the successor begins from, under an authority with transactions alone
+	evidence []byte // what the successor begins from, under an authority with transactions alone, as are taken and start
+	taken    origintxn.Takeover
+	start    *runStart
 }
 
 // readsAgain gives the disks of both nodes, if they are still those of S5.
