@@ -5,6 +5,7 @@ package normalnode
 // that knows both kinds of writes, from the evidence that this node makes of the survey (run_pair_evidence.go).
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -57,6 +58,7 @@ func (r *nodeReport) makesWithRuns(ctx context.Context, b bothDisks, q record.Re
 	if err != nil {
 		return m, r.endOfRuns(ctx, err)
 	}
+	m.taken = e
 	if m.evidence, err = keepstore.EncodeTakeover(e); err != nil {
 		return m, endsHere("evidence-invalid", err)
 	}
@@ -93,6 +95,10 @@ func (r *nodeReport) makesWithRuns(ctx context.Context, b bothDisks, q record.Re
 	if m.says.Cut, err = resolved.CutDigest(in, cut); err != nil {
 		return m, err
 	}
+	if start.hash, err = record.NormalAuthorityHash(q.Successor); err != nil {
+		return m, err
+	}
+	m.start = start
 	m.says.History, err = start.digest()
 	return m, err
 }
@@ -153,7 +159,8 @@ func (r *nodeReport) keepsEvidence(ctx context.Context, m madeChoice) error {
 		return err
 	}
 	name := r.seals.evidence()
-	return vfs.PublishFile(ctx, r.seals.root, name+".tmp", name, m.evidence, nil) // a repeat writes the same bytes: the sync can have failed
+	sum := sha256.Sum256(m.evidence)                                                                                                   // its end: a node that starts again has no other word about it
+	return vfs.PublishFile(ctx, r.seals.root, name+".tmp", name, append(m.evidence[:len(m.evidence):len(m.evidence)], sum[:]...), nil) // a repeat writes the same bytes: the sync can have failed
 }
 
 // holdsEvidence is whether they are there.
@@ -172,14 +179,25 @@ func (s reportSeals) evidence() string { return s.dir() + "/" + evidenceFile }
 
 // evidenceOf reads the evidence with this digest.
 func (s reportSeals) evidenceOf(ctx context.Context, digest record.Hash) (none origintxn.Takeover, err error) {
-	raw, err := s.read(ctx, s.evidence(), maxEvidence)
+	t, has, err := s.readEvidence(ctx)
+	if errors.Is(err, errEvidenceDamaged) || err == nil && has != digest {
+		return none, errors.Join(errOtherEvidence, err)
+	}
+	return t, err
+}
+
+// readEvidence reads it and gives its digest.
+func (s reportSeals) readEvidence(ctx context.Context) (t origintxn.Takeover, has record.Hash, err error) {
+	raw, err := s.read(ctx, s.evidence(), maxEvidence+sha256.Size)
 	if err != nil {
-		return none, err
+		return t, has, err
 	}
-	if sha256.Sum256(raw) != digest {
-		return none, errOtherEvidence
+	at := max(0, len(raw)-sha256.Size)
+	if has = sha256.Sum256(raw[:at]); !bytes.Equal(has[:], raw[at:]) {
+		return t, has, fmt.Errorf("%w: %s", errEvidenceDamaged, s.evidence())
 	}
-	return keepstore.DecodeTakeover(raw)
+	t, err = keepstore.DecodeTakeover(raw[:at])
+	return t, has, err
 }
 
 // givenTakeover hands in one evidence and keeps nothing.

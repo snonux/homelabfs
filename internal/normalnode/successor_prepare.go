@@ -41,8 +41,10 @@ func (n *Node) preparation(j *SharedJournals, journal record.UUID) *preparation 
 			if err := n.join(ctx, next, hash); err != nil { // before the frame, as every frame of a launch is behind its record
 				return err
 			}
-			if _, err := n.saveBase(ctx, hash, &succession{hash: hash, view: view}); err != nil {
-				return err
+			if view != nil {
+				if _, err := n.saveBase(ctx, hash, &succession{hash: hash, view: view}); err != nil {
+					return err
+				}
 			}
 			return j.begin(ctx, own(next), self)
 		},
@@ -50,7 +52,8 @@ func (n *Node) preparation(j *SharedJournals, journal record.UUID) *preparation 
 			if err := n.takeover.fence.mayHaveRights(hash); err != nil {
 				return fmt.Errorf("%w: %w", errUnprepared, err)
 			}
-			if ok, err := n.takeover.successors.hasBase(hash); err != nil {
+			if on, _ := next.Runs(); on { // what it begins with is beside the seals (nodeReport.prepares)
+			} else if ok, err := n.takeover.successors.hasBase(hash); err != nil {
 				return err
 			} else if !ok {
 				return fmt.Errorf("%w: %s", errUnprepared, n.takeover.successors.BasePath(hash))
@@ -88,11 +91,25 @@ func (r *nodeReport) prepares(ctx context.Context, b bothDisks, next record.Norm
 	if r.ahead == nil {
 		return nil
 	}
-	switch err := r.ahead.did(ctx, next, hash); {
+	on, err := r.withRuns()
+	if err != nil {
+		return err
+	}
+	err = r.ahead.did(ctx, next, hash)
+	if err == nil && on {
+		err = r.evidenceThere(ctx)
+	}
+	switch {
 	case !errors.Is(err, errUnprepared):
 		return err
 	case !q.Writes:
 		return endsHere("no-successor", err)
+	}
+	if on {
+		if _, err := r.runsUnder(ctx, b, q.Survey, next, q.Recovery); err != nil { // with the evidence of M2, or the attempt ends here
+			return err
+		}
+		return storeEnd(r.ahead.does(ctx, next, hash, nil))
 	}
 	view, err := r.viewUnder(ctx, b, q.Survey, next, q.Recovery)
 	if err != nil {

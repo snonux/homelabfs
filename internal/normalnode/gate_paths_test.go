@@ -388,20 +388,25 @@ func TestWhoShowsACut(t *testing.T) {
 			"takeover_choice.go nodeReport.view: view.Inherited",
 			"successor_roles.go inheritedTrust.same: view.Digest",
 			"successor_roles.go inheritedTrust.same: view.Parts",
-			"successor_roles.go roleState.rootOf: view.Inherited",
+			"closure.go roleState.view: after.view", // these ask only whether there is one: with transactions there is none
+			"successor_base.go Node.SaveBase: succeeds().view",
+			"successor_base.go Node.WriteBase: k.view",
+			"successor_roles.go Replication.earlierAnswer: k.view",
+			"successor_roles.go succession.opens: k.view",
+			"successor_roles.go succession.trust: k.view",
+			"successor_serve.go successorServer.serves: k.view",
 			"successor_roles.go succession.begins: view.Inherited",
 			"successor_roles.go succession.opens: view.Digest",
 			"successor_roles.go succession.opens: view.Succeed",
-			"successor_first_write.go succession.root: view.Inherited", // for the first write, which has it from no reply
+			"successor_runs.go succession.image: k.view",
+			"successor_runs.go succession.image: view.Inherited", // for the root and for the first write, which has it from no reply
 			"successor_serve.go nodeReport.viewUnder: r.view",
-			"successor_serve.go nodeReport.inherits: view.Digest",
-			"successor_serve.go nodeReport.inherits: view.Through",
+			"successor_serve.go nodeReport.leaves: view.Digest",
+			"successor_serve.go nodeReport.leaves: view.Through",
 		},
 		"takeover-plan and the controller of a takeover: the number of the last slot of the authority before, and nothing of a file": {
-			"takeover_plan_disk.go Node.planMemory: k.view",
-			"takeover_plan_disk.go Node.planMemory: view.Began",
-			"takeover_selected.go Node.beganWith: k.view",
-			"takeover_selected.go Node.beganWith: view.Began",
+			"successor_runs.go succession.began: k.view",
+			"successor_runs.go succession.began: view.Began",
 		},
 		"what an old call was told, at a node under the successor: the old authority is over, so it can never become another answer": {
 			"successor_roles.go Replication.earlierAnswer: view.Answer",

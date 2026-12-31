@@ -170,6 +170,7 @@ type takeoverStart struct {
 	root      sealRoot   // the control directory
 	reporting sync.Mutex // held by the one report that is being made (takeover_report.go)
 	reports   reportMemory
+	late      lateRuns // guarded by Node.installMu
 
 	fence *fenceSide // TakeoverOptions.Fence, nil without it
 }

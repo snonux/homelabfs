@@ -152,7 +152,7 @@ func (n *Node) planNode(ask admin.TakeoverPlanRequest, o PlanOptions) planFacts 
 	if r := n.repl.roles; r != nil {
 		f.nameless, f.retires, f.runs = r.cfg.NamelessEnd, r.cfg.Limits.Ledger > 0, r.cfg.runs != nil
 	}
-	f.noBase = f.known && !takeover.First(f.authority) && n.repl.roles.succeeds(f.hash) == nil
+	f.noBase = f.known && !takeover.First(f.authority) && !n.repl.roles.hasBaseOf(f.authority, f.hash)
 	if o.Whole {
 		f.noServer = n.cannotServe()
 	}

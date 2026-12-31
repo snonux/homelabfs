@@ -169,7 +169,7 @@ func (s *roleState) view(ctx context.Context, a record.NormalAuthority, c *closu
 		return record.Hash{}, err
 	}
 	after, begins := s.succeeds(c.hash), s.baseline
-	if after != nil {
+	if after != nil && after.view != nil {
 		begins = after.begins
 	}
 	snapshot, limits, baseline, err := begins(ctx, a)

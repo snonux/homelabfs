@@ -39,8 +39,8 @@ var (
 func (n *Node) WriteBase(ctx context.Context, w io.Writer) error {
 	hash, ok := n.repl.installedHash()
 	k := n.repl.roles.succeeds(hash)
-	if !ok || k == nil {
-		return fmt.Errorf("%w, or it came of no takeover", ErrNoBase)
+	if !ok || k == nil || k.view == nil {
+		return fmt.Errorf("%w, or it came of no takeover, or it has transactions", ErrNoBase)
 	}
 	return k.view.WriteBase(contextWriter{ctx, w}, hash)
 }
@@ -54,8 +54,8 @@ func (n *Node) SaveBase(ctx context.Context) ([]string, error) {
 		return nil, ErrNoTakeover
 	case n.takeover.successors == nil:
 		return nil, n.takeover.noSuccessor
-	case !ok || n.repl.roles.succeeds(hash) == nil:
-		return nil, fmt.Errorf("%w, or it came of no takeover", ErrNoBase)
+	case !ok || n.repl.roles.succeeds(hash) == nil || n.repl.roles.succeeds(hash).view == nil:
+		return nil, fmt.Errorf("%w, or it came of no takeover, or it has transactions", ErrNoBase)
 	}
 	return n.saveBase(ctx, hash, n.repl.roles.succeeds(hash))
 }
