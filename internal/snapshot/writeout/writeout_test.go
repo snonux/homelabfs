@@ -225,12 +225,12 @@ func TestARefusedNameEndsNothing(t *testing.T) {
 		if at == "" {
 			at = l.Path
 		}
-		switch {
-		case l.Kind == "symlink":
+		switch l.Kind {
+		case "symlink":
 			if l.Differs != syscall.ENAMETOOLONG.Error() && l.SameAs == "" || l.Differs == "" || l.WrittenAs != "" || l.SameAs == "" && l.Target != far {
 				t.Errorf("%+v", l)
 			}
-		case l.Kind == "file":
+		case "file":
 			if strings.HasSuffix(l.WrittenAs, "name-2") || strings.HasSuffix(l.WrittenAs, "name-3") {
 				t.Errorf("%.40q has a name of the volume: %s", l.Path, l.WrittenAs)
 			}
