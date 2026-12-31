@@ -59,6 +59,8 @@ func validateNormal(value any) error {
 		return validateLossRecovery(v)
 	case PartnerKept:
 		return validatePartnerKept(v)
+	case SequencerJournals:
+		return validateSequencerJournals(v)
 	case SnapshotBarrier:
 		return validateSnapshotBarrier(v)
 	case SnapshotDecision:

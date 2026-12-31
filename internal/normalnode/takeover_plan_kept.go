@@ -378,8 +378,11 @@ func (d *planDisk) factsOf(s *planStream, raw []byte, n record.NamedFrame, hash 
 	if ref.Stream.Origin == d.self {
 		f.launches = []record.UUID{ref.Creator.Incarnation}
 	}
-	if p, ok := n.Payload.(record.PartnerKept); ok {
+	switch p := n.Payload.(type) {
+	case record.PartnerKept:
 		f.keptWhole = p.Closes() && p.Authority == hash
+	case record.SequencerJournals:
+		f.keptWhole = p.Authority == hash // its copies are held against it behind S2 (survey.Journals)
 	}
 	if f.denials, err = d.deniesCuts(raw); err != nil {
 		return f, err

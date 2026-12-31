@@ -145,15 +145,7 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 	partner := self == a.OwnerPartner
 	hadRights := self.Node == a.Sequencer.Node && self != a.Sequencer || self.Node == a.OwnerPartner.Node && !partner // in a launch before
 	r.lostRAM = !partner && (!served || hadRights || len(r.lifetimes) > 1)
-	r.copies = func(ctx context.Context) (ingester, error) {
-		if _, still := c.still(); still { // also at a node that served, if no round of its catch-up has them open: none begins any more
-			return r.openCopies(ctx)
-		}
-		return c.ingest, nil
-	}
-	r.room = func(size int, frame receiver.CopyFrame) bool {
-		return c.roles.room.with(c.hold()).sparesCopy(context.Background(), size, frame)
-	}
+	r.takesCopiesOf(c)
 	if on, _ := a.Runs(); on && partner && n.repl.roles != nil {
 		if partners := &n.repl.roles.partners; partners.of(hash) == nil { // also one that served an earlier authority
 			r.kept, err = partners.never(hash)
@@ -177,6 +169,19 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 		}
 	}
 	return r, nil
+}
+
+// takesCopiesOf says where frames of others go: into the round of the catch-up, or into a receiver of this report if there is none.
+func (r *nodeReport) takesCopiesOf(c *CatchUp) {
+	r.copies = func(ctx context.Context) (ingester, error) {
+		if _, still := c.still(); still { // also at a node that served, if no round of its catch-up has them open: none begins any more
+			return r.openCopies(ctx)
+		}
+		return c.ingest, nil
+	}
+	r.room = func(size int, frame receiver.CopyFrame) bool {
+		return c.roles.room.with(c.hold()).sparesCopy(context.Background(), size, frame)
+	}
 }
 
 // hasPromised: the control root closes a for exactly this attempt, in every volume.
@@ -278,12 +283,8 @@ func (r *nodeReport) standing(ctx context.Context) (*reportDisk, SealedReport, e
 // endWork ends what this launch may still write. It comes before the look, and before this launch makes its journal:
 // that one would hide that there was none.
 func (r *nodeReport) endWork(ctx context.Context) error {
-	own, err := EarlierStreams(ctx, segment.ReadOnly(r.journals.backend), r.authority, r.self.Node, record.UUID{})
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrReportDisk, err)
-	}
-	if len(own) == 0 {
-		return ErrNoOwnJournal
+	if err := r.hasOwnJournal(ctx); err != nil {
+		return err
 	}
 	if err := r.keep(ctx); err != nil { // it is work, and it has to be in the report
 		return err
@@ -291,8 +292,19 @@ func (r *nodeReport) endWork(ctx context.Context) error {
 	if err := r.journals.EndWork(ctx, r.authority, r.self.Node); err != nil {
 		return err
 	}
-	_, err = streamLedger{r.journals, r.authority, r.self.Node, r.current}.own(ctx)
+	_, err := streamLedger{r.journals, r.authority, r.self.Node, r.current}.own(ctx)
 	return err
+}
+
+func (r *nodeReport) hasOwnJournal(ctx context.Context) error {
+	own, err := EarlierStreams(ctx, segment.ReadOnly(r.journals.backend), r.authority, r.self.Node, record.UUID{})
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrReportDisk, err)
+	}
+	if len(own) == 0 {
+		return ErrNoOwnJournal
+	}
+	return nil
 }
 
 // sealAnew is the seal that this launch made before an append failed, or a new one.

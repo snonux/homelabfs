@@ -46,7 +46,8 @@ func TestReviewT62WireSaysWhatItSaid(t *testing.T) {
 	}
 	addT62Golden(t, add)
 	for _, p := range NormalPayloads() {
-		if _, later := p.(PartnerKept); later { // came after the transcript, and has its own in TestPartnerKept
+		switch p.(type) { // came after the transcript, and have their own tests
+		case PartnerKept, SequencerJournals:
 			continue
 		}
 		if !seen[reflect.TypeOf(p)] {

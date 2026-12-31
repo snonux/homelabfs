@@ -39,7 +39,7 @@ Status: 2026-12-31. Built, off by default; three real daemons over real connecti
    new disk has no base to begin from ([part 14](14-a-start-for-another-node.md), item 5), so it means no later start and the end of the
    writing. *That is why the key is only for a volume whose data may go.*
    *What it costs:* while C is away the journals and B's pin (64 MiB) grow, and at a bound the writing stops ([part 18](18-one-node-away.md), item 5). A network outage heals. **A node that was
-   started again does not come back in this authority: only a takeover makes another, and none is possible once B's daemon was the one ([part 16](16-the-takeover-of-a-daemon.md), item 10). Without `all_origin_takeover` one restart of A or B ends the writing for good**
+   started again does not come back in this authority: only a takeover makes another, and once B's daemon was the one that needs the journals of A, whose daemon has to stop for it ([part 19](19-the-disk-of-the-lost-node.md)). Without `all_origin_takeover` one restart of A or B ends the writing for good**
    (they are named by their launch), **and one of C does so at that bound** (`TestReviewKeyCStartedAgain`). What was answered stays on the disks.
    Until 2026-12-31 the writing always ended after about 60 changes with C away; it still does if C is cut off within a write of its own (part 18, item 8).
 

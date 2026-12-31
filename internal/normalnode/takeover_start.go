@@ -171,6 +171,7 @@ type takeoverStart struct {
 	reporting sync.Mutex // held by the one report that is being made (takeover_report.go)
 	reports   reportMemory
 	late      lateRuns // guarded by Node.installMu
+	ofLost    lateRuns // of TakeSequencerJournals, only for the loop that calls it
 
 	fence *fenceSide // TakeoverOptions.Fence, nil without it
 }
