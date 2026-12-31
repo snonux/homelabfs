@@ -66,6 +66,7 @@ column.
 | [18. One node away](Transactions/18-one-node-away.md) | A and B go on over starts of their own, what waits for all nodes, the recovery, the bound (r15) |
 | [19. The disk of the lost node](Transactions/19-the-disk-of-the-lost-node.md) | the journals of the lost node as a file, for a second node that was started again: a cold start with transactions (r15) |
 | [20. The trim in a daemon](Transactions/20-the-trim-in-a-daemon.md) | what the daemons survey, how much of the journals is left, what bounds the rest (r15) |
+| [21. The command](Transactions/21-the-command.md) | `homelabfs transaction` at A: numbers that make asking again safe, one session for all, the answers (r15) |
 
 ## Section map
 

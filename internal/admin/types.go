@@ -132,6 +132,8 @@ type Response struct {
 	ReplicaInspection *ReplicaInspection `json:"replica_inspection,omitempty"`
 	// ReplicaResync is there only for a served replica-resync without an error.
 	ReplicaResync *ReplicaResync `json:"replica_resync,omitempty"`
+	// Transaction is there only for a served transaction without an error (r15).
+	Transaction *Transaction `json:"transaction,omitempty"`
 	// TakeoverPlan is the reply of a served takeover-plan (ad5, T3).
 	TakeoverPlan *TakeoverPlan `json:"takeover_plan,omitempty"`
 	// TakeoverCommand is the reply of a served takeover-start, takeover-end, etcd-accept or takeover-floors (ad5).
@@ -161,6 +163,8 @@ type Event struct {
 	Takeover *TakeoverAudit `json:"takeover,omitempty"`
 	// ReplicaResync is present only for a served replica-resync (hb5).
 	ReplicaResync *ReplicaResyncAudit `json:"replica_resync,omitempty"`
+	// Transaction is present only for a served transaction (r15).
+	Transaction *TransactionAudit `json:"transaction,omitempty"`
 }
 
 // Config supplies observations and narrowly scoped hooks. Recovery is
@@ -218,6 +222,9 @@ type Config struct {
 	// (replica_resync.go), one at a time and with a time limit of its own; nil keeps the
 	// admin1.0 denial. It gets the volume and the replica's node.
 	RequestResync func(ctx context.Context, volume, replica string) (ReplicaResync, error)
+	// Transact, nil by default, serves the Control-level transaction (transaction.go), one at a time and with a time limit of its own; nil keeps
+	// the admin1.0 denial. An error is one from before anything was asked, or it is ErrUncertain.
+	Transact func(ctx context.Context, peer Peer, r TransactionRequest) (Transaction, error)
 	// TakeoverPlan, nil by default, serves the Read-level takeover-plan (ad5, T3,
 	// takeover_plan.go). It only reads.
 	TakeoverPlan func(context.Context, TakeoverPlanRequest) (TakeoverPlan, error)

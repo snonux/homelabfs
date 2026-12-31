@@ -136,7 +136,7 @@ serve path serves no filesystem; `enabled_faults` empty, test hooks off).
 `all_origin_transition` and [`placement`](Preferred-owner-W6-wiring.md#operator-view)
 only with `all_origin_placement`; `replication-lag` only with
 `all_origin_retention`, `takeover-plan` with `all_origin_takeover`, [`replica-inspect`](../design/Lab-mount.md#inspect-a-replica) with `all_origin_replica_inspect`. [A dead daemon's socket](#socket-and-authentication) is removed; anything else at its name is preserved and
-refuses the start. No control is admitted but the two of a takeover, with `all_origin_takeover`, and [`replica-resync`](Checkpoints.md#ask-a-replica-to-resync), with `all_origin_replica_resync`:
+refuses the start. No control is admitted but the two of a takeover, with `all_origin_takeover`, [`replica-resync`](Checkpoints.md#ask-a-replica-to-resync), with `all_origin_replica_resync`, and [`transaction`](Transactions/21-the-command.md), with `all_origin_transactions`:
 `test-fault`, `formation` and every other name are denied and audited
 (`TestServeAdminSocket`). The accept-loss operations are served only with
 `all_origin_accept_loss` (W2), and then refused: reads find no evidence

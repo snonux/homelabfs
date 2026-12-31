@@ -326,6 +326,9 @@ func addServeHooks(config *admin.Config, c Config, node *normalnode.Node, snapsh
 	if c.AllOriginPlacement {
 		config.Placement = node.AdminPlacement
 	}
+	if c.AllOriginTransactions {
+		config.Transact = node.AdminTransaction
+	}
 	if snapshot != nil {
 		config.Snapshot = snapshot
 		config.BackupRelease = &admin.BackupReleaseHook{Service: snapshot} // its policy admits nobody until applyAdminPolicy

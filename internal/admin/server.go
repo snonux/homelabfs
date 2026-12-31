@@ -14,22 +14,23 @@ import (
 
 // Server owns a private listener and at most sixteen short-lived requests.
 type Server struct {
-	config     Config
-	listener   *net.UnixListener
-	socket     os.FileInfo
-	slots      chan struct{}
-	done       chan struct{}
-	workers    sync.WaitGroup
-	once       sync.Once
-	closeErr   error
-	control    sync.Mutex
-	planning   planTurn
-	closing    chan struct{}   // closed by Close
-	inspecting sync.Mutex      // held by the one replica inspection
-	resyncing  sync.Mutex      // held by the one replica-resync
-	inspectCtx context.Context // of an inspection and a replica-resync: Close ends it
-	stop       context.CancelFunc
-	entrance   *entrance // Config.Recovery, or nil
+	config      Config
+	listener    *net.UnixListener
+	socket      os.FileInfo
+	slots       chan struct{}
+	done        chan struct{}
+	workers     sync.WaitGroup
+	once        sync.Once
+	closeErr    error
+	control     sync.Mutex
+	planning    planTurn
+	closing     chan struct{}   // closed by Close
+	inspecting  sync.Mutex      // held by the one replica inspection
+	transacting sync.Mutex      // held by the one transaction
+	resyncing   sync.Mutex      // held by the one replica-resync
+	inspectCtx  context.Context // of an inspection and a replica-resync: Close ends it
+	stop        context.CancelFunc
+	entrance    *entrance // Config.Recovery, or nil
 }
 
 // Listen creates a new socket exclusively. Existing sockets/resources are preserved: a caller whose lock shows that a killed process
@@ -155,7 +156,7 @@ func (s *Server) serve(c *net.UnixConn, peer Peer) {
 		_ = writeFrame(c, Response{Version: protocolVersion, Error: "invalid request frame"})
 		return
 	}
-	if s.refusesHere(c, peer, raw) || s.serveTakeoverPlan(c, peer, raw) || s.serveTakeoverCommand(c, peer, raw) || s.serveResync(c, peer, raw) {
+	if s.refusesHere(c, peer, raw) || s.serveTakeoverPlan(c, peer, raw) || s.serveTakeoverCommand(c, peer, raw) || s.serveResync(c, peer, raw) || s.serveTransaction(c, peer, raw) {
 		return
 	}
 	if response, ok := s.serveClaim(peer, raw); ok {
@@ -221,7 +222,7 @@ func (s *Server) handleLossFrame(c *net.UnixConn, peer Peer, limit int) {
 		_ = writeFrame(c, response)
 		return
 	}
-	if s.serveTakeoverPlan(c, peer, raw) || s.serveTakeoverCommand(c, peer, raw) || s.serveResync(c, peer, raw) {
+	if s.serveTakeoverPlan(c, peer, raw) || s.serveTakeoverCommand(c, peer, raw) || s.serveResync(c, peer, raw) || s.serveTransaction(c, peer, raw) {
 		return
 	}
 	if response, ok := s.serveLoss(ctx, peer, raw); ok {
