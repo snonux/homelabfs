@@ -89,7 +89,7 @@ func (r *nodeReport) keeps(ctx context.Context, q record.ReportActive) (*handedO
 	if err != nil {
 		return nil, err
 	}
-	says, err := r.installed(ctx, record.ReportStored, q.Install)
+	says, err := r.installedOn(ctx, b, record.ReportStored, q.Install)
 	if err != nil {
 		return nil, err
 	}

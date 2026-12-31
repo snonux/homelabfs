@@ -240,7 +240,7 @@ func (k *keptStream) stands(ctx context.Context, s *planStream) error {
 
 // read goes from the end of s to its first frame, over those that are kept, with slotOnly as far as the last frame that
 // names a slot. says is what one frame says. It leaves in k all that is known of s.
-func (k *keptStream) read(ctx context.Context, s *planStream, slotOnly bool, now time.Time, says func([]byte, record.NormalRef) (frameFacts, error)) error {
+func (k *keptStream) read(ctx context.Context, s *planStream, slotOnly bool, now time.Time, says func([]byte, record.NamedFrame) (frameFacts, error)) error {
 	first, next, err := s.src.BoundsWithin(ctx)
 	if err != nil {
 		return err
@@ -260,11 +260,12 @@ func (k *keptStream) read(ctx context.Context, s *planStream, slotOnly bool, now
 			continue
 		}
 		named := false
-		at, err := s.src.EachBackIn(ctx, max(first, below+1), n, func(raw []byte, ref record.NormalRef) (bool, error) {
-			one, err := says(raw, ref)
+		at, err := s.src.EachDecodedBackIn(ctx, max(first, below+1), n, func(raw []byte, f record.NamedFrame) (bool, error) {
+			one, err := says(raw, f)
 			if err != nil {
 				return false, err
 			}
+			ref := f.Ref
 			one.sum = ref.SHA256
 			k.add(ref.Sequence, one, now)
 			n, named = ref.Sequence-1, slotOnly && one.slotAt > 0
@@ -355,7 +356,8 @@ func (k *keptStream) tell(s *planStream) {
 }
 
 // factsOf is what one frame of s says.
-func (d *planDisk) factsOf(s *planStream, raw []byte, ref record.NormalRef, hash record.Hash) (f frameFacts, err error) {
+func (d *planDisk) factsOf(s *planStream, raw []byte, n record.NamedFrame, hash record.Hash) (f frameFacts, err error) {
+	ref := n.Ref
 	if ref.Kind >= record.TxnSessionKind && ref.Kind <= record.TxnCompleteKind {
 		f.transaction = ref.Sequence
 	}
@@ -369,15 +371,11 @@ func (d *planDisk) factsOf(s *planStream, raw []byte, ref record.NormalRef, hash
 	if ref.Stream.Origin == d.self {
 		f.launches = []record.UUID{ref.Creator.Incarnation}
 	}
-	n, err := record.DecodeNormal(raw)
-	if err == nil {
-		f.denials, err = d.deniesCuts(raw)
-	}
-	if err != nil {
+	if f.denials, err = d.deniesCuts(raw); err != nil {
 		return f, err
 	}
 	if s.own && ref.Kind == record.NormalFrontierKind {
-		c, err := receiver.ValidateCheckpoint(n)
+		c, err := receiver.ValidateCheckpoint(n.NormalRecord)
 		if err != nil {
 			return f, err
 		}

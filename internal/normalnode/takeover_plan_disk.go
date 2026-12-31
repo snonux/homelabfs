@@ -358,7 +358,7 @@ func (d *planDisk) read(ctx context.Context, s *planStream, hash record.Hash, sl
 		return
 	}
 	k := d.kept.of(s)
-	err := k.read(ctx, s, slotOnly, d.kept.clock(), func(raw []byte, ref record.NormalRef) (frameFacts, error) { return d.factsOf(s, raw, ref, hash) })
+	err := k.read(ctx, s, slotOnly, d.kept.clock(), func(raw []byte, f record.NamedFrame) (frameFacts, error) { return d.factsOf(s, raw, f, hash) })
 	k.tell(s)
 	k.settle()
 	switch {

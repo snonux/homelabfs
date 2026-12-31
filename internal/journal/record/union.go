@@ -118,24 +118,14 @@ func kindOf(v any) uint16 {
 	return 0
 }
 func (w *wire) special(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.Array:
+		return w.identity(v)
+	case reflect.Struct:
+	default:
+		return false
+	}
 	switch v.Type() {
-	case reflect.TypeFor[UUID]():
-		id := v.Interface().(UUID)
-		w.raw(id[:])
-		if w.decoding && w.err == nil {
-			v.Set(reflect.ValueOf(id))
-		}
-		if id == (UUID{}) {
-			w.bad("zero UUID")
-		}
-		return true
-	case reflect.TypeFor[Hash]():
-		hash := v.Interface().(Hash)
-		w.raw(hash[:])
-		if w.decoding && w.err == nil {
-			v.Set(reflect.ValueOf(hash))
-		}
-		return true
 	case reflect.TypeFor[Intent]():
 		w.intent(v)
 		return true
@@ -154,12 +144,11 @@ func (w *wire) special(v reflect.Value) bool {
 	case reflect.TypeFor[Decision]():
 		// DECISION has a deliberately provisional TerminalResult. Walk it explicitly
 		// to avoid incorrectly requiring the self-referential final decision/visibility.
-		fields := v.Type()
-		for i := 0; i < v.NumField(); i++ {
-			if fields.Field(i).Name == "Result" {
+		for i, f := range planOf(v.Type()) {
+			if f.name == "Result" {
 				w.provisional(v.Field(i))
 			} else {
-				w.value(v.Field(i), fields.Field(i).Tag.Get("wire"))
+				w.value(v.Field(i), f.tag)
 			}
 		}
 		if w.err == nil {
@@ -168,6 +157,26 @@ func (w *wire) special(v reflect.Value) bool {
 		return true
 	}
 	return false
+}
+
+// identity walks a UUID or a Hash, and is false for another array.
+func (w *wire) identity(v reflect.Value) bool {
+	switch v.Type() {
+	case reflect.TypeFor[UUID](), reflect.TypeFor[Hash]():
+	default:
+		return false
+	}
+	if !v.CanAddr() { // an encoder has values that no pointer reaches
+		at := reflect.New(v.Type()).Elem()
+		at.Set(v)
+		v = at
+	}
+	raw := v.Bytes()
+	w.raw(raw)
+	if len(raw) == len(UUID{}) && UUID(raw) == (UUID{}) {
+		w.bad("zero UUID")
+	}
+	return true
 }
 func (w *wire) intent(v reflect.Value) {
 	kind := uint16(w.number(uint64(v.Field(0).Uint()), 2))
@@ -254,9 +263,8 @@ func (w *wire) document(v reflect.Value) {
 	}
 }
 func (w *wire) provisional(v reflect.Value) {
-	t := v.Type()
-	for i := 0; i < v.NumField(); i++ {
-		w.value(v.Field(i), t.Field(i).Tag.Get("wire"))
+	for i, f := range planOf(v.Type()) {
+		w.value(v.Field(i), f.tag)
 	}
 	if w.err == nil {
 		w.err = validateResult(v.Interface().(TerminalResult), true)

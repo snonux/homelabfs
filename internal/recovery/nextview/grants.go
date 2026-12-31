@@ -19,7 +19,12 @@ type Grants interface {
 // place. The disk of a lost A is not needed (survey.LostSequencer).
 func FromDisks(disks []survey.Disk) (Grants, error) {
 	found := diskGrants{}
+	var last []survey.Journal
 	for _, d := range disks {
+		if len(d.Journals) > 0 && len(d.Journals) == len(last) && &d.Journals[0] == &last[0] {
+			continue // survey.Pair gives both nodes the same ones
+		}
+		last = d.Journals
 		for _, j := range d.Journals {
 			for _, raw := range j.Frames {
 				if err := found.add(raw); err != nil {
@@ -36,25 +41,19 @@ func FromDisks(disks []survey.Disk) (Grants, error) {
 type diskGrants map[record.NormalRef][]byte
 
 func (g diskGrants) add(raw []byte) error {
-	f, err := record.DecodeNormal(raw)
+	f, err := record.DecodeNamed(raw)
 	if err != nil {
 		return err
 	}
-	var ref record.NormalRef
-	switch p := f.Payload.(type) {
+	switch f.Payload.(type) {
 	case record.NormalGrant:
-		ref, err = record.NormalReference(raw)
+		g[f.Ref] = raw
 	case record.OriginFragment:
-		ref, err = record.NormalReference(p.GrantBytes)
+		g[f.Grant.Ref] = raw
 	case record.PartnerKept: // only the partner of a sequencer with transactions writes one
 		return fmt.Errorf("what the partner kept of transactions, which the first version does not take over: %w", fsapi.Unsupported)
-	default:
-		return nil
 	}
-	if err == nil {
-		g[ref] = raw
-	}
-	return err
+	return nil
 }
 
 func (g diskGrants) Grant(ref record.NormalRef) ([]byte, bool) {
@@ -82,12 +81,9 @@ func grantAt(from Grants, ref record.NormalRef) (record.NormalGrant, error) {
 	if !ok {
 		return none, fmt.Errorf("%w: nobody has the bytes of its grant", fsapi.Unavailable)
 	}
-	if got, err := record.NormalReference(raw); err != nil || got != ref {
+	f, err := record.DecodeNamed(raw)
+	if err != nil || f.Ref != ref {
 		return none, fmt.Errorf("%w: other bytes than those of its grant", fsapi.Stale)
-	}
-	f, err := record.DecodeNormal(raw)
-	if err != nil {
-		return none, err
 	}
 	g, ok := f.Payload.(record.NormalGrant)
 	if !ok {

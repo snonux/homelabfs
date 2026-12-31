@@ -96,7 +96,7 @@ func (j Journal) inOrder() []held {
 	left := j.Left
 	for _, raw := range j.Frames {
 		if len(left) > 0 {
-			ref, err := record.NormalReference(raw)
+			ref, err := record.PlaceOf(raw)
 			for err == nil && len(left) > 0 && left[0].Ref.Sequence < ref.Sequence {
 				out, left = append(out, held{left: &left[0]}), left[1:]
 			}

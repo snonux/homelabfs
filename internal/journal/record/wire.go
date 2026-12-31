@@ -56,7 +56,7 @@ type limits struct {
 }
 
 func failure(detail string) error { return &Error{Corrupt, detail} }
-func rules(tag string, defaultMax uint64) limits {
+func parseRules(tag string, defaultMax uint64) limits {
 	l := limits{max: defaultMax}
 	for _, part := range strings.Split(tag, ",") {
 		switch {
@@ -213,29 +213,25 @@ func (w *wire) value(v reflect.Value, tag string) {
 		w.value(v.Elem(), tag)
 	case reflect.Struct:
 		t := v.Type()
-		for i := 0; i < v.NumField(); i++ {
-			tag := t.Field(i).Tag.Get("wire")
-			if t == reflect.TypeFor[Principal]() && t.Field(i).Name == "Subject" {
-				tag = "min=1,max=1024"
-			}
-			if since := v.Field(0); tag == "since=2" && since.Uint() < 2 || tag == "since=3" && since.Uint() < 3 {
+		for i, f := range planOf(t) {
+			if f.since > 0 && v.Field(0).Uint() < f.since {
 				if !v.Field(i).IsNil() {
 					w.bad("field of a later version")
 				}
 				continue
 			}
-			if tag == "tail" && w.leavesOut(v, i) {
+			if f.tail && w.leavesOut(v, i) {
 				continue
 			}
-			if tag == "-" { // not of the walk: who encodes the frame sees to it
+			if f.skip { // not of the walk: who encodes the frame sees to it
 				continue
 			}
-			w.value(v.Field(i), tag)
-			if tag == "tail" && saysNothing(v, i) && (!w.decoding || w.offset == len(w.data)) {
+			w.value(v.Field(i), f.tag)
+			if f.tail && saysNothing(v, i) && (!w.decoding || w.offset == len(w.data)) {
 				w.bad("a last field that says nothing")
 			}
 			if w.err != nil {
-				w.err = inStepField(t, t.Field(i).Name, w.err)
+				w.err = inStepField(t, f.name, w.err)
 				return
 			}
 		}
@@ -288,14 +284,12 @@ func (w *wire) value(v reflect.Value, tag string) {
 		var previous []byte
 		pathBytes := 0
 		for i := 0; i < int(n); i++ {
-			elementTag := ""
 			if v.Type().Elem().Kind() == reflect.String {
-				maximum := min(255, 16384-pathBytes)
-				elementTag = "name,max=" + strconv.Itoa(maximum)
-			}
-			w.value(v.Index(i), elementTag)
-			if v.Type().Elem().Kind() == reflect.String {
+				elementTag := "name,max=" + strconv.Itoa(min(255, 16384-pathBytes))
+				w.blob(v.Index(i), parseRules(elementTag, MaxBlob)) // not kept: the bound is of this one path
 				pathBytes += v.Index(i).Len()
+			} else {
+				w.value(v.Index(i), "")
 			}
 			if w.err != nil {
 				return
@@ -352,7 +346,7 @@ func (w *wire) value(v reflect.Value, tag string) {
 		w.bad("unsupported schema type " + v.Type().String())
 	}
 }
-func minimum(t reflect.Type) int {
+func leastOf(t reflect.Type) int {
 	switch t {
 	case reflect.TypeFor[Intent]():
 		return 2 + 4
@@ -381,8 +375,10 @@ func minimum(t reflect.Type) int {
 	}
 }
 func marshal(v any) ([]byte, error) {
-	w := wire{budget: MaxFrame * 8}
-	w.value(reflect.ValueOf(v), "")
+	w, from := wire{budget: MaxFrame * 8}, reflect.ValueOf(v)
+	at := reflect.New(from.Type()).Elem() // with an address, so that no ID in it is copied (identity)
+	at.Set(from)
+	w.value(at, "")
 	return w.data, w.err
 }
 func unmarshal(data []byte, target any, embedded bool) error {
