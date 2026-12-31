@@ -79,6 +79,13 @@ func (w *startsWorld) forgot() uint64 {
 	return 0
 }
 
+// forgotten is forgot once no run is under way. It takes no step if there is none.
+func (w *startsWorld) forgotten() uint64 {
+	w.t.Helper()
+	w.until("end of the run on a start", func() bool { s := w.svc[roleA].current().starts; return s.run == nil || s.run.over() })
+	return w.svc[roleA].current().starts.retired
+}
+
 // A start at a phase slot is agreed while a write is on its way, which was granted behind later phase slots. The
 // verifier's proof for the write must outlast what A proves before it forgets.
 func TestReview6f2AWriteInFlightWhileAForgets(t *testing.T) {
@@ -473,7 +480,7 @@ func TestReview6f2RandomMix(t *testing.T) {
 			w := &mix6f2{mix6f1: newDueWorld(t, 7600+seed), r: rand.New(rand.NewPCG(seed, 62)), lasts: map[fsapi.SessionID]asked6f2{}, n: map[string]int{}}
 			forgot := uint64(0)
 			defer func() {
-				if t.Failed() && w.svc[roleA].current() != nil {
+				if t.Failed() && w.svc[roleA] != nil && w.svc[roleA].current() != nil {
 					s := w.svc[roleA].current().starts
 					w.mu.Lock()
 					defer w.mu.Unlock()
@@ -535,9 +542,10 @@ func TestReview6f2RandomMix(t *testing.T) {
 					w.roomy()
 					w.counts()
 				}
-				forgot += w.svc[roleA].current().starts.retired
+				retired := w.forgotten()
+				forgot += retired
 				a, b, receipts, bytes := w.phases()
-				t.Logf("life %d: both %v, head %d, retired %d; %d slots at A, %d at B, %d receipts, %d bytes; %v", life, both, w.head(), w.svc[roleA].current().starts.retired, a, b, receipts, bytes, w.n)
+				t.Logf("life %d: both %v, head %d, retired %d; %d slots at A, %d at B, %d receipts, %d bytes; %v", life, both, w.head(), retired, a, b, receipts, bytes, w.n)
 				w.stop2()
 				w.cut(both)
 				w.checks(both)

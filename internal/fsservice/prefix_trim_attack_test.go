@@ -359,10 +359,12 @@ func TestPrefixCheckSealWhoseCommitFails(t *testing.T) {
 // With Storage.Trim off the old fault cannot happen: over many commits inside the check no segment leaves its place in
 // the cursor, none is missing more than once, and nothing calls Unlink.
 func TestPrefixCheckTrimOffMovesNothing(t *testing.T) {
-	x := newTailFixture(t, PrefixCheck{Pass: time.Hour})
-	h := &harmedSource{Filesystem: x.src.Filesystem}
-	h.unlink = func(name string, do func() error) error { t.Errorf("unlink %s", name); return do() }
-	x.src.Filesystem = h
+	x := newTailFixtureOn(t, PrefixCheck{Pass: time.Hour}, func(s storage.Filesystem) storage.Filesystem {
+		return &harmedSource{Filesystem: s, unlink: func(name string, do func() error) error {
+			t.Errorf("unlink %s", name)
+			return do()
+		}}
+	})
 	place := map[uint64]int{}
 	n := 0
 	for range 4 {

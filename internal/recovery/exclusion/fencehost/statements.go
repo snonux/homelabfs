@@ -21,6 +21,8 @@ import (
 // Statements implements fencebroker.Collateral. Dir is an empty folder for the documents.
 type Statements struct {
 	Dir string
+	// Source is the inventory over a document and the static cluster file. The test gives it, as Config.Open: its files are not root's.
+	Source func(document, cluster string) collateral.Source
 
 	mu      sync.Mutex
 	cluster []byte
@@ -70,7 +72,7 @@ func (s *Statements) source(allow codec.Allowlist, run record.UUID) (collateral.
 			return collateral.Source{}, err
 		}
 	}
-	return collateral.NewUnprivileged(document, static), nil
+	return s.Source(document, static), nil
 }
 
 // Roles implements fencebroker.Collateral.
