@@ -432,6 +432,8 @@ ended. The way depends on the reason in the result:
 **A launch is granted once.** After an error, or after another launch, draw new identities, a new launch UUID **and** a new
 incarnation, and authorize those. If the broker says that the launch *has the standing grant already and may start*, the first
 try worked: start it. In any other refusal of a repeat nothing was granted.
+**A fenced guest that ran and ended, also by a panic,** gets new identities and a grant for them too, before `hfs-fence launch` starts it again. The guard would take the
+old ones and say *was started before*: nothing then proves that the run before is over, and a takeover waits. Then shut the guest down, and start it with new ones.
 
 No command does step 3 or the authorization yet; they come with the broker process. Never help
 yourself by changing the store.

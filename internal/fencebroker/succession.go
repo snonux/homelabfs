@@ -43,6 +43,18 @@ func RecordStart(s Store, vm record.UUID, l codec.NodeLaunch, k Kernel) error {
 	return appendAudit(s, AuditRecord{Event: EventStartedInTurn, VM: vm, Start: mine})
 }
 
+// StartedBefore gives the number of the last record of a start of launch l in s, zero if there is none. A start of the same launch once more is permitted,
+// under a standing grant too, but it is no later start: nothing proves the run before over.
+func StartedBefore(s Reader, l codec.NodeLaunch) (last uint64, err error) {
+	audits, err := readAudits(s)
+	for _, a := range audits {
+		if a.Event.isStart() && a.Start.Launch == l {
+			last = a.Sequence
+		}
+	}
+	return last, err
+}
+
 // RecordStart is the function of that name for a caller inside the broker process.
 func (b *Broker) RecordStart(vm record.UUID, l codec.NodeLaunch) error {
 	b.mu.Lock()

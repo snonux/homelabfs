@@ -205,7 +205,18 @@ func (g Guard) permitted(held *filestore.Exclusion, name string, id Identity) (c
 		return l, fmt.Errorf("%w: %w", ErrKernel, err)
 	}
 	l = codec.NodeLaunch{Node: target.Node, Incarnation: id.Incarnation, Launch: id.Launch}
-	return l, held.RecordStart(target.VM, l, kernel)
+	before, err := fencebroker.StartedBefore(records, l)
+	if err != nil {
+		return l, err
+	}
+	if err := held.RecordStart(target.VM, l, kernel); err != nil {
+		return l, err
+	}
+	if before != 0 { // no refusal: a start that failed is made again in this way
+		g.Say("%s: launch %v was started before (audit %d), and nothing proves that the daemons of that run ended. A takeover can wait for that, until the guest is started with new identities, which have to be granted if it was fenced",
+			name, l.Launch, before)
+	}
+	return l, nil
 }
 
 // enrolled finds name in the store's allowlist. The VM UUID comes from there,

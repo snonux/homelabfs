@@ -306,7 +306,7 @@ runbook forbids it, and `observe` still sees such a guest's process.
 - An old clone mounted at the installed paths is believed.
 - One grant can start its launch again after it has ended, in the same boot of the host. The helper's
   supervision is tied to the process and refuses the second one, so there is no
-  attestation, but nothing enforces "one identity, one process" here.
+  attestation nor a [later start](Takeover/04-rc14-rc15-rc04-accept-loss.md#a-later-start-of-the-guest), but nothing enforces "one identity, one process" here. The guard only says it.
 - The UUIDs of a launch are recorded and printed. Nothing here tells them to the
   daemon in the guest. So a stop closes no daemon launch yet: that needs a
   [join record](Takeover/08-rc01-close-and-notes.md#t2-launch-join), which
