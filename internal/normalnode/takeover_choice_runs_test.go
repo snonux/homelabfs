@@ -24,6 +24,9 @@ type choosingRuns struct {
 	atS5 [2]bothDisks // as B and as C has it
 	node [2]*nodeReport
 	q    record.ReportChoice
+
+	way    *pairOf // the steps as the controller asks for them (takeover_choice_steps_test.go)
+	stands [2]*reported
 }
 
 func newMix(t *testing.T, seed uint64, loss vfs.LossMode) *pairMix {
@@ -65,20 +68,25 @@ func (m *pairMix) chooses(rng *rand.Rand) (x *choosingRuns, ok bool) {
 	}
 	x = &choosingRuns{pairMix: m, atS5: at}
 	for i, role := range []int{roleB, roleC} {
-		r := m.reportOf(role)
-		roles := m.nodes[role].r.roles
-		r.roles, r.settings = roles, settingsOf(roles.cfg)
-		r.settings.empty = func(ctx context.Context, a record.NormalAuthority) (storage.Snapshot, error) { // of this world, whose nodes all know it
-			out, _, _, err := roles.captured(ctx, a)
-			return out, err
-		}
-		x.node[i] = r
+		x.node[i] = m.choosingNode(role)
 	}
 	x.q.Successor, err = resolved.Successor(m.old, m.promise, id(222), [2]record.Launch{m.nodes[roleB].launch, m.nodes[roleC].launch}, []record.Hash{{7}})
 	if err != nil {
 		m.t.Fatal(err)
 	}
 	return x, true
+}
+
+// choosingNode is reportOf with what a node chooses by.
+func (m *pairMix) choosingNode(role int) *nodeReport {
+	m.t.Helper()
+	r, roles := m.reportOf(role), m.nodes[role].r.roles
+	r.roles, r.settings = roles, settingsOf(roles.cfg)
+	r.settings.empty = func(ctx context.Context, a record.NormalAuthority) (storage.Snapshot, error) { // of this world, whose nodes all know it
+		out, _, _, err := roles.captured(ctx, a)
+		return out, err
+	}
+	return r
 }
 
 func (x *choosingRuns) makes(i int) (madeChoice, error) {

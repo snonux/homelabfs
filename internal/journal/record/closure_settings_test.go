@@ -37,3 +37,33 @@ func TestUnknownSettingsAreNotOff(t *testing.T) {
 		}
 	}
 }
+
+// An authority with transactions says that all_origin_nameless_end is off, and no other one says that it has them.
+func TestTheManifestOfTransactions(t *testing.T) {
+	h := RunsManifest()
+	if got := hex.EncodeToString(h[:]); got != "a97c5a588be2596bdc23e1cc7b3dba0f092c143de03096851b33511ed4f8adf6" {
+		t.Error(got)
+	}
+	runs := NormalAuthority{ManifestSHA256: h}
+	if on, known := runs.Runs(); !on || !known {
+		t.Error("it does not say so")
+	}
+	if on, known := runs.NamelessEnd(); on || !known {
+		t.Error("the other setting is not off")
+	}
+	for _, c := range []struct {
+		h     Hash
+		known bool
+	}{{SettingsManifest(false), true}, {SettingsManifest(true), true}, {Hash{}, false}, {Hash{1}, false}} {
+		a := NormalAuthority{ManifestSHA256: c.h}
+		if on, known := a.Runs(); on || known != c.known {
+			t.Errorf("%x: %v, known %v", c.h[:2], on, known)
+		}
+		if c.known && (KeepsSettings(a, runs) || KeepsSettings(runs, a)) {
+			t.Errorf("%x: a successor may change it", c.h[:2])
+		}
+	}
+	if !KeepsSettings(runs, runs) {
+		t.Error("kept")
+	}
+}

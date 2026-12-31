@@ -277,6 +277,9 @@ func TestPlanBlocksOfTheDisk(t *testing.T) {
 		{"starts that cannot be listed", func(f *planFacts) { f.disk.starts = errors.New("too many") }, []string{BlockReport}},
 		{"no permanent ledger", func(f *planFacts) { f.retires = false }, []string{BlockRetirement}},
 		{"another setting", func(f *planFacts) { f.nameless = true }, []string{BlockNamelessEnd}},
+		{"transactions, by the authority alone", func(f *planFacts) { f.authority.ManifestSHA256 = record.RunsManifest(); f.runs = true }, []string{BlockTransaction}},
+		{"transactions, and this node has none", func(f *planFacts) { f.authority.ManifestSHA256 = record.RunsManifest() }, []string{BlockTransaction}},
+		{"a node with transactions, and an authority without", func(f *planFacts) { f.says(false); f.runs = true }, []string{BlockTransaction}},
 		{"another setting, by the authority", func(f *planFacts) { f.says(true); f.disk.checkpoint = nil }, []string{BlockNamelessEnd}},
 		{"a checkpoint that contradicts the authority", func(f *planFacts) { f.says(true) }, []string{BlockNamelessEnd}},
 		{"a bad checkpoint, and the authority says it", func(f *planFacts) {

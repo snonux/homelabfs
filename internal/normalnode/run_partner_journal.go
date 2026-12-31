@@ -85,6 +85,10 @@ func (n *Node) TakeoverKept(ctx context.Context, s takeover.Survey) (none survey
 		return none, err
 	}
 	defer done()
+	return r.keptWord(ctx)
+}
+
+func (r *nodeReport) keptWord(ctx context.Context) (none survey.KeptWord, err error) {
 	d, _, err := r.standing(ctx)
 	if err != nil {
 		return none, err

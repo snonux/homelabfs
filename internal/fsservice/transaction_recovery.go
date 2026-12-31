@@ -81,7 +81,9 @@ func (h *TransactionHistory) OwnWrites() []origintxn.OwnWrite { return h.recover
 func (h *TransactionHistory) OthersWrites() []origintxn.OwnWrite { return h.recovered.OthersWrites() }
 
 // LastDecided is every slot of the last authority before the successor, see origintxn.Recovered.LastDecided.
-func (h *TransactionHistory) LastDecided() (selection.Input, []selection.Slot) { return h.recovered.LastDecided() }
+func (h *TransactionHistory) LastDecided() (selection.Input, []selection.Slot) {
+	return h.recovered.LastDecided()
+}
 
 // Unledgered lists the authorities of which nobody had the sequencer's ledger, see
 // origintxn.Recovered.Unledgered: the operator must hear of each.
