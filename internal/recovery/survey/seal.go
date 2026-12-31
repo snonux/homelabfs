@@ -259,7 +259,7 @@ func (s *sealer) payload(ref record.NormalRef, r record.NormalRecord, own bool) 
 // kept takes a frame that the partner had in memory like one of a copy: its origin sends none of a slot before the choice of
 // that slot is on its disk, and the partner gives none of a slot without a choice.
 func (s *sealer) kept(p record.PartnerKept) error {
-	if p.Closes() || p.Authority != s.hash {
+	if p.Closes() {
 		return nil
 	}
 	r, ref, err := decode(p.Frame)

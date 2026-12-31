@@ -125,7 +125,7 @@ func TestAPartnerReportsWhatItKept(t *testing.T) {
 				t.Fatalf("whole %v, %d of %d frames", whole, len(frames), len(sealed))
 			}
 			last := out.Set.Records[len(out.Set.Records)-1]
-			if through, ok := out.Set.Through(k.ownOf()); !ok || through != uint64(len(sealed))+1 || last.LostRAM || !last.Continuity || out.Set.Unknown() {
+			if through, ok := out.Set.Through(k.ownOf()); !ok || through != uint64(len(sealed))+1 || last.LostRAM != (len(sealed) > 0) || last.Continuity == last.LostRAM || out.Set.Unknown() {
 				t.Fatalf("the report has B's journal up to %d of %d, %+v", through, len(sealed)+1, last)
 			}
 			said := map[record.NormalRef]bool{} // the report says of A's journal that these frames were on its disk
@@ -313,6 +313,9 @@ func TestWhatIsNoSetOfThePartner(t *testing.T) {
 		"without the last one":  {set[:n], false},
 		"without the first one": {set[1:], true},
 		"without one between":   {slices.Concat(set[:1], set[2:]), true},
+		"the last one twice":    {slices.Concat(set, set[n:]), true},
+		"too early to tell":     {[][]byte{set[1]}, true},
+		"first of more frames":  {slices.Concat([][]byte{as(0, func(_ *record.NormalRecord, p *record.PartnerKept) { p.Of++ })}, set[1:]), true},
 		"one twice":             {slices.Concat(set[:1], set), true},
 		"two sets":              {slices.Concat(set, set), true},
 		"in another order":      {slices.Concat([][]byte{set[1], set[0]}, set[2:]), true},
@@ -350,7 +353,6 @@ func TestAPartnerWithoutItsMemoryHasNoSet(t *testing.T) {
 		}
 	}
 }
-
 
 // The report of a real node takes the roles of its own launch, and of the partner alone.
 func TestANodeReportsTheSetOfItsRoles(t *testing.T) {

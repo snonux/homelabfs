@@ -20,22 +20,28 @@ Status: 2026-12-31. Design; the steps in item 8 say what is built. Until all are
    behind them a closing record without a frame. Each names the authority, its place, how many there are and the digest of all (`survey.Kept` reads them). *Instead of* a file and a message of its own: a record in B's journal
    is synced, copied to C by `S2`, named by the digest of `S5`, and read again at each step, as every other one. It counts as work there, so the report has to cover it.
    - B's roles are sealed before the first record is written, and each frame is let go once it is. So a repeat, also for another attempt, finds the same set and writes only what is missing. A set without its closing record is none.
-   - It holds only what lies above the last agreed start ([part 15](15-memory-below-a-start.md), item 6). What does not fit a report ends the attempt by name. The plan has to count it before anything is closed (7c).
-   - **With the whole set, B's RAM is not lost**, and its report says so; without any, also if it kept nothing, the closing record is missing and the report calls the RAM lost. A B that was started again wrote its report before that, or its RAM is lost:
-     then `S4` waits for A's disk (`own-writes`), as today.
+   - It holds only what lies above the last agreed start ([part 15](15-memory-below-a-start.md), item 6).
+   - The records stay for good and count for each later report. So a set that a report has no room for is not begun: this launch of B refuses by name, and one that is started again makes its report without the memory.
+     The plan has to reserve the most that B may hold, at B and at C, which gets the set at `S2`, before anything is closed (7c).
+   - **The report still says that B's RAM is lost if there was anything in it.** `S4` reads the other word as one that B accepted no step of A's own work (`survey.LostSequencer`), and behind a set with a frame that is false. Who knows better reads the set (item 4).
    - The report says of each of these frames that A had it on its disk: A sends B none before its choice is synced, and B's seal has no slot without a choice. An A with less was set back.
 
 4. **A sequencer whose disk never comes back.** `Recovered.Unledgered` makes a recovery wait, since a journal of C or B could have lost its end and only A's grants would show it. `S4` already has a rule for that
    ([without the disk of A](../Takeover/19-the-successor.md#without-the-disk-of-a)): an origin answers only behind its own sync, so whole reports of all other nodes prove that a grant
-   which no disk has was never chosen. *Decided:* the same rule here, and only behind that proof. The recovery gets the launches that `S4` gave up, wants B's whole set for A's own work, and takes
-   a grant without a choice at an origin with a whole report as one without effect. Without the proof it waits as before.
+   which no disk has was never chosen. *Decided:* the same rule here, and only behind that proof:
+   - **`S4` gets a word of its own for A's own work, "kept".** It is said from the set in the journals of the pair, never from a report: a whole set, whatever the report says of B's RAM. A set that was whole before B was started again is as good. Without a whole set it waits (`own-writes`).
+     A B with the setting that never had its roles accepted nothing, and writes an empty set (7c).
+   - *A grant to C or B* without a choice in the journal of its origin, whose report is whole, has no effect.
+   - *A grant to A itself, so each phase of a transaction:* a choice in B's set counts, and so does one in a copy of A's journal, which A had synced. Both nodes have both behind `S2`. A grant without either has no effect, and it can only be the last slot: at any other place it is a contradiction.
+   - Without the proof the recovery waits as before.
 
-5. **One word about a cut end** (finding 12 of the [review of T15](../../reviews/REVIEW-ad5-t15.md)). A report names each cut end of an own journal that its node accepted, held against all witnesses.
-   The recovery takes these ends from the reports and looks for none itself. So the takeover and the recovery cannot say two things of one journal.
+5. **One word about a cut end** (finding 12 of the [review of T15](../../reviews/REVIEW-ad5-t15.md)). A report names each cut end of an own journal that its node accepted. It held that end against its own disk alone, so the recovery holds each one against what both disks say, as `selection` does today.
+   It takes the ends from the reports and looks for none itself: the takeover and the recovery cannot say two things of one journal.
+   The beginning of a frame in a *copy* says that its origin had it on its disk. `S2` holds that against the report of an origin that lives (`ReportHoldings.Began`). Of a lost A it can be a choice, and what B accepted is in B's set: one that is not there was never answered.
 
 6. **The evidence is one set, made twice.** Each node of the pair makes it from its own disk behind `S2`:
    - what the old authority began with: the evidence that its own takeover kept (part 12, item 11), or the first baseline;
-   - the last agreed start that a report names, if there is one. Each node that proves starts keeps it, also one that did not hear yet that all agree;
+   - the later one of the two last agreed starts that B and C have noted, and never one before B's: B's set is whole only above that. B notes a start durably before it forgets what lies below. No report has room for that word yet; it goes beside the report (`ReportSaid`, 7b);
    - the journals and copies of the pair, both reports as witnesses, and B's set.
 
    At `L1` both answer with digests, the one of the evidence among them (in the place of the ledger's). At `M2` and `M3` each keeps the evidence in its own store, durably, before it
@@ -48,7 +54,7 @@ Status: 2026-12-31. Design; the steps in item 8 say what is built. Until all are
 
    | Step | What | Built |
    | --- | --- | --- |
-   | 7a | kind 34, B's set before its report, and what `LostRAM` says then | 2026-12-31 (`run_partner_journal.go`); no daemon has the roles |
+   | 7a | kind 34, B's set before its report, and its reader | 2026-12-31 (`run_partner_journal.go`); no daemon has the roles |
    | 7b | the evidence from the survey of the pair; the rule for a lost A; cut ends from the reports; journals that a trim cut below the start | |
    | 7c | the setting in the authority; `L1` to `M4` with it; the store at both nodes | |
    | 7d | `V1`: the roles of the successor with `runs`, over three nodes with real cuts | |

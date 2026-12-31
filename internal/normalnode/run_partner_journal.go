@@ -74,6 +74,16 @@ func (s *keptSet) take(hash record.Hash, frames [][]byte) error {
 	return nil
 }
 
+// work is what the records of the set count for in a report (record.WorkOf).
+func (s *keptSet) work() int64 {
+	fixed := record.WorkOf(nil) + record.MaxFrame - record.MaxKeptFrame
+	sum := fixed // the closing one
+	for _, raw := range s.frames {
+		sum += fixed + int64(len(raw))
+	}
+	return sum
+}
+
 // write hands on what is not written yet, in its order, and lets go of each frame that is. The caller has mu.
 func (s *keptSet) write(put func(record.PartnerKept) error) error {
 	for s.next.Place <= s.next.Of+1 {
@@ -92,18 +102,20 @@ func (s *keptSet) write(put func(record.PartnerKept) error) error {
 	return nil
 }
 
-// keepsOf takes what this launch kept as the partner. No report is made before all of it is in the journal (endWork), so the
-// report does not call it lost.
+// keepsOf takes what this launch kept as the partner. No report is made before all of it is in the journal (endWork). The report
+// says that the memory is lost if there was anything in it, though it is in the journal: S4 takes the other word as one that B accepted
+// no step of A's own work (survey.LostSequencer), and only who reads the set can know better.
 func (r *nodeReport) keepsOf(ctx context.Context, partners *KeptPartners, hash record.Hash) error {
 	set, ok, err := partners.forReport(ctx, hash)
 	if ok {
-		r.kept, r.lostRAM = set, false
+		r.kept, r.lostRAM = set, set.next.Of > 0
 	}
 	return err
 }
 
 // keep makes the set durable in the journal of this launch, before that takes no more work. A repeat goes on where the last call
-// ended: an append of which nobody knows how it ended closes the journal until a restart.
+// ended: an append of which nobody knows how it ended closes the journal until a restart. A set that this disk has no room for in a
+// report is not begun: it would stay there, and no later launch could make a report either.
 func (r *nodeReport) keep(ctx context.Context) error {
 	if r.kept == nil {
 		return nil
@@ -112,11 +124,20 @@ func (r *nodeReport) keep(ctx context.Context) error {
 		return err
 	}
 	defer r.kept.mu.Unlock()
+	if r.kept.next.Place == 1 {
+		d, err := r.read(ctx)
+		if err != nil {
+			return err
+		}
+		if work := r.kept.work(); work > d.left {
+			return fmt.Errorf("%w: this node kept %d bytes in memory, and beside the work on its disk a report has room for %d", survey.ErrTooLarge, work, d.left)
+		}
+	}
 	j, err := r.journals.Journal(ctx, r.own())
 	if err != nil {
 		return err
 	}
-	return j.Exclusive(ctx, func() error {
+	return j.exclusiveWithin(ctx, func() error {
 		return r.kept.write(func(p record.PartnerKept) error {
 			now := r.now()
 			raw, err := record.EncodeNormal(record.NormalRecord{Stream: r.own(), Sequence: j.Next(), Operation: authorityID(p.Authority, "what the partner kept"), Creator: r.self,
