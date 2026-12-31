@@ -1,7 +1,9 @@
 package olddir
 
 import (
+	"encoding/hex"
 	"errors"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -12,8 +14,8 @@ import (
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
-	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/recovery/rollback"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
 // The statement over the directories of real daemons is tested in internal/daemoncli (rollbackold_linux_test.go). Here a small directory is
@@ -187,7 +189,7 @@ func TestARetirementRaisesTheStatement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if before.Epoch != 7 || s.Epoch != 48 || s.Serial != 40 || s.Slot != 90 || !slices.Contains(s.Generations, id(41)) || !slices.Equal(s.Shut, []record.UUID{id(40)}) || len(s.Losses) != 0 {
+	if before.Epoch != 7 || s.Epoch != 48 || s.Serial != 40 || len(s.Slots) != 0 || !slices.Contains(s.Generations, id(41)) || !slices.Equal(s.Shut, []record.UUID{id(40)}) || len(s.Losses) != 0 {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -267,7 +269,7 @@ func TestWhatASupersededTransitionDid(t *testing.T) {
 	if err := os.Remove(filepath.Join(d.Control, keptName(id(40)))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := do(t, d, second, nil); !errors.Is(err, ErrOrder) || !errors.Is(err, promise.ErrRetired) {
+	if _, err := do(t, d, second, nil); !errors.Is(err, ErrUnread) {
 		t.Errorf("a retirement of nobody: %v", err)
 	}
 	if _, err := state(t, d); !errors.Is(err, ErrUnread) {
@@ -363,4 +365,73 @@ func deadSocket(t *testing.T, d Dir) error {
 	}
 	l.SetUnlinkOnClose(false)
 	return l.Close()
+}
+
+// Only a new daemon of a rollback may have no authority, and only while it did nothing that needs one.
+func TestADirectoryWithoutAnAuthority(t *testing.T) {
+	d := small(t)
+	d.Waits = true
+	a, raw, hash := authority(t, 3)
+	if err := os.Remove(d.Authority); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := state(t, d); err != nil || len(s.Authorities) != 0 {
+		t.Fatalf("%+v, %v", s, err)
+	}
+	if err := os.WriteFile(d.Authority+".replaced-"+hex.EncodeToString(hash[:8]), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state(t, d); !errors.Is(err, ErrUnread) {
+		t.Errorf("an earlier authority and none now: %v", err)
+	}
+	if err := os.Remove(d.Authority + ".replaced-" + hex.EncodeToString(hash[:8])); err != nil {
+		t.Fatal(err)
+	}
+	v := a.Volumes[0]
+	stream := record.OriginStream{Cluster: a.Cluster, Volume: v.Volume, Generation: v.Generation, Configuration: v.Configuration, Epoch: v.Epoch, Origin: id(12), Journal: id(77)}
+	if err := os.MkdirAll(filepath.Join(d.Control, journalName, receiver.CopyDirectory(stream)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state(t, d); !errors.Is(err, ErrUnread) || !strings.Contains(err.Error(), "had one") {
+		t.Errorf("a copy of a journal and no authority: %v", err)
+	}
+}
+
+// Each record says in its own way whose slots it counts. One that does not say it makes no statement.
+func TestWhoseASlotIs(t *testing.T) {
+	a, _, own := authority(t, 3)
+	b, _, _ := authority(t, 3)
+	b.Volumes = slices.Clone(b.Volumes)
+	b.Volumes[0].Epoch = 9
+	next, err := record.NormalAuthorityHash(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slot := func(h record.Hash, n uint64) record.OrderedSlot { return record.OrderedSlot{Authority: h, Serial: n} }
+	promise := record.TransitionPromise{PredecessorAuthority: own}
+	for name, x := range map[string]struct {
+		v    any
+		want map[record.Hash]uint64
+	}{
+		"a slot":                     {record.OriginChoice{Slot: slot(own, 4)}, map[record.Hash]uint64{own: 4}},
+		"two authorities":            {[]record.OrderedSlot{slot(own, 9), slot(next, 2), slot(own, 3)}, map[record.Hash]uint64{own: 9, next: 2}},
+		"a checkpoint":               {record.ClosureCheckpoint{Authority: next, Cut: record.SelectedRef{Slot: slot(own, 5)}, Slots: []record.SlotMapping{{Serial: 5}}, IssuedThrough: 7}, map[record.Hash]uint64{own: 7}},
+		"a seal":                     {record.LifetimeSeal{Authority: own, IssuedThrough: 6}, map[record.Hash]uint64{own: 6}},
+		"a report with a floor":      {record.LifetimeReport{Authority: own, Floor: &record.ReportFloor{Slot: 8}}, map[record.Hash]uint64{own: 8}},
+		"a report of a takeover":     {record.OriginCloseReport{Promise: promise, IssuedThrough: 11}, map[record.Hash]uint64{own: 11}},
+		"a recovery of a takeover":   {record.NormalRecovery{Authority: b, Predecessors: []record.NormalAuthority{a}, IssuedThrough: 12}, map[record.Hash]uint64{own: 12}},
+		"a recovery with a cut":      {record.NormalRecovery{Authority: b, Selected: &record.SelectedRef{Slot: slot(own, 3)}, IssuedThrough: 12}, map[record.Hash]uint64{own: 12}},
+		"a recovery of a lifetime":   {record.NormalRecovery{Authority: b, IssuedThrough: 12}, map[record.Hash]uint64{next: 12}},
+		"a serial that is no slot":   {record.ReplicaPolicy{Authority: own, Serial: 40}, map[record.Hash]uint64{}},
+		"the last of each authority": {[]record.AuthoritySerial{{Authority: own, Serial: 13}}, map[record.Hash]uint64{own: 13}},
+	} {
+		n := newNamed()
+		if n.value(x.v); !maps.Equal(n.slots, x.want) || n.stray != nil {
+			t.Errorf("%s: %v, want %v; %v", name, n.slots, x.want, n.stray)
+		}
+	}
+	n := newNamed()
+	if n.value(record.OrderStart{Serial: 4}); n.stray == nil {
+		t.Error("a slot of nobody was left out without a word")
+	}
 }

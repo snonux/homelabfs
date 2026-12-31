@@ -30,6 +30,8 @@ type Dir struct {
 	Cluster, Node, Volume record.UUID
 	// Shorter says what the journals lack of what the node noted at its last clean stop, or nothing.
 	Shorter func() (string, error)
+	// Waits: the daemon is one that begins with the files of a rollback, and has no authority until the last step of that.
+	Waits bool
 	// Emergency: the registry of this host has more than its enrolment. It lies outside of Control.
 	Emergency bool
 }

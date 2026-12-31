@@ -56,11 +56,12 @@ type Wait struct {
 
 // Progress is how far a call of Go came.
 type Progress struct {
-	Reached   loss.Step
-	Waits     []Wait
-	Hold      loss.Hold
-	Authority record.Hash // of the new authority
-	Committed bool        // etcd names it: the new daemons form
+	Transition record.UUID
+	Reached    loss.Step
+	Waits      []Wait
+	Hold       loss.Hold
+	Authority  record.Hash // of the new authority
+	Committed  bool        // etcd names it: the new daemons form
 }
 
 // Run is one call for one rollback. dir is its private directory.
@@ -130,9 +131,9 @@ func (r *Run) Close() error { return r.dir.close() }
 func (r *Run) Go(ctx context.Context, answers ...[]byte) (Progress, error) {
 	m, err := loss.New(ctx, r.approved.Plan, r.approved.Approval, r.log, r.effects())
 	if err != nil {
-		return Progress{Authority: r.hash}, err
+		return Progress{Transition: r.Terms.Transition, Authority: r.hash}, err
 	}
-	p := Progress{Reached: m.Reached(), Authority: r.hash}
+	p := Progress{Transition: r.Terms.Transition, Reached: m.Reached(), Authority: r.hash}
 	if m.Reached() >= loss.L2Reserved {
 		committed, err := r.still(ctx)
 		if err != nil {
@@ -290,9 +291,12 @@ func (r *Run) asks(ctx context.Context, orders ...Order) ([]record.Hash, error) 
 	return proofs, nil
 }
 
-// atOld are the orders of one step at all old directories.
+// atOld are the orders of one step at all old directories that are there.
 func (r *Run) atOld(step Step, start []byte) (all []Order) {
 	for _, d := range r.Directories {
+		if d.gone() {
+			continue
+		}
 		all = append(all, Order{Step: step, Node: d.Node, Statement: d.Statement, Start: start})
 	}
 	return all
@@ -373,7 +377,7 @@ func (r *Run) Preserve(ctx context.Context, _ record.UUID, p loss.Preserve) (rec
 		return record.Hash{}, err
 	}
 	for _, d := range r.Directories {
-		if d.Node == p.Holder.Node && slices.Contains(d.Launches, p.Holder.Incarnation) {
+		if !d.gone() && d.Node == p.Holder.Node && slices.Contains(d.Launches, p.Holder.Incarnation) {
 			return d.Files, nil
 		}
 	}
@@ -383,16 +387,26 @@ func (r *Run) Preserve(ctx context.Context, _ record.UUID, p loss.Preserve) (rec
 // Verify says nothing new: Preserve has read the answers.
 func (r *Run) Verify(context.Context, record.UUID, loss.Preserve, record.Hash) error { return nil }
 
-// Exclude is L4: the answer of the shut is for the statement, and the statement is of these launches.
+// Exclude is L4: the answer of the shut is for the statement, and the statement is of these launches. Of one that is fenced or gone the plan has all
+// that there is.
 func (r *Run) Exclude(ctx context.Context, l record.Launch) evidence.Exclusion {
 	none := evidence.Exclusion{Launch: l, Route: evidence.RouteNone}
 	proofs, err := r.asks(ctx, r.atOld(StepShut, nil)...)
 	if err != nil {
 		return none
 	}
-	for i, d := range r.Directories {
-		if d.Node == l.Node && slices.Contains(d.Launches, l.Incarnation) {
-			return lifetime(l, proofs[i])
+	if slices.Contains(r.Fenced, l) {
+		return lifetime(l, r.Active)
+	}
+	for _, d := range r.Directories {
+		has := d.Node == l.Node && slices.Contains(d.Launches, l.Incarnation)
+		switch {
+		case has && d.gone():
+			return lifetime(l, d.Gone)
+		case has:
+			return lifetime(l, proofs[0])
+		case !d.gone():
+			proofs = proofs[1:] // one for each order, as in atOld
 		}
 	}
 	return none

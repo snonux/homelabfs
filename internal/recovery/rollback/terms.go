@@ -25,15 +25,21 @@ type Checked struct {
 	Cut                   record.NormalCut
 	Sources               []record.SourceCut
 	View                  record.Hash   // nextview.View.Digest
-	Statements            []record.Hash // Statement.Digest of each that it was held to, ascending
+	Statements            []record.Hash // Statement.Whole of each that it was held to, ascending
 }
 
 // Directory is an old control directory as its statement has it.
 type Directory struct {
 	Node             record.UUID
-	Statement, Files record.Hash // Statement.Digest, and the digest of all its files
+	Statement, Files record.Hash // Statement.Digest, which an order names, and the digest of all its files
+	Whole            record.Hash // Statement.Whole: what the plan was made of
 	Launches         []record.UUID
+	// Gone, if it is not zero, says that a person gave their word that the directory is lost: it is neither shut nor retired. It is the SHA-256 of
+	// the plan that this one supersedes, which named the directory. A new directory of that plan has no statement.
+	Gone record.Hash
 }
+
+func (d Directory) gone() bool { return d.Gone != record.Hash{} }
 
 // Agreed are the terms with all else that the run needs and the plan has no place for. The plan has the SHA-256 of these bytes, so an approval
 // of the plan is one of this.
@@ -41,9 +47,13 @@ type Agreed struct {
 	Terms        Terms
 	Set          record.UUID
 	Predecessors [][]byte    // record.EncodeNormalAuthority of each authority that ends, ascending by hash
-	Directories  []Directory // all that are shut and retired, those of abandoned rollbacks too
-	Supersedes   []record.UUID
-	Ended        []record.UUID // each recovery generation that etcd and the statements know
+	Directories  []Directory // all that are shut and retired, those of abandoned rollbacks too, and those that are gone
+	Active       record.Hash // the authority that etcd names
+	// Fenced are the launches of which no directory is left, and which ended before Active began (planning.fenced).
+	Fenced     []record.Launch
+	Tops       []Top // of each authority that a statement names a slot of, ascending by its hash
+	Supersedes []record.UUID
+	Ended      []record.UUID // each recovery generation that etcd and the statements know
 	// What the plan saw in etcd. The revision of the policy is in the plan. No reservation is 0.
 	Grant, Activation, Reservation int64
 }
@@ -140,6 +150,27 @@ func (b *bound) commit() coord.RollbackCommit {
 		c.Lineage = append(c.Lineage, hexOf(h))
 	}
 	return c
+}
+
+// writable makes the record of L6 as it will be, but for the few values that only the steps before it know. What cannot be written has to be refused
+// before L2.
+func (b *bound) writable() error {
+	open, frame, err := loss.TryRecord(b.plan, b.digest, lineage{b})
+	if err != nil {
+		return fmt.Errorf("%w: the record of this loss cannot be written. It takes at most %d journals and copies behind the set, and as many launches: %w", fsapi.Unsupported, record.MaxArray, err)
+	}
+	s := Start{Open: open, Loss: frame, Predecessors: b.Predecessors}
+	if _, err := s.Verify(b.next, b.view); err != nil {
+		return err
+	}
+	raw, err := s.Encode()
+	if err == nil {
+		raw, err = Order{Start: raw, Supersedes: b.Supersedes}.Encode()
+	}
+	if err == nil && len(raw) > maxPaper {
+		err = fmt.Errorf("%w: an order with the record of this loss has %d bytes, and it can have %d", fsapi.Unsupported, len(raw), maxPaper)
+	}
+	return err
 }
 
 // stream is the first journal of the new A. Its name follows from the launch, so the frames can be made while that daemon waits.

@@ -19,6 +19,13 @@ import (
 // answers for one.
 const TriggerRollback Trigger = 6
 
+// MaxEndedGenerations is how many recovery generations one rollback can end. L2 compares a key of each of them, two of each transition that it
+// supersedes, and nine more, and etcd takes 128 of them in one transaction.
+const MaxEndedGenerations = 48
+
+// maxRolledBack leaves one place in the lineage of the new authority for what it begins with.
+const maxRolledBack = MaxClosureMembers - 1
+
 var (
 	// ErrLossHold means that a rollback has this closure, from its L2 to its L7. Nothing was written. It is an ErrConflict too:
 	// a takeover that meets it has lost the race.
@@ -27,6 +34,8 @@ var (
 	ErrRollbackSuperseded = errors.New("coordination: another rollback superseded this one")
 	// ErrGenerationUsed means that etcd or the plan knows the recovery generation already. A rollback needs a new one.
 	ErrGenerationUsed = errors.New("coordination: this recovery generation was used before")
+	// ErrOtherGeneration means that PutPolicy was given a volume with another recovery generation than the stored policy has.
+	ErrOtherGeneration = errors.New("coordination: only a rollback changes the recovery generation of a volume")
 )
 
 // LossHold is in the policy from L2 to L7 of a rollback. There is one at a time.
@@ -55,7 +64,7 @@ type RollbackRequest struct {
 	History                     cluster.History // of the volume under the new authority, term 1
 	Sequencer, Partner          Launch
 	Predecessors                []string     // hashes of the authorities that end; the active one is among them
-	Supersedes                  []fsapi.UUID // earlier rollbacks that never came to their L7
+	Supersedes                  []fsapi.UUID // earlier rollbacks that never came to their L7, and takeovers that never came to their Activate
 	Ended                       []fsapi.UUID // each generation that etcd's policy, grant and reservation and the nodes' statements know
 	Registry                    uint64       // registry revision of the new authority
 	Serial                      uint64       // the highest one that the statements know
@@ -112,6 +121,18 @@ func (c *Client) serialKey() string                 { return c.prefix + "loss-se
 func (p Policy) held(volumes ...fsapi.UUID) error {
 	if p.LossHold != nil && slices.ContainsFunc(volumes, func(v fsapi.UUID) bool { return slices.Contains(p.LossHold.Members, v) }) {
 		return fmt.Errorf("%w: transition %s", ErrLossHold, p.LossHold.Transition)
+	}
+	return nil
+}
+
+// keepsGenerations refuses a policy file from before a rollback. Behind it no takeover could reserve, as the grant has the new generation.
+func (p Policy) keepsGenerations(stored Policy) error {
+	for _, v := range p.Registry.Volumes {
+		for _, was := range stored.Registry.Volumes {
+			if was.ID == v.ID && was.History.Generation != v.History.Generation {
+				return fmt.Errorf("%w: volume %s has %s, and the new policy says %s", ErrOtherGeneration, v.ID, was.History.Generation, v.History.Generation)
+			}
+		}
 	}
 	return nil
 }
@@ -206,10 +227,11 @@ func (c *Client) lossRecords(t fsapi.UUID, loss, attempt value) (l Loss, a Attem
 
 func (l Loss) validate(a Attempt) error {
 	if l.Format != 1 || !l.Closure.Valid() || !validHash(l.Plan) || l.Serial == 0 || l.Activation <= 0 || l.Reservation < 0 ||
-		!validLaunch(l.Sequencer) || !validLaunch(l.Partner) || l.Sequencer.Node == l.Partner.Node || validVolumes(l.Ended) != nil ||
+		!validLaunch(l.Sequencer) || !validLaunch(l.Partner) || l.Sequencer.Node == l.Partner.Node ||
+		len(l.Ended) == 0 || len(l.Ended) > MaxEndedGenerations || !strictlyAscending(l.Ended) || !l.Ended[0].Valid() ||
 		a.Trigger != TriggerRollback || !slices.Equal(a.Members, []fsapi.UUID{l.Volume}) || a.Reserved[0].ExpectedGrant == 0 ||
 		a.Reserved[0].History.CoordinatorTerm != 1 || slices.Contains(l.Ended, a.Reserved[0].History.Generation) || slices.Contains(a.Supersedes, l.Transition) {
-		return fmt.Errorf("invalid rollback: a hash, a launch, a revision, the term, or the ended generations, which are 1 to 32, ascending and not the new one")
+		return fmt.Errorf("invalid rollback: a hash, a launch, a revision, the term, or the ended generations, which are 1 to %d, ascending and not the new one", MaxEndedGenerations)
 	}
 	return nil
 }
@@ -230,13 +252,18 @@ func (c *Client) rollbackRecords(req RollbackRequest) (Loss, Attempt, error) {
 	if slices.Contains(req.Ended, req.History.Generation) {
 		return l, a, fmt.Errorf("%w: %s", ErrGenerationUsed, req.History.Generation)
 	}
+	if len(req.Predecessors) > maxRolledBack { // not in validate: what is stored has to stay readable, so that another rollback can supersede it
+		return l, a, fmt.Errorf("the plan ends %d authorities, and L7 can commit a lineage with %d of them", len(req.Predecessors), maxRolledBack)
+	}
 	return l, a, errors.Join(a.validate(), l.validate(a))
 }
 
 // BeginRollback is L2. It compares the policy, the grant, the activation and the reservation with what the plan saw, puts the
-// hold into the policy and takes the reservation. It takes one from a rollback that req names, and from a takeover that has
-// ended; one of a takeover that runs is an ErrRediscover. After an uncertain answer it looks again: the same request finds what
-// it wrote, also when that was superseded or committed since. ErrUnavailable leaves the outcome open; call it again.
+// hold into the policy and takes the reservation. It takes one from a rollback or a takeover that req names, and from a takeover
+// that has ended; one of another takeover is an ErrRediscover. A named takeover that still runs somewhere can never activate behind
+// that: its Activate compares the policy, the hold and the reservation. If it activated first, L2 meets another activation and is an
+// ErrConflict. After an uncertain answer it looks again: the same request finds what it wrote, also when that was superseded or
+// committed since. ErrUnavailable leaves the outcome open; call it again.
 func (c *Client) BeginRollback(ctx context.Context, req RollbackRequest) (Rollback, error) {
 	if err := c.check(); err != nil {
 		return Rollback{}, err
@@ -322,20 +349,23 @@ func (c *Client) beginTxn(ctx context.Context, req RollbackRequest, l *Loss, a A
 	if v[5].revision != 0 || v[6].revision != 0 {
 		return nil, nil, fmt.Errorf("%w: %s, or its configuration %s", ErrGenerationUsed, history.Generation, history.Configuration)
 	}
-	s, err := c.asPlanned(req, v)
+	s, known, reserved, err := c.asPlanned(req, v)
 	if err != nil {
 		return nil, nil, err
 	}
 	for i, x := range req.Supersedes {
 		loss, attempt := v[earlier+2*i], v[earlier+2*i+1]
-		if loss.revision == 0 && attempt.revision == 0 {
+		if loss.revision == 0 && attempt.revision == 0 && x != reserved {
 			continue // this etcd was restored from before it; the compare holds that it stays so
 		}
-		if old, _, err := c.lossRecords(x, loss, attempt); err != nil {
+		h, err := c.superseded(req, x, loss, attempt)
+		if err != nil {
 			return nil, nil, err
-		} else if old.Closure != req.Closure || old.Volume != req.Volume {
-			return nil, nil, fmt.Errorf("%w: rollback %s is of another closure", ErrRediscover, x)
 		}
+		known = append(known, h...)
+	}
+	if err := s.Policy.takesRollback(req, known); err != nil {
+		return nil, nil, err
 	}
 	if l.Serial, err = c.nextSerial(v[4], req.Serial); err != nil {
 		return nil, nil, err
@@ -364,53 +394,79 @@ func (c *Client) beginTxn(ctx context.Context, req RollbackRequest, l *Loss, a A
 	return checks, w.updates, w.err
 }
 
-// asPlanned holds the policy, the grant, the activation and the reservation, the first four of v, to the request.
-func (c *Client) asPlanned(req RollbackRequest, v []value) (Snapshot, error) {
-	if v[0].revision == 0 || v[1].revision == 0 || v[2].revision == 0 {
-		return Snapshot{}, fmt.Errorf("%w: etcd names no policy, no grant or no authority for volume %s", ErrConflict, req.Volume)
+// superseded wants x to be an earlier rollback of this closure, or a takeover of its one volume, and gives what the takeover reserved. What a
+// rollback reserved is known without that: the generation has a key, and the epoch is not above that of the reservation.
+func (c *Client) superseded(req RollbackRequest, x fsapi.UUID, loss, attempt value) ([]cluster.History, error) {
+	if loss.revision == 0 {
+		a, err := c.attempt(attempt, x)
+		switch {
+		case err != nil:
+			return nil, err
+		case a.Attempt.Trigger == TriggerRollback:
+			return nil, fmt.Errorf("rollback %s has an attempt and no loss", x)
+		case !slices.Equal(a.Attempt.Members, []fsapi.UUID{req.Volume}): // its other volumes would stay reserved
+			return nil, fmt.Errorf("%w: attempt %s is a takeover of other volumes too", ErrRediscover, x)
+		}
+		return []cluster.History{a.Attempt.Reserved[0].History}, nil
 	}
-	s, err := c.snapshot(v[0])
+	l, _, err := c.lossRecords(x, loss, attempt)
 	if err != nil {
-		return s, err
+		return nil, err
+	}
+	if l.Closure != req.Closure || l.Volume != req.Volume {
+		return nil, fmt.Errorf("%w: rollback %s is of another closure", ErrRediscover, x)
+	}
+	return nil, nil
+}
+
+// asPlanned holds the policy, the grant, the activation and the reservation, the first four of v, to the request. It gives the histories of the
+// grant and the reservation, and the attempt that has the reservation.
+func (c *Client) asPlanned(req RollbackRequest, v []value) (s Snapshot, known []cluster.History, reserved fsapi.UUID, err error) {
+	if v[0].revision == 0 || v[1].revision == 0 || v[2].revision == 0 {
+		return s, known, reserved, fmt.Errorf("%w: etcd names no policy, no grant or no authority for volume %s", ErrConflict, req.Volume)
+	}
+	if s, err = c.snapshot(v[0]); err != nil {
+		return s, known, reserved, err
 	}
 	hold := s.Policy.LossHold
 	if hold != nil && !(slices.Contains(req.Supersedes, hold.Transition) && hold.Closure == req.Closure && slices.Equal(hold.Members, []fsapi.UUID{req.Volume})) {
-		return s, fmt.Errorf("%w: transition %s, which is not superseded here", ErrLossHold, hold.Transition)
+		return s, known, reserved, fmt.Errorf("%w: transition %s, which is not superseded here", ErrLossHold, hold.Transition)
 	}
 	for i, want := range []int64{req.PolicyRevision, req.GrantRevision, req.ActivationRevision, req.ReservationRevision} {
 		if v[i].revision != want {
-			return s, fmt.Errorf("%w: the %s has revision %d, and the plan saw %d", ErrConflict, [...]string{"policy", "grant", "activation", "reservation"}[i], v[i].revision, want)
+			return s, known, reserved, fmt.Errorf("%w: the %s has revision %d, and the plan saw %d", ErrConflict, [...]string{"policy", "grant", "activation", "reservation"}[i], v[i].revision, want)
 		}
 	}
 	grant, err := c.allocation(v[1], req.Volume)
 	if err != nil {
-		return s, err
+		return s, known, reserved, err
 	}
 	active, err := c.activation(v[2], req.Volume)
 	if err != nil {
-		return s, err
+		return s, known, reserved, err
 	}
 	if !slices.Contains(req.Predecessors, active.Activation.Authority) {
-		return s, fmt.Errorf("%w: the plan does not end authority %s, which is active", ErrConflict, active.Activation.Authority)
+		return s, known, reserved, fmt.Errorf("%w: the plan does not end authority %s, which is active", ErrConflict, active.Activation.Authority)
 	}
-	known := []cluster.History{grant.Grant.History}
+	known = []cluster.History{grant.Grant.History}
 	if v[3].revision != 0 {
 		r, err := c.reservation(v[3], req.Volume)
 		if err != nil {
-			return s, err
+			return s, known, reserved, err
 		}
 		owner := active.Activation.Attempt // it made the active authority, so it has ended
 		if hold != nil {
 			owner = hold.Transition
 		}
-		if r.Reservation.Attempt != owner {
-			return s, fmt.Errorf("%w: attempt %s has reserved volume %s and has not ended", ErrRediscover, r.Reservation.Attempt, req.Volume)
+		reserved = r.Reservation.Attempt
+		if reserved != owner && (hold != nil || !slices.Contains(req.Supersedes, reserved)) {
+			return s, known, reserved, fmt.Errorf("%w: attempt %s has reserved volume %s, has not ended and is not superseded here", ErrRediscover, reserved, req.Volume)
 		}
 		known = append(known, r.Reservation.History)
 	} else if hold != nil {
-		return s, fmt.Errorf("rollback %s has the hold and no reservation", hold.Transition)
+		return s, known, reserved, fmt.Errorf("rollback %s has the hold and no reservation", hold.Transition)
 	}
-	return s, s.Policy.takesRollback(req, known)
+	return s, known, reserved, nil
 }
 
 // takesRollback also makes sure that nothing of the policy can stop L7, which comes when the old disks are shut.

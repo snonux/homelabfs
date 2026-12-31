@@ -37,11 +37,13 @@ type world struct {
 	daemons Daemons
 	in      PlanInput
 	dir     string // of the run
+	begun   byte   // how often it began again
 }
 
 type oldDirectory struct {
 	statement     Statement
 	shut, retired record.UUID // by whom
+	gone          bool        // its disk is lost
 }
 
 type newNode struct {
@@ -99,14 +101,11 @@ func newWorld(t *testing.T) *world {
 	for i, n := range nodes {
 		last := record.NormalRef{Stream: stream, Sequence: 40, Creator: w.set.Sequencer, Kind: record.NormalSelectionKind, SHA256: record.Hash{40}}
 		w.old = append(w.old, &oldDirectory{statement: Statement{Cluster: id(1), Node: n, Launches: []record.UUID{id(31 + byte(i))}, Authorities: [][]byte{bytesOf(t, w.set)},
-			Streams: []StatedStream{{Stream: stream, Copy: i > 0, Last: &last}}, Generations: []record.UUID{id(6)}, Slot: 12, Epoch: 1, Committed: []record.Hash{hashOf(t, w.set)}, Files: record.Hash{0xf0, byte(i)}}})
+			Streams: []StatedStream{{Stream: stream, Copy: i > 0, Last: &last}}, Generations: []record.UUID{id(6)}, Slots: []StatedSlot{{hashOf(t, w.set), 12}}, Epoch: 1, Committed: []record.Hash{hashOf(t, w.set)}, Files: record.Hash{0xf0, byte(i)}}})
 	}
 	_, cut := w.view.Through()
 	w.checked = Checked{Whole: true, Cluster: id(1), Closure: id(90), Set: id(70), SetDigest: record.Hash{0x5e}, Checkpoint: record.Hash{0xc4}, Cut: record.NormalCut{Volume: id(5), Selected: *cut},
 		Sources: []record.SourceCut{{Stream: stream, Through: 20}}, View: w.view.Digest()}
-	for _, d := range w.old {
-		w.checked.Statements = append(w.checked.Statements, must[record.Hash](t)(d.statement.Digest()))
-	}
 	w.daemon(id(50), 41)
 	w.in = w.input(id(60))
 	return w
@@ -121,14 +120,17 @@ func (w *world) daemon(g record.UUID, incarnation byte) {
 	}
 }
 
+// input is a plan of the statements of now, which the check of the set saw too.
 func (w *world) input(transition record.UUID, supersedes ...record.UUID) PlanInput {
 	in := PlanInput{View: w.view, Checked: w.checked, New: w.daemons, Supersedes: supersedes, Transition: transition, Now: time.Unix(1_800_000_000, 0).UTC()}
+	in.Checked.Statements = nil
 	for _, d := range w.old {
 		s := d.statement
-		if d.shut != (record.UUID{}) {
+		if d.shut != (record.UUID{}) && !d.gone {
 			s.Shut = append(s.Shut, d.shut)
 		}
 		in.Statements = append(in.Statements, s)
+		in.Checked.Statements = append(in.Checked.Statements, must[record.Hash](w.t)(s.Whole()))
 	}
 	return in
 }
@@ -148,7 +150,7 @@ func (w *world) does(name string) []byte {
 	a := Answer{Order: sum(raw), Step: o.Step, Node: o.Node, By: o.Transition}
 	if o.Step == StepShut || o.Step == StepRetire {
 		i := slices.IndexFunc(w.old, func(d *oldDirectory) bool { return must[record.Hash](w.t)(d.statement.Digest()) == o.Statement })
-		if i < 0 || w.old[i].statement.Node != o.Node {
+		if i < 0 || w.old[i].statement.Node != o.Node || w.old[i].gone {
 			w.t.Fatalf("%s is for no directory", name)
 		}
 		d, by := w.old[i], &w.old[i].shut
@@ -193,7 +195,7 @@ func (w *world) does(name string) []byte {
 		put(o.Start)
 	case StepAuthority:
 		for _, d := range w.old {
-			if d.retired == (record.UUID{}) {
+			if d.retired == (record.UUID{}) && !d.gone {
 				w.t.Fatal("an authority before all old promises are retired")
 			}
 		}
@@ -243,7 +245,7 @@ func (w *world) over(a Approved) {
 		w.t.Fatalf("etcd: %+v, %+v", active, policy)
 	}
 	for i, d := range w.old {
-		if d.shut == (record.UUID{}) || d.retired == (record.UUID{}) {
+		if !d.gone && (d.shut == (record.UUID{}) || d.retired == (record.UUID{})) {
 			w.t.Fatalf("directory %d: %+v", i, d)
 		}
 	}
@@ -302,5 +304,6 @@ func (w *world) abandons() {
 		}
 		w.old = append(w.old, &oldDirectory{statement: s})
 	}
-	w.daemon(id(51), 44)
+	w.begun++
+	w.daemon(id(50+w.begun), 41+3*w.begun)
 }

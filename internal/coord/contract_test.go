@@ -371,11 +371,12 @@ func runExtendedContract(t *testing.T, newFixture factory) {
 		}
 		p.Registry.Revision++
 		p.Registry.Volumes[0].History.Generation = id(14)
-		s, err = f.operator.PutPolicy(ctx, s.Revision, p)
-		if err != nil {
-			t.Fatal(err)
+		if _, err = f.operator.PutPolicy(ctx, s.Revision, p); !errors.Is(err, ErrOtherGeneration) {
+			t.Fatal("a policy of another generation: ", err)
 		}
-		req.PolicyRevision = s.Revision
+		// Something else than this package wrote it.
+		data := must[[]byte](t)(encode(p))
+		req.PolicyRevision = must[int64](t)(f.operator.store.commit(ctx, nil, []update{{f.operator.prefix + "policy", data}}))
 		req.ExpectedGrant = a.Revision
 		if _, err := f.controller.Allocate(ctx, req); err == nil {
 			t.Fatal("automatic generation transition allowed")

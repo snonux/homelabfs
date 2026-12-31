@@ -158,7 +158,11 @@ Option 1 works like this:
    every stream above the set's floors, and whose preserved copies are the
    current live trees. The plan's other fields are the same as for
    accept-loss. Not available yet:
-   [what is missing](#rollback-preview-today).
+   [what is missing](#rollback-preview-today). *Changed with `or3`:*
+   `rollback-plan` adds up `excluded_slots` for
+   [each authority](../../design/Rollback-in-the-daemon.md#what-is-lost-and-the-word-for-it),
+   and names as preserved only the copies of which something is left out, and
+   one of each directory at least. The old directories stay whole.
 4. **Approve.** `hfsctl recovery approve --action restore-baseline --plan
    PLAN --confirm TEXT --out APPROVAL` sends `loss-approve` with a new
    request field `action` (`accept-loss` when absent). For

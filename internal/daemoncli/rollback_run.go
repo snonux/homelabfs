@@ -69,7 +69,7 @@ func runRollbackRun(ctx context.Context, args []string, output, stderr io.Writer
 	says := map[string]any{"reached": p.Reached.String(), "authority_hash": hexHash(p.Authority), "committed": p.Committed, "waits_for": waits}
 	switch {
 	case p.Committed:
-		says["next"] = "the volume belongs to the new daemons: they form now"
+		says["next"] = "the volume belongs to the new daemons: they form now. Do not restart one before the volume has formed. If one stops before that, and no node has a committed.json in its formation directory, begin again with rollback-plan --supersede " + p.Transition.String()
 	case p.Hold != "":
 		says["hold"] = string(p.Hold)
 	default:

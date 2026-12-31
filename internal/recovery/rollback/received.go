@@ -77,7 +77,7 @@ func CheckSet(ctx context.Context, in SetInput) (_ *nextview.View, _ Checked, re
 	}
 	c := Checked{Whole: !in.Content, Cluster: r.in.Cluster, Closure: r.in.Closure, Set: out.Set, SetDigest: out.SetDigest, Checkpoint: out.Checkpoint, Cut: out.Cuts[0], Sources: out.Sources, View: v.Digest()}
 	for _, s := range in.Statements {
-		h, err := s.Digest()
+		h, err := s.Whole()
 		if err != nil {
 			return nil, Checked{}, err
 		}

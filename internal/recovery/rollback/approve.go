@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -19,10 +20,12 @@ type Summary struct {
 	Closure, Volume, Set       record.UUID
 	SetDigest                  string
 	Cut                        uint64 // the last slot that stays
-	Slots                      uint64 // that are lost, at most: the highest slot that a directory names less the cut
+	Slots                      uint64 // that are lost, at most: the sum over Tops
+	Tops                       []Top
 	Streams                    []record.LossSuffix
 	Ends                       []record.Hash // the authorities
 	Directories                []Directory
+	Fenced                     []record.Launch // ended by an earlier takeover, and their directory is lost
 	Supersedes                 []record.UUID
 	Transition, Generation     record.UUID
 	Epoch                      uint64
@@ -56,9 +59,16 @@ func Summarize(p Planned) (Summary, error) {
 	if plan.Transition != g.Terms.Transition || plan.A != g.Terms.Launches[0] || plan.B != g.Terms.Launches[1] || plan.RegistryRevision != g.Terms.RegistryRevision || len(plan.Cuts) != 1 {
 		return s, fmt.Errorf("rollback: %w: the plan and its terms name different things", fsapi.Stale)
 	}
+	total := uint64(0)
+	for _, t := range g.Tops {
+		total += t.Lost
+	}
+	if total != slots {
+		return s, fmt.Errorf("rollback: %w: the terms give up %d slots, and the evidence report %d", fsapi.Stale, total, slots)
+	}
 	digest, cut := hexOf(sum(p.Plan)), plan.Cuts[0]
-	return Summary{Confirm: admin.LossActionConfirmText(admin.ActionRestoreBaseline, plan.Closure.String(), digest), Closure: plan.Closure, Volume: cut.Volume, Set: g.Set, SetDigest: artifact,
-		Cut: cut.Selected.Slot.Serial, Slots: slots, Streams: plan.Suffixes, Ends: plan.Predecessors, Directories: g.Directories, Supersedes: g.Supersedes, Transition: plan.Transition,
+	return Summary{Confirm: admin.LossActionConfirmText(admin.ActionRestoreBaseline, plan.Closure.String(), digest) + word(g.Directories), Fenced: g.Fenced, Closure: plan.Closure, Volume: cut.Volume, Set: g.Set, SetDigest: artifact,
+		Cut: cut.Selected.Slot.Serial, Slots: slots, Tops: g.Tops, Streams: plan.Suffixes, Ends: plan.Predecessors, Directories: g.Directories, Supersedes: g.Supersedes, Transition: plan.Transition,
 		Generation: g.Terms.Generation, Epoch: g.Terms.Epoch, Launches: g.Terms.Launches, View: g.Terms.View, PlanSHA256: digest, EvidenceSHA256: hexOf(plan.Evidence)}, nil
 }
 
@@ -68,7 +78,21 @@ func Approve(p Planned, confirm string, approver admin.Peer, nonce [32]byte) ([]
 	if err != nil {
 		return nil, err
 	}
-	return loss.ApproveAction(admin.ActionRestoreBaseline, p.Plan, confirm, approver, nonce, s.Slots)
+	text, ok := strings.CutSuffix(confirm, word(s.Directories))
+	if !ok {
+		return nil, fmt.Errorf("rollback: %w: the plan gives up a directory without a proof. It wants exactly %q", fsapi.Invalid, s.Confirm)
+	}
+	return loss.ApproveAction(admin.ActionRestoreBaseline, p.Plan, text, approver, nonce, s.Slots)
+}
+
+// word is what the operator types beside the usual text if a directory is gone. No program can show that, so nobody shall approve it by habit.
+func word(all []Directory) string {
+	for _, d := range all {
+		if d.gone() { // MakePlan takes one node
+			return " and the disk of " + d.Node.String() + " is gone"
+		}
+	}
+	return ""
 }
 
 // Save writes the papers into dir, which must not be there. The plan is the last one, so a directory that has it is whole.

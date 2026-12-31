@@ -416,9 +416,11 @@ the controller's keys, so their certificate is of a user with both roles, as for
 - **`BeginRollback` (`L2`)** compares the policy, the grant, the activation and the reservation with the revisions of the plan, and that all
   it creates is absent. It writes the hold, the loss, the reservation, `transitions/<transition>` (trigger 6, and as its controller no launch
   that ever runs, so no node takes a step for it), the configuration, the serial and the generations. It refuses a generation that etcd or the plan knows (`ErrGenerationUsed`), an
-  epoch not above all of etcd, an active authority that the plan does not end, and another registry revision than the policy's.
-- **It takes a reservation** only of the attempt that made the active authority, or of the rollback whose hold it supersedes. A takeover that runs is `ErrRediscover`,
-  also if the plan saw or named it: it has to end first.
+  epoch not above all of etcd, an active authority that the plan does not end, and another registry revision than the policy's. It also refuses more than 31 predecessors, as the lineage
+  of `L7` has one entry more and at most 32, and more than 48 ended generations or 32 superseded names, which keeps both transactions within etcd's 128 operations.
+- **It takes a reservation** only of the attempt that made the active authority, of the rollback whose hold it supersedes, or of a takeover of this one volume that `Supersedes` names; any other is `ErrRediscover`.
+  Of a named takeover it compares `transitions/<attempt>` and the reservation, and its history counts as known. If that takeover still runs, its `Activate` fails behind `L2` by the hold, the policy's revision and the reservation;
+  if it activated first, `L2` is an `ErrConflict`.
 - **Superseding.** `Supersedes` has to name the hold. The hold and the two records of each named rollback are compared as they are, also as absent. The earlier one then gets `ErrRollbackSuperseded` for ever, and its generation stays used.
 - **`CommitRollback` (`L7`)** compares the policy, the records and the reservation at the revision of `L2`, and the grant and the activation as `L2` saw them. It
   writes the grant, the activation (`Manifest` is the plan hash, `Lineage` the new authority's), `committed`, and the policy with the new history and without the hold. The registry revision stays.
@@ -430,10 +432,13 @@ the controller's keys, so their certificate is of a user with both roles, as for
 | Call | |
 |---|---|
 | `Reserve`, `Activate`, `Allocate` | `ErrLossHold` for a member of the hold; it is an `ErrConflict` too, so a takeover has lost the race. Other closures go on |
-| `PutPolicy` | `ErrLossHold` for everything, an emergency too: the policy is one value, and `L7` needs it as it is. It never brings or takes a hold itself |
+| `PutPolicy` | `ErrLossHold` for every volume of the cluster, not only the members, and for an emergency too: the policy is one value, and `L7` needs it as it is. It never brings or takes a hold itself |
 | `RegisterFirst` | `ErrOtherAuthority` by the reservation; `ErrLossHold` where it would take the stored policy |
 | `RecordWithdrawal` | `ErrConflict`, as beside every reservation that the activation does not name |
 | a build from before | refuses the policy as not canonical, so it reserves, activates and allocates nothing |
+
+The only way on from a hold without its `L7` is another rollback that supersedes it. **At any time** `PutPolicy` refuses another recovery generation for a volume that the stored policy has
+(`ErrOtherGeneration`): only `L7` changes it, so a policy file from before the rollback is not taken.
 
 The [etcd gate](#withdrawals) of a daemon that serves ends by the reservation, as for a takeover. No key is ever deleted.
 

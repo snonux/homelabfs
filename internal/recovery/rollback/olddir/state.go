@@ -37,6 +37,8 @@ type reader struct {
 	kept     map[record.Hash]record.UUID // the losses that Retire kept beside the mark, with their transitions
 	retired  []retirement
 	journals journals
+	// installed: there is an authority where the configuration says
+	installed bool
 }
 
 func unread(name string, err error) error { return fmt.Errorf("%w: %s: %w", ErrUnread, name, err) }
@@ -67,13 +69,22 @@ func (r *reader) finish() (rollback.Statement, error) {
 			return *s, unread(journalName, err)
 		}
 	}
+	if n.stray != nil {
+		return *s, unread(r.h.d.Control, n.stray)
+	}
+	if err := errors.Join(r.own(), r.missing()); err != nil {
+		return *s, err
+	}
 	for id := range n.generations {
 		s.Generations = append(s.Generations, id)
 	}
 	for _, l := range n.losses {
 		s.Losses = append(s.Losses, l)
 	}
-	s.Slot, s.Epoch, s.Serial = n.slot, n.epoch, n.serial
+	for h, slot := range n.slots {
+		s.Slots = append(s.Slots, rollback.StatedSlot{Authority: h, Slot: slot})
+	}
+	s.Epoch, s.Serial = n.epoch, n.serial
 	if n.set.Valid() {
 		s.Set = &rollback.StatedSet{Set: n.set}
 		for _, raw := range n.records {
@@ -90,6 +101,8 @@ func (r *reader) finish() (rollback.Statement, error) {
 	slices.SortFunc(s.Generations, ids)
 	slices.SortFunc(s.Shut, ids)
 	slices.SortFunc(s.Committed, hashes)
+	slices.SortFunc(s.Cleared, hashes)
+	slices.SortFunc(s.Slots, func(x, y rollback.StatedSlot) int { return hashes(x.Authority, y.Authority) })
 	slices.SortFunc(s.Authorities, bytes.Compare)
 	slices.SortFunc(s.Losses, func(x, y rollback.StatedLoss) int { return hashes(x.Frame, y.Frame) })
 	slices.SortFunc(s.Joined, func(x, y rollback.StatedJoin) int {
@@ -106,6 +119,25 @@ func (r *reader) finish() (rollback.Statement, error) {
 	s.Authorities = slices.CompactFunc(s.Authorities, bytes.Equal)
 	s.Files, s.Promises = sumOf(r.files), sumOf(r.promises)
 	return *s, nil
+}
+
+// missing wants an authority where the configuration says. Only a new daemon of a rollback may have none, and only as long as it did nothing that
+// one without an authority cannot do: else the configuration names another place, or that dataset is not mounted.
+func (r *reader) missing() error {
+	s := &r.s
+	if r.installed {
+		return nil
+	}
+	err := fmt.Errorf("there is no authority. If this configuration is right and the node never got one, put a copy of the authority file of another node there")
+	switch {
+	case len(s.Authorities) > 0:
+		err = errors.New("there is no authority, and earlier ones lie beside that name")
+	case len(s.Streams)+len(s.Joined)+len(s.Committed)+len(s.Cleared) > 0 || s.Kept != nil:
+		err = errors.New("there is no authority, and a daemon of this directory had one: it has journals, joined one or formed. Is its dataset mounted, and is this its configuration?")
+	case r.h.d.Waits:
+		return nil
+	}
+	return unread(r.h.d.Authority, err)
 }
 
 // sumOf is one hash over the lines in order. A line names the file, its length and its SHA-256. Directories are in none.

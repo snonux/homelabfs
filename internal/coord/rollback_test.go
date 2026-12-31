@@ -24,6 +24,8 @@ func runRollbackContract(t *testing.T, newFixture factory) {
 		"OtherClosure":       testRollbackOtherClosure,
 		"Refused":            testRollbackRefused,
 		"BesideATakeover":    testRollbackBesideATakeover,
+		"SupersedeATakeover": testRollbackSupersedesATakeover,
+		"Largest":            testRollbackLargest,
 		"Supersede":          testRollbackSupersedes,
 		"SupersedeAndCommit": testRollbackSupersedeAndCommit,
 		"UsedGeneration":     testRollbackUsedGeneration,
@@ -434,9 +436,6 @@ func testRollbackBesideATakeover(t *testing.T, f fixture) {
 	wants(t, "a takeover that the plan did not see", err, ErrConflict)
 	_, err = f.both.BeginRollback(ctx, planned(t, f, 41, 51))
 	wants(t, "a takeover that the plan saw", err, ErrRediscover)
-	if _, err = f.both.BeginRollback(ctx, planned(t, f, 41, 51, 40)); err == nil {
-		t.Error("a takeover was superseded")
-	}
 	must[ActivatedClosure](t)(f.controller.Activate(ctx, activateNow(t, f, 40)))
 	_, err = f.both.BeginRollback(ctx, unseen)
 	wants(t, "a takeover that ended since", err, ErrConflict)
@@ -452,6 +451,120 @@ func testRollbackBesideATakeover(t *testing.T, f fixture) {
 	if g := gateLook(t, f.daemon).Grant.Grant.History; g.Epoch != 3 || g.Generation != id(51) {
 		t.Fatalf("%+v", g)
 	}
+}
+
+// A takeover has reserved and not ended. A plan that names it takes the reservation, and the takeover can never activate.
+func testRollbackSupersedesATakeover(t *testing.T, f fixture) {
+	ctx := t.Context()
+	registered(t, f)
+	must[AttemptRecord](t)(f.controller.Reserve(ctx, reserveNow(t, f, 40)))
+	req, key := planned(t, f, 41, 51, 40), f.both.attemptKey(id(40))
+	before := at(t, f)
+	low := req
+	low.History.Epoch--
+	if _, err := f.both.BeginRollback(ctx, low); err == nil || errors.Is(err, ErrConflict) {
+		t.Errorf("the epoch of the takeover: %v", err)
+	}
+	other := planned(t, f, 41, 51, 39)
+	_, err := f.both.BeginRollback(ctx, other)
+	wants(t, "another name", err, ErrRediscover)
+	if at(t, f) != before {
+		t.Fatal("a refusal wrote")
+	}
+	good := must[value](t)(f.both.store.get(ctx, key))
+	put := func(data []byte) { t.Helper(); must[int64](t)(f.both.store.commit(ctx, nil, []update{{key, data}})) }
+	for name, data := range map[string][]byte{"damaged": []byte("{}"), "of two volumes": func() []byte {
+		a := must[AttemptRecord](t)(f.both.GetAttempt(ctx, id(40))).Attempt
+		a.Members, a.Reserved = append(a.Members, id(7)), append(a.Reserved, a.Reserved[0])
+		a.Reserved[1].Volume = id(7)
+		return must[[]byte](t)(encodeBounded(a, maxAttemptBytes))
+	}()} {
+		put(data)
+		if _, err := f.both.BeginRollback(ctx, req); err == nil {
+			t.Fatalf("an attempt %s was superseded", name)
+		}
+		put(good.bytes)
+	}
+	c, faults := withFaults(f.both)
+	faults.before = func() { put(good.bytes) }
+	_, err = c.BeginRollback(ctx, req)
+	wants(t, "the attempt was written since", err, ErrConflict)
+
+	r := must[Rollback](t)(f.both.BeginRollback(ctx, req))
+	if x := gateLook(t, f.daemon).Reservation; x.Reservation.Attempt != id(41) || x.Reservation.History.Epoch != 3 || !slices.Equal(r.Attempt.Supersedes, []fsapi.UUID{id(40)}) {
+		t.Fatalf("%+v", x)
+	}
+	_, err = f.controller.Activate(ctx, activateNow(t, f, 40))
+	wants(t, "the takeover behind L2", err, ErrLossHold)
+	r = begin(t, f, 42, 52, 40, 41) // it names all that the first one did
+	must[Rollback](t)(f.both.CommitRollback(ctx, commitOf(r)))
+	_, err = f.controller.Activate(ctx, activateNow(t, f, 40))
+	wants(t, "the takeover behind L7", err, ErrConflict)
+	if a := gateLook(t, f.daemon).Activation.Activation; a.Attempt != id(42) {
+		t.Fatalf("%+v", a)
+	}
+	takeover(t, f, 61, id(42))
+}
+
+// The takeover activates between the reads of L2 and its commit, or its record is lost.
+func TestRollbackSupersedesATakeoverThatIsNoneAnyMore(t *testing.T) {
+	f, _ := rvMemory(t)
+	registered(t, f)
+	must[AttemptRecord](t)(f.controller.Reserve(t.Context(), reserveNow(t, f, 40)))
+	req := planned(t, f, 41, 51, 40)
+	c, faults := withFaults(f.both)
+	faults.before = func() {
+		must[ActivatedClosure](t)(f.controller.Activate(t.Context(), activateNow(t, f, 40)))
+	}
+	_, err := c.BeginRollback(t.Context(), req)
+	wants(t, "it activated first", err, ErrConflict)
+	if a := gateLook(t, f.daemon); a.Activation.Activation.Attempt != id(40) || a.Reservation.Reservation.Attempt != id(40) {
+		t.Fatalf("%+v", a)
+	}
+
+	f, m := rvMemory(t)
+	registered(t, f)
+	must[AttemptRecord](t)(f.controller.Reserve(t.Context(), reserveNow(t, f, 40)))
+	m.mu.Lock()
+	delete(m.values, f.both.attemptKey(id(40)))
+	m.mu.Unlock()
+	if _, err := f.both.BeginRollback(t.Context(), planned(t, f, 41, 51, 40)); err == nil {
+		t.Error("the reservation of an attempt without a record was taken")
+	}
+}
+
+// The largest rollback is within what etcd takes in one transaction, and one more of anything is refused before anything is written.
+func testRollbackLargest(t *testing.T, f fixture) {
+	registered(t, f)
+	q := planned(t, f, 41, 51)
+	for i := byte(0); len(q.Ended) < MaxEndedGenerations; i++ {
+		q.Ended = append(q.Ended, id(150+i))
+	}
+	for i := byte(0); len(q.Supersedes) < MaxClosureMembers; i++ {
+		q.Supersedes = append(q.Supersedes, id(200+i))
+	}
+	for i := byte(0); len(q.Predecessors) < maxRolledBack; i++ {
+		if h := hash(0x10 + i); !slices.Contains(q.Predecessors, h) {
+			q.Predecessors = append(q.Predecessors, h)
+		}
+	}
+	slices.Sort(q.Predecessors)
+	before := at(t, f)
+	for name, more := range map[string]func(*RollbackRequest){
+		"generation": func(q *RollbackRequest) { q.Ended = append(slices.Clone(q.Ended), id(199)) },
+		"rollback":   func(q *RollbackRequest) { q.Supersedes = append(slices.Clone(q.Supersedes), id(240)) },
+		"predecessor": func(q *RollbackRequest) {
+			q.Predecessors = append(slices.Clone(q.Predecessors), strings.Repeat("f", 64))
+		},
+	} {
+		x := q
+		more(&x)
+		if _, err := f.both.BeginRollback(t.Context(), x); err == nil || at(t, f) != before {
+			t.Fatalf("one %s more: %v", name, err)
+		}
+	}
+	r := must[Rollback](t)(f.both.BeginRollback(t.Context(), q))
+	must[Rollback](t)(f.both.CommitRollback(t.Context(), commitOf(r)))
 }
 
 func testRollbackSupersedes(t *testing.T, f fixture) {

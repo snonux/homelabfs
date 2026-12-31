@@ -59,7 +59,7 @@ func Restored(ctx context.Context, old record.NormalAuthority, k baseline.Baseli
 	}
 	defer fold.Close()
 	from := View{checkpoint: &k}
-	v := &View{old: old, through: k.Cut.Slot.Serial, cut: &k.Cut, answers: map[record.UUID]Answer{}}
+	v := &View{old: old, through: k.Cut.Slot.Serial, cut: &k.Cut, answers: map[record.UUID]Answer{}, rolledBack: true}
 	if v.inherited, err = fold.Leave(ctx); err != nil {
 		return nil, err
 	}

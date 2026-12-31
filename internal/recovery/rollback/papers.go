@@ -29,27 +29,42 @@ type Statement struct {
 	Authorities   [][]byte      // record.EncodeNormalAuthority of each that is there: installed, kept, or a stored successor
 	Streams       []StatedStream
 	Generations   []record.UUID // each recovery generation that anything there names, ascending
-	Slot          uint64        // the highest that anything there names
+	Slots         []StatedSlot  // of each authority of which anything there names a slot, ascending by its hash
 	Epoch         uint64        // also of promises, and of stored successors
 	Serial        uint64        // of an identity namespace
 	Losses        []StatedLoss
-	Committed     []record.Hash // the authorities under which a formation was completed there (committed.json)
-	Set           *StatedSet    // of the set that the command was asked about
-	Emergency     bool          // there is any record of an emergency
-	Files         record.Hash   // of all files but the promise store and the mark, with node.json as it was before a shut
-	Promises      record.Hash   // of the promise store without the retirements
-	Shut          []record.UUID // the transitions whose mark or retirement is there
-	LeftOut       []string      // names that are no files, as the socket of a killed daemon
+	Committed     []record.Hash          // the authorities under which a formation was completed there (committed.json)
+	Set           *StatedSet             // of the set that the command was asked about
+	Emergency     bool                   // there is any record of an emergency
+	Files         record.Hash            // of all files but the promise store and the mark, with node.json as it was before a shut
+	Promises      record.Hash            // of the promise store without the retirements
+	Kept          *record.SeenActivation // what the node keeps of the last takeover, with every authority before it
+	Shut          []record.UUID          // the transitions whose mark or retirement is there
+	Cleared       []record.Hash          // the authorities whose journals went from the disk as a whole, below a start that the nodes agreed on
+	LeftOut       []string               // names that are no files, as the socket of a killed daemon
 }
 
-// Digest is what an order names. The same directory has the same one before and behind a shut and a retirement, with the socket of a killed
+// Digest is what an order names, and what a shut compares. The same directory has the same one before and behind a shut and a retirement, with the socket of a killed
 // daemon and without it, and whichever set the command was asked about. So it leaves out Set, Shut and LeftOut, and what the loss of a retirement
-// can raise: Generations, Slot, Epoch and Serial. All else that these four come from is in Files and Promises.
+// can raise: Generations, Epoch and Serial. All else that these three come from is in Files and Promises.
 func (s Statement) Digest() (record.Hash, error) {
 	s.Set, s.Shut, s.LeftOut = nil, nil, nil
-	s.Generations, s.Slot, s.Epoch, s.Serial = nil, 0, 0, 0
+	s.Generations, s.Epoch, s.Serial = nil, 0, 0
 	raw, err := seal(digestMagic, s)
 	return sha256.Sum256(raw), err
+}
+
+// Whole is the SHA-256 of the statement as it is, with all that Digest leaves out. Whatever rests on what a statement says binds this one.
+func (s Statement) Whole() (record.Hash, error) {
+	raw, err := s.Encode()
+	return sha256.Sum256(raw), err
+}
+
+// StatedSlot is the highest slot that anything in the directory names of one authority. Each authority counts its slots from 1. The cut that the
+// record of a retirement names is not in it: the directory of the set's authority has that slot itself.
+type StatedSlot struct {
+	Authority record.Hash
+	Slot      uint64
 }
 
 // StatedJoin is one launch that joined an authority.

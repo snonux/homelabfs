@@ -2,6 +2,7 @@ package rollback
 
 import (
 	"fmt"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -67,4 +68,11 @@ func (t Terms) Authority(v *nextview.View, predecessors []record.NormalAuthority
 		return bad(fmt.Errorf("%w: epoch %d", fsapi.Invalid, t.Epoch))
 	}
 	return a, nil
+}
+
+// Wrote says whether stream is a journal under the authority a.
+func Wrote(a record.NormalAuthority, stream record.OriginStream) bool {
+	return slices.ContainsFunc(a.Volumes, func(v record.NormalVolume) bool {
+		return v.Volume == stream.Volume && v.Generation == stream.Generation && v.Configuration == stream.Configuration && v.Epoch == stream.Epoch
+	})
 }

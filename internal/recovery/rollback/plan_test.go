@@ -25,15 +25,17 @@ func (w *world) takenOver(epoch uint64) record.NormalAuthority {
 	return a
 }
 
+// restated: the check of the set saw the same statements.
+func restated(in *PlanInput) {
+	in.Checked.Statements = nil
+	for _, s := range in.Statements {
+		h, _ := s.Whole()
+		in.Checked.Statements = append(in.Checked.Statements, h)
+	}
+}
+
 // Each thing that would leave a directory, an authority or a write unnamed is refused, and nothing has changed anywhere.
 func TestWhatNoPlanIsMadeOf(t *testing.T) {
-	restated := func(in *PlanInput) { // the check of the set saw the same statements
-		in.Checked.Statements = nil
-		for _, s := range in.Statements {
-			h, _ := s.Digest()
-			in.Checked.Statements = append(in.Checked.Statements, h)
-		}
-	}
 	for name, c := range map[string]struct {
 		change func(w *world, in *PlanInput)
 		says   string
@@ -43,11 +45,11 @@ func TestWhatNoPlanIsMadeOf(t *testing.T) {
 		"another view":                   {func(w *world, in *PlanInput) { in.View = newOtherView(w.t, w) }, "not the one that the check wrote", fsapi.Stale},
 		"a set of another cluster":       {func(_ *world, in *PlanInput) { in.Checked.Cluster = id(9) }, "cluster", fsapi.Stale},
 		"a missing statement":            {func(_ *world, in *PlanInput) { in.Statements = in.Statements[:2]; restated(in) }, "0 statements of node", fsapi.NotFound},
-		"a statement that the check had": {func(_ *world, in *PlanInput) { in.Statements[2].Slot++ }, "not here", fsapi.Stale},
+		"a statement that the check had": {func(_ *world, in *PlanInput) { in.Statements[2].Epoch++ }, "other statements", fsapi.Stale},
 		"a statement twice":              {func(_ *world, in *PlanInput) { in.Statements = append(in.Statements, in.Statements[0]) }, "twice", fsapi.Invalid},
 		"two states of a directory": {func(_ *world, in *PlanInput) {
 			s := in.Statements[0]
-			s.Slot++
+			s.Epoch++
 			in.Statements = append(in.Statements, s)
 		}, "two states of one directory", fsapi.Invalid},
 		"a statement of another node":     {func(_ *world, in *PlanInput) { in.Statements[2].Node = id(9) }, "not of this volume", fsapi.Stale},
@@ -79,11 +81,12 @@ func TestWhatNoPlanIsMadeOf(t *testing.T) {
 			restated(in)
 		}, "may have served", fsapi.Stale},
 		"a served authority that is not there": {func(_ *world, in *PlanInput) { in.Served = []record.Hash{{7}} }, "you say has served", fsapi.NotFound},
-		"a mark that is not named":             {func(_ *world, in *PlanInput) { in.Statements[1].Shut = []record.UUID{id(61)} }, "rollback " + id(61).String(), fsapi.Stale},
+		"a mark that is not named":             {func(_ *world, in *PlanInput) { in.Statements[1].Shut = []record.UUID{id(61)}; restated(in) }, "rollback " + id(61).String(), fsapi.Stale},
 		"a name that nobody knows":             {func(_ *world, in *PlanInput) { in.Supersedes = []record.UUID{id(61)} }, "neither etcd nor a statement", fsapi.NotFound},
 		"a mark without the new directories": {func(_ *world, in *PlanInput) {
 			in.Statements[1].Shut = []record.UUID{id(61)}
 			in.Supersedes = in.Statements[1].Shut
+			restated(in)
 		}, "1 statements of node", fsapi.NotFound},
 		"the generation of the set": {func(_ *world, in *PlanInput) { in.New.Generation = id(6) }, "", coord.ErrGenerationUsed},
 		"a generation in a promise store": {func(_ *world, in *PlanInput) {
@@ -135,7 +138,6 @@ func TestWhatAPlanCovers(t *testing.T) {
 	w.old[2].statement.Authorities = append(w.old[2].statement.Authorities, bytesOf(t, stored))
 	w.old[2].statement.Committed = append(w.old[2].statement.Committed, hashOf(t, stored))
 	w.old[1].statement.Epoch, w.old[1].statement.Serial = 9, 4
-	w.checked.Statements = nil
 	in := w.input(id(60))
 	if _, err := MakePlan(t.Context(), w.etcd, in); err == nil {
 		t.Fatal("a formation that etcd does not know was given up without a word")

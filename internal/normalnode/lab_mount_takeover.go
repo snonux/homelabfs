@@ -141,6 +141,9 @@ func (m *LabMount) becameOf(cred fsapi.Cred, q fsapi.Command, d doubt) (r fsapi.
 		return r, known || r.Code != fsapi.IO
 	}
 	a, found, err := c.repl.earlierAnswer(c.ctx, d.operation)
+	if errors.Is(err, errBeforeRollback) {
+		err = nil // this launch sent it, and each launch began behind the rollback that its disk came of, so the answers would have it
+	}
 	if err != nil {
 		return r, false
 	}

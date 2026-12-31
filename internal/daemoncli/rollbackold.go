@@ -55,7 +55,11 @@ func runRollbackState(ctx context.Context, args []string, output, stderr io.Writ
 			return nil, nil, err
 		}
 		raw, err := s.Encode()
-		return raw, map[string]any{"node_id": s.Node.String(), "digest": hex.EncodeToString(digest[:]), "launches": len(s.Launches), "journals": len(s.Streams),
+		slots := map[string]uint64{}
+		for _, x := range s.Slots {
+			slots[hexHash(x.Authority)] = x.Slot
+		}
+		return raw, map[string]any{"node_id": s.Node.String(), "authorities": len(s.Authorities), "highest_slots": slots, "digest": hex.EncodeToString(digest[:]), "launches": len(s.Launches), "journals": len(s.Streams),
 			"shut": len(s.Shut) > 0, "emergency": s.Emergency, "left_out": s.LeftOut}, err
 	})
 }
@@ -152,7 +156,7 @@ func oldDirectory(ctx context.Context, c Config, config string) (d olddir.Dir, e
 	if err != nil {
 		return d, err
 	}
-	d = olddir.Dir{Control: c.ControlDir, Authority: c.AllOriginAuthority, Cluster: registry.Cluster, Named: namedFiles(c, config),
+	d = olddir.Dir{Control: c.ControlDir, Authority: c.AllOriginAuthority, Cluster: registry.Cluster, Named: namedFiles(c, config), Waits: c.AllOriginRestored,
 		Shorter: func() (string, error) { return shorterThanNoted(c.ControlDir) }}
 	var bad error
 	d.Node, err = fsapi.ParseUUID(c.NodeID)

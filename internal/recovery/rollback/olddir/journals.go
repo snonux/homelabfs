@@ -30,6 +30,7 @@ type journals struct {
 	streams  []rollback.StatedStream        // as the directories say, and then with the last frame
 	anchored map[record.OriginStream]uint64 // the first frame that a trim left, unless a resync began the copy there
 	archived map[record.OriginStream][]span
+	aside    map[record.OriginStream]bool             // there is a tree of it with what was set aside
 	last     map[record.OriginStream]record.NormalRef // the last frame of each in an archive
 	stores   []string                                 // each directory of closure checkpoints
 	base     map[string][]byte                        // the baselines, until the manifest of each is known
@@ -39,7 +40,7 @@ type journals struct {
 type span struct{ first, last uint64 }
 
 func newJournals() journals {
-	return journals{anchored: map[record.OriginStream]uint64{}, archived: map[record.OriginStream][]span{}, last: map[record.OriginStream]record.NormalRef{}, base: map[string][]byte{}, of: map[string]record.ClosureCheckpoint{}}
+	return journals{anchored: map[record.OriginStream]uint64{}, archived: map[record.OriginStream][]span{}, aside: map[record.OriginStream]bool{}, last: map[record.OriginStream]record.NormalRef{}, base: map[string][]byte{}, of: map[string]record.ClosureCheckpoint{}}
 }
 
 func (r *reader) readJournals() error {
@@ -105,6 +106,8 @@ func (r *reader) directory(in string) error {
 		}
 		if mine {
 			r.journals.streams = append(r.journals.streams, s)
+		} else {
+			r.journals.aside[s.Stream] = true
 		}
 	}
 	if parts := strings.Split(in, "/"); len(parts) == 3 && parts[0] == closurestore.Root {
@@ -133,6 +136,14 @@ func (r *reader) journalFile(in, name string) error {
 	raw, err := r.read(&r.files, as, name)
 	if err != nil {
 		return err
+	}
+	if text, ok := strings.CutPrefix(in, segment.EndedMark); ok {
+		h, err := hex.DecodeString(text)
+		if err != nil || len(h) != len(record.Hash{}) {
+			return unread(name, errors.New("it is no mark of an authority whose journals went"))
+		}
+		r.s.Cleared = append(r.s.Cleared, record.Hash(h))
+		return nil
 	}
 	if strings.HasPrefix(in, closurestore.Root+"/") {
 		if err := r.checkpointFile(in, base, raw); err != nil {
@@ -284,4 +295,30 @@ func (r *reader) whole() error {
 		}
 	}
 	return nil
+}
+
+// own wants each journal of which something here names a frame that a launch of this directory wrote. One of a launch that is not of this directory was
+// on a disk that is lost.
+func (r *reader) own() error {
+	for stream, last := range r.named.written {
+		if stream.Origin != r.h.d.Node || !r.launches[last.Creator.Incarnation] || r.journals.aside[stream] || r.cleared(stream) ||
+			slices.ContainsFunc(r.s.Streams, func(s rollback.StatedStream) bool { return s.Stream == stream }) {
+			continue
+		}
+		return unread(segment.OriginDirectory(stream), fmt.Errorf("this node wrote it, something here names its frame %d, and it is gone", last.Sequence))
+	}
+	return nil
+}
+
+func (r *reader) cleared(stream record.OriginStream) bool {
+	for _, raw := range r.s.Authorities {
+		a, err := record.DecodeNormalAuthority(raw)
+		if err != nil {
+			continue // authorityData has read it
+		}
+		if h, err := record.NormalAuthorityHash(a); err == nil && slices.Contains(r.s.Cleared, h) && rollback.Wrote(a, stream) {
+			return true
+		}
+	}
+	return false
 }

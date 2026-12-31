@@ -184,29 +184,25 @@ func (s *SuccessorFiles) start(hash record.Hash) (x rollback.Start, err error) {
 	return x, s.syncNames(path.Dir(name))
 }
 
-// copiesStart is for B and C. No look at the copies of this node runs beside it (takeover_unopened.go).
-func (n *Node) copiesStart(ctx context.Context, start rollback.Start, limits segment.OriginLimits) error {
-	if c := n.catchUp.Load(); c != nil {
-		defer c.begins()()
-	}
-	return receiver.BeginCopy(ctx, n.journal, limits, start.Open, start.Loss)
-}
-
 // writesStart makes the two frames of the rollback the first two of A's own stream. An earlier try may have written them, or the first alone; any
 // other frame there is refused. B and C open theirs, as before the commit of a takeover: without a frame of its own a node proves nothing when A
 // dies before the first write. Before that they put the two frames of A into their copy of its journal. The volume has files from the start, and
-// without a copy of that journal no takeover can begin if A is lost before the catch-up brought them.
+// without a copy of that journal no takeover can begin if A is lost before the catch-up brought them. No look at the journals and copies of this
+// node (takeover_unopened.go) goes on beside any of that: between the two it would find copies and no journal of its own.
 func (n *Node) writesStart(ctx context.Context, a record.NormalAuthority, start rollback.Start) error {
 	roles, self := n.repl.roles.cfg, n.repl.local
 	shared, ok := roles.Journals.(interface{ Shared() *SharedJournals })
 	if !ok {
 		return errors.New("the journals of this node are not shared with its catch-up")
 	}
+	if c := n.catchUp.Load(); c != nil {
+		defer c.begins()()
+	}
 	stream := originStream(a, self.Node, roles.Journal)
 	switch {
 	case self == a.Sequencer:
 	case self == a.OwnerPartner:
-		if err := n.copiesStart(ctx, start, shared.Shared().limits); err != nil {
+		if err := receiver.BeginCopy(ctx, n.journal, shared.Shared().limits, start.Open, start.Loss); err != nil {
 			return err
 		}
 		return shared.Shared().begin(ctx, stream, self)
@@ -217,7 +213,7 @@ func (n *Node) writesStart(ctx context.Context, a record.NormalAuthority, start 
 		if err != nil || slices.ContainsFunc(had, func(s record.OriginStream) bool { return s.Generation == stream.Generation && s.Epoch == stream.Epoch }) {
 			return err
 		}
-		if err := n.copiesStart(ctx, start, shared.Shared().limits); err != nil {
+		if err := receiver.BeginCopy(ctx, n.journal, shared.Shared().limits, start.Open, start.Loss); err != nil {
 			return err
 		}
 		return shared.Shared().begin(ctx, stream, self)

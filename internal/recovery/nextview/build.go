@@ -72,7 +72,8 @@ func Build(ctx context.Context, in Input) (*View, error) {
 	if !d.Ready() {
 		return nil, fmt.Errorf("%w: %v", ErrNotSelected, d.Blocks)
 	}
-	b := builder{in: in, hash: hash, slots: d.Cut, view: &View{old: in.Old, before: in.Before, through: in.Survey.Base, checkpoint: in.Checkpoint, answers: map[record.UUID]Answer{}}, certificates: map[record.NormalRef]record.NormalRef{}}
+	rolledBack := in.Before != nil && in.Before.rolledBack
+	b := builder{in: in, hash: hash, slots: d.Cut, view: &View{old: in.Old, before: in.Before, through: in.Survey.Base, checkpoint: in.Checkpoint, answers: map[record.UUID]Answer{}, rolledBack: rolledBack}, certificates: map[record.NormalRef]record.NormalRef{}}
 	for _, s := range slices.Backward(in.Survey.Selections) { // the first one of each grant stays
 		b.certificates[s.Grant] = s.Ref
 	}

@@ -3,7 +3,7 @@
 package daemoncli
 
 // Three new daemons begin with the files of a snapshot set (task or3, R2): a real etcd, and the records that the machine of the rollback writes,
-// made by the test. What writes them, and what shuts the old directories, comes with R4 to R6.
+// made by the test. The commands that write them, and that shut the old directories, have their own tests.
 
 import (
 	"bytes"
@@ -48,6 +48,12 @@ type rolling struct {
 // newRolling is a volume with a captured set, files that the set does not have, and all daemons down.
 func newRolling(t *testing.T) *rolling {
 	t.Helper()
+	return newRollingBehind(t, func(*snapshotLab) {})
+}
+
+// newRollingBehind does more with the volume before all daemons go down.
+func newRollingBehind(t *testing.T, more func(l *snapshotLab)) *rolling {
+	t.Helper()
 	l := newSnapshotLab(t)
 	l.makes(7, 1, 2)
 	kept := maps.Clone(l.want)
@@ -55,6 +61,7 @@ func newRolling(t *testing.T) *rolling {
 	set.captured()
 	target, in := set.toCheck()
 	l.makes(5, 1, 2)
+	more(l)
 	l.stop()
 	limits := serveViewLimits
 	limits.Ledger = ledgerLimit

@@ -32,6 +32,7 @@ type Registry interface {
 	GetActivation(context.Context, fsapi.UUID) (coord.ActivationRecord, error)
 	GetReservation(context.Context, fsapi.UUID) (coord.ReservationRecord, error)
 	GetRollback(context.Context, fsapi.UUID) (coord.Rollback, error)
+	GetAttempt(context.Context, fsapi.UUID) (coord.AttemptRecord, error)
 	CheckRollback(context.Context, coord.RollbackRequest) error
 }
 
@@ -53,7 +54,10 @@ type PlanInput struct {
 	Served     []record.Hash // authorities with a finished formation whose writes the operator gives up on purpose
 	Supersedes []record.UUID
 	Transition record.UUID // random
-	Now        time.Time
+	// Gone is the node with a directory that is lost, or zero, and Replaced the plan that named that directory, which this one supersedes.
+	Gone     record.UUID
+	Replaced Planned
+	Now      time.Time
 }
 
 // Planned are the bytes of a plan and of what it binds.
@@ -66,20 +70,24 @@ type planning struct {
 	agreed   Agreed
 	ends     []record.NormalAuthority
 	hashes   []record.Hash
-	digests  []record.Hash // of the statements
+	wholes   []record.Hash // of the statements
 	policy   coord.Snapshot
 	active   coord.ActivationRecord
 	epoch    uint64 // the highest one known
 	serial   uint64
 	ended    []record.UUID
-	launches []record.Launch // that somebody names
+	names    []naming
+	creators []StatedStream
+	gives    uint64 // the slots that are lost
 	earlier  []coord.Rollback
+
+	takeovers []record.UUID // those of the superseded ones that are no rollback
 }
 
 // MakePlan is L0. It writes nothing. What it can refuse it refuses here, as behind L2 the only way on is to begin again.
 func MakePlan(ctx context.Context, etcd Registry, in PlanInput) (Planned, error) {
 	p := &planning{PlanInput: in}
-	for _, step := range []func() error{p.checked, p.stated, func() error { return p.fromEtcd(ctx, etcd) }, p.superseded, p.authorities, p.formed, p.covered, p.fresh} {
+	for _, step := range []func() error{p.checked, p.stated, func() error { return p.fromEtcd(ctx, etcd) }, p.superseded, p.lost, p.authorities, p.slots, p.formed, p.covered, p.fresh} {
 		if err := step(); err != nil {
 			return Planned{}, fmt.Errorf("%w: %w", ErrNoPlan, err)
 		}
@@ -113,7 +121,8 @@ func (p *planning) stated() error {
 	seen := map[record.UUID]record.UUID{} // launch to node
 	for _, s := range p.Statements {
 		digest, err := s.Digest()
-		if err != nil {
+		whole, bad := s.Whole()
+		if err = errors.Join(err, bad); err != nil {
 			return err
 		}
 		switch {
@@ -123,7 +132,7 @@ func (p *planning) stated() error {
 			return fmt.Errorf("%w: node %s has a record of an emergency", fsapi.Unsupported, s.Node)
 		case len(s.Launches) == 0:
 			return fmt.Errorf("%w: the statement of node %s names no launch", fsapi.Invalid, s.Node)
-		case slices.Contains(p.digests, digest):
+		case slices.Contains(p.wholes, whole):
 			return fmt.Errorf("%w: one statement of node %s was given twice", fsapi.Invalid, s.Node)
 		}
 		for _, l := range s.Launches {
@@ -142,16 +151,17 @@ func (p *planning) stated() error {
 			if x.Last.Kind >= record.TxnSessionKind && x.Last.Kind <= record.TxnCompleteKind { // the last frame is all that is known here; the check of the set refuses the others
 				return fmt.Errorf("%w: node %s has transactions in its journals", fsapi.Unsupported, s.Node)
 			}
-			p.launches = append(p.launches, x.Last.Creator)
+			p.creators = append(p.creators, x)
+		}
+		for _, j := range s.Joined {
+			p.name(j.Authority, j.Launch)
 		}
 		p.epoch, p.serial, p.ended = max(p.epoch, s.Epoch), max(p.serial, s.Serial), append(p.ended, s.Generations...)
-		p.digests = append(p.digests, digest)
-		p.agreed.Directories = append(p.agreed.Directories, Directory{Node: s.Node, Statement: digest, Files: s.Files, Launches: s.Launches})
+		p.wholes = append(p.wholes, whole)
+		p.agreed.Directories = append(p.agreed.Directories, Directory{Node: s.Node, Statement: digest, Whole: whole, Files: s.Files, Launches: s.Launches})
 	}
-	for _, want := range p.Checked.Statements {
-		if !slices.Contains(p.digests, want) {
-			return fmt.Errorf("%w: the set was checked against a statement that is not here. A daemon that ran since gives another one; then check the set again", fsapi.Stale)
-		}
+	if !slices.Equal(sorted(p.wholes), sorted(p.Checked.Statements)) {
+		return fmt.Errorf("%w: the set was checked against other statements than these. A daemon that ran since gives another one. Give both commands the same files", fsapi.Stale)
 	}
 	return nil
 }
@@ -187,11 +197,22 @@ func (p *planning) fromEtcd(ctx context.Context, etcd Registry) error {
 	known = append(known, grant.Grant.History)
 	p.agreed.Grant, p.agreed.Activation, p.agreed.Reservation = grant.Revision, p.active.Revision, reserved.Revision
 	a := p.active.Activation
-	p.launches = append(p.launches, record.Launch{Node: grant.Grant.Owner, Incarnation: grant.Grant.Incarnation}, record.Launch(a.Sequencer), record.Launch(a.Partner))
+	if p.agreed.Active, err = hashFrom(a.Authority); err != nil {
+		return err
+	}
+	p.name(p.agreed.Active, record.Launch{Node: grant.Grant.Owner, Incarnation: grant.Grant.Incarnation}, record.Launch(a.Sequencer), record.Launch(a.Partner))
 	p.histories(known...)
 
 	marks := slices.Clone(p.Supersedes)
 	for i := 0; i < len(marks); i++ { // those that an earlier one named are superseded for good, so they need no word of the operator
+		if x, err := etcd.GetAttempt(ctx, marks[i]); err == nil && x.Attempt.Trigger != coord.TriggerRollback {
+			if !slices.Equal(x.Attempt.Members, []fsapi.UUID{volume}) {
+				return fmt.Errorf("%w: takeover %s is not of volume %s alone", fsapi.Unsupported, marks[i], volume)
+			}
+			p.takeovers = append(p.takeovers, marks[i])
+			p.histories(x.Attempt.Reserved[0].History)
+			continue
+		} // what else GetAttempt says, GetRollback says too
 		r, err := etcd.GetRollback(ctx, marks[i])
 		if errors.Is(err, coord.ErrNotFound) {
 			continue // this etcd is from before it; then only a mark can know it
@@ -200,7 +221,7 @@ func (p *planning) fromEtcd(ctx context.Context, etcd Registry) error {
 			return fmt.Errorf("rollback %s: %w", marks[i], err)
 		}
 		p.earlier = append(p.earlier, r)
-		p.launches = append(p.launches, record.Launch(r.Loss.Sequencer), record.Launch(r.Loss.Partner))
+		p.name(record.Hash{}, record.Launch(r.Loss.Sequencer), record.Launch(r.Loss.Partner))
 		p.serial, p.ended = max(p.serial, r.Loss.Serial), append(p.ended, r.Loss.Ended...)
 		p.histories(r.Attempt.Reserved[0].History)
 		for _, x := range r.Attempt.Supersedes {
@@ -210,6 +231,9 @@ func (p *planning) fromEtcd(ctx context.Context, etcd Registry) error {
 		}
 	}
 	p.agreed.Supersedes = ascending(marks)
+	if t := reserved.Reservation.Attempt; p.policy.Policy.LossHold == nil && reserved.Revision != 0 && t != a.Attempt && !slices.Contains(marks, t) {
+		return fmt.Errorf("%w: takeover %s has reserved the volume and has not ended. End it (takeover-end). If it can never end, name it as one that this plan supersedes", coord.ErrRediscover, t)
+	}
 	return nil
 }
 
@@ -234,8 +258,8 @@ func (p *planning) superseded() error {
 		}
 	}
 	for _, t := range p.Supersedes {
-		if !slices.Contains(marked, t) && !slices.ContainsFunc(p.earlier, func(r coord.Rollback) bool { return r.Loss.Transition == t }) {
-			return fmt.Errorf("%w: neither etcd nor a statement knows rollback %s", fsapi.NotFound, t)
+		if !slices.Contains(marked, t) && !slices.Contains(p.takeovers, t) && !slices.ContainsFunc(p.earlier, func(r coord.Rollback) bool { return r.Loss.Transition == t }) {
+			return fmt.Errorf("%w: neither etcd nor a statement knows a rollback or takeover %s", fsapi.NotFound, t)
 		}
 	}
 	return nil
@@ -271,46 +295,22 @@ func (p *planning) authorities() error {
 		}
 		p.ends, p.hashes = append(p.ends, a), append(p.hashes, h)
 		p.epoch, p.ended = max(p.epoch, a.Volumes[0].Epoch), append(p.ended, a.RecoveryGeneration, a.Volumes[0].Generation)
-		p.launches = append(p.launches, a.Sequencer, a.OwnerPartner)
+		p.name(h, a.Sequencer, a.OwnerPartner)
 	}
 	if len(p.hashes) > maxPredecessors {
 		return fmt.Errorf("%w: the directories have %d authorities, and one rollback ends at most %d", fsapi.Unsupported, len(p.hashes), maxPredecessors)
 	}
-	if !slices.ContainsFunc(p.hashes, func(h record.Hash) bool { return hexOf(h) == p.active.Activation.Authority }) {
+	if !slices.ContainsFunc(p.hashes, func(h record.Hash) bool { return h == p.agreed.Active }) {
 		return fmt.Errorf("%w: etcd names authority %s, and no statement has it. A directory is missing", fsapi.Stale, p.active.Activation.Authority)
 	}
 	return nil
 }
 
-// formed: a formation that has ended may have served, and then its writes are lost with this plan. The authority of etcd and those that it followed
-// did serve, and so did that of the set; that is what a rollback is for. One that is there by an earlier rollback the operator has to name: whoever
-// only begins again takes its volume for one that never was.
-func (p *planning) formed() error {
-	for _, s := range p.Statements {
-		for _, h := range s.Committed {
-			i := slices.Index(p.hashes, h)
-			if i < 0 {
-				return fmt.Errorf("%w: node %s has a formation under authority %x, which no statement has", fsapi.Stale, s.Node, h[:6])
-			}
-			known := hexOf(h) == p.active.Activation.Authority || slices.Contains(p.active.Activation.Lineage, hexOf(h)) || h == p.Checked.Cut.Selected.Slot.Authority
-			if slices.Contains(p.Served, h) || known && !record.RestoredAuthority(p.ends[i]) {
-				continue
-			}
-			return fmt.Errorf("%w: a volume has formed under authority %s at node %s and may have served. If a node of it is lost, take it over. If all that was written under it shall be lost, name it as one that served", fsapi.Stale, hexOf(h), s.Node)
-		}
-	}
-	for _, h := range p.Served {
-		if !slices.Contains(p.hashes, h) {
-			return fmt.Errorf("%w: no statement has authority %x, which you say has served", fsapi.NotFound, h[:6])
-		}
-	}
-	return nil
-}
-
-// covered: each directory that a daemon ever had is here, as far as anything knows of it.
+// covered: each directory that a daemon ever had is here or known as gone, as far as anything knows of it, and of a lost one it is known how its
+// launches ended.
 func (p *planning) covered() error {
-	// C has no launch in etcd. But each rollback that made new directories made one on each node.
-	least := 1 + len(p.agreed.Supersedes)
+	// C has no launch in etcd. But each rollback that made new directories made one on each node. A takeover made none.
+	least := 1 + len(p.agreed.Supersedes) - len(p.takeovers)
 	for _, n := range p.set.Admitted {
 		have := 0
 		for _, d := range p.agreed.Directories {
@@ -322,12 +322,35 @@ func (p *planning) covered() error {
 			return fmt.Errorf("%w: %d statements of node %s, and there have to be %d: one of its old directory, and one of the new directory of each rollback that is superseded", fsapi.NotFound, have, n, least)
 		}
 	}
-	for _, l := range p.launches {
-		if !slices.ContainsFunc(p.agreed.Directories, func(d Directory) bool { return d.Node == l.Node && slices.Contains(d.Launches, l.Incarnation) }) {
-			return fmt.Errorf("%w: no statement has launch %s of node %s, which etcd, a journal or an authority names. Its directory is missing, and without it there is no proof that it has ended", fsapi.NotFound, l.Incarnation, l.Node)
+	if err := p.fenced(); err != nil {
+		return err
+	}
+	return p.written()
+}
+
+// written wants each journal that somebody has a copy of from the launch that wrote it. A lost disk and one that is gone have none, and a node may
+// have removed those of an authority that ended.
+func (p *planning) written() error {
+	for _, x := range p.creators {
+		if !x.Copy || x.Last.Kind == record.NormalLossRecoveryKind { // B and C begin their copy with the record of a rollback, before A has it
+			continue
+		}
+		for i, s := range p.Statements {
+			if s.Node != x.Last.Creator.Node || !slices.Contains(s.Launches, x.Last.Creator.Incarnation) || p.isGone(p.wholes[i]) ||
+				slices.ContainsFunc(s.Streams, func(own StatedStream) bool { return !own.Copy && own.Stream == x.Stream }) || p.cleared(s, x.Stream) {
+				continue
+			}
+			return fmt.Errorf("%w: node %s wrote journal %s in epoch %d, another node has a copy of it, and the statement of its directory does not have it. Its journals are not whole", fsapi.Stale, s.Node, x.Stream.Journal, x.Stream.Epoch)
 		}
 	}
 	return nil
+}
+
+func (p *planning) cleared(s Statement, stream record.OriginStream) bool {
+	return slices.ContainsFunc(s.Cleared, func(h record.Hash) bool {
+		i := slices.Index(p.hashes, h)
+		return i >= 0 && Wrote(p.ends[i], stream)
+	})
 }
 
 // fresh holds the new daemons to what they replace.
@@ -351,8 +374,8 @@ func (p *planning) fresh() error {
 		return fmt.Errorf("%w: %s. Start three new daemons with a new one", coord.ErrGenerationUsed, n.Generation)
 	case n.RegistryRevision != p.policy.Policy.Registry.Revision:
 		return fmt.Errorf("%w: the cluster file of the new daemons has registry revision %d, and etcd's policy %d", fsapi.Stale, n.RegistryRevision, p.policy.Policy.Registry.Revision)
-	case len(p.ended) > coord.MaxClosureMembers:
-		return fmt.Errorf("%w: %d recovery generations have ended, and one rollback takes at most %d", fsapi.Unsupported, len(p.ended), coord.MaxClosureMembers)
+	case len(p.ended) > coord.MaxEndedGenerations:
+		return fmt.Errorf("%w: %d recovery generations have ended, and one rollback takes at most %d", fsapi.Unsupported, len(p.ended), coord.MaxEndedGenerations)
 	case p.epoch >= math.MaxUint64-1:
 		return fmt.Errorf("%w: the epochs are used up", fsapi.Unsupported)
 	}
@@ -412,6 +435,9 @@ func (p *planning) made(ctx context.Context, etcd Registry) (Planned, error) {
 	if err != nil {
 		return out, err
 	}
+	if err := b.writable(); err != nil {
+		return out, err
+	}
 	return out, etcd.CheckRollback(ctx, b.request())
 }
 
@@ -432,10 +458,30 @@ func holder(s Statement) record.Launch {
 	return record.Launch{Node: s.Node, Incarnation: s.Launches[0]}
 }
 
-func (p *planning) preserved() (all []loss.Preserve) {
-	for _, s := range p.Statements {
+// told gives the journals and copies of each directory that the report and the record of the loss name: those of which something is left out, and one
+// of each directory at least. Both take few enough of them, a node has one for each start, and the directories stay whole whatever is named.
+func (p *planning) told() [][]StatedStream {
+	out, all := lost(p.Checked, p.set, p.Statements), make([][]StatedStream, len(p.Statements))
+	for i, s := range p.Statements {
+		if p.isGone(p.wholes[i]) {
+			continue // nothing of it can be kept
+		}
 		for _, x := range s.Streams {
-			one := loss.Preserve{Holder: holder(s), Stream: x.Stream, Last: x.Last}
+			if x.Last != nil && slices.ContainsFunc(out, func(l record.LossSuffix) bool { return l.Stream == x.Stream }) {
+				all[i] = append(all[i], x)
+			}
+		}
+		if len(all[i]) == 0 {
+			all[i] = s.Streams[:min(1, len(s.Streams))]
+		}
+	}
+	return all
+}
+
+func (p *planning) preserved() (all []loss.Preserve) {
+	for i, streams := range p.told() {
+		for _, x := range streams {
+			one := loss.Preserve{Holder: holder(p.Statements[i]), Stream: x.Stream, Last: x.Last}
 			if x.Last != nil {
 				one.Through = x.Last.Sequence
 			}
@@ -449,17 +495,32 @@ func (p *planning) preserved() (all []loss.Preserve) {
 // for the proof again, behind the shut.
 func (p *planning) report() evidence.Input {
 	cut := p.Checked.Cut
-	serial, highest := cut.Selected.Slot.Serial, uint64(0)
+	serial := cut.Selected.Slot.Serial
 	in := evidence.Input{Cluster: p.set.Cluster, Closure: p.set.Closure, Observer: p.New.Launches[0], ObservedAt: p.Now, Reasons: []evidence.WaitReason{evidence.UncertainResult},
 		Authorities: p.ends, Selected: []evidence.Selected{{Volume: cut.Volume, Serial: &serial, Certificate: &cut.Selected.Certificate, Checkpoint: &serial}}}
-	for i, s := range p.Statements {
-		highest = max(highest, s.Slot)
-		for _, l := range s.Launches {
-			launch := record.Launch{Node: s.Node, Incarnation: l}
-			in.Origins = append(in.Origins, evidence.Origin{Launch: launch, InReplicas: true, Report: evidence.Complete})
-			in.Exclusions = append(in.Exclusions, lifetime(launch, p.digests[i]))
+	over := func(l record.Launch, report evidence.ReportState, proof record.Hash) {
+		in.Origins = append(in.Origins, evidence.Origin{Launch: l, InReplicas: true, Report: report})
+		in.Exclusions = append(in.Exclusions, lifetime(l, proof))
+	}
+	for _, l := range p.agreed.Fenced {
+		over(l, evidence.Missing, p.agreed.Active)
+	}
+	for _, d := range p.agreed.Directories {
+		for _, l := range d.Launches {
+			if d.gone() {
+				over(record.Launch{Node: d.Node, Incarnation: l}, evidence.Missing, d.Gone)
+			}
 		}
-		for _, x := range s.Streams {
+	}
+	told := p.told()
+	for i, s := range p.Statements {
+		if p.isGone(p.wholes[i]) {
+			continue
+		}
+		for _, l := range s.Launches {
+			over(record.Launch{Node: s.Node, Incarnation: l}, evidence.Complete, p.wholes[i])
+		}
+		for _, x := range told[i] {
 			c := record.SourceCoverage{Stream: x.Stream, Holder: holder(s)}
 			if x.Last != nil {
 				c.Through, c.Last = x.Last.Sequence, *x.Last
@@ -467,11 +528,6 @@ func (p *planning) report() evidence.Input {
 			in.Sources = append(in.Sources, evidence.Source{Coverage: c, Verified: true})
 		}
 	}
-	// A statement knows the highest slot, whatever authority it was under, so this counts what an earlier rollback left out again.
-	var slots uint64
-	if highest > serial {
-		slots = highest - serial
-	}
-	in.Baselines = []evidence.Baseline{{Artifact: hex.EncodeToString(p.Checked.SetDigest[:]), Checkpoint: p.Checked.Checkpoint, ExcludedSlots: slots, Validated: p.Checked.Whole}}
+	in.Baselines = []evidence.Baseline{{Artifact: hex.EncodeToString(p.Checked.SetDigest[:]), Checkpoint: p.Checked.Checkpoint, ExcludedSlots: p.gives, Validated: p.Checked.Whole}}
 	return in
 }

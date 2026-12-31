@@ -52,6 +52,22 @@ func answer(o rollback.Order, by record.UUID, what record.Hash) (rollback.Answer
 	return rollback.Answer{Order: sha(raw), Step: o.Step, Node: o.Node, By: by, What: what}, err
 }
 
+// stated wants the directory whose statement the order names, as it was then. A node can have more than one.
+func (h *Held) stated(ctx context.Context, o rollback.Order) error {
+	s, err := h.State(ctx, record.UUID{})
+	if err != nil {
+		return err
+	}
+	digest, err := s.Digest()
+	if err != nil {
+		return err
+	}
+	if digest != o.Statement {
+		return refuse("the statement of this directory is %x now and was %x when the plan was made: it is another directory of this node, a daemon ran here since, or somebody changed a file. If it is the right one, make a new statement and a new plan", digest, o.Statement)
+	}
+	return nil
+}
+
 // Shut does L3: nothing starts on this directory again. The directory must have what the approved plan was made for. It can be called again
 // behind a crash at any point, and a mark of a transition that o supersedes will do.
 func (h *Held) Shut(ctx context.Context, o rollback.Order) (rollback.Answer, error) {
@@ -59,16 +75,8 @@ func (h *Held) Shut(ctx context.Context, o rollback.Order) (rollback.Answer, err
 	if err != nil {
 		return rollback.Answer{}, err
 	}
-	s, err := h.State(ctx, record.UUID{})
-	if err != nil {
+	if err := h.stated(ctx, o); err != nil {
 		return rollback.Answer{}, err
-	}
-	digest, err := s.Digest()
-	if err != nil {
-		return rollback.Answer{}, err
-	}
-	if digest != o.Statement {
-		return rollback.Answer{}, refuse("the statement of this directory is %x now and was %x when the plan was made: a daemon ran here since, or somebody changed a file. Make a new statement and a new plan", digest, o.Statement)
 	}
 	if !by.Valid() {
 		by = o.Transition
@@ -92,7 +100,7 @@ func (r *reader) keptLoss(base, name string) error {
 	if err != nil {
 		return unread(name, err)
 	}
-	r.named.value(f.record)
+	r.named.uncounted(f.record)
 	r.kept[f.hash] = f.loss.Transition
 	return nil
 }
@@ -186,6 +194,9 @@ func (h *Held) Retire(ctx context.Context, o rollback.Order) (rollback.Answer, e
 	}
 	if !by.Valid() || !h.stopped.Done() {
 		return rollback.Answer{}, refuse("this directory is not shut yet: rollback-shut comes first")
+	}
+	if err := h.stated(ctx, o); err != nil {
+		return rollback.Answer{}, err
 	}
 	f, predecessors, err := h.losing(o)
 	if err != nil {

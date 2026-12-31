@@ -144,6 +144,7 @@ func readRestoredView(name string) (*nextview.View, error) {
 
 type planArgs struct {
 	config, cert, key, view, checked, out string
+	gone, replaced                        string
 	statements, served, supersedes        []string
 	nodes                                 [3]string
 }
@@ -161,14 +162,19 @@ func parseRollbackPlan(args []string, stderr io.Writer) (planArgs, error) {
 	for i, key := range []string{"a", "b", "c"} {
 		f.Func(key, "file of authority-first-identity --ordered of the new daemon that becomes "+key, onceFlag(&a.nodes[i], key))
 	}
-	f.Func("served", "SHA-256 of an authority that served behind the set, and whose writes are given up; can be repeated", listFlag(&a.served, "served"))
-	f.Func("supersede", "UUID of an earlier rollback that this one replaces; can be repeated", listFlag(&a.supersedes, "supersede"))
+	f.Func("served", "SHA-256 of an authority that served in a volume of an earlier rollback, or that etcd does not know, and whose writes are given up; can be repeated", listFlag(&a.served, "served"))
+	f.Func("supersede", "UUID of an earlier rollback that this one replaces, or of a takeover that can never end; can be repeated", listFlag(&a.supersedes, "supersede"))
+	f.StringVar(&a.gone, "gone", "", "UUID of the one node with a directory that is lost for good since the rollback that this one supersedes; its statement of then is given all the same")
+	f.StringVar(&a.replaced, "superseded-plan", "", "with --gone: directory of the plan of that rollback")
 	f.StringVar(&a.out, "out", "", "new directory for the plan")
 	if err := f.Parse(args); err != nil {
 		return a, err
 	}
 	if a.config == "" || a.cert == "" || a.key == "" || a.view == "" || a.checked == "" || a.out == "" || len(a.statements) == 0 || a.nodes[0] == "" || a.nodes[1] == "" || a.nodes[2] == "" || f.NArg() != 0 {
 		return a, errors.New("rollback-plan requires --config FILE --etcd-cert FILE --etcd-key FILE --view FILE --checked FILE --statement FILE for each old directory, --a FILE --b FILE --c FILE and --out DIR")
+	}
+	if (a.gone == "") != (a.replaced == "") || a.gone != "" && len(a.supersedes) == 0 {
+		return a, errors.New("rollback-plan takes --gone NODE with --superseded-plan DIR and --supersede UUID, or none of the first two")
 	}
 	return a, nil
 }
@@ -228,6 +234,14 @@ func planRollback(ctx context.Context, c Config, a planArgs) (_ rollback.Planned
 			return none, fmt.Errorf("--supersede: %w", err)
 		}
 		in.Supersedes = append(in.Supersedes, id)
+	}
+	if a.gone != "" {
+		if in.Gone, err = fsapi.ParseUUID(a.gone); err != nil || !in.Gone.Valid() {
+			return none, errors.Join(errors.New("--gone takes the UUID of a node"), err)
+		}
+		if in.Replaced, err = rollback.LoadPlanned(a.replaced); err != nil {
+			return none, fmt.Errorf("--superseded-plan: %w", err)
+		}
 	}
 	if in.Transition, err = freshID(); err != nil {
 		return none, err
@@ -354,21 +368,36 @@ func saysPlan(output io.Writer, p rollback.Planned, more map[string]any) error {
 	for _, x := range s.Streams {
 		lost = append(lost, map[string]any{"journal": x.Stream.Journal.String(), "of_node": x.Stream.Origin.String(), "epoch": x.Stream.Epoch, "behind_frame": x.After})
 	}
-	directories := []map[string]any{}
+	directories, gone, fenced := []map[string]any{}, []map[string]any{}, []string{}
 	for _, d := range s.Directories {
-		directories = append(directories, map[string]any{"node": d.Node.String(), "launches": texts(d.Launches), "statement": hexHash(d.Statement)})
+		x := map[string]any{"node": d.Node.String(), "launches": texts(d.Launches)}
+		if d.Statement != (record.Hash{}) {
+			x["statement"] = hexHash(d.Statement)
+		}
+		if d.Gone != (record.Hash{}) {
+			gone = append(gone, x)
+		} else {
+			directories = append(directories, x)
+		}
+	}
+	for _, l := range s.Fenced {
+		fenced = append(fenced, l.Node.String()+" "+l.Incarnation.String())
 	}
 	ends := []string{}
 	for _, h := range s.Ends {
 		ends = append(ends, hexHash(h))
+	}
+	tops := []map[string]any{}
+	for _, t := range s.Tops {
+		tops = append(tops, map[string]any{"authority": hexHash(t.Authority), "highest_slot": t.Slot, "lost": t.Lost})
 	}
 	launches := map[string]string{}
 	for i, l := range s.Launches {
 		launches[string("abc"[i])] = l.Node.String() + " " + l.Incarnation.String()
 	}
 	for key, x := range map[string]any{
-		"closure": s.Closure.String(), "volume": s.Volume.String(), "set": s.Set.String(), "set_sha256": s.SetDigest, "last_slot_that_stays": s.Cut, "slots_lost_at_most": s.Slots,
-		"lost_frames": lost, "authorities_that_end": ends, "directories_that_are_shut_for_good": directories, "supersedes": texts(s.Supersedes),
+		"closure": s.Closure.String(), "volume": s.Volume.String(), "set": s.Set.String(), "set_sha256": s.SetDigest, "last_slot_that_stays": s.Cut, "slots_lost_at_most": s.Slots, "slots_of_each_authority": tops,
+		"lost_frames": lost, "authorities_that_end": ends, "directories_that_are_shut_for_good": directories, "directories_that_are_gone_by_your_word": gone, "launches_of_lost_disks_that_ended_before": fenced, "supersedes": texts(s.Supersedes),
 		"transition": s.Transition.String(), "generation": s.Generation.String(), "epoch": s.Epoch, "new_launches": launches, "view": hexHash(s.View),
 		"plan_sha256": s.PlanSHA256, "evidence_sha256": s.EvidenceSHA256, "confirm": s.Confirm,
 		"warning": "every write behind the last slot that stays is lost for good, also one that a client was told is on the disk",

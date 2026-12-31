@@ -260,6 +260,25 @@ func (m *Machine) lossFrames(f Facts) (open, loss []byte, err error) {
 	return open, loss, nil
 }
 
+// TryRecord makes the two frames of L6 for a plan that is not begun. Values that only L1 to L4 bring are others here, of the same size and number, so
+// what it refuses L6 would refuse behind L2.
+func TryRecord(p Plan, digest record.Hash, l Lineage) (open, frame []byte, err error) {
+	res := Reservation{Revision: 1, Digest: record.Hash{1}}
+	next := l.Successor(res)
+	res.Generation = next.RecoveryGeneration
+	res.Namespace = record.NormalNamespace{Registry: next.Registry, Generation: res.Generation, Serial: 1}
+	f := Facts{Reservation: &res, Approval: record.Hash{1}, Manifests: make([]record.Hash, len(p.Preserve))}
+	for i := range f.Manifests {
+		f.Manifests[i] = record.Hash{1}
+	}
+	for _, x := range p.Former {
+		f.Attestations = append(f.Attestations, x.Attestation)
+	}
+	slices.SortFunc(f.Attestations, func(a, b record.Hash) int { return slices.Compare(a[:], b[:]) })
+	f.Attestations = slices.Compact(f.Attestations)
+	return (&Machine{plan: p, digest: digest, fx: Effects{Lineage: l}}).lossFrames(f)
+}
+
 // derive is a deterministic nonzero UUID for one transition-scoped label.
 func derive(label string, transition record.UUID) record.UUID {
 	h := sha256.Sum256(fmt.Appendf(nil, "homelabfs/rc17/%s/%s", label, transition))

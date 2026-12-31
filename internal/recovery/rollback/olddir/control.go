@@ -125,6 +125,7 @@ func (r *reader) authorityData(suffix string, raw []byte) error {
 			return errors.Join(errors.New("it is another authority than its name says"), err)
 		}
 		r.s.Authorities = append(r.s.Authorities, raw)
+		r.installed = r.installed || suffix == ""
 		return nil
 	case kind == "base" && hash != record.Hash{}:
 		return r.base(hash, raw)
@@ -137,6 +138,7 @@ func (r *reader) authorityData(suffix string, raw []byte) error {
 			return errors.Join(errors.New("it is no whole activation"), err)
 		}
 		r.named.value(a)
+		r.s.Kept = &a
 		return nil
 	case strings.HasPrefix(suffix, ".authority-install-"), strings.HasPrefix(id, "tmp-"), strings.HasPrefix(id, "new-"):
 		_, _ = r.named.authority(raw) // a write that did not end; often it is whole all the same
@@ -154,8 +156,9 @@ func (r *reader) base(successor record.Hash, raw []byte) error {
 	r.named.value(v.Old())
 	r.named.value(v.Inherited())
 	r.named.value(cut)
-	r.named.slot = max(r.named.slot, through)
-	return nil
+	h, err := record.NormalAuthorityHash(v.Old())
+	r.named.count(h, through, "base")
+	return err
 }
 
 func (r *reader) start(raw []byte) error {

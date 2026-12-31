@@ -189,6 +189,10 @@ func (c *Client) GetAttempt(ctx context.Context, attempt fsapi.UUID) (AttemptRec
 	if err != nil {
 		return AttemptRecord{}, err
 	}
+	return c.attempt(v, attempt)
+}
+
+func (c *Client) attempt(v value, attempt fsapi.UUID) (AttemptRecord, error) {
 	var a Attempt
 	if err := decodeBounded(v, maxAttemptBytes, &a); err != nil {
 		return AttemptRecord{}, err

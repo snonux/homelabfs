@@ -116,7 +116,14 @@ func TestOldDirectoriesAreStatedShutAndRetired(t *testing.T) {
 			t.Errorf("node %d has no record of the set", m)
 		}
 	}
-	if highest := max(stated[0].Slot, stated[1].Slot, stated[2].Slot); highest < 12 { // C may have been stopped before it had the last of them
+	highest, under := uint64(0), hashOfAuthority(t, x.before)
+	for m, s := range stated {
+		if len(s.Slots) != 1 || s.Slots[0].Authority != under {
+			t.Fatalf("node %d: %+v", m, s.Slots)
+		}
+		highest = max(highest, s.Slots[0].Slot)
+	}
+	if highest < 12 { // C may have been stopped before it had the last of them
 		t.Fatalf("the highest slot is %d", highest)
 	}
 	if after := readTree(t, x.configs[0].ControlDir); !maps.EqualFunc(before, after, bytes.Equal) {
@@ -240,6 +247,9 @@ func TestAStatementAfterARollbackAndATakeover(t *testing.T) {
 		s := x.state(m)
 		if !slices.Equal(s.Losses, []rollback.StatedLoss{loss}) || !slices.Equal(s.Committed, []record.Hash{x.hash}) || s.Serial != 1 || len(s.Shut) != 0 || s.Set == nil {
 			t.Errorf("node %d: %+v", m, s)
+		}
+		if m > 0 && (s.Kept == nil || !slices.Contains(s.Kept.Lineage, x.hash)) {
+			t.Errorf("node %d keeps %+v of the takeover, want the authority before it", m, s.Kept)
 		}
 		want := x.next.Volumes[0].Epoch
 		if m > 0 {

@@ -404,6 +404,7 @@ func TestWhoShowsACut(t *testing.T) {
 		},
 		"what an old call was told, at a node under the successor: the old authority is over, so it can never become another answer": {
 			"successor_roles.go Replication.earlierAnswer: view.Answer",
+			"successor_roles.go Replication.earlierAnswer: view.RolledBack",
 		},
 		"the attempt of a move, as the boundary of its I6": {
 			"serving_quiesce.go closure.quiesced: view.Frontiers",

@@ -38,6 +38,8 @@ func (c *Client) GetPolicy(ctx context.Context) (Snapshot, error) {
 // Expected zero creates only. Changes do not revoke sessions or activate a history.
 // Under a loss_hold it changes nothing at all, of no volume and no mode: L7 of the rollback
 // needs the policy as its L2 left it. The hold itself comes and goes by these two only.
+// A volume that stays keeps its recovery generation: only a rollback changes that, and a policy
+// with another one is from before it (ErrOtherGeneration).
 func (c *Client) PutPolicy(ctx context.Context, expected int64, p Policy) (Snapshot, error) {
 	if err := c.check(); err != nil {
 		return Snapshot{}, err
@@ -68,6 +70,9 @@ func (c *Client) PutPolicy(ctx context.Context, expected int64, p Policy) (Snaps
 		}
 		if p.Registry.Revision <= old.Policy.Registry.Revision {
 			return Snapshot{}, fmt.Errorf("policy registry revision must increase")
+		}
+		if err := p.keepsGenerations(old.Policy); err != nil {
+			return Snapshot{}, err
 		}
 	}
 	key := c.prefix + "policy"

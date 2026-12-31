@@ -2,26 +2,25 @@
 
 package daemoncli
 
-// The whole way of a rollback by its commands (task or3, R6): a received set in a directory, three real daemons before and behind, a real etcd. What the
-// old directories say and do is made here by small helpers; rollback-state, rollback-shut and rollback-retire are R5.
+// The whole way of a rollback by its commands (task or3, R5 and R6): a received set in a directory, three real daemons before and behind, a real etcd.
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
-	"git.buetow.org/homelabfs/internal/journal/segment"
-	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
 	"git.buetow.org/homelabfs/internal/recovery/rollback"
 )
 
@@ -61,8 +60,8 @@ type operator struct {
 
 type oldPlace struct {
 	config    Config
-	statement rollback.Statement
-	mark      string
+	statement rollback.Statement // the last one
+	gone      bool               // the disk is lost, and the statement is of before
 }
 
 func newOperator(x *rolling) *operator {
@@ -73,7 +72,7 @@ func newOperator(x *rolling) *operator {
 	}
 	o.cert, o.key = x.e.pki.identity(x.t, "root", false)
 	o.receives()
-	o.states(x.view.Old())
+	o.states()
 	return o
 }
 
@@ -113,89 +112,38 @@ func (o *operator) receives() {
 	}
 }
 
-// states is rollback-state at the three directories that the configurations name now.
-func (o *operator) states(authorities ...record.NormalAuthority) {
-	t := o.t
-	t.Helper()
+// states takes the three stopped daemons of now to the old directories, but for those whose disk is lost, and makes new statements of all.
+func (o *operator) states(lost ...int) {
+	o.t.Helper()
 	for m, c := range o.configs {
-		node := o.node(m)
-		s := rollback.Statement{Cluster: o.before.Cluster, Node: node, Set: &rollback.StatedSet{Set: o.received.Cut.Set}}
-		ids, err := incarnations(c.ControlDir)
-		if err != nil {
-			t.Fatal(err)
+		if slices.Contains(lost, m) {
+			continue
 		}
-		for _, id := range ids {
-			raw, err := fsapi.ParseUUID(id)
-			if err != nil {
-				t.Fatal(err)
-			}
-			s.Launches = append(s.Launches, raw)
-		}
-		generation, err := fsapi.ParseUUID(c.AllOriginPromiseGeneration)
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.Generations = []record.UUID{generation}
-		if present(c.AllOriginAuthority) {
-			for _, a := range authorities {
-				raw, err := record.EncodeNormalAuthority(a)
-				if err != nil {
-					t.Fatal(err)
-				}
-				s.Authorities, s.Epoch = append(s.Authorities, raw), max(s.Epoch, a.Volumes[0].Epoch)
-			}
-		}
-		journal := openRoot(t, filepath.Join(c.ControlDir, "normal-journal"))
-		for i := range o.configs {
-			streams, err := segment.OriginStreams(t.Context(), journal, o.before.Cluster, o.before.Volumes[0].Volume, o.node(i))
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, stream := range streams {
-				x := rollback.StatedStream{Stream: stream, Copy: i != m}
-				for _, raw := range o.s.frames(journal, stream) {
-					ref, err := record.NormalReference(raw)
-					if err != nil {
-						t.Fatal(err)
-					}
-					frame, err := record.DecodeNormal(raw)
-					if err != nil {
-						t.Fatal(err)
-					}
-					x.Last = &ref
-					switch p := frame.Payload.(type) {
-					case record.NormalGrant:
-						s.Slot = max(s.Slot, p.Slot.Serial)
-					case record.SnapshotBarrier:
-						if p.Set == s.Set.Set {
-							s.Set.Records = append(s.Set.Records, raw)
-						}
-					case record.SnapshotHoldAck:
-						if p.Set == s.Set.Set {
-							s.Set.Records = append(s.Set.Records, raw)
-						}
-					}
-				}
-				s.Streams = append(s.Streams, x)
-			}
-		}
-		slices.SortFunc(s.Launches, func(a, b record.UUID) int { return bytes.Compare(a[:], b[:]) })
-		s.Files = record.Hash{0xf1, byte(len(o.old))}
-		o.old = append(o.old, oldPlace{config: c, statement: s, mark: filepath.Join(filepath.Dir(c.ControlDir), "rolled-back")})
+		o.unlocked(m)
+		o.old = append(o.old, oldPlace{config: c})
 	}
 	o.restates()
 }
 
-// restates makes new statements of all directories, with the marks that they have by now.
+// restates is rollback-state at each old directory that is there.
 func (o *operator) restates() {
+	o.t.Helper()
 	o.statements = nil
 	o.n++
-	for i, d := range o.old {
-		if raw, err := os.ReadFile(d.mark); err == nil {
-			d.statement.Shut = []record.UUID{record.UUID(raw)}
+	for i := range o.old {
+		d := &o.old[i]
+		name := o.file("statement-" + itoa(o.n) + "-" + itoa(i))
+		if d.gone {
+			raw, err := d.statement.Encode()
+			o.writes(name, raw, err)
+		} else {
+			o.says("rollback-state", "--config", configName(d.config), "--set", o.received.Cut.Set.String(), "--out", name)
 		}
-		raw, err := d.statement.Encode()
-		o.statements = append(o.statements, o.writes(o.file("statement-"+itoa(o.n)+"-"+itoa(i)), raw, err))
+		var err error
+		if d.statement, err = rollback.DecodeStatement(o.reads(name)); err != nil {
+			o.t.Fatal(err)
+		}
+		o.statements = append(o.statements, name)
 	}
 }
 
@@ -253,8 +201,8 @@ func (o *operator) does(w map[string]any) string {
 	order, command := w["order"].(string), strings.Fields(w["command"].(string))
 	answer := order + ".done"
 	if command[0] != "rollback-install" {
-		raw, err := o.atOld(order).Encode()
-		return o.writes(answer, raw, err)
+		o.says(command[0], "--config", configName(o.atOld(w["statement"].(string))), "--order", order, "--out", answer)
+		return answer
 	}
 	m := slices.IndexFunc(o.configs[:], func(c Config) bool { return c.NodeID == w["node"] })
 	args := append(command, "--config", o.config(m), "--order", order, "--out", answer)
@@ -276,60 +224,15 @@ func (o *operator) does(w map[string]any) string {
 	return answer
 }
 
-// atOld is rollback-shut and rollback-retire. The retirement is a real one.
-func (o *operator) atOld(name string) rollback.Answer {
-	t := o.t
-	t.Helper()
-	raw, err := os.ReadFile(name)
-	if err != nil {
-		t.Fatal(err)
+// atOld is the configuration of the old directory whose statement an order names.
+func (o *operator) atOld(statement string) Config {
+	o.t.Helper()
+	i := slices.IndexFunc(o.old, func(d oldPlace) bool { h, err := d.statement.Digest(); return err == nil && hexHash(h) == statement })
+	if i < 0 || o.old[i].gone {
+		o.t.Fatalf("%s is of no directory that is there", statement)
 	}
-	order, err := rollback.DecodeOrder(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	at := slices.IndexFunc(o.old, func(d oldPlace) bool { h, err := d.statement.Digest(); return err == nil && h == order.Statement })
-	if at < 0 {
-		t.Fatalf("%s is for no directory", name)
-	}
-	d := o.old[at]
-	a := rollback.Answer{Order: hashBytes(raw), Step: order.Step, Node: order.Node, By: order.Transition}
-	if mark, err := os.ReadFile(d.mark); err == nil {
-		a.By = record.UUID(mark)
-	} else if order.Step == rollback.StepShut {
-		o.writes(d.mark, order.Transition[:], nil)
-	} else {
-		t.Fatal("retired and not shut")
-	}
-	a.What = hashBytes(a.By[:])
-	if order.Step == rollback.StepShut || len(d.statement.Authorities) == 0 {
-		return a // an abandoned directory without an authority has nothing to retire
-	}
-	start, err := rollback.DecodeStart(order.Start)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, err := promise.Open(t.Context(), openRoot(t, d.config.ControlDir), promise.Config{Cluster: d.statement.Cluster, Generation: d.statement.Generations[0]})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, raw := range d.statement.Authorities {
-		old, err := record.DecodeNormalAuthority(raw)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := store.Retire(t.Context(), old, start.Loss); err != nil && !errors.Is(err, promise.ErrRetired) {
-			t.Fatal(err)
-		}
-		if err := store.Shut(old); !errors.Is(err, promise.ErrRetired) {
-			t.Fatalf("not retired: %v", err)
-		}
-	}
-	a.What = hashBytes(start.Loss)
-	return a
+	return o.old[i].config
 }
-
-func hashBytes(raw []byte) record.Hash { return sha256.Sum256(raw) }
 
 // goes until the run waits for the answers of stop, or to the end.
 func (o *operator) goes(plan, dir, stop string) {
@@ -342,6 +245,9 @@ func (o *operator) goes(plan, dir, stop string) {
 			t.Fatal(err)
 		}
 		if says["committed"] == true {
+			if next, _ := says["next"].(string); !strings.Contains(next, "begin again") || !strings.Contains(next, "committed.json") {
+				o.t.Errorf("behind the commit it says %q", next)
+			}
 			o.committed()
 			return
 		}
@@ -464,7 +370,7 @@ func TestARollbackByItsCommandsBeginsAgain(t *testing.T) {
 			o.approves("plan")
 			o.goes("plan", "run", stop)
 			x.stop()
-			o.states(x.next)
+			o.states()
 			o.checked("report-2")
 			x.fresh(0x71, nil)
 			if _, err := o.plans("report-2", "plan-2"); !errors.Is(err, rollback.ErrNoPlan) {
@@ -488,6 +394,147 @@ func TestARollbackByItsCommandsBeginsAgain(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The disk of a node dies behind L2 and before its shut, once with all that the host had and once alone. The next rollback goes to its end on the word
+// of a person. The old disk comes back later and is started beside the volume: it serves nobody, and it can still be stated.
+func TestARollbackWithoutADiskThatDied(t *testing.T) {
+	for name, m := range map[string]int{"the old directory of A": 0, "the whole host of C": 2} {
+		t.Run(name, func(t *testing.T) {
+			x := newRolling(t)
+			o := newOperator(x)
+			o.checked("report")
+			x.ordered = true
+			x.fresh(0x61, nil)
+			says, err := o.plans("report", "plan")
+			if err != nil {
+				t.Fatal(err)
+			}
+			first := says["transition"].(string)
+			o.approves("plan")
+			o.goes("plan", "run", "rollback-shut")
+			x.stop()
+			old := o.old[m].config
+			away := old.ControlDir + "-away"
+			if err := os.Rename(old.ControlDir, away); err != nil {
+				t.Fatal(err)
+			}
+			o.old[m].gone = true
+			if m == 2 {
+				o.states(m)
+			} else {
+				o.states()
+			}
+			o.checked("report-2")
+			x.fresh(0x71, nil)
+			if _, err := o.plans("report-2", "plan-2", "--gone", old.NodeID, "--supersede", first); err == nil {
+				t.Fatal("a word without the plan before")
+			}
+			gone := []string{"--gone", old.NodeID, "--superseded-plan", o.file("plan"), "--supersede", first}
+			if says, err = o.plans("report-2", "plan-2", gone...); err != nil {
+				t.Fatal(err)
+			}
+			if want := 1 + m/2; len(says["directories_that_are_gone_by_your_word"].([]any)) != want || !strings.HasSuffix(says["confirm"].(string), old.NodeID+" is gone") {
+				t.Fatalf("%v", says)
+			}
+			usual, _, _ := strings.Cut(says["confirm"].(string), " and ")
+			if _, err := o.ran("rollback-approve", "--plan", o.file("plan-2"), "--confirm", usual); err == nil {
+				t.Fatal("the usual text was enough")
+			}
+			o.approves("plan-2")
+			o.goes("plan-2", "run-2", "")
+			x.forms()
+			x.makes(1, 1)
+			x.has(1)
+
+			x.stopOne(m)
+			if err := os.Rename(away, old.ControlDir); err != nil {
+				t.Fatal(err)
+			}
+			x.configs[m] = old
+			x.startOne(m, x.opts())
+			back := x.serves[m]
+			for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+				if back.etcdGate.keeper.Status().State == etcdgate.Open {
+					t.Fatal("the gate of the old disk is open")
+				}
+			}
+			if root, err := back.node.Client().Root(); err == nil {
+				if _, err := x.s.c.call(m, clientRoot, fsapi.Command{Operation: fsapi.Lookup, Parent: root, Name: "file 0", Unreferenced: true}); err == nil {
+					t.Fatal("the old disk answers a client")
+				}
+			}
+			if m == 2 { // the volume does not need C for a write of B
+				x.makes(1, 1)
+				x.has(1)
+			}
+			x.stopOne(m)
+			x.unlocked(m)
+			if s := x.state(m); len(s.Shut) != 0 || len(s.Launches) != 2 {
+				t.Fatalf("%+v", s)
+			}
+		})
+	}
+}
+
+// lostDisk: A loses its disk, B and C take the volume over by the command, and A comes back with an empty one. It gives A's lost launch.
+func (l *snapshotLab) lostDisk() record.Launch {
+	t := l.t
+	t.Helper()
+	was := launchOf(l.serves[0])
+	first := l.configs[0].AllOriginAuthority
+	l.takenOver()
+	r, _, err := l.give(2, "takeover-base", "--volume", l.configs[2].VolumeID)
+	if err != nil || len(r.Files) != 2 {
+		t.Fatalf("%+v, %v", r, err)
+	}
+	l.mu.Lock()
+	l.rig.Boot(l.node(0), 9, true)
+	l.mu.Unlock()
+	l.boots(0, l.configs[0].AllOriginTakeoverGuestLaunch)
+	dir := filepath.Join(shortBase(t), "control")
+	if err := Run(t.Context(), []string{"node-init", "--control", dir, "--node-id", l.configs[0].NodeID}, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	l.set(0, func(c *Config) {
+		c.ControlDir, c.VolumeDir, c.AllOriginAuthority = dir, filepath.Join(filepath.Dir(dir), "volume"), filepath.Join(dir, "authority")
+	})
+	l.brings(first)
+	for _, name := range r.Files {
+		l.brings(name)
+	}
+	l.startOne(0, l.opts())
+	_, hash, _ := l.serves[2].node.Replication().InstalledAuthority()
+	l.p.await("A under the successor", func() bool {
+		if held, ok := l.serves[0].node.Held(); ok {
+			t.Log(held.Err)
+		}
+		return l.wholeLab.follows(hash)
+	})
+	return was
+}
+
+// The way of decision 5: a node lost its disk, the volume was taken over, the node came back, and then the volume goes back to a set. No statement has
+// the launch that ran on the lost disk, and the takeover is the proof that it is over.
+func TestARollbackBehindALostDisk(t *testing.T) {
+	var lost record.Launch
+	x := newRollingBehind(t, func(l *snapshotLab) { lost = l.lostDisk() })
+	o := newOperator(x)
+	o.checked("report")
+	x.ordered = true
+	x.fresh(0x61, nil)
+	says, err := o.plans("report", "plan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := says["launches_of_lost_disks_that_ended_before"], lost.Node.String()+" "+lost.Incarnation.String(); len(got.([]any)) != 1 || got.([]any)[0] != want {
+		t.Fatalf("%v, want %s", got, want)
+	}
+	o.approves("plan")
+	o.goes("plan", "run", "")
+	x.forms()
+	x.makes(1, 2)
+	x.has(1, 2)
 }
 
 // damaged: whatever is wrong in the directory of the set, or missing in the statements, ends the check without a file.
