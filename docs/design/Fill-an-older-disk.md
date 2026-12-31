@@ -151,7 +151,9 @@ Each with nothing written:
   and A, which ran on, and led the takeover, `FINISHED` 14.5 minutes behind the command. Every confirmed write was read there.
 
 - The partner and the sequencer: `TestAPartnerOnAnOlderDiskComesBack` (its daemon down, or still running on the older disk; with a fill behind the takeover and without one) and `TestASequencerOnAnOlderDiskComesBack`. Each node then leads a takeover from that disk, with every answered write.
-  A partner's disk from before the last takeover, with step 4: `TestAPartnerOnADiskFromBeforeTheLastTakeover`. The partner in VMs: `TestLabOlderPartnerDiskThreeVMs` (`tools/cloud/takeover.sh`).
+  A partner's disk from before the last takeover, with step 4: `TestAPartnerOnADiskFromBeforeTheLastTakeover`.
+- The partner in three VMs with ZFS (`TestLabOlderPartnerDiskThreeVMs` in `tools/cloud/takeover.sh`, 50 min, 2026-12-31, passed): B lost its power under writes, went back by `zfs rollback` and started there; the takeover at C was refused. `--owner-stays` was `FINISHED` 14 minutes
+  behind the command. B came back on that disk without a fill, A lost its power, and B led the next takeover in 21 minutes, with every confirmed write.
 
 ## Open
 
