@@ -26,7 +26,7 @@ func (b *Broker) GiveUpProof(_ context.Context, vm record.UUID, l codec.NodeLaun
 	if _, ok := b.enrolled(vm); !ok {
 		return fmt.Errorf("%w: VM %v", ErrTarget, vm)
 	}
-	if !validPerson(by) {
+	if !ValidPerson(by) {
 		return fmt.Errorf("%w: a person has to be named, in at most %d printable bytes", ErrBinding, maxPerson)
 	}
 	v, err := checkVM(b.cfg.Store, vm)
@@ -49,7 +49,8 @@ func (b *Broker) GiveUpProof(_ context.Context, vm record.UUID, l codec.NodeLaun
 	return b.audit(EventProofGivenUp, last.Request, vm, 0, "proof given up by "+by)
 }
 
-func validPerson(s string) bool {
+// ValidPerson is a name as GiveUpProof takes it.
+func ValidPerson(s string) bool {
 	return s != "" && len(s) <= maxPerson && s == strings.TrimSpace(s) && utf8.ValidString(s) &&
 		!strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) })
 }

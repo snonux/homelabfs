@@ -166,7 +166,11 @@ func (e *end) say(format string, a ...any) error {
 // broker makes the one broker of this run. The host's boot is asked only by Observe, which cannot answer here, so
 // it gets a name that is no host's.
 func (e *end) broker(s Store) (*fencebroker.Broker, error) {
-	key, err := e.Key()
+	return without(s, e.Clock, e.Key, e.Plans, &e.none)
+}
+
+func without(s Store, clock fencebroker.Clock, open func() (ed25519.PrivateKey, error), plans []fencebroker.Plan, n *none) (*fencebroker.Broker, error) {
+	key, err := open()
 	if err != nil {
 		return nil, err
 	}
@@ -174,8 +178,24 @@ func (e *end) broker(s Store) (*fencebroker.Broker, error) {
 	if err != nil {
 		return nil, err
 	}
-	return fencebroker.New(fencebroker.Config{Profile: fencebroker.ProfileNative, Store: s, Executor: &e.none, Collateral: &e.none, Authorizer: &e.none,
-		Clock: e.Clock, Key: key, HostBoot: host, Boot: boot, Plans: e.Plans})
+	return fencebroker.New(fencebroker.Config{Profile: fencebroker.ProfileNative, Store: s, Executor: n, Collateral: n, Authorizer: n,
+		Clock: clock, Key: key, HostBoot: host, Boot: boot, Plans: plans})
+}
+
+// Idle is a broker for a grant: it can neither stop a guest nor look at one, and it has no inventory and no Authorizer. plans are those of Nobodys.
+func Idle(s Store, clock fencebroker.Clock, key func() (ed25519.PrivateKey, error), plans []fencebroker.Plan) (*fencebroker.Broker, error) {
+	return without(s, clock, key, plans, &none{})
+}
+
+// Nobodys is a plan for a broker that takes no request, as none starts without one: that of a run which is drawn here, so nobody can ask for it.
+func Nobodys(allow codec.Allowlist) ([]fencebroker.Plan, error) {
+	run, recovery, err := twoUUIDs()
+	if err != nil || len(allow.Targets) == 0 {
+		return nil, errors.Join(errors.New("plans: no guest is enrolled"), err)
+	}
+	of := []fencebroker.PlanTarget{{VM: allow.Targets[0].VM, Collateral: []fencebroker.Role{{Kind: fencebroker.RoleReplica, Subject: recovery}}}}
+	_, sum, err := EncodePlan(run, recovery, of)
+	return []fencebroker.Plan{{Run: run, Recovery: recovery, Form: codec.Form1, PlanSHA256: sum, Targets: of}}, err
 }
 
 func twoUUIDs() (a, b record.UUID, err error) {

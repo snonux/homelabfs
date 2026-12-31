@@ -25,6 +25,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fencebroker"
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/fencebroker/filestore"
+	"git.buetow.org/homelabfs/internal/fencebroker/grantrun"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
 	"git.buetow.org/homelabfs/internal/recovery/exclusion"
@@ -496,14 +497,40 @@ func TestLabTakeoverControllerDiesThreeVMs(t *testing.T) {
 	x.ends(x.begins(" --supersede "+first), nil)
 }
 
+// startsGuest starts VM m again, whose launch is over. If the broker fenced it, a person gives "hfs-fence grant" with an approval first.
+func (x *takeoverVMs) startsGuest(m int) error {
+	x.t.Helper()
+	over, fenced, err := x.fences.Fenced(x.names[m])
+	if err != nil {
+		return err
+	}
+	if fenced {
+		x.runs++
+		paper, err := json.Marshal(grantrun.Approval{Version: 1, ID: uuidN(180 + x.runs).String(), Over: approvals.TargetOf(over), By: "tester"})
+		if err != nil {
+			return err
+		}
+		out := &syncBuffer{}
+		err = x.fences.Grant(x.t.Context(), out, paper)
+		x.t.Logf("grant: %v\n%s", err, out.String())
+		if err != nil {
+			return err
+		}
+	}
+	if _, err := x.fences.Start(x.t.Context(), x.names[m]); err != nil {
+		return err
+	}
+	x.saysLaunch(m)
+	return nil
+}
+
 // rises starts VM m again, under a grant if the broker has a stop of it, and the daemon in it.
 func (x *takeoverVMs) rises(m int) {
 	x.t.Helper()
-	if _, err := x.fences.Start(x.t.Context(), x.names[m]); err != nil {
+	if err := x.startsGuest(m); err != nil {
 		x.t.Error(err)
 		return
 	}
-	x.saysLaunch(m)
 	x.relaunches(m)
 }
 
@@ -576,10 +603,9 @@ func (x *takeoverVMs) comesBack(m int) {
 // joins starts VM m again, and its daemon with the files of the successor.
 func (x *takeoverVMs) joins(m int) {
 	x.t.Helper()
-	if _, err := x.fences.Start(x.t.Context(), x.names[m]); err != nil {
+	if err := x.startsGuest(m); err != nil {
 		x.t.Fatal(err)
 	}
-	x.saysLaunch(m)
 	var r admin.TakeoverReply
 	if err := json.Unmarshal(x.homelabfs(x.at, "takeover-base --config "+x.dir+"/config.json --volume "+x.volume.String()), &r); err != nil || len(r.Files) != 2 {
 		x.t.Fatalf("%+v, %v", r, err)
