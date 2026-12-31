@@ -13,6 +13,10 @@ import (
 // may verify on restart: 1024 x 4096 frames / 64 MiB bounds the complete scan.
 const MaxOriginInstances = 1024
 
+// EarlyInstance is the Roll of a node whose journals are trimmed below agreed starts (docs/spec/Transactions/20-the-trim-in-a-daemon.md).
+// It is well above the largest frame.
+const EarlyInstance = 16 << 20
+
 // originSealSize is the exact byte size of one storage-level instance seal.
 const originSealSize = 8 + 4 + 4 + 4*8 + sha256.Size
 
@@ -24,7 +28,8 @@ var originSealMagic = [8]byte{'H', 'F', 'S', 'N', 'S', 'E', 'A', 'L'}
 // anchor files (zero selects 4096, also the hard maximum). Roll, if not zero, has a
 // source seal its open instance before a frame that takes it above so many bytes, so
 // that a trim, which takes whole instances, leaves less. It is a wish of the writer and no
-// bound: every reader takes what was written without it or with another one (rollsEarly).
+// bound: every reader takes what was written without it or with another one (rollsEarly). A writer has none
+// below EarlyInstance, or a reader without it takes a seal that was cut off for damage (sealDue).
 type OriginLimits struct {
 	Instance  Limits
 	Instances int

@@ -75,6 +75,8 @@ func findCutSeal(ctx context.Context, backend Backend, stream record.OriginStrea
 // a seal that a fault of the disk shortened to its first bytes, before they name the last
 // frame, passes for a cut one, and the copy goes on with another seal. No frame suffers. The
 // daemon always uses the hard maximum; a key for these limits must think of this first.
+// The same is so for an instance that was left early (OriginLimits.Roll), if it and the frames
+// behind it are less than a full one. So is the end of it: only its seal says where it was.
 func (s *OriginSource) surelyCutSeal(ctx context.Context, layout originLayout, data []byte, confirmed Confirmed) error {
 	index := layout.seals[len(layout.seals)-1]
 	layout.seals = layout.seals[:len(layout.seals)-1]
@@ -88,12 +90,22 @@ func (s *OriginSource) surelyCutSeal(ctx context.Context, layout originLayout, d
 	if err := s.adopt(ctx, p, layout.highFrame, false); err != nil {
 		return err
 	}
-	// A seal is written only when the next frame does not fit, whatever its size.
-	if s.next == s.openFirst || s.fitsOpen(record.MaxFrame) {
+	if !s.sealDue() {
 		return fmt.Errorf("%w: its instance still has room, so no seal was due", ErrNotCutOff)
 	}
 	if !bytes.HasPrefix(s.openSeal().encode(), data) {
 		return fmt.Errorf("%w: it is not the beginning of the seal of frames %d to %d", ErrNotCutOff, s.openFirst, s.next-1)
 	}
 	return s.holdsAll(ctx, confirmed, s.next, "frames behind it")
+}
+
+// sealDue reports whether the next frame can have been the reason for a seal behind the open instance: a seal is written only
+// when that frame, whatever its size, does not fit, or takes the instance above OriginLimits.Roll. Whoever looks need not know
+// what the writer had for that, as also a node or command without Roll reads its journals: it takes EarlyInstance.
+func (s *OriginSource) sealDue() bool {
+	early := int64(EarlyInstance)
+	if s.roll > 0 {
+		early = min(early, s.roll)
+	}
+	return s.next != s.openFirst && (!s.fitsOpen(record.MaxFrame) || s.openBytes > early-record.MaxFrame)
 }

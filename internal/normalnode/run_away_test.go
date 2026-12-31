@@ -12,6 +12,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
 	"git.buetow.org/homelabfs/internal/transport"
 )
@@ -176,8 +177,12 @@ func testAStopsAt(t *testing.T, bound string) {
 	case "disk":
 		at, _ := w.stores[roleA].Agreed()
 		own, all := r.behind(w.authority, at)
-		if own <= 0 || all <= own || all >= pinnedBytes(r.own.OriginSource, 1)+pinnedBytes(w.copyAt(roleA, roleB), 1)+pinnedBytes(w.copyAt(roleA, roleC), 1) {
-			t.Fatalf("%d of %d bytes behind the agreed start are of A", own, all)
+		var every int64 // of all journals and copies here
+		for _, src := range []*segment.OriginSource{r.own.OriginSource, w.copyAt(roleA, roleB), w.copyAt(roleA, roleC)} {
+			every += pinnedBytes(src, 1) + int64(lastOf(src))*record.ReportFrameRoom //nolint:gosec // few
+		}
+		if _, whole := r.behind(w.authority, keepstore.KeptStart{}); own <= 0 || all <= own || all >= every || whole != every {
+			t.Fatalf("%d of %d bytes behind the agreed start are of A, and all have %d, not %d", own, all, whole, every)
 		}
 		starts.disk = all + 128<<10
 	}

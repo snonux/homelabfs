@@ -29,7 +29,7 @@ const startsAhead = partnerPinDefault / 4 * 3
 
 // diskAhead bounds what all journals and copies on A's disk may have behind it. A takeover makes a report of all that a disk has, up to
 // record.MaxReportWork, and without the third node nothing of this is trimmed. The rest is for what a trim leaves below the
-// start (JournalRoll), for what the writes add that the view still takes, and for the 1 KiB that each frame counts more than its bytes.
+// start (JournalRoll) or has yet to take, and for what the writes add that the view still takes.
 const diskAhead = record.MaxReportWork / 2
 
 // slotsAhead bounds the slots of it. The takeover that goes on without the third node begins at that start, and takes planSlots.
@@ -296,38 +296,43 @@ func (c *CatchUp) tooFarAhead(r *catchUpRound, a record.NormalAuthority, hash re
 	most := cmp.Or(cfg.aheadSlots, slotsAhead)
 	disk := cmp.Or(cfg.disk, diskAhead)
 	if n, all := r.behind(a, x.agreed); n >= limit || all >= disk || slots >= most || cfg.store.HalfFull(hash) {
-		return fmt.Errorf("WAITING(start): not every node has the starts behind the last agreed one, of slot %d. There are %d slots behind it, of the %d that there may be, with %d bytes of A's journal, of %d, and %d bytes of all journals, of %d, or the store of starts is half full. No later start is made until the node that is away has them, or a takeover goes on without it", x.agreed.Serial, slots, most, n, limit, all, disk)
+		return fmt.Errorf("WAITING(start): not every node has the starts behind the last agreed one, of slot %d. There are %d slots behind it, of the %d that there may be, with %d bytes of A's journal, of %d, and %d bytes of all journals as a report counts them, of %d, or the store of starts is half full. No later start is made until the node that is away has them, or a takeover goes on without it", x.agreed.Serial, slots, most, n, limit, all, disk)
 	}
 	return nil
 }
 
-// behind are the bytes that A's own journal has from the cut of the start at on, and those of all journals and copies of authority a here,
-// by whole instances. A copy that is not open now counts nothing: without it no start is made anyway.
+// behind are the bytes that A's own journal has from the cut of the start at on, and what all journals and copies of authority a here have
+// from there on as a report counts it (record.WorkOf), by whole instances. A copy that is not open now counts nothing: without it no start is
+// made anyway.
 func (r *catchUpRound) behind(a record.NormalAuthority, at keepstore.KeptStart) (own, all int64) {
-	of := func(s record.OriginStream, src *segment.OriginSource) int64 {
-		if !under(a, s) {
-			return 0
-		}
-		from := uint64(1)
+	from := func(s record.OriginStream) uint64 {
 		if cut := at.At(s); cut != nil {
-			from = cut.Sequence
+			return cut.Sequence
 		}
-		return pinnedBytes(src, from)
+		return 1
 	}
-	own = of(r.own.Stream(), r.own.OriginSource)
-	all = own
+	add := func(s record.OriginStream, src *segment.OriginSource) {
+		if !under(a, s) {
+			return
+		}
+		for _, in := range append(src.LowerInstances(), src.Instances()...) {
+			if in.Last >= from(s) {
+				all += in.Bytes + int64(in.Last-in.First+1)*record.ReportFrameRoom //nolint:gosec // an instance has 4096 frames at the most
+			}
+		}
+	}
+	add(r.own.Stream(), r.own.OriginSource)
 	for _, j := range r.earlier {
-		all += of(j.Stream(), j.OriginSource)
+		add(j.Stream(), j.OriginSource)
 	}
-	if r.receiver == nil {
-		return own, all
-	}
-	for _, s := range r.receiver.Copies() {
-		if ev, err := r.receiver.CopyEvidence(s); err == nil {
-			all += of(s, ev.Source)
+	if r.receiver != nil {
+		for _, s := range r.receiver.Copies() {
+			if ev, err := r.receiver.CopyEvidence(s); err == nil {
+				add(s, ev.Source)
+			}
 		}
 	}
-	return own, all
+	return pinnedBytes(r.own.OriginSource, from(r.own.Stream())), all
 }
 
 // askForStart asks node for the next start that it lacks. A question is not acknowledged, so each step asks again. late: it has

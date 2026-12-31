@@ -97,3 +97,23 @@ func TestRollTakesNothingOfTheRoomHeldBack(t *testing.T) {
 		t.Fatalf("%+v beside %+v", in, before)
 	}
 }
+
+// A look without Roll takes an instance for one that the next frame can have ended, as soon as a writer with EarlyInstance can have left it.
+func TestASealIsDueForAReaderWithoutRoll(t *testing.T) {
+	const mib = 1 << 20
+	for _, c := range []struct {
+		roll, bytes int64
+		due         bool
+	}{
+		{0, 0, false}, {0, 100, false}, {0, EarlyInstance - record.MaxFrame, false}, {0, EarlyInstance - record.MaxFrame + 1, true}, {0, 60 * mib, true},
+		{EarlyInstance, 100, false}, {EarlyInstance, 9 * mib, true}, {4 * EarlyInstance, 9 * mib, true}, {1000, 100, true}, {1000, 0, false},
+	} {
+		s := &OriginSource{roll: c.roll, limit: Limits{Segments: 4096, Bytes: 64 * mib}, openFirst: 1, next: 1, openBytes: c.bytes}
+		if c.bytes > 0 {
+			s.next = 2
+		}
+		if got := s.sealDue(); got != c.due {
+			t.Errorf("Roll %d with %d bytes: %v", c.roll, c.bytes, got)
+		}
+	}
+}

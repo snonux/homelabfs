@@ -29,8 +29,8 @@ var (
 
 // JournalRoll is segment.OriginLimits.Roll of a node whose journals are trimmed below agreed starts. A trim takes whole instances: of each
 // stream up to one stays below the start, and the open one. With the 64 MiB of a full instance those of three nodes
-// alone could be more than a takeover makes a report of (record.MaxReportWork). It is well above the largest frame.
-const JournalRoll = 16 << 20
+// alone could be more than a takeover makes a report of (record.MaxReportWork).
+const JournalRoll = segment.EarlyInstance
 
 // startLeaser is a RetentionLeaser over this node's own store of starts. survey gives the pins of the categories that a
 // start says nothing of, and which of them it looked at: one that is not among them blocks every trim.
@@ -193,4 +193,17 @@ func (e pinEnds) withStart(a record.NormalAuthority, starts *startsConfig) (pinE
 		}
 	}
 	return out, nil
+}
+
+// certificatePin keeps the last selection certificate that src has, if that is a journal of the sequencer: the promise of a takeover has to
+// name one from a disk (TakeoverSelected), and on a volume that nobody writes to it can be the frame right before the start's cut.
+func (t *gcTrim) certificatePin(ctx context.Context, src *segment.OriginSource) ([]retention.Pin, error) {
+	if t.start == nil || t.stream().Origin != t.authority.Sequencer.Node {
+		return nil, nil
+	}
+	ref, ok, err := lastSelected(ctx, []*segment.OriginSource{src})
+	if err != nil || !ok {
+		return nil, err
+	}
+	return []retention.Pin{{Category: retention.CategoryRecovery, Stream: t.stream(), From: ref.Sequence, ID: "the last certificate, for the promise of a takeover"}}, nil
 }

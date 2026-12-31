@@ -1,6 +1,7 @@
 package receiver
 
 import (
+	"cmp"
 	"maps"
 
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -106,6 +107,9 @@ func (r *Receiver) budgetAllowsIn(instances []segment.OriginInstance, size int64
 	if n := len(instances); n > 0 {
 		open := instances[n-1]
 		frames, bytes := instanceLimits(r.cfg.OwnLimits)
+		if open.Bytes > bytes { // not left early, for want of instances
+			bytes = cmp.Or(r.cfg.OwnLimits.Instance.Bytes, 64<<20)
+		}
 		if !open.Sealed && open.Last-open.First+1 < uint64(frames) && size <= bytes-open.Bytes {
 			use, older = use.plus(r.used[open.Index]), instances[:n-1]
 		}

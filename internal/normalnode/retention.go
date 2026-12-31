@@ -463,6 +463,11 @@ func (t *gcTrim) run(ctx context.Context, in delivery.Input, src *segment.Origin
 	if t.g.repl != nil {
 		pins = append(pins, t.g.repl.order.certificates.pins(t.stream())...)
 	}
+	last, err := t.certificatePin(ctx, src)
+	if err != nil {
+		return false, err
+	}
+	pins = append(pins, last...)
 	d, err := t.decide(ctx, in, src, pins, p)
 	if err != nil || d.through == 0 {
 		return false, err
