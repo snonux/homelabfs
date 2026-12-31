@@ -64,6 +64,9 @@ func lookAt(lag admin.ReplicationLag, node string, others []string) look {
 	if len(lag.Marked) != 0 || lag.MarkedUnread != "" {
 		hold("%d journals on its disk have a mark or a note of a loss %s", len(lag.Marked), lag.MarkedUnread)
 	}
+	if lag.EarlierUnknown != "" {
+		hold("it does not know all of its earlier journals: %s", lag.EarlierUnknown)
+	}
 	if lag.NotInstalled != nil {
 		hold("no authority: %s", lag.NotInstalled.Reason)
 	}

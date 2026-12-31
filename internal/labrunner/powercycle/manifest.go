@@ -45,6 +45,7 @@ const (
 	Status   = "status"   // a daemon's answer to replication-lag, as it is
 	Takeover = "takeover" // takeover-start --cold at the leader, as it is
 	Join     = "join"     // brings the sequencer's node the files of takeover-base
+	Plan     = "plan"     // takeover-plan at the leader, with the names that takeover has, as it is
 )
 
 // Target is one thing that the harness may touch, with every command that it may give there. A command is run without a shell.
@@ -71,14 +72,22 @@ type Limits struct {
 
 // Manifest is what a person reviewed for one power-off and the start behind it. Its hash is in the state from the first step on.
 type Manifest struct {
-	Version    int      `json:"version"`
-	Disposable bool     `json:"disposable"`
-	Run        string   `json:"run"`
-	Volume     string   `json:"volume"`
-	StateDir   string   `json:"state_dir"` // outside of the cluster
-	Seconds    int      `json:"seconds"`   // for one call of the harness
-	Limits     Limits   `json:"limits"`
-	Targets    []Target `json:"targets"`
+	Version    int    `json:"version"`
+	Disposable bool   `json:"disposable"`
+	Run        string `json:"run"`
+	Volume     string `json:"volume"`
+	StateDir   string `json:"state_dir"` // outside of the cluster
+	Seconds    int    `json:"seconds"`   // for one call of the harness
+	Limits     Limits `json:"limits"`
+	// Files are the programs and scripts on this machine that the commands run, but for those of the system. Each is compared before it runs.
+	Files   []File   `json:"files,omitempty"`
+	Targets []Target `json:"targets"`
+}
+
+// File is one file of this machine that a person reviewed.
+type File struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
 }
 
 const (
@@ -90,7 +99,7 @@ const (
 var (
 	nameRule = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
 	// forbidden is a lint, not a proof: a command can call a script that does any of this.
-	forbidden = regexp.MustCompile(`(?i)\bkill\s+(-s\s+)?-?(9|KILL|SIGKILL)\b|\bumount\s+(-\S+\s+)*-\w*[fl]|\bvm\s+(-\S+\s+)*poweroff\b|\bpoweroff\s+(-\S+\s+)*-\w*f|\bdestroy\b|\breset\b|\bsystem_reset\b|\bf3sctl\b|\bapc(upsd|access|test)\b|\bshelly\b|\bzpool\s+export\s+-f`)
+	forbidden = regexp.MustCompile(`(?i)\b(p?kill|killall)\s+(-\S+\s+)*-?(9|KILL|SIGKILL)\b|\bumount\s+(-\S+\s+)*-(\w*[fl]|-force|-lazy)|\bvm\s+(-\S+\s+)*poweroff\b|\bpoweroff\s+(-\S+\s+)*-\w*f|\bdestroy\b|\breset\b|\bsystem_reset\b|\bf3sctl\b|\bapc(upsd|access|test)\b|\bshelly\b|\bzpool\s+export\s+-f`)
 	reserved  = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_-])(r2|rocky)($|[^A-Za-z0-9_-])`)
 )
 
@@ -99,7 +108,7 @@ var operations = map[Kind]struct{ must, may []string }{
 	Client:       {[]string{Observe, Stop, Start}, []string{Verify}},
 	Coordination: {[]string{Observe, Stop, Start}, nil},
 	Guest:        {[]string{Observe, Stop, Start}, nil},
-	Daemon:       {[]string{Observe, Stop, Start, Status}, []string{Takeover, Join}},
+	Daemon:       {[]string{Observe, Stop, Start, Status}, []string{Takeover, Plan, Join}},
 }
 
 // Hash is over the whole manifest.
@@ -147,6 +156,7 @@ func (m Manifest) Validate() error {
 		bad("%d targets are more than %d", len(m.Targets), maxTargets)
 	}
 	errs = append(errs, m.checkTargets()...)
+	errs = append(errs, m.checkFiles()...)
 	return errors.Join(errs...)
 }
 
@@ -185,6 +195,27 @@ func (m Manifest) checkTargets() (errs []error) {
 	return errs
 }
 
+// system are the folders whose programs come with the machine.
+var system = []string{"/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/"}
+
+func (m Manifest) checkFiles() (errs []error) {
+	has := map[string]bool{}
+	for _, f := range m.Files {
+		if raw, err := hex.DecodeString(f.SHA256); err != nil || len(raw) != sha256.Size || !filepath.IsAbs(f.Path) || filepath.Clean(f.Path) != f.Path || has[f.Path] {
+			errs = append(errs, fmt.Errorf("files: %q is no clean absolute path with a SHA-256, or is there twice", f.Path))
+		}
+		has[f.Path] = true
+	}
+	for _, t := range m.Targets {
+		for op, argv := range t.Commands {
+			if len(argv) != 0 && !has[argv[0]] && !slices.ContainsFunc(system, func(dir string) bool { return strings.HasPrefix(filepath.Clean(argv[0]), dir) }) {
+				errs = append(errs, fmt.Errorf("target %q: %s: files does not name %s", t.Name, op, argv[0]))
+			}
+		}
+	}
+	return errs
+}
+
 func (t Target) check() error {
 	var errs []error
 	if !nameRule.MatchString(t.Name) || reserved.MatchString(t.Name) {
@@ -197,7 +228,7 @@ func (t Target) check() error {
 	must := slices.Clone(ops.must)
 	switch {
 	case t.Kind == Daemon && t.Role == Leader:
-		must = append(must, Takeover)
+		must = append(must, Takeover, Plan)
 	case t.Kind == Daemon && t.Role == Sequencer:
 		must = append(must, Join)
 	case t.Kind == Daemon && t.Role == Partner:

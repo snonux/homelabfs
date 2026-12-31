@@ -2,7 +2,10 @@ package powercycle
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -92,12 +95,12 @@ func TestAnInterruptionAnywhere(t *testing.T) {
 			}
 			seen := map[string]bool{}
 			for _, d := range c.did {
-				if seen[d] && d != "verify user" && d != "join da" {
+				if seen[d] && d != "verify user" && d != "join da" && d != "start ga" {
 					t.Errorf("effect %d, happened %t: %s twice", at, happens, d)
 				}
 				seen[d] = true
 			}
-			if len(seen) != total {
+			if len(seen) != total-1 { // the guest of the sequencer starts twice
 				t.Errorf("effect %d, happened %t: %s", at, happens, c.order())
 			}
 		}
@@ -124,10 +127,7 @@ func TestNoDaemonStopsBeforeTheDrain(t *testing.T) {
 		"partner waits": func(_ string, l *admin.ReplicationLag) {
 			l.Transactions = &admin.Transactions{PartnerWait: &admin.PartnerWait{}}
 		},
-		"stopped": func(_ string, l *admin.ReplicationLag) { l.Takeover.Stopped = &admin.HeldAlso{} },
-		"attempt": func(_ string, l *admin.ReplicationLag) {
-			l.Takeover.Controller = &admin.TakeoverController{Attempt: "x"}
-		},
+		"stopped":          func(_ string, l *admin.ReplicationLag) { l.Takeover.Stopped = &admin.HeldAlso{} },
 		"no takeover":      func(_ string, l *admin.ReplicationLag) { l.Takeover.Restart = "x" },
 		"one replica":      func(_ string, l *admin.ReplicationLag) { l.Entries = l.Entries[:1] },
 		"never two passes": func(_ string, l *admin.ReplicationLag) { l.Passes = 7 },
@@ -159,7 +159,7 @@ func TestAWriteBehindTheDrain(t *testing.T) {
 		}
 	}
 	rep, err := r.Off(t.Context())
-	fails(t, rep, err, ErrWaiting, "it begins again: [dc: its journals went on]")
+	fails(t, rep, err, ErrWaiting, "the drain begins again: [the journals went on]")
 	if rep.Phase != Draining || rep.Drained || c.any(Client) || !c.up["da"] {
 		t.Fatalf("%+v", rep)
 	}
@@ -196,7 +196,7 @@ func TestADaemonThatWentDownBeforeTheDrain(t *testing.T) {
 		return nil
 	}
 	rep, err := c.runner().Off(t.Context())
-	fails(t, rep, err, ErrOperator, "db went down before the drain")
+	fails(t, rep, err, ErrOperator, "db went down before the first stop")
 	if !c.up["da"] || !c.up["dc"] {
 		t.Fatal("a daemon was stopped")
 	}
@@ -347,26 +347,28 @@ func TestStartsThatAreRefused(t *testing.T) {
 		rep, err := c.runner().On(t.Context())
 		fails(t, rep, err, ErrOperator, "has volume")
 	})
-	t.Run("the sequencer's guest comes up", func(t *testing.T) {
+	t.Run("the sequencer comes up by itself", func(t *testing.T) {
 		c := stopped(t)
 		c.after = func(x Target, op string) error {
 			if x.Name == "dc" && op == Start {
-				c.up["ga"] = true
+				c.up["da"] = true
 			}
 			return nil
 		}
 		rep, err := c.runner().On(t.Context())
-		fails(t, rep, err, ErrOperator, "ga is up")
+		fails(t, rep, err, ErrOperator, "da is up")
 	})
-	t.Run("the takeover asks for a stop", func(t *testing.T) {
-		c := stopped(t)
-		c.status = func(_ string, l *admin.ReplicationLag) {
-			if x := l.Takeover.Controller; x != nil && x.Attempt != "" {
-				x.Over, x.State, x.Approval = false, "WAITING", &admin.TakeoverApproval{Stop: true, File: "approval/x"}
+	t.Run("the takeover asks for the stop of another launch", func(t *testing.T) {
+		for _, a := range []admin.TakeoverApproval{{Stop: true, Node: nodeA, Launch: "ga-1"}, {Stop: true, Node: nodeB, Launch: "ga-2"}} {
+			c := stopped(t)
+			c.status = func(_ string, l *admin.ReplicationLag) {
+				if x := l.Takeover.Controller; x != nil && x.Attempt != "" {
+					x.Over, x.State, x.Approval = false, "WAITING", &a
+				}
 			}
+			rep, err := c.runner().On(t.Context())
+			fails(t, rep, err, ErrOperator, "the only stop here is that of launch ga-2 of ga")
 		}
-		rep, err := c.runner().On(t.Context())
-		fails(t, rep, err, ErrOperator, "asks for a stop")
 	})
 	t.Run("the takeover fails", func(t *testing.T) {
 		c := stopped(t)
@@ -379,6 +381,9 @@ func TestStartsThatAreRefused(t *testing.T) {
 		fails(t, rep, err, ErrOperator, "ended as ENDED")
 		// A person ends it with an attempt of their own, and the harness goes on behind that one.
 		c.status, c.attempt = nil, "another"
+		if c.starts["gb"] != 2 {
+			t.Fatal("the pair was started again")
+		}
 		c.did = nil
 		if rep := c.on(c.runner()); strings.Contains(c.order(), "takeover") || rep.Phase != Serving {
 			t.Fatal(c.order())
@@ -520,6 +525,224 @@ func TestCommandsEndInTime(t *testing.T) {
 	}
 }
 
+// Each word of the status that stands against a clean stop, alone.
+func TestEachWordHoldsTheDrain(t *testing.T) {
+	good := func() admin.ReplicationLag {
+		e := admin.LagEntry{ReplicaNode: nodeB, StreamOrigin: nodeA, StreamJournal: "j", OwedTail: 5, Through: 5, State: "CURRENT"}
+		f := e
+		f.ReplicaNode = nodeC
+		return admin.ReplicationLag{Enabled: true, Converged: true, EtcdGate: &admin.EtcdGate{State: "OPEN"}, Takeover: &admin.Takeover{}, Entries: []admin.LagEntry{e, f}}
+	}
+	others := []string{nodeB, nodeC}
+	if l := lookAt(good(), nodeA, others); len(l.holds) != 0 || len(l.tails) != 2 {
+		t.Fatalf("%+v", l)
+	}
+	for name, change := range map[string]func(*admin.ReplicationLag){
+		"enabled":       func(l *admin.ReplicationLag) { l.Enabled = false },
+		"stopped":       func(l *admin.ReplicationLag) { l.Stopped = "x" },
+		"converged":     func(l *admin.ReplicationLag) { l.Converged = false },
+		"cut":           func(l *admin.ReplicationLag) { l.LastPassCut = true },
+		"disconnected":  func(l *admin.ReplicationLag) { l.Disconnected = []string{nodeB} },
+		"more of them":  func(l *admin.ReplicationLag) { l.DisconnectedOmitted = 1 },
+		"omitted":       func(l *admin.ReplicationLag) { l.Omitted = 1 },
+		"copies":        func(l *admin.ReplicationLag) { l.Copies = make([]admin.RefusedCopy, 1) },
+		"more copies":   func(l *admin.ReplicationLag) { l.CopiesOmitted = 1 },
+		"marked":        func(l *admin.ReplicationLag) { l.Marked = make([]admin.MarkedJournal, 1) },
+		"more marked":   func(l *admin.ReplicationLag) { l.MarkedOmitted = 1 },
+		"marks unread":  func(l *admin.ReplicationLag) { l.MarkedUnread = "x" },
+		"earlier":       func(l *admin.ReplicationLag) { l.EarlierUnknown = "x" },
+		"not installed": func(l *admin.ReplicationLag) { l.NotInstalled = &admin.NotInstalled{} },
+		"no gate":       func(l *admin.ReplicationLag) { l.EtcdGate = nil },
+		"closed gate":   func(l *admin.ReplicationLag) { l.EtcdGate.State = "CLOSED" },
+		"partner wait":  func(l *admin.ReplicationLag) { l.Transactions = &admin.Transactions{PartnerWait: &admin.PartnerWait{}} },
+		"restart":       func(l *admin.ReplicationLag) { l.Transactions = &admin.Transactions{Restart: "x"} },
+		"no takeover":   func(l *admin.ReplicationLag) { l.Takeover = nil },
+		"stopped by it": func(l *admin.ReplicationLag) { l.Takeover.Stopped = &admin.HeldAlso{} },
+		"never again":   func(l *admin.ReplicationLag) { l.Takeover.Restart = "x" },
+		"an attempt":    func(l *admin.ReplicationLag) { l.Takeover.Controller = &admin.TakeoverController{Attempt: "x"} },
+		"state":         func(l *admin.ReplicationLag) { l.Entries[1].State = "UNKNOWN" },
+		"behind":        func(l *admin.ReplicationLag) { l.Entries[1].FramesBehind = 1 },
+		"through":       func(l *admin.ReplicationLag) { l.Entries[1].Through = 4 },
+		"hole":          func(l *admin.ReplicationLag) { l.Entries[1].FirstHole = 3 },
+		"one replica":   func(l *admin.ReplicationLag) { l.Entries = l.Entries[:1] },
+		"not its own":   func(l *admin.ReplicationLag) { l.Entries[1].StreamOrigin = nodeB },
+	} {
+		l := good()
+		change(&l)
+		if got := lookAt(l, nodeA, others); len(got.holds) == 0 {
+			t.Errorf("%s holds nothing", name)
+		}
+	}
+}
+
+func TestTwoPassesLieBetweenTheLooks(t *testing.T) {
+	at := func(passes uint64) map[string]look {
+		return map[string]look{nodeA: {passes: passes, tails: []Tail{{Origin: nodeA, Journal: "j", At: nodeB, Through: 5}}}}
+	}
+	for passes, want := range map[uint64]bool{6: false, 7: false, 8: false, 9: true} {
+		if _, ok := settled(at(7), at(passes)); ok != want {
+			t.Errorf("7 and %d: %t", passes, ok)
+		}
+	}
+}
+
+// What is wrong before the first effect stops nothing at all.
+func TestNothingStopsWithAWrongPlan(t *testing.T) {
+	for text, change := range map[string]func(*cluster){
+		"has volume": func(c *cluster) {
+			c.status = func(_ string, l *admin.ReplicationLag) { l.Takeover.Loaded.Volume = nodeA }
+		},
+		"does not serve": func(c *cluster) {
+			c.status = func(n string, l *admin.ReplicationLag) {
+				if n == nodeB {
+					l.EtcdGate.State = "CLOSED"
+				}
+			}
+		},
+		"no takeover is at work": func(c *cluster) {
+			c.status = func(n string, l *admin.ReplicationLag) {
+				if n == nodeC {
+					l.Takeover.Controller.State = "LOG_UNREADABLE"
+				}
+			}
+		},
+		"no takeover is at work: RUNNING x": func(c *cluster) {
+			c.status = func(n string, l *admin.ReplicationLag) {
+				if n == nodeC {
+					l.Takeover.Controller = &admin.TakeoverController{Attempt: "x", State: "RUNNING"}
+				}
+			}
+		},
+		"no takeover could follow": func(c *cluster) {
+			c.plan = func(p *admin.TakeoverPlan) error {
+				p.Blocks = []admin.PlanLine{{Name: "NO_ROOM_FOR_SUCCESSOR"}}
+				return errors.New("exit status 1")
+			}
+		},
+		"the roles are not those": func(c *cluster) {
+			c.plan = func(p *admin.TakeoverPlan) error { p.Found.A, p.Found.B = p.Found.B, p.Found.A; return nil }
+		},
+		"begins with a cluster that runs": func(c *cluster) { c.up["gb"] = false },
+	} {
+		c := newCluster(t)
+		change(c)
+		rep, err := c.runner().Off(t.Context())
+		if err == nil || !strings.Contains(err.Error(), text) || rep.Phase != Planned || len(c.did) != 0 {
+			t.Errorf("%s: %+v, %v, %s", text, rep, err, c.order())
+		}
+	}
+}
+
+// A guest that somebody started again between the calls is not stopped.
+func TestAGuestInAnotherLaunch(t *testing.T) {
+	c := newCluster(t)
+	r := c.runner()
+	r.Say = func(s string) {
+		if s == string(GuestStopping) {
+			c.starts["ga"]++
+		}
+	}
+	rep, err := r.Off(t.Context())
+	fails(t, rep, err, ErrOperator, "somebody started it")
+	if strings.Contains(c.order(), "stop ga") {
+		t.Fatal(c.order())
+	}
+}
+
+// The clients are let in only once the node that came back has all copies, and what nobody can say is not started.
+func TestWaitsOfTheStart(t *testing.T) {
+	c := newCluster(t)
+	c.off(c.runner())
+	c.after = func(x Target, op string) error {
+		if x.Name == "da" && op == Start {
+			c.written[nodeB] += 1e6
+		}
+		return nil
+	}
+	rep, err := c.runner().On(t.Context())
+	fails(t, rep, err, ErrWaiting, "not every copy is there yet")
+	if strings.Contains(c.order(), "start user") || rep.Phase != Returning {
+		t.Fatal(c.order())
+	}
+	c = newCluster(t)
+	c.off(c.runner())
+	c.after = func(x Target, op string) error {
+		if x.Name == "gb" {
+			c.seeing = func(x Target) (string, error) {
+				if x.Name == "gc" {
+					return "?", nil
+				}
+				return "", nil
+			}
+		}
+		return nil
+	}
+	rep, err = c.runner().On(t.Context())
+	fails(t, rep, err, ErrOperator, "nobody can say whether gc runs")
+	if strings.Contains(c.order(), "start gc") {
+		t.Fatal(c.order())
+	}
+}
+
+// The partner goes down in the takeover. A person starts it again and says so, and the harness goes on.
+func TestThePairGoesDownInTheTakeover(t *testing.T) {
+	c := newCluster(t)
+	c.off(c.runner())
+	waits := true
+	c.status = func(_ string, l *admin.ReplicationLag) {
+		if x := l.Takeover.Controller; waits && x != nil && x.Attempt != "" {
+			x.Over, x.State, x.Approval = false, "WAITING(survey)", nil
+		}
+	}
+	c.after = func(_ Target, op string) error {
+		if op == Takeover {
+			c.up["gb"], c.up["db"] = false, false
+		}
+		return nil
+	}
+	rep, err := c.runner().On(t.Context())
+	fails(t, rep, err, ErrOperator, "gb went down in the takeover")
+	c.up["gb"], c.up["db"], c.starts["gb"], waits = true, true, 3, false
+	rep, err = c.runner().On(t.Context())
+	if err != nil { // it may have finished by then, and else it asks
+		fails(t, rep, err, ErrOperator, "gb runs in launch gb-3, and was started in gb-2")
+	}
+	r := c.runner()
+	r.Again = []string{"gb"}
+	c.on(r)
+}
+
+func TestFilesAreTheReviewedOnes(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "observe")
+	write := func(text string) {
+		if err := os.WriteFile(file, []byte("#!/bin/sh\n"+text+"\n"), 0o700); err != nil { //nolint:gosec // it has to run
+			t.Fatal(err)
+		}
+	}
+	write("echo down")
+	m := manifest("/x")
+	m.Targets[0].Commands[Observe] = []string{file}
+	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "files does not name") {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(file) //nolint:gosec // written above
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	m.Files = []File{{file, hex.EncodeToString(sum[:])}}
+	if err := m.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := (Commands{m}).Run(t.Context(), m.Targets[0], Observe); err != nil || string(out) != "down\n" {
+		t.Fatalf("%q, %v", out, err)
+	}
+	write("echo up x")
+	if out, err := (Commands{m}).Run(t.Context(), m.Targets[0], Observe); !errors.Is(err, ErrChanged) || len(out) != 0 {
+		t.Fatalf("%q, %v", out, err)
+	}
+}
+
 func TestManifestsThatAreRefused(t *testing.T) {
 	if err := manifest("/x").Validate(); err != nil {
 		t.Fatal(err)
@@ -558,6 +781,11 @@ func TestManifestsThatAreRefused(t *testing.T) {
 		}
 	}
 	m := manifest("/x")
+	m.Files = []File{{"/usr/local/sbin/vm", "00"}}
+	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "files:") {
+		t.Fatal(err)
+	}
+	m = manifest("/x")
 	m.Targets[4].Commands[Stop] = []string{"/usr/bin/ssh", "ga", "shutdown -p now"}
 	if err := m.Validate(); err != nil {
 		t.Fatal(err)
@@ -590,7 +818,8 @@ func TestTheCommandLine(t *testing.T) {
 	if !errors.Is(err, ErrOperator) || !strings.Contains(out.String(), `"complete": false`) {
 		t.Fatalf("%s, %v", out.String(), err)
 	}
-	if err := CLI(t.Context(), []string{"power-status", "-manifest", file}, &out, &said); err != nil {
+	out.Reset()
+	if err := CLI(t.Context(), []string{"power-status", "-manifest", file}, &out, &said); err != nil || !strings.Contains(out.String(), `"complete": false`) {
 		t.Fatal(err)
 	}
 }

@@ -38,6 +38,7 @@ type cluster struct {
 	before  func(t Target, op string) (bool, error) // false: the command has no effect
 	after   func(t Target, op string) error
 	status  func(node string, l *admin.ReplicationLag)
+	plan    func(p *admin.TakeoverPlan) error
 	seeing  func(t Target) (string, error) // instead of the state
 	lag     int                            // frames that a pass copies, 0 for all
 }
@@ -67,7 +68,7 @@ func manifest(dir string) Manifest {
 			{Name: "gc", Kind: Guest, Node: nodeC, Commands: ops("gc")},
 			{Name: "da", Kind: Daemon, Node: nodeA, Role: Sequencer, Commands: ops("da", Status, Join)},
 			{Name: "db", Kind: Daemon, Node: nodeB, Role: Partner, Commands: ops("db", Status)},
-			{Name: "dc", Kind: Daemon, Node: nodeC, Role: Leader, Commands: ops("dc", Status, Takeover)},
+			{Name: "dc", Kind: Daemon, Node: nodeC, Role: Leader, Commands: ops("dc", Status, Takeover, Plan)},
 		}}
 }
 
@@ -96,8 +97,15 @@ func (c *cluster) Sleep(ctx context.Context, d time.Duration) error {
 		}
 	}
 	if c.attempt != "" && !c.over {
-		c.steps++
-		c.over = c.steps > 4
+		switch {
+		case c.steps < 3:
+			c.steps++
+		case c.starts["ga"] == 1: // nothing proves how the launch before the power-off ended
+		case c.up["ga"]:
+			c.up["ga"] = false // approved, and the broker stopped it
+		default:
+			c.over = true
+		}
 	}
 	return ctx.Err()
 }
@@ -136,6 +144,14 @@ func (c *cluster) Run(ctx context.Context, t Target, op string) ([]byte, error) 
 		return fmt.Appendf(nil, "up %s-%d\n", t.Name, c.starts[t.Name]), nil
 	case Status:
 		return c.says(t)
+	case Plan:
+		p := admin.TakeoverPlan{Found: admin.TakeoverFound{Node: t.Node, Installed: true, A: &admin.PlanLaunch{Node: nodeA}, B: &admin.PlanLaunch{Node: nodeB}}}
+		err := error(nil)
+		if c.plan != nil {
+			err = c.plan(&p)
+		}
+		raw, _ := json.Marshal(p)
+		return raw, err
 	}
 	if c.before != nil {
 		if does, err := c.before(t, op); !does {
@@ -198,14 +214,14 @@ func (c *cluster) rules(t Target, op string) {
 		if !c.any(Coordination) {
 			bad("without coordination")
 		}
-		if t.Node == nodeA && !c.over {
+		if t.Name == "da" && !c.over {
 			bad("before the pair has taken over")
 		}
 		if t.Name == "da" && !c.joined {
 			bad("without the files of the new authority")
 		}
 	case "daemon takeover":
-		if c.up["ga"] || !c.up["db"] || !c.up["dc"] {
+		if c.up["da"] || !c.up["db"] || !c.up["dc"] {
 			bad("without the pair, or beside the former sequencer")
 		}
 	case "client start":
@@ -227,6 +243,9 @@ func (c *cluster) says(t Target) ([]byte, error) {
 			l.Takeover.Controller = &admin.TakeoverController{Attempt: c.attempt, State: "RUNNING", Step: fmt.Sprint("S", c.steps), Over: c.over}
 			if c.over {
 				l.Takeover.Controller.State = "FINISHED"
+			} else if c.steps == 3 && (c.up["ga"] || c.starts["ga"] == 1) {
+				l.Takeover.Controller.State = "WAITING(approval)"
+				l.Takeover.Controller.Approval = &admin.TakeoverApproval{File: "approval/x-2", Stop: true, Node: nodeA, Launch: fmt.Sprint("ga-", c.starts["ga"])}
 			}
 		}
 	}
@@ -253,7 +272,7 @@ func (c *cluster) order() string { return strings.Join(c.did, ", ") }
 
 const (
 	offOrder = "stop user, stop user2, stop da, stop db, stop dc, stop e0, stop e1, stop ga, stop gb, stop gc"
-	onOrder  = "start e0, start e1, start gb, start gc, start db, start dc, takeover dc, start ga, join da, start da, start user, verify user, start user2"
+	onOrder  = "start e0, start e1, start gb, start gc, start ga, start db, start dc, takeover dc, start ga, join da, start da, start user, verify user, start user2"
 )
 
 func (c *cluster) off(r *Runner) Report {

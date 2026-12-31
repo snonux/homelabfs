@@ -48,6 +48,9 @@ func (c *CatchUp) AdminReplicationLag(context.Context) (admin.ReplicationLag, er
 	c.unmet(&lag, r, seen.Lag)
 	lag.Retention, lag.Ledger = c.adminRetention(r), c.repl.adminLedger()
 	lag.AdmissionFull, lag.Transactions = c.repl.AdmissionDenied(), c.repl.adminTransactions()
+	if r.unknown != nil {
+		lag.EarlierUnknown = cutText(r.unknown.Error())
+	}
 	if r.receiver != nil {
 		c.mu.RLock()
 		refused := c.refusedCopies(r)

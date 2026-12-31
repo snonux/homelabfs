@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
@@ -60,8 +61,10 @@ type State struct {
 	// Cut is there once the drain was complete. Unclean says why the stop is no clean one all the same.
 	Cut     *Cut     `json:"cut,omitempty"`
 	Unclean []string `json:"unclean,omitempty"`
-	// Before is the attempt that the leader knew before the cold start, and Attempt the one of the cold start.
-	Before   *string  `json:"before,omitempty"`
+	// Now is the launch of each guest behind the power-off.
+	Now map[string]string `json:"now,omitempty"`
+	// Before is the attempt that the leader knew at the beginning, and Attempt the one of the cold start.
+	Before   string   `json:"before,omitempty"`
 	Attempt  string   `json:"attempt,omitempty"`
 	Verified []string `json:"verified,omitempty"`
 	Notes    []string `json:"notes,omitempty"`
@@ -98,7 +101,7 @@ func openStore(m Manifest, now time.Time, create bool) (*store, error) {
 	err = labrunner.ReadJSON(s.path, &s.State)
 	switch {
 	case errors.Is(err, os.ErrNotExist) && create:
-		s.State = State{Version: 1, Manifest: hash, Run: m.Run, Phase: Planned, Since: now, Ran: map[string]string{}}
+		s.State = State{Version: 1, Manifest: hash, Run: m.Run, Phase: Planned, Since: now, Ran: map[string]string{}, Now: map[string]string{}}
 		err = s.save()
 	case err == nil && (s.Version != 1 || s.Manifest != hash || s.Run != m.Run):
 		err = fmt.Errorf("%w: %s", ErrOther, s.path)
@@ -132,4 +135,9 @@ func (s *store) tries(op, target string) (n int) {
 		}
 	}
 	return n
+}
+
+// did says whether this step showed its effect in an earlier call or in this one.
+func (s *store) did(op, target string) bool {
+	return slices.ContainsFunc(s.Steps, func(d Done) bool { return d.Op == op && d.Target == target && d.Saw != "" })
 }

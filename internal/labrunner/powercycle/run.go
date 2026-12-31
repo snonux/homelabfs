@@ -98,6 +98,7 @@ func (r *Runner) begin(create bool) error {
 		if !slices.ContainsFunc(r.Manifest.Targets, func(t Target) bool { return t.Name == name }) {
 			return errors.Join(fmt.Errorf("no target has the name %q", name), s.close())
 		}
+		delete(r.Now, name) // what runs there now is what the person started
 		for i := range r.Steps {
 			if r.Steps[i].Target == name && r.Steps[i].Saw == "" {
 				r.Steps[i].Aside = true
@@ -199,6 +200,11 @@ func (r *Runner) brings(ctx context.Context, t Target, op string, limit int) (se
 	bounded, cancel := context.WithTimeout(ctx, seconds(limit))
 	_, failed := r.Executor.Run(bounded, t, op)
 	cancel()
+	if failed != nil && want { // it says so at once, as without the grant of a person, and what it began all the same shows soon
+		if soon := r.Clock.Now().Add(seconds(r.Manifest.Limits.Observe)); soon.Before(end) {
+			end = soon
+		}
+	}
 	done, err := r.until(ctx, int(end.Sub(r.Clock.Now()).Seconds()), func() bool { now = r.observe(ctx, t); return is(now) })
 	last := &r.Steps[len(r.Steps)-1]
 	last.Ended = r.Clock.Now()
@@ -277,13 +283,16 @@ func (r *Runner) against(looks map[string]look) (out []string) {
 
 // report is how the call ended, with a last look at every target.
 func (r *Runner) report(ctx context.Context, last Phase, err error) (Report, error) {
-	rep := Report{Run: r.Run, Phase: r.Phase, Complete: err == nil && r.Phase == last, Drained: r.Cut != nil && len(r.Unclean) == 0, Unclean: r.Unclean,
+	behind := !slices.Contains([]Phase{Planned, Quiescing, Draining}, r.Phase)
+	rep := Report{Run: r.Run, Phase: r.Phase, Complete: err == nil && r.Phase == last, Drained: behind && r.Cut != nil && len(r.Unclean) == 0, Unclean: r.Unclean,
 		Up: []string{}, Down: []string{}, Unknown: []string{}, Verified: r.Verified, Notes: r.Notes}
 	if err != nil {
 		rep.Why = err.Error()
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*seconds(r.Manifest.Limits.Observe)) // for all of them: what did not answer by then is unknown
+	defer cancel()
 	for _, t := range r.Manifest.Targets {
-		switch s := r.observe(context.WithoutCancel(ctx), t); {
+		switch s := r.observe(ctx, t); {
 		case !s.known:
 			rep.Unknown = append(rep.Unknown, t.Name)
 		case s.up:
@@ -300,7 +309,11 @@ func (r *Runner) Look(ctx context.Context) (Report, error) {
 	if err := r.begin(false); err != nil {
 		return Report{}, err
 	}
-	return r.report(ctx, r.Phase, nil)
+	last := Stopped
+	if r.Phase == Serving {
+		last = Serving
+	}
+	return r.report(ctx, last, nil)
 }
 
 func (r *Runner) note(text string) {

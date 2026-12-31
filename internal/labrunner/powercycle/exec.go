@@ -3,10 +3,14 @@ package powercycle
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -36,6 +40,13 @@ func (c Commands) Run(ctx context.Context, t Target, op string) ([]byte, error) 
 	if len(argv) == 0 {
 		return nil, fmt.Errorf("%w: %s of %s %q", ErrTarget, op, t.Kind, t.Name)
 	}
+	for _, f := range c.Manifest.Files {
+		if slices.Contains(argv, f.Path) {
+			if err := f.check(); err != nil {
+				return nil, err
+			}
+		}
+	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // a person reviewed the manifest, and its hash is given with the call
 	cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/usr/local/sbin", "HOME=" + os.Getenv("HOME")}
 	if sock := os.Getenv("SSH_AUTH_SOCK"); sock != "" {
@@ -57,6 +68,25 @@ func (c Commands) Run(ctx context.Context, t Target, op string) ([]byte, error) 
 		err = fmt.Errorf("%w: %s", err, text)
 	}
 	return out.Bytes(), err
+}
+
+// ErrChanged is a file that is another one than a person reviewed.
+var ErrChanged = errors.New("the file is not the reviewed one")
+
+func (f File) check() error {
+	r, err := os.Open(f.Path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = r.Close() }()
+	h := sha256.New()
+	if _, err := io.Copy(h, r); err != nil {
+		return err
+	}
+	if hex.EncodeToString(h.Sum(nil)) != strings.ToLower(f.SHA256) {
+		return fmt.Errorf("%w: %s", ErrChanged, f.Path)
+	}
+	return nil
 }
 
 // limited keeps the first bytes, and takes the rest without an error: a program that says much still ends.

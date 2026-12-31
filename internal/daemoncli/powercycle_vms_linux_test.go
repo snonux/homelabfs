@@ -3,9 +3,12 @@ package daemoncli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -33,9 +36,15 @@ func (x *takeoverVMs) powerManifest(c, state string) powercycle.Manifest {
 	if err != nil {
 		x.t.Fatal(err)
 	}
+	raw, err := os.ReadFile(script) //nolint:gosec // of this repository
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
 	on := func(m int, text string) []string { return []string{script, "ssh", x.names[m], text} }
 	here := []string{"/usr/bin/false"} // this process does it
 	m := powercycle.Manifest{Version: 1, Disposable: true, Run: uuidN(201).String(), Volume: x.volume.String(), StateDir: state, Seconds: 3 * 60 * 60,
+		Files:  []powercycle.File{{Path: script, SHA256: hex.EncodeToString(sum[:])}},
 		Limits: powercycle.Limits{Observe: 60, Client: 300, Drain: 300, Daemon: 300, Coordination: 60, Guest: 120, GuestStart: 900, Recover: 3600, Copies: 900}}
 	m.Targets = append(m.Targets, powercycle.Target{Name: "client", Kind: powercycle.Client, Commands: map[string][]string{
 		powercycle.Observe: on(3, "if mountpoint -q "+c+"; then echo up mounted; else echo down; fi"),
@@ -59,6 +68,7 @@ func (x *takeoverVMs) powerManifest(c, state string) powercycle.Manifest {
 			daemon[powercycle.Join] = here
 		case powercycle.Leader:
 			daemon[powercycle.Takeover] = on(n, x.program()+"takeover-start"+x.named()+" --cold")
+			daemon[powercycle.Plan] = on(n, x.program()+"takeover-plan"+x.named())
 		}
 		m.Targets = append(m.Targets, powercycle.Target{Name: "daemon-" + x.names[n], Kind: powercycle.Daemon, Node: node, Role: role, Commands: daemon},
 			powercycle.Target{Name: x.names[n], Kind: powercycle.Guest, Node: node, Commands: map[string][]string{
@@ -68,7 +78,7 @@ func (x *takeoverVMs) powerManifest(c, state string) powercycle.Manifest {
 }
 
 func (p *vmPower) Run(ctx context.Context, t powercycle.Target, op string) (out []byte, err error) {
-	if op != powercycle.Observe && op != powercycle.Status {
+	if op != powercycle.Observe && op != powercycle.Status && op != powercycle.Plan {
 		p.did = append(p.did, op+" "+t.Name)
 		if p.behind != nil {
 			defer func() { p.behind(op + " " + t.Name) }()
@@ -144,22 +154,26 @@ func (p *vmPower) newFiles(m int) error {
 	return nil
 }
 
-// approvesAll is the carrier between the leader and the fence broker, and the person who approves what the attempt asks for. None of it is a stop.
+// approvesAll is the carrier between the leader and the fence broker, and the person who approves what the attempt asks for. The one stop is that
+// of the guest of the former sequencer, in the launch that the harness gave it a moment ago.
 func (p *vmPower) approvesAll(attempt string) {
 	ctx, cancel := context.WithCancel(p.t.Context())
 	defer cancel()
 	p.person.Go(func() { p.carries(ctx, p.at, p.fence()) })
-	did := map[string]bool{}
+	did, stops := map[string]bool{}, 0
 	p.comesTo(attempt, "the end", func(c *admin.TakeoverController) bool {
 		if a := c.Approval; a != nil && !did[a.File] {
 			did[a.File] = true
 			if a.Stop {
-				p.t.Errorf("a stop is to be approved: %+v", a)
+				stops++
 			}
 			p.approves(*a, attempt)
 		}
 		return c.Over
 	})
+	if stops != 1 {
+		p.t.Errorf("%d stops were approved", stops)
+	}
 }
 
 // A Linux client writes through a mount, and the whole cluster is powered off and on again in order by the harness of hfs-lab: the client ends
@@ -207,7 +221,7 @@ func TestLabPowerCycleThreeVMs(t *testing.T) {
 		t.Errorf("nobody compared what the client wrote: %+v", rep)
 	}
 	want := []string{"stop client", "stop " + first, "stop daemon-" + x.names[1], "stop daemon-" + x.names[2], "stop etcd", "stop " + x.names[0], "stop " + x.names[1], "stop " + x.names[2],
-		"start etcd", "start " + x.names[1], "start " + x.names[2], "start daemon-" + x.names[1], "start daemon-" + x.names[2], "takeover daemon-" + x.names[2], "start " + x.names[0], "join " + first,
+		"start etcd", "start " + x.names[1], "start " + x.names[2], "start " + x.names[0], "start daemon-" + x.names[1], "start daemon-" + x.names[2], "takeover daemon-" + x.names[2], "start " + x.names[0], "join " + first,
 		"start " + first, "start client", "verify client"}
 	if got := strings.Join(p.did, ", "); got != strings.Join(want, ", ") {
 		t.Errorf("the order was %s", got)

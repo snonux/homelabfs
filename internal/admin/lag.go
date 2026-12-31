@@ -48,8 +48,10 @@ type ReplicationLag struct {
 	// every node and whatever its keys are; CopiesOmitted counts those that did not fit.
 	Copies        []RefusedCopy `json:"refused_copies,omitempty"`
 	CopiesOmitted int           `json:"refused_copies_omitted,omitempty"`
-	Etcd          *EtcdWatch    `json:"etcd,omitempty"`
-	EtcdGate      *EtcdGate     `json:"etcd_gate,omitempty"`
+	// EarlierUnknown is why this node does not know every earlier journal of its own: Entries lack those then.
+	EarlierUnknown string     `json:"earlier_unknown,omitempty"`
+	Etcd           *EtcdWatch `json:"etcd,omitempty"`
+	EtcdGate       *EtcdGate  `json:"etcd_gate,omitempty"`
 	// NotInstalled is there with all_origin_takeover while no authority is installed.
 	NotInstalled *NotInstalled `json:"not_installed,omitempty"`
 	// Marked are the journals on this node's disk that have the note of a loss or a mark, the

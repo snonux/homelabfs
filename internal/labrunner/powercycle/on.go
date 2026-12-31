@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/admin"
 )
@@ -18,7 +19,7 @@ func loaded(lag admin.ReplicationLag) string {
 	return lag.Takeover.Loaded.Volume
 }
 
-// On starts the coordination, then the two nodes that make the pair, has the leader take the volume over (a cold start), brings the third node
+// On starts the coordination, then the guests and the two daemons that make the pair, has the leader take the volume over (a cold start), brings the third node
 // back, and opens the clients last. No client is opened before the volume serves.
 func (r *Runner) On(ctx context.Context) (Report, error) {
 	if err := r.begin(false); err != nil {
@@ -75,11 +76,20 @@ func (r *Runner) boots(ctx context.Context, d Target) error {
 	if s.id == r.Ran[g.Name] {
 		return fmt.Errorf("%w: %s runs in launch %s, which is the one before the power-off", ErrOperator, g.Name, s.id)
 	}
-	return nil
+	if r.Now[g.Name] == s.id {
+		return nil
+	}
+	if r.Now == nil {
+		r.Now = map[string]string{}
+	}
+	r.Now[g.Name] = s.id
+	return r.save()
 }
 
+// startsPair starts the guest of the former sequencer too, but not its daemon. Nobody saw how its launch before the power-off ended, and only a later
+// start by the launch guard proves that it did. The takeover then has the fence broker stop the new launch, which no daemon ran in.
 func (r *Runner) startsPair(ctx context.Context) error {
-	for _, role := range []string{Partner, Leader} {
+	for _, role := range []string{Partner, Leader, Sequencer} {
 		if err := r.boots(ctx, r.Manifest.daemon(role)); err != nil {
 			return err
 		}
@@ -91,6 +101,30 @@ func (r *Runner) startsPair(ctx context.Context) error {
 		}
 		if err := r.hasItsPart(ctx, t); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// pairLives says whether the two nodes of the takeover run in the launches that this start gave them. What ended there does not come back by itself.
+func (r *Runner) pairLives(ctx context.Context) error {
+	for _, role := range []string{Partner, Leader} {
+		d := r.Manifest.daemon(role)
+		g := r.Manifest.guest(d.Node)
+		s := r.observe(ctx, g)
+		switch {
+		case s.known && !s.up:
+			return fmt.Errorf("%w: %s went down in the takeover", ErrOperator, g.Name)
+		case s.known && r.Now[g.Name] == "": // a person started it, and said so
+			r.Now[g.Name] = s.id
+			if err := r.save(); err != nil {
+				return err
+			}
+		case s.known && s.id != r.Now[g.Name]:
+			return fmt.Errorf("%w: %s runs in launch %s, and was started in %s", ErrOperator, g.Name, s.id, r.Now[g.Name])
+		}
+		if s := r.observe(ctx, d); s.known && !s.up {
+			return fmt.Errorf("%w: %s went down in the takeover", ErrOperator, d.Name)
 		}
 	}
 	return nil
@@ -127,12 +161,16 @@ func (r *Runner) hasItsPart(ctx context.Context, t Target) error {
 
 // recovers gives the one command of the cold start, once, and follows the attempt. The approvals are for a person, and are only named here.
 func (r *Runner) recovers(ctx context.Context) error {
-	leader, lost := r.Manifest.daemon(Leader), r.Manifest.guest(r.Manifest.daemon(Sequencer).Node)
-	if c, err := r.controller(ctx, leader); err == nil && r.Before != nil && c.Attempt != *r.Before && c.Over && c.State == "FINISHED" {
-		return r.finished(c) // the guest of the sequencer may run by now
+	leader, sequencer := r.Manifest.daemon(Leader), r.Manifest.daemon(Sequencer)
+	lost := r.Manifest.guest(sequencer.Node)
+	if c, err := r.controller(ctx, leader); err == nil && r.ours(c) && c.Over && c.State == "FINISHED" {
+		return r.finished(c)
 	}
-	if s := r.observe(ctx, lost); !s.known || s.up {
-		return fmt.Errorf("%w: %s is %s; it stays down until the pair has taken over", ErrOperator, lost.Name, s)
+	if err := r.pairLives(ctx); err != nil {
+		return err
+	}
+	if s := r.observe(ctx, sequencer); !s.known || s.up {
+		return fmt.Errorf("%w: %s is %s; it stays down until the pair has taken over", ErrOperator, sequencer.Name, s)
 	}
 	if err := r.begins(ctx, leader); err != nil {
 		return err
@@ -143,7 +181,8 @@ func (r *Runner) recovers(ctx context.Context) error {
 		c, err := r.controller(ctx, leader)
 		if err != nil {
 			last = err.Error()
-			return false
+			end = r.pairLives(ctx)
+			return end != nil
 		}
 		last = c.Step + " " + c.State
 		if a := c.Approval; a != nil {
@@ -151,8 +190,8 @@ func (r *Runner) recovers(ctx context.Context) error {
 			if a.Refused != "" {
 				last += "; the last one does not count: " + a.Refused
 			}
-			if a.Stop {
-				end = fmt.Errorf("%w: a cold start behind a power-off stops nobody, and this attempt asks for a stop: %s", ErrOperator, last)
+			if a.Stop && (a.Node != sequencer.Node || a.Launch != r.Now[lost.Name]) {
+				end = fmt.Errorf("%w: the only stop here is that of launch %s of %s: %s", ErrOperator, r.Now[lost.Name], lost.Name, last)
 				return true
 			}
 		}
@@ -160,10 +199,14 @@ func (r *Runner) recovers(ctx context.Context) error {
 			said = last
 			r.say("takeover %s: %s", c.Attempt, last)
 		}
-		if c.Over && c.State != "FINISHED" {
+		switch {
+		case c.Over && c.State != "FINISHED":
 			end = fmt.Errorf("%w: attempt %s ended as %s: %s", ErrOperator, c.Attempt, c.State, c.Detail)
-		} else if c.Over {
+		case c.Over:
 			end = r.finished(c)
+		case strings.HasPrefix(c.State, "WAITING"):
+			end = r.pairLives(ctx) // the partner can be what is waited for
+			return end != nil
 		}
 		return c.Over
 	})
@@ -174,6 +217,11 @@ func (r *Runner) recovers(ctx context.Context) error {
 		return fmt.Errorf("%w: the takeover goes on by itself: %s", ErrWaiting, last)
 	}
 	return end
+}
+
+// ours is an attempt that began since the power-off, by this harness or by a person.
+func (r *Runner) ours(c *admin.TakeoverController) bool {
+	return c.Attempt != "" && c.Attempt != r.Before
 }
 
 // left is limit, or the time that is left of this call.
@@ -204,29 +252,11 @@ func (r *Runner) begins(ctx context.Context, leader Target) error {
 		return err
 	}
 	last := errors.New("no status")
-	if r.Before == nil {
-		done, err := r.until(ctx, r.Manifest.Limits.Daemon, func() bool {
-			var c *admin.TakeoverController
-			if c, last = r.controller(ctx, leader); last == nil {
-				r.Before = &c.Attempt
-			}
-			return last == nil
-		})
-		if err != nil {
-			return err
-		}
-		if !done {
-			return fmt.Errorf("%w: %w", ErrWaiting, last)
-		}
-		if err := r.save(); err != nil {
-			return err
-		}
-	}
 	done, err := r.until(ctx, r.Manifest.Limits.Daemon, func() bool {
 		if c, err := r.controller(ctx, leader); err != nil {
 			last = err
 			return false
-		} else if c.Attempt != *r.Before {
+		} else if r.ours(c) {
 			r.Attempt = c.Attempt
 			return true
 		}
@@ -251,7 +281,8 @@ func (r *Runner) begins(ctx context.Context, leader Target) error {
 	return r.save()
 }
 
-// returns brings the node of the former sequencer back, which keeps copies from now on, and waits until it has all of them.
+// returns brings the node of the former sequencer back, whose guest the broker stopped: its start command needs the grant of a person first. The node
+// keeps copies from now on, and waits until it has all of them.
 func (r *Runner) returns(ctx context.Context) error {
 	t := r.Manifest.daemon(Sequencer)
 	if err := r.boots(ctx, t); err != nil {
@@ -272,15 +303,22 @@ func (r *Runner) returns(ctx context.Context) error {
 	}
 	pair := []Target{r.Manifest.daemon(Partner), r.Manifest.daemon(Leader)}
 	var held []string
+	var dead error
 	done, err := r.until(ctx, r.left(r.Manifest.Limits.Copies), func() bool {
 		held = r.against(r.looks(ctx, pair))
-		return len(held) == 0
+		if len(held) != 0 {
+			dead = r.pairLives(ctx)
+		}
+		return len(held) == 0 || dead != nil
 	})
 	if err != nil {
 		return err
 	}
 	if !done {
 		return fmt.Errorf("%w: not every copy is there yet: %v", ErrWaiting, held)
+	}
+	if dead != nil {
+		return dead
 	}
 	r.say("all three nodes have every write")
 	return nil
