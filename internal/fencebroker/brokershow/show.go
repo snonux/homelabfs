@@ -60,11 +60,11 @@ func (r *report) line(what, format string, a ...any) {
 
 // Show prints what read returns and what a run of the broker would do with it. read
 // must be filestore.Read, which compares the copy. now is asked after the read: a broker may have
-// written meanwhile, and that record must not look newer than the time. The error is a Status, that of read, or
-// that of out.
-func Show(out io.Writer, read func() (fencebroker.Reader, error), now func() time.Time) error {
+// written meanwhile, and that record must not look newer than the time. kernel says which machine and boot this is, as a broker here would be
+// told; nil is not known. The error is a Status, that of read, or that of out.
+func Show(out io.Writer, read func() (fencebroker.Reader, error), now func() time.Time, kernel func() (fencebroker.Kernel, error)) error {
 	r := &report{out: out}
-	status, err := r.show(read, now)
+	status, err := r.show(read, now, kernel)
 	if r.err != nil {
 		return r.err
 	}
@@ -77,7 +77,7 @@ func Show(out io.Writer, read func() (fencebroker.Reader, error), now func() tim
 	return nil
 }
 
-func (r *report) show(read func() (fencebroker.Reader, error), clock func() time.Time) (Status, error) {
+func (r *report) show(read func() (fencebroker.Reader, error), clock func() time.Time, kernel func() (fencebroker.Kernel, error)) (Status, error) {
 	s, err := read()
 	now := clock()
 	switch {
@@ -114,6 +114,7 @@ func (r *report) show(read func() (fencebroker.Reader, error), clock func() time
 		r.line("open", "nothing")
 	}
 	r.start(now.Before(newest), refused, open)
+	r.launches(s, allow, kernel, open, refused)
 	if len(refused) > 0 {
 		r.line("", "%s", storeCheck)
 		status = StatusRecords

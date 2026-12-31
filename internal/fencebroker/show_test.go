@@ -59,7 +59,7 @@ func (s *shown) close() {
 
 func (s *shown) show() (string, error) {
 	var out bytes.Buffer
-	err := brokershow.Show(&out, func() (fencebroker.Reader, error) { return filestore.ReadUnprivileged(s.dir, s.copyDir) }, s.Now)
+	err := brokershow.Show(&out, func() (fencebroker.Reader, error) { return filestore.ReadUnprivileged(s.dir, s.copyDir) }, s.Now, nil)
 	return out.String(), err
 }
 
@@ -286,7 +286,7 @@ func TestShowDisturbsNoBroker(t *testing.T) {
 						return
 					default:
 						// A broker that is only working is never shown as damage.
-						if err := brokershow.Show(new(bytes.Buffer), func() (fencebroker.Reader, error) { return filestore.ReadUnprivileged(s.dir, s.copyDir) }, s.Now); err != nil &&
+						if err := brokershow.Show(new(bytes.Buffer), func() (fencebroker.Reader, error) { return filestore.ReadUnprivileged(s.dir, s.copyDir) }, s.Now, nil); err != nil &&
 							!errors.Is(err, brokershow.StatusOpen) && !errors.Is(err, filestore.ErrBusy) {
 							t.Errorf("beside a working broker: %v", err)
 						}

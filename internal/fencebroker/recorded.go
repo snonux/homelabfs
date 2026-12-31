@@ -62,7 +62,7 @@ func (b *Broker) recordedEnd(v vmRecords, t codec.Target) (stored, error) {
 	if !v.exists || !v.guard.revokes(t.Launch) {
 		return stored{}, fmt.Errorf("%w: launch %v on VM %v is not revoked", ErrNotFound, t.Launch.Launch, t.VM)
 	}
-	op, err := b.completedStop(v, t)
+	op, err := b.prover().completedStop(v, t)
 	if err != nil {
 		return stored{}, b.met(t.VM, err)
 	}
@@ -122,20 +122,31 @@ func (b *Broker) met(vm record.UUID, err error) error {
 	return errors.Join(err, b.audit(ev, record.Hash{}, vm, 0, detail))
 }
 
+// prover is what a stored attestation is checked with: also by whoever only looks and has no Broker.
+type prover struct {
+	store Reader
+	key   ed25519.PublicKey
+	allow record.Hash // the digest of the present allowlist
+}
+
+func (b *Broker) prover() prover {
+	return prover{store: b.cfg.Store, key: b.cfg.Key.Public().(ed25519.PublicKey), allow: b.allowDigest}
+}
+
 // completedStop returns the completed operation on exactly t, after a check of its stored
 // attestation. The tombstone may name an earlier request for the launch, one that ended
 // UNKNOWN, or one that shares only an identity with it. But the end must have been seen in time.
-func (b *Broker) completedStop(v vmRecords, t codec.Target) (stored, error) {
+func (p prover) completedStop(v vmRecords, t codec.Target) (stored, error) {
 	i := slices.IndexFunc(v.ops, func(op stored) bool { return op.state.Step == StepCompleted && op.req.Target == t })
 	if i < 0 {
 		return stored{}, fmt.Errorf("%w: no completed stop of launch %v", ErrNotFound, t.Launch.Launch)
 	}
 	op := v.ops[i]
-	g, err := b.attested(op)
+	g, err := p.attested(op)
 	if err != nil {
 		return stored{}, err
 	}
-	if op.req.AllowlistSHA256 != b.allowDigest {
+	if op.req.AllowlistSHA256 != p.allow {
 		return stored{}, fmt.Errorf("%w: launch %v was stopped under another allowlist", ErrTarget, t.Launch.Launch)
 	}
 	return op, v.seenInTime(t.VM, t.Launch, g)
@@ -180,13 +191,13 @@ func (v vmRecords) grantsOf(vm record.UUID, l codec.NodeLaunch) (own []uint64) {
 }
 
 // attested returns the guard in the attestation of a completed operation.
-func (b *Broker) attested(op stored) (codec.GuardBinding, error) {
+func (p prover) attested(op stored) (codec.GuardBinding, error) {
 	ref := op.state.Attestation
-	raw, err := readAttestation(b.cfg.Store, op.digest, ref)
+	raw, err := readAttestation(p.store, op.digest, ref)
 	if err != nil {
 		return codec.GuardBinding{}, err
 	}
-	a, err := codec.OpenAttestation(raw, b.cfg.Key.Public().(ed25519.PublicKey))
+	a, err := codec.OpenAttestation(raw, p.key)
 	if err != nil {
 		return codec.GuardBinding{}, fmt.Errorf("%w: proof %x: %v", ErrIncident, ref[:8], err)
 	}
@@ -293,7 +304,7 @@ func (b *Broker) holds(v vmRecords, vm record.UUID, f codec.Floor) error {
 		if op.req.Target.VM != vm || op.state.Step != StepCompleted || op.state.GuardRevision != guard.Revision {
 			continue
 		}
-		if g, err := b.attested(op); err != nil {
+		if g, err := b.prover().attested(op); err != nil {
 			return err
 		} else if g == guard {
 			return nil

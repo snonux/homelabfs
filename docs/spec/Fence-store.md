@@ -154,7 +154,7 @@ that. It would lose: availability (no stop and no launch while that host or the 
 **Permission.** Only nil from `PermitLaunch` permits a launch, and the guard's `RecordStart` asks it; the broker's `CheckLaunch` is the same function. It demands a VM of the allowlist and a launch of that VM's node, records that agree, no
 open operation, and either no tombstone or the newest confirmed grant for exactly that launch. A readable guard (`ReadGuard`) or agreeing records (`CheckRecords`) permit nothing.
 
-**`hfs-fence broker-show`** reads this way: it takes no lock, writes nothing and opens no key. It lists the open operations and what a run of `broker-end` would do; [the
+**`hfs-fence broker-show`** reads this way: it takes no lock, writes nothing and opens no key. It lists the open operations, what a run of `broker-end` would do, and which launches of each guest a broker could prove over; [the
 runbook](../lab/Fence-store.md#what-is-open) has its exit statuses.
 
 ## Launch guard
@@ -306,7 +306,7 @@ runbook forbids it, and `observe` still sees such a guest's process.
 - An old clone mounted at the installed paths is believed.
 - One grant can start its launch again after it has ended, in the same boot of the host. The helper's
   supervision is tied to the process and refuses the second one, so there is no
-  attestation, but nothing enforces "one identity, one process" here.
+  attestation nor a [later start](Takeover/04-rc14-rc15-rc04-accept-loss.md#a-later-start-of-the-guest), but nothing enforces "one identity, one process" here. The guard only says it.
 - The UUIDs of a launch are recorded and printed. Nothing here tells them to the
   daemon in the guest. So a stop closes no daemon launch yet: that needs a
   [join record](Takeover/08-rc01-close-and-notes.md#t2-launch-join), which
@@ -463,7 +463,7 @@ a person has to resolve.
 
 **A recovery launch waits for the proof** (F1). While no stop of the launch that was revoked last
 is COMPLETED, whatever the reason, `AuthorizeRecoveryLaunch` refuses with `ErrUnproven`, because the
-grant would lose that proof for good. Two things end this:
+grant would lose that proof for good. A [later start](Takeover/04-rc14-rc15-rc04-accept-loss.md#a-later-start-of-the-guest) of kind 12 is a proof too, and no grant loses it. Else two things end this:
 
 - a new request about that launch, with the right documents, that ends COMPLETED;
 - `GiveUpProof`: a person gives the proof up by name. The audit gets the record *proof given up* with

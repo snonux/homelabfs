@@ -40,7 +40,7 @@ var ErrUnknownOutcome = errors.New("sshexec: outcome UNKNOWN; preserve the guest
 
 // CLI runs the hfs-fence command.
 func CLI(ctx context.Context, args []string, out io.Writer) error {
-	return cli{out: out, clock: SystemClock{}, client: func(s SSH) *Client { return NewClient(s) }, host: filestore.SystemHost(), read: filestore.Read, open: openStore, file: filestore.ReadFile, synced: brokerend.Synchronized, launch: launchAsRoot}.run(ctx, args)
+	return cli{out: out, clock: SystemClock{}, client: func(s SSH) *Client { return NewClient(s) }, host: filestore.SystemHost(), read: filestore.Read, open: openStore, file: filestore.ReadFile, synced: brokerend.Synchronized, kernel: launchguard.ReadKernel, launch: launchAsRoot}.run(ctx, args)
 }
 
 type cli struct {
@@ -52,6 +52,7 @@ type cli struct {
 	open   func(dir, copyDir string) (brokerend.Store, error)
 	file   func(name string) ([]byte, error)
 	synced func() error
+	kernel func() (fencebroker.Kernel, error)
 	launch func(context.Context, launchguard.Guard, string, launchguard.Identity) (launchguard.Started, error)
 }
 
@@ -162,7 +163,7 @@ func (c cli) brokerShow(args []string) error {
 	if store == "" || copied == "" {
 		return errors.New(usage)
 	}
-	return brokershow.Show(c.out, func() (fencebroker.Reader, error) { return c.read(store, copied) }, c.clock.Now)
+	return brokershow.Show(c.out, func() (fencebroker.Reader, error) { return c.read(store, copied) }, c.clock.Now, c.kernel)
 }
 
 func openStore(dir, copyDir string) (brokerend.Store, error) { return filestore.Open(dir, copyDir) }

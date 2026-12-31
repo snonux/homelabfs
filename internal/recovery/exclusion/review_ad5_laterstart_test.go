@@ -1,6 +1,6 @@
 package exclusion_test
 
-// The review of "a later start of the guest" (docs/reviews/REVIEW-ad5-later-start.md). A test with Shows in its name passes while the finding is there.
+// The review of "a later start of the guest" (docs/reviews/REVIEW-ad5-later-start.md).
 
 import (
 	"fmt"
@@ -117,10 +117,10 @@ func TestReviewAnswersOfAnOlderBuildStillCount(t *testing.T) {
 	}
 }
 
-// Shows: the guest of C was fenced once and runs under its grant. It ends by itself, and the guard starts it again under the identities that it has, which
-// the guard takes. So it is the same launch, in which the pair lives, and nothing proves the end of the daemon before: the takeover waits for a person. With new
-// identities and their grant it goes through. The text says "started again by the guard" without that.
-func TestReviewShowsASecondStartOfTheSameLaunchProvesNothing(t *testing.T) {
+// Finding 2, by the text and the word of the guard: the guest of C was fenced once and runs under its grant. It ends by itself, and the guard starts it again
+// under the identities that it has. That is the same launch, in which the pair lives, and nothing proves the end of the daemon before: the takeover waits for a
+// person, as the look says before the volume is closed. With new identities and their grant it goes through.
+func TestReviewASecondStartOfTheSameLaunchProvesNothing(t *testing.T) {
 	for _, fresh := range []bool{false, true} {
 		b := newBench(t)
 		b.rig.Fence(id(nodeC), b.request(1).Predecessors[0])
@@ -148,26 +148,26 @@ func TestReviewShowsASecondStartOfTheSameLaunchProvesNothing(t *testing.T) {
 		if err := b.exc.Look(t.Context(), b.auth, c.Pair); takeover.WaitReason(err) != takeover.NewCommand+id(nodeC).String() {
 			t.Fatal("not found before the volume is closed:", err)
 		}
-		b.waits(c, 2, takeover.NewCommand+id(nodeC).String(), "in which the pair")
+		b.waits(c, 2, takeover.NewCommand+id(nodeC).String(), "its start in another launch")
 	}
 }
 
-// Shows: a broker from before the later start refuses each question of a new node. So an ordinary takeover, which it could serve, waits with the volume closed, and
-// the look before that says nothing. It goes on once the broker is a new one.
-func TestReviewShowsAnOlderBrokerHoldsEveryTakeover(t *testing.T) {
+// Finding 1, closed: a broker from before the later start cannot read the question of a new node. It is asked again in the same try for what it can say, and an
+// ordinary takeover goes through as before: one question that it can read about A, the approved stop, and none more.
+func TestReviewAnOlderBrokerServesATakeover(t *testing.T) {
 	b := newBench(t)
-	b.rig.Before = func(_ string, sent any) error {
-		if q, ok := sent.(codec.StopQuestion); ok && q.LaterStart {
-			return fmt.Errorf("%w: malformed: question about a stop", exclusion.ErrRefused)
-		}
-		return nil
-	}
+	b.older(false)
 	if err := b.exc.Look(t.Context(), b.auth, [2]record.Launch{daemonB, daemonC}); err != nil {
-		t.Fatal("the look says it:", err)
+		t.Fatal(err)
 	}
 	c := b.attempt(9)
-	b.waits(c, 6, waitA, "malformed")
-	b.counts(0, 0, 0)
-	b.rig.Before = nil
+	b.waits(c, 1, waitA, "is stored")
+	b.counts(1, 0, 0)
 	b.finish(c)
+	b.counts(1, 1, 1)
+	if _, err := b.again(c); err != nil {
+		t.Fatal(err)
+	}
+	b.counts(2, 1, 1)
+	b.lesser(2, false)
 }

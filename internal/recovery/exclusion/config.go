@@ -29,6 +29,9 @@ var (
 	ErrStillAsked = errors.New("exclusion: the broker has not answered yet, and its answer is still waited for")
 	// ErrRefused: the broker's host answered this very call with an error, so nothing of it is under way any more. It says nothing about a guest.
 	ErrRefused = errors.New("exclusion: the broker answered with an error")
+	// ErrNotUnderstood: the broker could not read this very question, as it is of a build from before that form. A client gives it for no other
+	// refusal and never for silence: an older form follows, and "no stop" as the answer to that lets C3 order one.
+	ErrNotUnderstood = errors.New("exclusion: the broker is of an older build and cannot read this question")
 )
 
 // Broker is a client of the fence broker. It returns when ctx ends. Every error but those above says nothing. No answer
@@ -37,7 +40,7 @@ var (
 type Broker interface {
 	// Submit hands a request in, or asks for the state of its operation: the same bytes are one operation.
 	Submit(ctx context.Context, request []byte) (Result, error)
-	// RecordedStop asks one question. As far as that takes it, the answer can be that the guest or the host started again since.
+	// RecordedStop asks one question, once, in the form that q has. As far as that takes it, the answer can be that the guest or the host started again since.
 	RecordedStop(ctx context.Context, q codec.StopQuestion) ([]byte, error)
 	// Current is codec.GuardState at the broker, the guard's part of the first check of an attestation.
 	Current(ctx context.Context, vm record.UUID, launch codec.NodeLaunch, guard codec.GuardBinding) error
