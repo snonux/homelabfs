@@ -307,6 +307,16 @@ func (s *OriginSource) canRoll(size int64) bool {
 	return s.next != s.openFirst && s.sealFiles()+1 < s.instances && size <= s.limit.Bytes
 }
 
+// rollsEarly reports whether the frame f of size bytes goes into a new instance only as OriginLimits.Roll asks for it. That uses
+// an instance up which the room held back may count on, so it is so only while more than half of them are left and
+// everything that is held back fits behind the frame, with what it opens.
+func (s *OriginSource) rollsEarly(f slotFrame, size int64) bool {
+	if s.roll == 0 || s.next == s.openFirst || size <= s.roll-s.openBytes || !s.canRoll(size) || s.sealFiles()+1 > s.instances/2 {
+		return false
+	}
+	return !s.reserve || s.owed().and(f.opened()).and(s.checkpointRoom(f)).and(s.releaseRoom()).fits(s, s.sealFiles()+1, 1, size)
+}
+
 // sealFiles counts the seal files in the directory. Every one counts against
 // the instance bound, as it does on open: also the one of a partly unlinked
 // instance (Remnant).

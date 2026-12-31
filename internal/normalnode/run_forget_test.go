@@ -14,7 +14,11 @@ import (
 
 // newForgetWorld is a mix world whose B has room for the phases of a few transactions only.
 func newForgetWorld(t *testing.T, seed uint64, phases int64) *mix6f1 {
-	w := &mix6f1{cutWorld: newBelowWorld(t, seed, 10)}
+	return newForgetWorldOver(newBelowWorld(t, seed, 10), phases)
+}
+
+func newForgetWorldOver(below *cutWorld, phases int64) *mix6f1 {
+	w := &mix6f1{cutWorld: below}
 	edit := w.edit
 	w.edit = func(m int, s *startsConfig) {
 		edit(m, s)

@@ -21,11 +21,15 @@ var originSealMagic = [8]byte{'H', 'F', 'S', 'N', 'S', 'E', 'A', 'L'}
 // OriginLimits bounds a rolling origin source. Instance bounds each instance
 // (zero fields select 4096 frames / 64 MiB, also the hard maximum); Instances
 // bounds the instance count (zero selects MaxOriginInstances) and Anchors the
-// anchor files (zero selects 4096, also the hard maximum).
+// anchor files (zero selects 4096, also the hard maximum). Roll, if not zero, has a
+// source seal its open instance before a frame that takes it above so many bytes, so
+// that a trim, which takes whole instances, leaves less. It is a wish of the writer and no
+// bound: every reader takes what was written without it or with another one (rollsEarly).
 type OriginLimits struct {
 	Instance  Limits
 	Instances int
 	Anchors   int
+	Roll      int64
 }
 
 // OriginInstance describes one verified instance of a rolling origin source.

@@ -41,7 +41,8 @@ func (u checkpointUse) within(limit checkpointUse) bool {
 	return u.above(limit) == checkpointUse{}
 }
 
-// instanceLimits returns the instance limits of l with the defaults filled in.
+// instanceLimits returns the instance limits of l with the defaults filled in, or
+// what an instance has when it is left early.
 func instanceLimits(l segment.OriginLimits) (frames, bytes int64) {
 	frames, bytes = int64(l.Instance.Segments), l.Instance.Bytes
 	if frames == 0 {
@@ -49,6 +50,9 @@ func instanceLimits(l segment.OriginLimits) (frames, bytes int64) {
 	}
 	if bytes == 0 {
 		bytes = 64 << 20
+	}
+	if l.Roll > 0 {
+		bytes = min(bytes, l.Roll)
 	}
 	return frames, bytes
 }

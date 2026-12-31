@@ -28,7 +28,7 @@ const (
 	adminTextBytes        = 120
 )
 
-// noLeaseHolder is why a daemon never trims. The survey that a lease holder
+// noLeaseHolder is why a daemon without transactions never trims. The survey that a lease holder
 // owes is listed in the spec, "What is missing".
 const noLeaseHolder = "no lease holder: nobody surveys what the frames are still needed for"
 

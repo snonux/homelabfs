@@ -30,7 +30,7 @@ func withTransactionsInstead(_ int, c *Config) {
 
 func newTxnLab(t *testing.T, more ...func(*serveOptions)) *txnLab {
 	t.Helper()
-	l := newWholeLabWith(t, withTransactionsInstead, more...)
+	l := newWholeLabWith(t, withTransactionsInstead, append([]func(*serveOptions){trimsSoon}, more...)...)
 	x := &txnCluster{catchUpCluster: l.catchUpCluster, session: txnSession}
 	x.register()
 	return &txnLab{l, x}

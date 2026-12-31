@@ -39,6 +39,7 @@ type OriginSource struct {
 	limit      Limits
 	instances  int
 	maxAnchors int
+	roll       int64 // OriginLimits.Roll
 	anchors    []OriginAnchor
 	ghosts     int // anchors unlinked but not durably; see CompactAnchors
 	lower      []originSeal
@@ -124,7 +125,7 @@ func newOriginSource(backend Backend, stream record.OriginStream, limit OriginLi
 	if err != nil {
 		return nil, err
 	}
-	s := &OriginSource{backend: backend, stream: stream, next: 1, first: 1, limit: limit.Instance, instances: limit.Instances, maxAnchors: limit.Anchors}
+	s := &OriginSource{backend: backend, stream: stream, next: 1, first: 1, limit: limit.Instance, instances: limit.Instances, maxAnchors: limit.Anchors, roll: limit.Roll}
 	if _, err := record.EncodeNormal(s.probe()); err != nil {
 		return nil, err
 	}
@@ -163,7 +164,7 @@ func (l OriginLimits) normalize() (OriginLimits, error) {
 	if l.Anchors == 0 {
 		l.Anchors = maxOriginAnchors
 	}
-	if l.Instance.Segments < 1 || l.Instance.Segments > 4096 || l.Instance.Bytes < 1 || l.Instance.Bytes > 64<<20 || l.Instances < 1 || l.Instances > MaxOriginInstances || l.Anchors < 1 || l.Anchors > maxOriginAnchors {
+	if l.Instance.Segments < 1 || l.Instance.Segments > 4096 || l.Instance.Bytes < 1 || l.Instance.Bytes > 64<<20 || l.Instances < 1 || l.Instances > MaxOriginInstances || l.Anchors < 1 || l.Anchors > maxOriginAnchors || l.Roll < 0 {
 		return l, ErrLimit
 	}
 	return l, nil
@@ -284,7 +285,7 @@ func (s *OriginSource) append(ctx context.Context, data []byte, write originWrit
 	if err != nil {
 		return record.NormalRef{}, err
 	}
-	if err := s.rollIfFull(ctx, int64(len(data)), write); err != nil {
+	if err := s.rollIfFull(ctx, f, int64(len(data)), write); err != nil {
 		return record.NormalRef{}, err
 	}
 	if err := write(ctx, originName(s.next), data); err != nil {
@@ -297,12 +298,12 @@ func (s *OriginSource) append(ctx context.Context, data []byte, write originWrit
 	return ref, nil
 }
 
-// rollIfFull seals a nonempty open instance that cannot take size more bytes.
-func (s *OriginSource) rollIfFull(ctx context.Context, size int64, write originWriter) error {
+// rollIfFull seals a nonempty open instance that cannot take size more bytes, or need not (OriginLimits.Roll).
+func (s *OriginSource) rollIfFull(ctx context.Context, f slotFrame, size int64, write originWriter) error {
 	if s.next == math.MaxUint64 {
 		return ErrNoRoom
 	}
-	if s.fitsOpen(size) {
+	if s.fitsOpen(size) && !s.rollsEarly(f, size) {
 		return nil
 	}
 	if !s.canRoll(size) {

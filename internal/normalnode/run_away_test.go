@@ -156,7 +156,7 @@ func TestTwoNodesGoOnWhileTheThirdIsAway(t *testing.T) {
 
 // The bounds of what A's journal may have behind the last start that all have. At each A's view gets no room any more, and says so. C ends it.
 func TestAStopsWhenANodeIsAwayForLong(t *testing.T) {
-	for _, bound := range []string{"bytes", "slots"} {
+	for _, bound := range []string{"bytes", "slots", "disk"} {
 		t.Run(bound, func(t *testing.T) { testAStopsAt(t, bound) })
 	}
 }
@@ -168,10 +168,18 @@ func testAStopsAt(t *testing.T, bound string) {
 	w.agreed(0)
 	starts := w.nodes[roleA].r.roles.cfg.runs.starts
 	r := w.svc[roleA].current()
-	if bound == "bytes" {
+	switch bound {
+	case "bytes":
 		starts.ahead = pinnedBytes(r.own.OriginSource, 1) + 64<<10
-	} else {
+	case "slots":
 		starts.aheadSlots = 20
+	case "disk":
+		at, _ := w.stores[roleA].Agreed()
+		own, all := r.behind(w.authority, at)
+		if own <= 0 || all <= own || all >= pinnedBytes(r.own.OriginSource, 1)+pinnedBytes(w.copyAt(roleA, roleB), 1)+pinnedBytes(w.copyAt(roleA, roleC), 1) {
+			t.Fatalf("%d of %d bytes behind the agreed start are of A", own, all)
+		}
+		starts.disk = all + 128<<10
 	}
 	w.leaves()
 	before, _ := w.stores[roleA].Agreed()
