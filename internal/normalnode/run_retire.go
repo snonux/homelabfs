@@ -88,8 +88,12 @@ func (c *CatchUp) takeBelow(ctx context.Context, cl *closure, at keepstore.KeptS
 		return nil, errors.Join(fmt.Errorf("normalnode: the start %x, below which A's view may give up its claims, cannot be read here", at.Digest[:4]), err)
 	}
 	b, err := cl.below(start, images)
-	if err != nil || b == nil {
+	if err != nil {
 		return nil, err
+	}
+	k := start.Checkpoint.Manifest.Cut
+	if b == nil {
+		return nil, cl.forgetPhases(ctx, k)
 	}
 	// Right before the turn, as in takeTurn: a slot that the memory role still holds keeps all others.
 	damage = cl.releasePublished()
@@ -101,13 +105,33 @@ func (c *CatchUp) takeBelow(ctx context.Context, cl *closure, at keepstore.KeptS
 			cl.frames.Forget(ref)
 		}
 	}
-	return damage, nil
+	return damage, cl.forgetPhases(ctx, k)
+}
+
+// forgetPhases lets the engine forget the phase slots before the cut k of a start on which all nodes agree. Before,
+// the verifier proves that the view misses no effect up to k, for it cannot walk there any more afterwards.
+func (c *closure) forgetPhases(ctx context.Context, k record.SelectedRef) error {
+	if err := c.serial.Sequence(ctx, func(ctx context.Context) error {
+		shown := c.view.Selected() // the next stage descends from here
+		if shown != nil && shown.Slot.Serial >= k.Slot.Serial {
+			return nil
+		}
+		return c.verifier.Reaches(ctx, shown, &k)
+	}); err != nil {
+		return fmt.Errorf("normalnode: the phases below slot %d stay in memory: %w", k.Slot.Serial, err)
+	}
+	return c.runs.service.Forget(k.Slot.Serial)
 }
 
 // below holds the view against the start. Nil, nil: the view has nothing up to there. It takes no
 // lock of A's stream: published claims and the versions that the view keeps never change.
 func (c *closure) below(start *origintxn.Start, images []storage.Snapshot) (*belowStart, error) {
 	k := start.Checkpoint.Manifest.Cut
+	// Asked before the versions: B's last word about a slot can be late, when all disks have it, and so the start too.
+	// A start has a transaction only from its RESULT on, which A grants after the view shows it.
+	if c.view.Open(k.Slot.Serial) {
+		return nil, kept("a slot up to %d is still open in the view", k.Slot.Serial)
+	}
 	place, ok := c.view.NewestAt(k.Slot.Serial)
 	if !ok {
 		return nil, nil

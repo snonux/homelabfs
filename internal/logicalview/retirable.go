@@ -59,6 +59,24 @@ func (s *Store) NewestAt(serial uint64) (cut record.SelectedRef, ok bool) {
 	return cut, ok
 }
 
+// Selected is the cut from which the next stage descends (Descender), or nil before the first one.
+func (s *Store) Selected() *record.SelectedRef {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.selected == nil { // closed
+		return nil
+	}
+	return cloneCut(s.selected.cut)
+}
+
+// Open reports a staged claim of a slot up to serial that is not selected yet: the view may still show it.
+func (s *Store) Open(serial uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.pending
+	return p != nil && p.next.cut == nil && p.claim.Stage.Slot.Serial <= serial
+}
+
 // HalfFull reports that half of the claims or of the versions are taken: it is time to retire some.
 func (s *Store) HalfFull() bool {
 	s.mu.Lock()

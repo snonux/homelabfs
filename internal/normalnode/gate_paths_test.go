@@ -154,6 +154,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"placement.go placementCounters.charge: p.serial",
 			"progress.go progressTable.take: old.sequence",
 			"retention_own.go ownEvidencePins: c.sequence",
+			"run_partner_release.go receipts.forget: s.serial",
 			"slot_holder.go closure.checkHolder: hold.serial",
 		},
 		"a CREATE, or a store with one writer": {
@@ -181,6 +182,9 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"client_checkpoint.go cutWish.take: machine.Coverage",
 			"client_retire.go checkpointer.takeTurn: serial.Sequence",
 			"run_retire.go CatchUp.takeBelow: serial.Sequence",
+			"run_retire.go closure.forgetPhases: serial.Sequence",
+			"run_starts.go CatchUp.partnerLet: machine.PartnerForgot", // a count of bytes
+			"run_starts.go CatchUp.partnerLet: serial.Sequence",
 			"closure.go closure.readConfig: machine.Base",
 			"closure.go closure.readConfig: machine.Unfinished",
 			"closure.go closure.readConfig: serial.enter",
@@ -433,7 +437,9 @@ func TestWhoShowsACut(t *testing.T) {
 			"client_retire.go roleState.makesRoom: published.Newest",
 			"run_retire.go closure.below: published.complete",
 			"run_retire.go closure.below: view.NewestAt",
+			"run_retire.go closure.below: view.Open",
 			"run_retire.go closure.below: view.Retirable",
+			"run_retire.go closure.forgetPhases: view.Selected", // from where its next stage descends, before the frames below go
 			"run_retire.go closure.giveUpBelow: published.complete",
 			"run_retire.go closure.giveUpBelow: view.MarkBacking",
 			"run_retire.go closure.giveUpBelow: view.Retirable",

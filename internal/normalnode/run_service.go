@@ -28,6 +28,8 @@ type runsConfig struct {
 	domains  []runDomain
 	// cleanLimit is RunGateConfig.CleanLimit.
 	cleanLimit time.Duration
+	// phases is RunGateConfig.PhaseBytes. Only tests set it.
+	phases int64
 	// evidence is what was sealed before a new authority (run_recovery.go). Nil: a disk
 	// with data of an earlier authority is refused. It is called with no lock held.
 	evidence func(ctx context.Context, successor record.NormalAuthority) (runEvidence, error)
