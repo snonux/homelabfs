@@ -291,7 +291,7 @@ func (w *powerWorld) boot(role int) {
 func ask[T fsapi.Reply[T]](w *powerWorld, c *fsapi.Completion[T]) (out T, ok bool) {
 	w.t.Helper()
 	cl := w.closure()
-	for deadline := time.Now().Add(5 * time.Second); ; {
+	for deadline := time.Now().Add(gcWait); ; {
 		select {
 		case <-c.Done():
 			out, err := c.Wait(w.t.Context())

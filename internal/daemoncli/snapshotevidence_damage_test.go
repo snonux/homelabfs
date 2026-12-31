@@ -32,6 +32,9 @@ func TestIdleOriginGoesOn(t *testing.T) {
 		e.fresh()
 	}
 	for m, name := range []string{"A", "B", "C"} {
+		if m > 0 {
+			e.fresh() // a session that ends within the write would leave it in doubt
+		}
 		if err := e.serves[m].node.Replication().OriginGate(); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
