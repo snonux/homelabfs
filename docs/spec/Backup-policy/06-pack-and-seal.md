@@ -6,7 +6,7 @@
 
 Status: implemented 2026-12-31, `pack` only with `all_origin_snapshot_holder` (off by default). *Decided under the owner's standing rule (fail closed,
 smallest scope); the owner may override.* None of the three changes a dataset, a daemon or etcd.
-Shown with three real daemons, a real etcd and a model of ZFS in one process.
+Shown with three real daemons, a real etcd and a model of ZFS in one process, and in three FreeBSD VMs with real ZFS (`TestLabRollbackThreeVMs`).
 
 ## Use
 

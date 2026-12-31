@@ -327,7 +327,7 @@ Openly, with the slice that builds it (M7):
 
 ## Seen in VMs
 
-`TestLabRollbackThreeVMs` (`tools/cloud/takeover.sh`; 18 min, 2026-12-31, on `eb5a9b05b`, its first run). Daemons on ZFS datasets of their own, a real etcd, the stock Linux client, and only the commands above.
+`TestLabRollbackThreeVMs` (`tools/cloud/takeover.sh`; 18 min, 2026-12-31, on `eb5a9b05b`, its first run; 19 min on `b52c416ed`, with a set that `snapshot pack`, `key` and `seal` made of the held snapshots). Daemons on ZFS datasets of their own, a real etcd, the stock Linux client, and only the commands above.
 
 - **Back to the set.** Two files were written after the set; the new volume has exactly the files of the set and takes writes at A and at C. From the first statement to the commit: 1 min 49 s.
 - **The old side.** `zfs diff` against a snapshot of the stopped volume: nothing changed in the journals and the data, and in the control directory only what shuts it. A daemon on it does not start.
@@ -336,7 +336,7 @@ Openly, with the slice that builds it (M7):
   A second rollback to the same set, with `--supersede` and `--served`, went through (2 min 34 s), and what the first new volume wrote counted as lost.
 - **A takeover behind it,** with A's power cut and a real broker: `FINISHED` 57 s after the command, and C's mount went on.
 
-Not shown there: a power cut in the middle of a rollback (each step is cut in two in one process only), a second pool, and a set that a tool laid out: the test did that. Two rollbacks to one set, never to two sets.
+Not shown there: a power cut in the middle of a rollback (each step is cut in two in one process only) and a second pool. Two rollbacks to one set, never to two sets.
 
 Each slice is off by itself: nothing calls it, or a key that is off by default. R3 is the exception: it is on for the lab mount of all-origin volumes, which is
 off by default itself. R2, R4, R5 and R6 get an independent review.
