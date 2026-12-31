@@ -97,7 +97,7 @@
 - [docs/spec/Versioning.md](spec/Versioning.md) (M): Versioning and rolling-upgrade compatibility.
 - [docs/spec/Power-lifecycle.md](spec/Power-lifecycle.md) (M): Isolated cluster shutdown, maintenance and cold start.
 - [docs/spec/Backup-policy.md](spec/Backup-policy.md) (S): Disposable canary backup and restore policy.
-  - [docs/spec/Backup-policy/](spec/Backup-policy/) (6 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
+  - [docs/spec/Backup-policy/](spec/Backup-policy/) (7 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
 
 ## Specs: local core and operations
 - [docs/spec/Filesystem-service.md](spec/Filesystem-service.md) (M): Single-volume filesystem service.
@@ -156,7 +156,7 @@
 - [docs/lab/Restart-pair.md](lab/Restart-pair.md) (M): Run sheet: one restart after a kill (mc5), VM pair (r2 and K2 PASS).
 - [docs/lab/Native-suite.md](lab/Native-suite.md) (M): Native suite on three nodes (205): parts, faults, verdicts, how to run it.
 - [docs/lab/Runbooks.md](lab/Runbooks.md) (S): **Tests on real hosts**: which, in what order, by which runbook, what blocks each.
-  - [docs/lab/Runbooks/](lab/Runbooks/) (6 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
+  - [docs/lab/Runbooks/](lab/Runbooks/) (7 parts, S to M): pick one part from the doc's Parts table; never load the folder whole.
 - [docs/lab/Security-suite.md](lab/Security-suite.md) (S): SEC01, 03, 09, 10 on three VMs with WireGuard and encrypted ZFS; what the hosts must filter.
 - [docs/lab/Fence-exercise-sheet.md](lab/Fence-exercise-sheet.md) (M): Run sheet of the fence exercise (7b5, passed): steps, STOP rules, rollback, f3-only facts, store test on ZFS.
 - [docs/lab/Power-cut-starts.md](lab/Power-cut-starts.md) (S): Power cuts at a start, stop and removal (6m5), in a VM.

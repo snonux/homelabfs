@@ -414,7 +414,9 @@ keeps its own floor.
   moment without either pin.
 - **DISCARD** releases the `SNAPSHOT` pins of an `INCOMPLETE` set, or of a
   `CAPTURED` set that will never be sealed, without backup coverage. It needs
-  an approval token. External holds stay with their owner.
+  an approval token. External holds stay with their owner. Since `nv3` it is also
+  the release of a set that is sealed and kept outside of the volume, as only it
+  makes room ([why](07-recovery-bundle.md#let-the-daemon-forget-a-set)).
 - **RETIRE** drops the `BACKUP` pins of an advertised set. It needs an
   approval token and is refused while a restore, catch-up or transfer pin
   names the set. After retirement, the set is no longer recoverable through

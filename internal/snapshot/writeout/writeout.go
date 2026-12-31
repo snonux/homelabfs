@@ -1,0 +1,316 @@
+// Package writeout writes the files of a volume, as a snapshot set has them, into a plain directory (task nv3;
+// docs/spec/Backup-policy/07-recovery-bundle.md). It needs no daemon, no etcd and no node of the volume, so it is what is left when all of them are lost.
+// The directory is a copy for people: no daemon takes it for a replica.
+package writeout
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/storage"
+)
+
+// Line is one name of the volume. Its fields are what the volume has, also where the directory has something else (Summary.Owners).
+// A name or a target that is no UTF-8 is in the field for bytes, which JSON has as base64.
+type Line struct {
+	Path        string `json:"path,omitempty"`
+	PathBytes   []byte `json:"path_bytes,omitempty"`
+	Kind        string `json:"kind"` // file, directory or symlink
+	Mode        string `json:"mode"` // octal, with the special bits
+	UID         uint32 `json:"uid"`
+	GID         uint32 `json:"gid"`
+	Modified    string `json:"modified"`
+	Size        int64  `json:"size"`
+	SHA256      string `json:"sha256,omitempty"`  // of a file, as sha256sum has it
+	SameAs      string `json:"same_as,omitempty"` // the path of an earlier line that is the same file
+	SameAsBytes []byte `json:"same_as_bytes,omitempty"`
+	Target      string `json:"target,omitempty"` // of a symlink
+	TargetBytes []byte `json:"target_bytes,omitempty"`
+}
+
+// Summary says what was written.
+type Summary struct {
+	Files       int   `json:"files"` // hard links count once
+	Directories int   `json:"directories"`
+	Symlinks    int   `json:"symlinks"`
+	Links       int   `json:"more_names"` // of a file that has a name already
+	Bytes       int64 `json:"bytes"`
+	Unnamed     int   `json:"open_without_a_name"` // files that somebody had open and removed. They are left out
+	Owners      bool  `json:"owners_set"`          // without them everything belongs to the caller, and no special bit is set
+}
+
+type writer struct {
+	ctx      context.Context
+	root     *os.Root
+	owners   bool
+	objects  map[fsapi.ObjectID]storage.Object
+	children map[fsapi.ObjectID][]storage.Entry
+	data     map[fsapi.ObjectID][]byte
+	at       map[fsapi.ObjectID]string // the first path of what was reached
+	ends     []string                  // directories, each before what is in it
+	lines    bytes.Buffer
+	sum      Summary
+}
+
+// Write makes dir, which must not be there, and writes the files of s below it. It gives a line of JSON for each name, in the order of a walk by name.
+// What it wrote it reads back. With owners it sets the owners and the special bits too, which needs root.
+func Write(ctx context.Context, s storage.Snapshot, dir string, owners bool) (listing []byte, _ Summary, retErr error) {
+	w, err := index(ctx, s, owners)
+	if err != nil {
+		return nil, Summary{}, err
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return nil, Summary{}, err
+	}
+	if w.root, err = os.OpenRoot(dir); err != nil {
+		return nil, Summary{}, err
+	}
+	defer func() { retErr = errors.Join(retErr, w.root.Close()) }()
+	if err := w.directory(".", w.objects[s.Image.Root]); err != nil {
+		return nil, Summary{}, err
+	}
+	for id, o := range w.objects {
+		if _, ok := w.at[id]; ok {
+			continue
+		}
+		if o.Attr.Nlink != 0 {
+			return nil, Summary{}, fmt.Errorf("%w: object %v has %d names, and no directory has one", fsapi.Stale, id, o.Attr.Nlink)
+		}
+		w.sum.Unnamed++
+	}
+	for _, step := range []func() error{w.readBack, w.finish} {
+		if err := step(); err != nil {
+			return nil, Summary{}, err
+		}
+	}
+	return w.lines.Bytes(), w.sum, syncDir(filepath.Dir(dir))
+}
+
+func index(ctx context.Context, s storage.Snapshot, owners bool) (*writer, error) {
+	w := &writer{ctx: ctx, owners: owners, objects: map[fsapi.ObjectID]storage.Object{}, children: map[fsapi.ObjectID][]storage.Entry{}, data: map[fsapi.ObjectID][]byte{}, at: map[fsapi.ObjectID]string{}}
+	w.sum.Owners = owners
+	if len(s.Data) != len(s.Image.Payloads) {
+		return nil, fmt.Errorf("%w: %d contents for %d files", fsapi.Invalid, len(s.Data), len(s.Image.Payloads))
+	}
+	for _, o := range s.Image.Objects {
+		w.objects[o.Attr.Object] = o
+	}
+	for _, e := range s.Image.Entries {
+		if e.Target != nil {
+			w.children[e.Parent] = append(w.children[e.Parent], e)
+		}
+	}
+	for _, all := range w.children {
+		slices.SortFunc(all, func(a, b storage.Entry) int { return cmp.Compare(a.Name, b.Name) })
+	}
+	for i, p := range s.Image.Payloads {
+		if int64(len(s.Data[i])) != p.Size || storage.PayloadDigest(s.Data[i]) != p.SHA256 {
+			return nil, fmt.Errorf("%w: the content of %v is not what the volume says", fsapi.Stale, p.Object)
+		}
+		w.data[p.Object] = s.Data[i]
+	}
+	if w.objects[s.Image.Root].Attr.Kind != fsapi.Directory {
+		return nil, fmt.Errorf("%w: the volume has no root", fsapi.Invalid)
+	}
+	return w, nil
+}
+
+// directory writes what o has below the directory name, which is there.
+func (w *writer) directory(name string, o storage.Object) error {
+	if at, ok := w.at[o.Attr.Object]; ok {
+		return fmt.Errorf("%w: %q and %q are one directory", fsapi.Stale, at, name)
+	}
+	w.at[o.Attr.Object] = name
+	w.ends = append(w.ends, name)
+	w.sum.Directories++
+	if err := w.line(name, o, nil); err != nil {
+		return err
+	}
+	for _, e := range w.children[o.Attr.Object] {
+		if err := w.ctx.Err(); err != nil {
+			return err
+		}
+		if e.Name == "" || e.Name == "." || e.Name == ".." || strings.ContainsAny(e.Name, "/\x00") {
+			return fmt.Errorf("%w: a file is called %q", fsapi.Invalid, e.Name)
+		}
+		child, ok := w.objects[*e.Target]
+		if !ok {
+			return fmt.Errorf("%w: %q names an object of elsewhere", fsapi.Stale, path.Join(name, e.Name))
+		}
+		if err := w.entry(path.Join(name, e.Name), child); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *writer) entry(name string, o storage.Object) error {
+	switch o.Attr.Kind {
+	case fsapi.Directory:
+		if err := w.root.Mkdir(name, 0o700); err != nil {
+			return err
+		}
+		return w.directory(name, o)
+	case fsapi.Symlink, fsapi.Regular:
+	default:
+		return fmt.Errorf("%w: %q is of kind %d", fsapi.Unsupported, name, o.Attr.Kind)
+	}
+	if first, ok := w.at[o.Attr.Object]; ok {
+		w.sum.Links++
+		return errors.Join(w.root.Link(first, name), w.line(name, o, func(l *Line) { l.SameAs, l.SameAsBytes = text(first) }))
+	}
+	w.at[o.Attr.Object] = name
+	if o.Attr.Kind == fsapi.Symlink {
+		w.sum.Symlinks++
+		return errors.Join(w.root.Symlink(string(o.Text), name), w.line(name, o, func(l *Line) { l.Target, l.TargetBytes = text(string(o.Text)) }))
+	}
+	data, ok := w.data[o.Attr.Object]
+	if !ok || int64(len(data)) != o.Attr.Size {
+		return fmt.Errorf("%w: %q has %d bytes, and there are %d", fsapi.Stale, name, o.Attr.Size, len(data))
+	}
+	w.sum.Files++
+	w.sum.Bytes += o.Attr.Size
+	return errors.Join(w.file(name, data), w.line(name, o, func(l *Line) { l.SHA256 = hexSum(data) }))
+}
+
+func (w *writer) file(name string, data []byte) error {
+	f, err := w.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	return errors.Join(err, f.Close())
+}
+
+func (w *writer) line(name string, o storage.Object, more func(*Line)) error {
+	a := o.Attr
+	l := Line{Kind: map[fsapi.Kind]string{fsapi.Regular: "file", fsapi.Directory: "directory", fsapi.Symlink: "symlink"}[a.Kind], Mode: fmt.Sprintf("%04o", a.Mode), UID: a.UID, GID: a.GID,
+		Modified: modified(a).Format(time.RFC3339Nano), Size: a.Size}
+	l.Path, l.PathBytes = text(name)
+	if more != nil {
+		more(&l)
+	}
+	raw, err := json.Marshal(l)
+	w.lines.Write(append(raw, '\n'))
+	return err
+}
+
+func text(s string) (string, []byte) {
+	if utf8.ValidString(s) {
+		return s, nil
+	}
+	return "", []byte(s)
+}
+
+func modified(a fsapi.Attr) time.Time {
+	return time.Unix(a.Mtime.Seconds, int64(a.Mtime.Nanoseconds)).UTC()
+}
+
+// readBack compares each file with the volume, before a mode can forbid it.
+func (w *writer) readBack() error {
+	for id, name := range w.at {
+		if w.objects[id].Attr.Kind != fsapi.Regular {
+			continue
+		}
+		f, err := w.root.Open(name)
+		if err != nil {
+			return err
+		}
+		h := sha256.New()
+		_, err = io.Copy(h, f)
+		if err = errors.Join(err, w.ctx.Err(), f.Close()); err != nil {
+			return err
+		}
+		if want := sha256.Sum256(w.data[id]); !bytes.Equal(h.Sum(nil), want[:]) {
+			return fmt.Errorf("%w: %q reads back as something else", fsapi.IO, name)
+		}
+	}
+	return nil
+}
+
+// finish sets times, owners and modes and makes all of it durable: the files first, then each directory behind what is in it.
+func (w *writer) finish() error {
+	for id, name := range w.at {
+		switch a := w.objects[id].Attr; a.Kind {
+		case fsapi.Regular:
+			if err := w.dress(name, a); err != nil {
+				return err
+			}
+		case fsapi.Symlink:
+			if w.owners {
+				if err := w.root.Lchown(name, int(a.UID), int(a.GID)); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	of := map[string]fsapi.Attr{}
+	for id, name := range w.at {
+		of[name] = w.objects[id].Attr
+	}
+	for _, name := range slices.Backward(w.ends) {
+		if err := w.dress(name, of[name]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// dress works on the open file, as a directory of mode 0 cannot be opened behind it.
+func (w *writer) dress(name string, a fsapi.Attr) error {
+	f, err := w.root.Open(name)
+	if err != nil {
+		return err
+	}
+	mode := os.FileMode(a.Mode & 0o777)
+	if w.owners {
+		err = f.Chown(int(a.UID), int(a.GID)) // first, as it clears special bits
+		for bit, is := range map[uint16]os.FileMode{0o4000: os.ModeSetuid, 0o2000: os.ModeSetgid, 0o1000: os.ModeSticky} {
+			if a.Mode&bit != 0 {
+				mode |= is
+			}
+		}
+	}
+	at := modified(a)
+	if err == nil {
+		err = w.root.Chtimes(name, at, at)
+	}
+	if err == nil && name != "." { // the top stays private to the caller; its line says what it was
+		err = f.Chmod(mode)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		return fmt.Errorf("%q: %w", name, err)
+	}
+	return nil
+}
+
+func hexSum(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+func syncDir(name string) error {
+	d, err := os.Open(name)
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
+}

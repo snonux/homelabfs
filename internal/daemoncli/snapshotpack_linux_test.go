@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/coord"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/recovery/rollback"
 	"git.buetow.org/homelabfs/internal/snapshot/setpack"
 	"git.buetow.org/homelabfs/internal/snapshot/zfshold/zfsmodel"
@@ -33,10 +34,15 @@ type packing struct {
 	signerHex string
 }
 
+// packedText is in "file 0". The other files are empty.
+const packedText = "what the set has"
+
 func newPacking(t *testing.T) *packing {
 	t.Helper()
 	l := newSnapshotLab(t)
 	l.makes(7, 1, 2)
+	first := l.s.c.must(1, fsapi.Command{Operation: fsapi.Lookup, Unreferenced: true, Parent: l.s.c.root(1), Name: "file 0"}).Attr.Object
+	l.s.c.must(1, fsapi.Command{Operation: fsapi.Write, Object: first, Data: []byte(packedText)})
 	kept := maps.Clone(l.want)
 	set := l.s.set(0xc1)
 	p := &packing{rolling: &rolling{snapshotLab: l, before: l.auth}, s: set, pool: modelStorage(t, l.s.evidenceCluster, set), out: privateTemp(t)}
