@@ -25,6 +25,7 @@ const (
 	UnknownController      = "RIGHTS_OF_THE_CONTROLLER"
 	UnknownFrames          = "FRAMES_NOT_READ_HERE"
 	UnknownClaims          = "CLAIMS_OF_THE_CHECKPOINT"
+	UnknownSpace           = "FREE_SPACE"
 	UnknownRest            = "ETCD_AND_JOURNALS"
 )
 
@@ -53,6 +54,11 @@ func (f planFacts) notKnown() []admin.PlanLine {
 	}
 	if f.disk.onlyLate() {
 		l.add(UnknownFrames, needsMoreTime, "the slots and transactions in at least %d frames here, as %v", f.disk.left(), errPlanTime)
+	}
+	for _, s := range f.disk.spaces {
+		if s.unmeasured() {
+			l.add(UnknownSpace, "see to it by hand before a takeover: behind C1 a full disk keeps the volume closed until there is room", "how much is free in %s, as its file system does not say it: %v. A takeover may need %d MiB. It is no block, or none could ever begin here", s.place, s.err, inMiB(f.disk.needs(s)))
+		}
 	}
 	if f.disk.checkpoint != nil {
 		l.add(UnknownClaims, "nothing now", "whether every claim that the checkpoint names can be read, and what its baseline holds: the plan verifies its bytes and reads its header only")

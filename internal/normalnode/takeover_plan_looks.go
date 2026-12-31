@@ -91,7 +91,7 @@ func (p *planLooks) end(then time.Time) error {
 // planDiskInTime is planDisk, or what the RAM knows and planDisk.hangs. It returns planGrace
 // behind ctx at the latest.
 func (n *Node) planDiskInTime(ctx context.Context, a record.NormalAuthority, hash record.Hash) planDisk {
-	return n.diskInTime(ctx, nil, cmp.Or(n.takeover.looks.grace, planGrace), hash, func() planDisk { return n.planDiskFrom(ctx, a, hash, &n.takeover.looks.kept) })
+	return n.diskInTime(ctx, nil, cmp.Or(n.takeover.looks.grace, planGrace), hash, func() planDisk { return n.planDiskWithRoom(ctx, a, hash) })
 }
 
 // stop is that of planLooks.begin.

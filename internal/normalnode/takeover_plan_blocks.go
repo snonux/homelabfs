@@ -300,6 +300,10 @@ func (f planFacts) diskBlocks(l *planLines) {
 	if err := d.reports(); err != nil {
 		l.add(BlockReport, "none: one takeover takes no more of a node, and no trim runs beside all_origin_retirement. A copy into a new volume keeps the files", "this node could not report behind C1, and then the volume stays closed: %v", err)
 	}
+	if d.room != nil {
+		l.add(takeover.BlockRoom, "a person: see to the directory of the authority file", "%v", d.room)
+	}
+	d.spaceBlocks(l)
 	f.namelessBlock(l)
 }
 
