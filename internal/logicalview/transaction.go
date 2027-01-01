@@ -47,7 +47,7 @@ func (s *Store) AdmitsTransactions() error {
 	switch {
 	case s.closed:
 		return fsapi.Unavailable
-	case s.config.NamelessEnd:
+	case s.config.NamelessEnd && !s.config.namesObjects():
 		return errNamelessTransactions
 	}
 	return nil
@@ -67,7 +67,7 @@ func (s *Store) ReserveTransaction(ctx context.Context, claim fsapi.UUID) (*Tran
 	switch {
 	case s.closed || s.replayed:
 		return nil, fsapi.Unavailable
-	case s.config.NamelessEnd:
+	case s.config.NamelessEnd && !s.config.namesObjects():
 		return nil, errNamelessTransactions
 	case !claim.Valid():
 		return nil, fsapi.Invalid

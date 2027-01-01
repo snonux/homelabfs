@@ -24,7 +24,7 @@ func StartImages(images []storage.Snapshot, limits storage.Limits, maxBytes int6
 		if err := storage.ValidateSnapshot(s, limits, maxBytes); err != nil {
 			return nil, err
 		}
-		raw, err := storage.EncodeFloored(s.Image, limits)
+		raw, err := storage.EncodeMarked(s.Image, limits)
 		if err != nil {
 			return nil, err
 		}

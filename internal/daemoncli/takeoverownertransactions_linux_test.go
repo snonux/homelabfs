@@ -119,7 +119,7 @@ func TestAnOwnerWithTransactionsGetsANewPartner(t *testing.T) {
 
 // A mount at C goes on over it, with transactions between its changes. B is lost under them, and no call gets an error or a wrong answer.
 func TestAMountWithTransactionsGoesOnWhileAnOwnerStays(t *testing.T) {
-	l := newTxnMountLab(t, &atomic.Bool{}, &atomic.Bool{}, labSteps{})
+	l := newTxnMountLab(t, false, &atomic.Bool{}, &atomic.Bool{}, labSteps{})
 	l.losesB()
 	one, kept := l.mountAt(2, "one"), l.mountAt(2, "kept")
 	file := kept.makes("moved0", "of before")
@@ -162,7 +162,7 @@ func TestAMountWithTransactionsGoesOnWhileAnOwnerStays(t *testing.T) {
 // A person's command goes on with its question at the A that stays: one transaction was under way as B was lost, and it ends; the
 // numbers of before keep their answers, and new ones are decided.
 func TestTheTransactionCommandGoesOnWhileAnOwnerStays(t *testing.T) {
-	l := newTxnMountLab(t, &atomic.Bool{}, &atomic.Bool{}, labSteps{})
+	l := newTxnMountLab(t, false, &atomic.Bool{}, &atomic.Bool{}, labSteps{})
 	l.losesB()
 	one, kept := l.mountAt(2, "one"), l.mountAt(2, "kept")
 	kept.makes("moved0", "of before")

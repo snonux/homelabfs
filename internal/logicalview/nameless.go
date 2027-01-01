@@ -19,9 +19,24 @@ var ErrNamelessEnd = fmt.Errorf("%w: made with the other setting of nameless end
 
 var (
 	errNamelessLedger = fmt.Errorf("%w: nameless end needs a permanent ledger, which keeps the IDs of the ended objects", fsapi.Unsupported)
-	// The recovery of a transaction replays its commits outside the view.
-	errNamelessTransactions = fmt.Errorf("%w: a view with nameless end takes no transactions", fsapi.Unsupported)
+	// The recovery of a transaction replays its commits outside the view, and does it as the authority says.
+	errNamelessTransactions = fmt.Errorf("%w: a view with nameless end takes no transactions under an authority that does not say both", fsapi.Unsupported)
+	errObjectName           = fmt.Errorf("%w: a new object has not the ID of its operation, as this authority wants it", fsapi.Stale)
 )
+
+// namesObjects is whether each new object has the ID of the operation that makes it: with transactions beside nameless end
+// (docs/spec/Transactions/22-removed-files.md). Then the operations alone keep the ID of an ended object from coming again.
+func (c Config) namesObjects() bool { return c.NamelessEnd && c.Authority.NamesObjects() }
+
+// CheckObjectNames holds the objects that op makes to that rule.
+func CheckObjectNames(op storage.Operation) error {
+	for _, c := range op.Objects {
+		if c.Before == 0 && c.After.Attr.Object.Allocation != op.ID {
+			return errObjectName
+		}
+	}
+	return nil
+}
 
 func (c Config) checkNamelessEnd() error {
 	if c.NamelessEnd && c.Limits.Ledger == 0 {

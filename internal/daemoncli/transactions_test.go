@@ -2,6 +2,7 @@ package daemoncli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"strconv"
@@ -17,9 +18,10 @@ import (
 // B and 2 is C.
 type txnCluster struct {
 	*catchUpCluster
-	session fsapi.SessionID
-	number  uint64
-	at      int // the daemon that is A
+	session     fsapi.SessionID
+	number      uint64
+	at          int                     // the daemon that is A
+	replacement fsapi.ReplacementPolicy // of each rename; zero is NoReplace
 }
 
 // tells logs why the sessions of each daemon ended, and what the daemons said.
@@ -134,7 +136,7 @@ func (s *txnCluster) request(number uint64, from, to string) fsapi.ExecuteReques
 	at := func(name string) fsapi.Endpoint {
 		return fsapi.Endpoint{Volume: uuidN(7), View: s.serves[s.at].roles.PermissionView, Components: []string{name}}
 	}
-	o, err := fsapi.NewOriginalRequest(fsapi.TransactionSpec{Version: 1, ID: fsapi.TransactionID{Session: s.session, Number: number}, Operation: fsapi.Rename, Source: at(from), Destination: at(to), Replacement: fsapi.NoReplace})
+	o, err := fsapi.NewOriginalRequest(fsapi.TransactionSpec{Version: 1, ID: fsapi.TransactionID{Session: s.session, Number: number}, Operation: fsapi.Rename, Source: at(from), Destination: at(to), Replacement: cmp.Or(s.replacement, fsapi.NoReplace)})
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -347,7 +349,6 @@ func TestTheKeyOfTransactions(t *testing.T) {
 		"placement":       func(c *Config) { c.AllOriginPlacement = true },
 		"inspection":      func(c *Config) { c.AllOriginReplicaInspect = true },
 		"trim":            func(c *Config) { c.Trim = true },
-		"nameless files":  func(c *Config) { c.AllOriginNamelessEnd = true },
 		"a rollback":      func(c *Config) { c.AllOriginRestored = true },
 		"a replica fetch": func(c *Config) { c.AllOriginReplicaResync = true },
 	} {
@@ -360,6 +361,14 @@ func TestTheKeyOfTransactions(t *testing.T) {
 		if err := checkTransactions(c); err != nil {
 			t.Errorf("%s without the key: %v", name, err)
 		}
+	}
+	ends := good // the rule that a file ends with its last name goes with it (docs/spec/Transactions/22-removed-files.md)
+	ends.AllOriginNamelessEnd = true
+	if err := checkW1Keys(ends, true); err != nil {
+		t.Fatal(err)
+	}
+	if r := serveReplication(ends, nil, nil); r.Transactions == nil || r.Client.Checkpoints != nil {
+		t.Fatalf("%+v", r)
 	}
 	mount := good
 	withLabMount(&mount, "127.0.0.1:20490")
