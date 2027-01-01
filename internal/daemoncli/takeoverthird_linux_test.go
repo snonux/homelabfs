@@ -125,7 +125,7 @@ func TestAnOwnerGivesTheThirdNodeUp(t *testing.T) {
 			was := [2]record.Launch{launchOf(l.serves[0]), launchOf(l.serves[1])}
 			files := []string{"of1", "of2"}
 			if x.within {
-				l.cutsWithAGrant(mark)
+				l.cutsWithAGrant(2, mark)
 				l.stopOne(2)
 				if _, err := l.p.call(1, clientRoot, createCommand(l.p.root(1), "refused")); err == nil {
 					t.Fatal("B writes beside the slot of C")

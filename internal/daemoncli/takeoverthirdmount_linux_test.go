@@ -18,7 +18,7 @@ func TestMountsAtAAndBGoOnWithoutC(t *testing.T) {
 			l := &partnerLab{}
 			var x *txnLab
 			if txns {
-				x = newTxnMountLab(t, false, &atomic.Bool{}, &atomic.Bool{}, l.steps())
+				x = newTxnMountLab(t, true, &atomic.Bool{}, &atomic.Bool{}, l.steps())
 				l.wholeLab = x.wholeLab
 			} else {
 				l = newPartnerLab(t, true)

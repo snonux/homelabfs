@@ -51,7 +51,7 @@ That happens to a C that was given up, never came back, and is to be given up on
 
 With transactions C needs a build that reads version 4, as A and B have. C comes back as [a node that comes back](21-a-node-that-comes-back.md) does: its guest with a grant of the broker, and the files of `takeover-base` from A or B. On its disk of before it takes them over what it has. If the disk is gone: [a new one](24-a-new-disk.md#for-the-operator), with `takeover-base --new-disk`. That is what brings a third copy back **on a volume with transactions**, where `disk-fill` refuses: first give C up, then give it the new disk.
 
-From then on C **only keeps copies**, as every node that came back does: it serves no client until the next takeover takes it into the pair. Its clients move to B's mount.
+From then on C **only keeps copies**, as every node that came back does: it serves no client until the next takeover takes it into the pair. Its clients move to B's mount. B opens its export by itself once the attempt is over, without a start of its daemon, also if it said before that it has none (with `all_origin_nfs_lab_takeover`).
 
 ## If something else fails meanwhile
 

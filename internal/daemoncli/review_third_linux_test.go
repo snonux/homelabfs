@@ -165,29 +165,6 @@ func TestReviewThirdAnotherNodeBehindAnAttempt(t *testing.T) {
 	}
 }
 
-// reviewThirdCutsB is cutsWithAGrant for B.
-func (l *wholeLab) reviewThirdCutsB(mark string) {
-	l.t.Helper()
-	waits := func() error { return l.serves[0].node.Replication().SlotWait() }
-	for try := 0; waits() == nil; try++ {
-		if try == 40 {
-			l.t.Fatal("B never had a grant")
-		}
-		if err := os.Remove(mark); err != nil && !errors.Is(err, os.ErrNotExist) {
-			l.t.Fatal(err)
-		}
-		l.p.moves(1)
-		heard := time.Now()
-		l.p.moves(1)
-		time.Sleep(time.Since(heard) / proofWrites * time.Duration(1+try*3%7) / 8)
-		if err := os.WriteFile(mark, nil, 0o600); err != nil {
-			l.t.Fatal(err)
-		}
-		time.Sleep(3 * time.Second)
-	}
-	l.t.Log(waits())
-}
-
 // B was started again under the authority, at rest or within a write of its own that A had granted. Then C is lost. A goes on with the later B. C comes back, and A is
 // lost: nothing that anybody was told of is missing at C, and each transaction has its answer.
 func TestReviewThirdBesideALaterB(t *testing.T) {
@@ -223,7 +200,7 @@ func TestReviewThirdBesideALaterB(t *testing.T) {
 			c := &coldLab{wholeLab: l}
 			l.p.write(1, 2)
 			if x.cut {
-				l.reviewThirdCutsB(mark)
+				l.cutsWithAGrant(1, mark)
 			} else {
 				l.p.moves(1)
 			}
@@ -291,6 +268,7 @@ func (l *wholeLab) reviewThirdLosesA(now record.Hash, files []string) {
 func TestReviewThirdAMountAtBGoesOn(t *testing.T) {
 	l := newMountLab(t, true, &atomic.Bool{}, &atomic.Bool{})
 	l.losesC()
+	l.p.await("B says that it has no export", func() bool { return strings.Contains(l.logs[1].String(), labIsB) })
 	l.stopOne(2)
 	second := l.givesCUp()
 	l.p.ends()

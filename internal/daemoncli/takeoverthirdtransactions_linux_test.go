@@ -55,7 +55,7 @@ func TestTransactionsGoOnWithoutC(t *testing.T) {
 		"disk": { // it is gone in the middle of a write of its own
 			func(l *txnLab, mark string) {
 				l.p.write(1, 2)
-				l.cutsWithAGrant(mark)
+				l.cutsWithAGrant(2, mark)
 				l.stopOne(2)
 				if _, err := l.p.call(1, clientRoot, createCommand(l.p.root(1), "refused")); err == nil {
 					l.t.Fatal("B writes beside the slot of C")

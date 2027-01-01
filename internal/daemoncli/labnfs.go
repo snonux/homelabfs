@@ -181,7 +181,8 @@ type labNFS struct {
 
 	// Of the loop alone.
 	endpoint labEnd
-	told     bool // nothing is left to say: this node is B, or the run is over
+	told     bool // nothing is left to say: this node is B for good, or the run is over
+	isB      bool // it said so
 }
 
 // openLabNFS prepares the export of a node that starts for the first time.
@@ -324,9 +325,12 @@ func (l *labNFS) start(ctx context.Context, s *replicationServe) error {
 	}
 	front, endpoint, err := l.front(ctx, client)
 	if errors.Is(err, fsapi.Unsupported) {
-		l.told = true
-		l.facts.saw(labNoPart)
-		s.log.Info("lab NFS: this node is B and has no export")
+		l.told = !l.over // a takeover that gives C up makes B the one that serves
+		if !l.isB {
+			l.isB = true
+			l.facts.saw(labNoPart)
+			s.log.Info("lab NFS: this node is B and has no export")
+		}
 		return nil
 	}
 	if errors.Is(err, normalnode.ErrNotReady) || errors.Is(err, fsapi.Unavailable) {
