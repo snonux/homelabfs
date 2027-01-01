@@ -633,6 +633,33 @@ class Window(Lab):
         write(self.t / 'zrepl', 'Job: f3_to_f2_freebsd\n  Status: Error\n')
         self.assertIn('replication is not done', self.ok(self.drive('finish', '--apply'), 1))
 
+    NO_TARGET = ('Job: f3_to_f2_freebsd\nReplication:\n   Status: planning-error\n   Problem: connect: no route to host\n'
+                 'Pruning Sender:\n   ...\nPruning Receiver:\n   ...\nSnapshotting:\n   Status: Waiting\n')
+
+    def test_a_target_that_is_out_stops_facts_until_it_is_stated(self):
+        write(self.t / 'zrepl', self.NO_TARGET)
+        self.ok(self.drive('plan', '--bin', str(self.t / 'hfs-fence')))
+        self.assertIn('FAIL replication done, no error', self.ok(self.drive('facts'), 1))
+        for args in (['--no-target'], ['--no-target', '--run'], ['--no-target', 'REASON'], ['--no-target', 'a\nb']):
+            self.ok(self.drive('facts', *args), 2)
+        self.assertFalse((self.t / 'e/no-target.txt').exists())
+        out = self.ok(self.drive('facts', '--no-target', 'the other host is broken'))
+        self.assertIn('STATED: zrepl has no target (the other host is broken)', out)
+        self.assertIn('PASS replication has no target, as stated', out)
+        self.assertRegex(self.read('e/no-target.txt'), r'^\S+Z stated the other host is broken$')
+        # Each facts says it anew, and no other action takes it.
+        self.assertIn('belongs to facts', self.ok(self.drive('finish', '--no-target', 'x', '--apply'), 2))
+        self.assertIn('FAIL replication done, no error', self.ok(self.drive('facts'), 1))
+        self.assertRegex(self.read('e/no-target.txt'), r'Z withdrawn$')
+
+    def test_finish_goes_by_what_facts_was_told(self):
+        self.owed(down=False)
+        write(self.t / 'zrepl', self.NO_TARGET)
+        self.assertIn('replication is not done', self.ok(self.drive('finish', '--apply'), 1))
+        write(self.t / 'e/no-target.txt', '2027-01-01T00:00:00Z stated the other host is broken\n')
+        self.assertIn('RESULT PASS finish', self.ok(self.drive('finish', '--apply')))
+        self.assertIn('NOTE job f3_to_f2_freebsd has no target', self.read('e/finish/replication.txt'))
+
     def test_interrupt_during_a_case_brings_rocky_back(self):
         self.to_window()
         write(self.t / 'budget', '20')

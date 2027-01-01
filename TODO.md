@@ -115,7 +115,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/205.md) · needs `9d5`, `ad5`, `hb5`
 
 - State: Driver and judge done ([run sheet](docs/lab/Native-suite.md)); its 8 parts held on three FreeBSD VMs. With writing clients, a takeover and a resync, seventeen rows have tests that run in VMs (`tools/cloud/rows.sh`): all of R, F and D04 and D05 but F01's own (`tools/cloud/takeover.sh`), each within the limits that the run sheet names.
-- Next: Of F05 a fourth node is left (`nr3`); a dead one comes back on a new disk (row `NewDisk`). The last step is the lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md). Before it, `repl_done` in `tools/lab/nfs7-window.sh` needs a reviewed change or f2's zrepl job a target, else no driver passes `facts`.
+- Next: Of F05 a fourth node is left (`nr3`); a dead one comes back on a new disk (row `NewDisk`). The last step is the lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md). That f2 is out is stated there by `facts --no-target`.
 
 ## 2. One server: features that are built and wait for their last proof
 

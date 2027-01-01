@@ -145,7 +145,7 @@ cd tools/lab && HFS_NATIVE_HOLD=45 HFS_NATIVE_SOON=90 unshare -Urn python3 -B na
 ```
 
 **The lab, once Paul allows a window.** [Runbook 02](Runbooks/02-three-nodes.md#stage-2-window-1-on-the-lab) has what comes
-before, the builds, each answer and the way back. Today `facts` and `finish` cannot pass: they want zrepl's job to f2 done, and f2 is out. Each step is a dry run without `--apply` and names its last line:
+before, the builds, each answer and the way back. As long as f2 is out, `facts` needs `--no-target 'REASON'`. Each step is a dry run without `--apply` and names its last line:
 
 ```sh
 N=tools/lab/native-suite-window.sh; R=native-suite-YYYYMMDD-r1

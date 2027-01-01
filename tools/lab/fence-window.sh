@@ -3,7 +3,7 @@
 # exercise. docs/lab/Fence-exercise-sheet.md binds; read it first.
 #
 #   fence-window.sh plan      --run RUN --bin HFS-FENCE
-#   fence-window.sh facts     --run RUN                   (read-only)
+#   fence-window.sh facts     --run RUN [--no-target REASON] (read-only; --no-target: below)
 #   fence-window.sh install   --run RUN [--apply]
 #   fence-window.sh window    --run RUN [--apply]
 #   fence-window.sh finish    --run RUN [--apply]         (repeatable)
@@ -14,6 +14,12 @@
 # RUN is fence-YYYYMMDD-rN. --evidence DIR and --private DIR replace
 # docs/lab/results/YYYYMMDD-fence-rN and $HOME/hfs-RUN (key and binary).
 # Without --apply a step only runs read-only checks and prints each change.
+#
+# --no-target REASON, for the other drivers built on this one too: a person states
+# that the host to which zrepl copies f3 is out. REASON is one line of text without
+# names or addresses; it stays in the evidence (no-target.txt). Then facts and this
+# run's finish take a push job whose target does not answer, or none, and nothing
+# else that is wrong. Without it replication has to be done. Each facts says it anew.
 #
 # Rocky and the memory rule come from nfs7-window.sh (rocky_stop,
 # rocky_start, rocky_wait), the VM commands from vms.sh. Nothing here forces
@@ -62,6 +68,7 @@ RUN_MAX=300                     # one exercise; its own bound is about 150 s
 FRUN='' PRIV='' REVIEWED=0 FENCE_PID='' FAILS=0 NEWBOOT=0 TAIL='' OWED=0 WHY=''
 SELF='' UNASKED=0 # this run's folder; 1 once Rocky's stop was cancelled before the request
 CLOSING=0 REASON='' # finish --close-by-hand
+NOTARGET=''         # facts --no-target
 # The lock, and which runs owe a finish.
 # shellcheck source=tools/lab/fence-owed.sh
 source "$LAB/fence-owed.sh"
@@ -440,19 +447,41 @@ could_start() {
 	admit_rocky "$D/projected.txt" "$avail"
 }
 
+# stated_no_target: the last facts of this run was told that there is no target.
+stated_no_target() { [ -f "$E/no-target.txt" ] && [[ $(tail -n 1 "$E/no-target.txt") == *' stated '* ]]; }
+# state_target: keep what this facts was told. facts is refused once the window
+# began, so finish goes by the statement under which Rocky was stopped.
+state_target() {
+	if [ -n "$NOTARGET" ]; then
+		printf '%s stated %s\n' "$(stamp)" "$NOTARGET" >>"$E/no-target.txt" || return 1
+		say "STATED: zrepl has no target ($NOTARGET). Nothing of f3 is copied elsewhere: what is lost in this window is lost"
+	elif stated_no_target; then
+		printf '%s withdrawn\n' "$(stamp)" >>"$E/no-target.txt"
+	fi
+}
+# repl_well F3: done, or without a target as this run's facts was told.
+repl_well() {
+	if stated_no_target; then repl_done "$1" no-target; else repl_done "$1"; fi
+}
+
 upload_right() { "${F3[@]}" 'doas -n tee /dev/null' </dev/null; }
 
 fence_facts() {
 	local was=$APPLY
 	D=$E/facts FAILS=0 APPLY=0 AF=() STEP=facts/dry
 	mkdir -p "$D"
+	state_target || need 'the statement about the replication target is kept (no-target.txt)' false
 	need 'every fact on f3 (facts/f3-facts.txt)' f3_says facts "$D/f3-facts.txt"
 	need 'doas lets the helper be uploaded (tee)' upload_right
 	f3_preflight >"$D/f3.txt" 2>&1
 	need 'VM states: Rocky runs, every other VM is Stopped' others_stopped "$D/f3.txt"
 	need 'f3 swap 0' swap_zero "$D/f3.txt"
 	need 'VNC rescue console' console_ok "$D/f3.txt"
-	need 'replication done, no error' repl_done "$D/f3.txt"
+	if stated_no_target; then
+		need 'replication has no target, as stated, and no other error' repl_well "$D/f3.txt"
+	else
+		need 'replication done, no error' repl_well "$D/f3.txt"
+	fi
 	need 'no NFS7 pin' no_pin
 	rocky_look >"$D/rocky.txt" 2>&1
 	need 'Rocky baseline (facts/rocky.txt)' look_ok "$D/rocky.txt"
@@ -1005,7 +1034,7 @@ finish_rocky() {
 	if grep -Eq ' (result rocky-stopped|intent rocky-started)' "$E/journal" 2>/dev/null; then NEWBOOT=1; fi
 	rocky_wait && rocky_healthy || { say 'STOP: Rocky is not healthy. Rescue: its VNC console (run-sheet, "If something stops")'; return 1; }
 }
-repl_read() { f3_preflight >"$E/finish/f3-after.txt" 2>&1 && repl_done "$E/finish/f3-after.txt" >"$E/finish/replication.txt"; }
+repl_read() { f3_preflight >"$E/finish/f3-after.txt" 2>&1 && repl_well "$E/finish/f3-after.txt" >"$E/finish/replication.txt"; }
 
 # fence_finish: from any state to "no guest, Rocky up and healthy". Every
 # part can be repeated. It never starts Rocky while a guest is left. Only
@@ -1041,9 +1070,22 @@ fence_finish() {
 	mark finish passed || { say "STOP: Rocky is healthy, but $E/state does not take the line 'finish passed'; clear that, then repeat finish --apply"; return 1; }
 }
 
+# The option that all drivers share is taken here: each has a parser of its own.
 fence_main() {
-	local rc=0
-	fence_parse "$@"
+	local rc=0 args=()
+	while [ $# -gt 0 ]; do
+		if [ "$1" = --no-target ]; then
+			[[ ${2-} =~ ^[^-[:space:]] ]] && ! [[ $2 =~ [[:cntrl:]] ]] && [ "$2" != REASON ] ||
+				die '--no-target needs a reason: one line of text, in quotes'
+			NOTARGET=$2
+			shift
+		else
+			args+=("$1")
+		fi
+		shift
+	done
+	fence_parse "${args[@]}"
+	[ -z "$NOTARGET" ] || [ "$ACTION" = facts ] || die '--no-target belongs to facts; finish goes by what facts was told'
 	case $ACTION in
 	plan | owed)
 		"fence_$ACTION"

@@ -15,13 +15,14 @@ Read [01, before every run](01-before-every-run.md) first: access, the look that
 built, tested against a fake lab, and rehearsed on one Linux machine. On 2026-12-31 its offline steps were tried again with real binaries: the four
 builds, `plan`, `owed`, `judge` of an empty folder, the rehearsal of step 1, and the refusals of `facts`, `window` and `finish` with an `ssh` that reaches nothing.
 
-**Stage 2 cannot start today.** Three things block it, and an agent can remove none of them during a run:
+**Stage 2 cannot start today.** Two things block it, and an agent can remove neither during a run:
 
 | Block | Why | What removes it |
 |---|---|---|
 | f3 carries production | `r2` runs there and starts by itself. `facts` refuses while it runs, and `vms.sh start-lab` even beside a stopped `r2` that is set to start by itself | Paul decides how lab work goes on, and moves `r2` |
-| The replication check | `facts` and `finish` want the zrepl job `f3_to_f2_freebsd` without an error and done (`repl_done` in `tools/lab/nfs7-window.sh`). f2 is out since 2026-12-25, so it fails | A target under that job name again, or a reviewed change of `repl_done`. **Not built.** Do not edit it for a run |
 | Rocky | `facts` wants Rocky running and healthy, since the window stops it and starts it again | Rocky's 12 GB have to be free on f3, which they are not beside `r2` |
+
+The third block of 2026-12-31 is gone: that f2, the target of the replication, is out can be [stated](01-before-every-run.md#4-is-the-host-free) in step 5.
 
 ## What it shows
 
@@ -101,7 +102,7 @@ At the end: `tools/cloud/vm.sh list`, then `stop` each VM. Keep their folders un
 
 ## Stage 2: window 1 on the lab
 
-Only when all three [blocks](#state) are gone, stage 1 has passed on the same commit, and part 01 says that the host is free. Rocky is down for about 65 minutes (an estimate).
+Only when both [blocks](#state) are gone, stage 1 has passed on the same commit, and part 01 says that the host is free. Rocky is down for about 65 minutes (an estimate).
 Whoever uses Rocky must know the time before.
 
 **1. A rehearsal without a VM**, about 6 minutes, on any Linux machine:
@@ -143,7 +144,8 @@ is normal on a new workstation until step 5 has run once. It also means that run
 **5. The facts**, read-only for the lab. Rocky runs, the three guests are stopped, nobody is logged in on Rocky:
 
 ```sh
-$N facts --run $R
+$N facts --run $R                                                   # with a replication that works
+$N facts --run $R --no-target 'the target of the replication is out'  # as long as f2 is out: read part 01, section 4, first
 ```
 
 Every line of a check must begin with `PASS`, the last one is `RESULT PASS facts` (exit 0). `RESULT STOP facts` (exit 1): read the lines `FAIL`, put the cause right only if it is yours, and run it again.
@@ -192,7 +194,7 @@ There is one way back for all: `$N finish --run $R --apply`. The window calls it
 | `STOP: a guest is not proven down. Rocky stays as it is; nothing is forced ...` | Two rounds of ACPI and `shutdown` did not help | **Tell Paul.** Rocky stays down until then. Then `finish --apply` |
 | `STOP: Rocky is down and was not started ...` | A reason is above it: memory, a guest, `vm list says "Locked"` | Clear that one reason, then `finish --apply`. Remove no lock file by hand before you know that no process has the VM |
 | `STOP: Rocky is not healthy. Rescue: its VNC console` | It runs, but differs from the facts | Look by its console, `127.0.0.1:5900` on f3, through an SSH tunnel. **Tell Paul.** Then `finish --apply` |
-| `STOP: Rocky is healthy, but replication is not done or has an error ...` | Rocky is back; zrepl is not done | `finish --apply` later. As long as `f3_to_f2_freebsd` has no target this never ends well: a [block](#state) |
+| `STOP: Rocky is healthy, but replication is not done or has an error ...` | Rocky is back; zrepl is not done | `finish --apply` later. If the target was lost in the window, it ends only when the target is back: `facts` was not told, and after the window it cannot be. Then a close by hand, below |
 | `STOP: Rocky is down, but this run did not stop it ... A person decides` | Somebody else did | Ask. Do not start it |
 | `... cannot be written (a full disk?)` | The workstation has no room for evidence | Make room, then `finish --apply` |
 

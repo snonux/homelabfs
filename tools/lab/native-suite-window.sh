@@ -3,7 +3,7 @@
 # on hfs-test0 to hfs-test2. docs/lab/Native-suite.md binds; read it first.
 #
 #   native-suite-window.sh plan   --run RUN --bin HOMELABFS --guest-bin HOMELABFS-FREEBSD --tool HFS-NATIVE --guest-tool HFS-NATIVE-FREEBSD
-#   native-suite-window.sh facts  --run RUN                 (read-only)
+#   native-suite-window.sh facts  --run RUN [--no-target REASON] (read-only; --no-target: fence-window.sh)
 #   native-suite-window.sh window --run RUN [--parts A,B] [--apply]
 #   native-suite-window.sh finish --run RUN [--apply]       (repeatable)
 #   native-suite-window.sh finish --run RUN --close-by-hand REASON [--apply] (a debt that finish cannot end; Rocky runs)

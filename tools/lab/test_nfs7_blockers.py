@@ -94,6 +94,76 @@ class Replication(unittest.TestCase):
         self.assertIn('rc=1', self.done(fx.FAULTS['zrepl: no push job'](self.real)).stdout)
         self.assertIn('rc=1', self.done(fx.FAULTS['zrepl: the known error in a third job'](self.real)).stdout)
 
+    # --- a target that is out, as a person stated (205) ---
+
+    AWAY = 'dial tcp 192.0.2.7:8888: connect: no route to host'
+
+    def away(self, replication=None, receiver=None):
+        """The W0 dump with the push job as zrepl 0.6 shows it without a target."""
+        head, rest = self.real.split('Replication:\n', 1)
+        _, rest = rest.split('Pruning Sender:\n', 1)
+        sender, rest = rest.split('Pruning Receiver:\n', 1)
+        _, rest = rest.split('Snapshotting:\n', 1)
+        replication = replication or ('   Attempt #1\n   Status: planning-error\n   Last Run: 2026-12-26 12:26:14 +0200 EET (lasted 3s)\n'
+                                      '   Problem: %s\n   \n' % self.AWAY)
+        receiver = receiver or '   Status: PlanErr\n   Error: %s\n   \n' % self.AWAY
+        return ('%sReplication:\n%sPruning Sender:\n%sPruning Receiver:\n%sSnapshotting:\n%s' % (head, replication, sender, receiver, rest))
+
+    def stated(self, text):
+        (self.b.t / 'f3').write_text(text)
+        return self.b.run('repl_done "$T/f3" no-target; echo rc=$?').stdout
+
+    def test_a_target_that_is_out_passes_only_when_stated(self):
+        self.assertIn('rc=1', self.done(self.away()).stdout)
+        out = self.stated(self.away())
+        self.assertIn('rc=0', out)
+        self.assertIn('NOTE job f3_to_f2_freebsd has no target', out)
+
+    def test_the_statement_takes_what_zrepl_shows_while_it_tries_again(self):
+        """Ten minutes of each try are a wait for the target; the pruning comes after it."""
+        text = self.away(
+            '   Connectivity: reconnecting with exponential backoff (since 2026-12-26 12:26:14 +0200 EET) (hard fail in 9m1s @ 2026-12-26 12:36:14 +0200 EET)\n'
+            '   Attempt #2. Previous attempts failed with the following statuses:\n'
+            '      #1: planning-error (failed at 2026-12-26 12:20:14 +0200 EET) (ran 3s)\n      \n'
+            '   Status: planning-error\n   Last Run: 2026-12-26 12:26:14 +0200 EET (lasted 3s)\n   Problem: %s\n   \n' % self.AWAY, '   ...\n')
+        self.assertIn('rc=0', self.stated(text))
+        self.assertIn('rc=1', self.done(text).stdout)
+
+    def test_the_statement_takes_a_job_that_was_removed(self):
+        text = fx.FAULTS['zrepl: no push job'](self.real)
+        self.assertIn('rc=0', self.stated(text))
+        self.assertIn('rc=1', self.stated('== zrepl\n== end\n'))  # zrepl said nothing at all
+
+    def test_the_statement_changes_nothing_while_the_target_is_there(self):
+        self.assertIn('rc=0', self.stated(self.real))
+        self.assertNotIn('NOTE', self.stated(self.real))
+
+    def test_the_statement_covers_nothing_else(self):
+        away, real = self.away(), self.real
+        other = '   Attempt #1\n   Status: planning-error\n   Problem: %s\n   \n'
+        again = ('   Attempt #2. Previous attempts failed with the following statuses:\n      #1: planning-error (failed at T) (ran 3s)\n      \n'
+                 '   Status: %s\n   Started: T (lasting 1s)\n   \n')
+        faults = {
+            'another planning error': self.away(other % 'dataset zroot/bhyve: permission denied'),
+            'planning-error without a reason': fx.FAULTS['zrepl: push job planning-error'](real),
+            'a transfer that failed': fx.FAULTS['zrepl: push job error'](real),
+            'a try that runs': self.away(again % 'planning'),
+            'a transfer that runs': self.away(again % 'fan-out-filesystems' + '     * zroot/bhyve/rocky STEPPING (step 1/2)  error\n'),
+            'the target prunes badly': self.away(receiver='   Status: ExecErr\n   zroot/bhyve/rocky ERROR: dataset is busy\n'),
+            'the target refuses': self.away(receiver='   Status: PlanErr\n   Error: permission denied\n'),
+            'no snapshots part': away.replace('Snapshotting:\n', 'Something:\n', 1),
+        }
+        for part, line in (('Pruning Sender:\n', '   Status: PlanErr\n   Error: %s\n' % self.AWAY),
+                           ('Snapshotting:\n', '   Status: ErrorWait\n')):
+            self.assertEqual(away.count(part) > 0, True)
+            faults['an error under ' + part.strip()] = away.replace(part, part + line, 1)
+        for name in ('zrepl: another dataset fails', 'zrepl: a snapshotting error', 'zrepl: the known error in a third job'):
+            faults[name] = fx.FAULTS[name](away)
+            self.assertNotEqual(faults[name], away)
+        for name, text in faults.items():
+            with self.subTest(name):
+                self.assertIn('rc=1', self.stated(text))
+
     def test_w0_checks_use_it(self):
         self.assertIn(self.real.split('\n== end')[0], fx.f3_pre('A'))
         (self.b.t / 'f3').write_text(fx.f3_pre('A'))

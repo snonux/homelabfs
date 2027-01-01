@@ -70,10 +70,17 @@ ssh "$H" 'doas -n zrepl status --mode dump >/dev/null 2>&1 && echo "zrepl answer
 
 Look again right before the first step that changes something, and after the run. **The recorded state in the documents is history; what you see counts.**
 
-Two blocks that stand today (2026-12-31), beside `r2` on f3:
+**f2 is out** (since 2026-12-25), which is more than `r2` on f3:
 
-- The drivers want zrepl's job `f3_to_f2_freebsd` done: `fence-window.sh`, `native-suite-window.sh`, `power-cut-window.sh` and `guest-vm-window.sh` in `facts` and `finish`, `nfs7-window.sh` in `preflight`. f2 is out, so these fail. **It needs a target again, or a change with a review.**
-- The lab's datasets have [no second copy](../../Lab-replication.md) for the same reason. What a run destroys is gone.
+- The lab's datasets have [no second copy](../../Lab-replication.md). What a run destroys is gone.
+- The drivers want zrepl's job `f3_to_f2_freebsd` done. Without a target that fails, so `facts` has to be told: `facts --run $R --no-target 'REASON'`, in
+  `fence-window.sh`, `native-suite-window.sh`, `power-cut-window.sh` and `guest-vm-window.sh` (since 2027-01-01).
+  - Say it only if you know that the target is out, and ask whether that is still so: it is a statement of yours, kept in the evidence as `no-target.txt`. REASON has no name and no address.
+  - It takes the one error "the target does not answer", or a job that was taken out of the configuration. Any other error of zrepl still fails, and then you look at that error.
+  - `finish` of the same run goes by it. No other action takes the option, and each new `facts` has to say it again.
+  - It fails while zrepl just tries (`Status: planning`): wait a minute and run `facts` again.
+- `nfs7-window.sh` has no such option: its last step compares the copies on f2, so that window needs the target.
+- Without a target zrepl may keep its old snapshots on f3, so look at the free space of the pool too: `ssh "$H" 'zpool list -o name,cap,free'`.
 
 ## 5. The commit
 
