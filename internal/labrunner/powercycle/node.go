@@ -178,28 +178,17 @@ func (r *Runner) noneIsIll(ctx context.Context) error {
 	return nil
 }
 
-// couldTakeOver holds that nothing stands against a takeover at t, but for these blocks, which are only about the names in the command. What passes by
-// itself, as a session that is new, gets a little time.
+// couldTakeOver holds that nothing stands against a takeover at t, but for these blocks, which are only about the names in the command.
 func (r *Runner) couldTakeOver(ctx context.Context, t Target, names ...string) error {
-	var is error
-	_, err := r.until(ctx, r.left(r.Manifest.Limits.Observe), func() bool {
-		is = r.blocksNothing(ctx, t, names)
-		return !errors.Is(is, ErrWaiting)
-	})
-	return errors.Join(is, err)
-}
-
-func (r *Runner) blocksNothing(ctx context.Context, t Target, names []string) error {
-	p, failed, err := r.takeoverPlan(ctx, t)
+	p, failed, err := r.settledPlan(ctx, t, names...)
 	if err != nil {
 		return err
 	}
 	if p.Found.Node != t.Node {
 		return fmt.Errorf("%w: the plan of %s is one of node %q", ErrOperator, t.Name, p.Found.Node)
 	}
-	against := slices.DeleteFunc(slices.Clone(p.Blocks), func(l admin.PlanLine) bool { return slices.Contains(names, l.Name) })
-	if len(against) != 0 || len(p.Blocks) == 0 && failed != nil {
-		return errors.Join(fmt.Errorf("%w: %s could have no part in a takeover: %+v", ErrWaiting, t.Name, against), failed)
+	if len(p.Blocks) != 0 || failed != nil && p.Verdict != admin.PlanBlocked {
+		return errors.Join(fmt.Errorf("%w: %s could have no part in a takeover: %+v", ErrWaiting, t.Name, p.Blocks), failed)
 	}
 	return nil
 }

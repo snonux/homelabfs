@@ -506,3 +506,36 @@ func TestNoApprovalForAGuestThatStays(t *testing.T) {
 		})
 	}
 }
+
+// One look at a disk can be too short for its journals, and the next one goes on. So such a block is asked about again, and any other one at once holds.
+func TestAPlanThatNeedsASecondLook(t *testing.T) {
+	for block, c := range map[string]struct{ bad, asks int }{"WAITING(discovery)": {2, 3}, "DISK_HANGS": {1, 2}, "ROOM": {1, 1}, "WAITING(partner-unavailable)": {1000, 0}} {
+		for _, at := range []string{nodeA, nodeC} {
+			t.Run(block+" "+daemons[at], func(t *testing.T) {
+				x := newTrio(t, nodeB, 2)
+				asks, first := 0, true
+				x.plan = func(p *admin.TakeoverPlan) error {
+					if p.Found.Node == at && first {
+						if asks++; asks <= c.bad {
+							p.Blocks = append(p.Blocks, admin.PlanLine{Name: block})
+							return errors.New("exit 1")
+						}
+					}
+					return nil
+				}
+				r := inPhase(x.runner(), Quiescing, func() { first = false })
+				rep, err := r.Down(t.Context())
+				if c.asks != 0 && asks != c.asks {
+					t.Fatalf("%d plans: %v", asks, err)
+				}
+				if c.asks > 1 {
+					if err != nil {
+						t.Fatal(err)
+					}
+				} else if fails(t, rep, err, ErrWaiting, block); len(x.did) != 0 {
+					t.Fatal(x.order())
+				}
+			})
+		}
+	}
+}

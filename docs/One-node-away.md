@@ -100,6 +100,7 @@ As [there](Power-cycle-harness.md#how-a-call-ends): `INCOMPLETE(deadline)`, `WAI
 |---|---|
 | Nothing was stopped yet, and the maintenance is off | Mount the clients that were closed again, by hand. The run needs no end |
 | The guest of a node with a role ended by itself before the broker stopped it | The takeover waits, with the volume closed: an end that nobody saw proves nothing. Start the guest again through the launch guard, without its daemon, and give `node-down -again GUEST` |
+| A plan says `WAITING(...)`, `DISK_HANGS` or that etcd did not answer | It is asked again for at most the limit of a daemon: one look at a disk can be too short for its journals, and the next one goes on from there. Any other block ends the call at once |
 | The daemon ended and the takeover is refused | There is no way back: a daemon that ended gets its role never again. The report names what stands against the takeover; end that, and give the same call again. Both plans were clean right before the stop, so it is something new |
 | The daemon ended only after its time, and a client was back by then | The run goes on and is not `drained`. At `OPENING` it names the client: it had no server to end with, so unmount it by hand, and call again |
 | The daemon of the third node has ended, and then another node goes away | Its guest is left running, and `node-up` refuses too. Start the daemon again in its guest by hand, bring the other node back, and begin a new run |

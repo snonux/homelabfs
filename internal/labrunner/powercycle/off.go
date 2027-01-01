@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/admin"
 )
@@ -96,7 +97,7 @@ func (r *Runner) roles(ctx context.Context) (admin.TakeoverFound, error) {
 		return admin.TakeoverFound{}, fmt.Errorf("%w: %s does not say that no takeover is at work: %s %s", ErrOperator, leader.Name, c.State, c.Attempt)
 	}
 	r.Before = c.Attempt
-	p, failed, err := r.takeoverPlan(ctx, leader)
+	p, failed, err := r.settledPlan(ctx, leader)
 	if err != nil {
 		return p.Found, err
 	}
@@ -104,6 +105,22 @@ func (r *Runner) roles(ctx context.Context) (admin.TakeoverFound, error) {
 		return p.Found, errors.Join(fmt.Errorf("%w: no takeover could follow, so nothing is stopped: %+v", ErrWaiting, p.Blocks), failed)
 	}
 	return p.Found, r.haveRoles(p.Found, leader, r.Manifest.daemon(Sequencer).Node, r.Manifest.daemon(Partner).Node)
+}
+
+// settledPlan is takeoverPlan once nothing is in the way that passes by itself, and nothing else but names, or for as long as the limit of a daemon.
+// One look at a disk can be too short for all its journals, and the next one goes on from there.
+func (r *Runner) settledPlan(ctx context.Context, t Target, names ...string) (p admin.TakeoverPlan, failed, err error) {
+	_, ended := r.until(ctx, r.left(r.Manifest.Limits.Daemon), func() bool {
+		p, failed, err = r.takeoverPlan(ctx, t)
+		p.Blocks = slices.DeleteFunc(p.Blocks, func(l admin.PlanLine) bool { return slices.Contains(names, l.Name) })
+		return err != nil || len(p.Blocks) == 0 || slices.ContainsFunc(p.Blocks, func(l admin.PlanLine) bool { return !passes(l.Name) })
+	})
+	return p, failed, errors.Join(err, ended)
+}
+
+// passes says whether a block of a plan can be gone at the next one, without a hand of anybody.
+func passes(block string) bool {
+	return strings.HasPrefix(block, "WAITING(") || slices.Contains([]string{"DISK_HANGS", "ETCD_NO_ANSWER", "POLICY_CHANGED_MEANWHILE"}, block)
 }
 
 // takeoverPlan is what the daemon t says to a takeover with the names of the manifest. failed is that the command did not end well, as if something blocks.

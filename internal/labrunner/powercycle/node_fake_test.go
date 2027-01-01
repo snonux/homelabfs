@@ -212,6 +212,9 @@ func (x *trio) Run(ctx context.Context, t Target, op string) ([]byte, error) {
 		if x.plan != nil {
 			err = x.plan(&p)
 		}
+		if p.Verdict = admin.PlanNoBlock; len(p.Blocks) != 0 {
+			p.Verdict = admin.PlanBlocked
+		}
 		raw, _ := json.Marshal(p)
 		return raw, err
 	}

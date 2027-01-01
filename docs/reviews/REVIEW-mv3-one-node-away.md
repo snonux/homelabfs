@@ -32,3 +32,6 @@ At `3f7047adf`: no new path that loses a confirmed write. What was missing:
 | 3 | Three sentences of the page | Corrected |
 
 Six more changes of single lines that no test saw have one now.
+
+**Found by the second run in VMs:** one plan had not read every frame in its time, and the harness ended with `WAITING`, before anything was stopped. It asks again now (`TestAPlanThatNeedsASecondLook`). And the file that a person writes for the first question of an attempt, with `stop false`, serves for the stop too
+if it names the same launch. So the harness ends the call at any file for the launch of a guest that has to run on, and the runbook has a person compare each one (`TestNoApprovalForAGuestThatStays`).
