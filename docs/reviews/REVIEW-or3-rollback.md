@@ -1,4 +1,4 @@
-# Review of or3: a volume goes back to a snapshot set (R1 to R6, and R8)
+# Review of or3: a volume goes back to a snapshot set (R1 to R6, R8, and with transactions)
 
 2026-12-31, by two independent reviewers who changed no product code: the first over R1 and R2, the second over R4, then over R5 and R6, then a second
 look at all cures on the merge 81fa225d7. The design is [Rollback in the daemon](../design/Rollback-in-the-daemon.md). The reviewers' tests are part of
@@ -24,7 +24,8 @@ what was found; each test says what it holds.
 (`TestRv2ANamedTakeoverThatActivates`).
 
 **Limits that stay:** 31 predecessors, 48 ended generations, 32 superseded names; two nodes lost behind `L2`; what only a lost disk knew is not in the
-count of lost writes. Real ZFS and a kernel client came with [R7](../design/Rollback-in-the-daemon.md#seen-in-vms). **Not checked:** a power cut in the middle of a rollback; a set with transactions, which is refused.
+count of lost writes. Real ZFS and a kernel client came with [R7](../design/Rollback-in-the-daemon.md#seen-in-vms). **Not checked:** a power cut in the middle of a rollback. A set with transactions has a
+section of its own [below](#snapshot-sets-with-transactions).
 
 ## R8: pack and seal
 
@@ -39,3 +40,33 @@ Tests: `review_or3_r8_linux_test.go`, `review_or3_r8b_linux_test.go`.
 | `pack` called an archive good whose slip was there, though it was gone or cut | Low | it is read again |
 | A wrong allowlist was noticed only at `seal`; an equal end written twice was refused; the directory got its name though its sync had failed; leftovers | Low | each cured |
 | A full pool under a daemon that serves; a seal in `SET.part` after a crash; GUIDs that nothing received | Low | said in the text |
+
+## Snapshot sets with transactions
+
+2027-01-01, an independent review of `fe3b2d8f1` ([part 24](../spec/Transactions/24-a-set-with-transactions.md)). No product code was changed.
+
+**Verdict: BLOCK for the rollback of a volume with transactions, until 15, 16 and 17 are cured.** No way was found to capture a set that lacks a change or a transaction that
+a client was told of, and none by which two authorities act. The cut, the check, the authority of a rollback and `withoutBooks` hold. What does not hold is around them.
+The tests are in `daemoncli/review_or3_txn_lab_linux_test.go`; those of the findings fail until the cure.
+
+| | Finding | Severity, due | Cure |
+| --- | --- | --- | --- |
+| 15 | **No volume that ever had a session for transactions can go back to its set.** `rollback-state` at B says "this node wrote it, something here names its frame N, and it is gone". The frame is B's acceptance (kind 5) of a slot of A's own. B keeps those in memory only, and A's certificates name them. `reader.own` in `olddir/journals.go` takes the name for a journal that was lost. One session is enough (`TestRvTxnAStatementBehindOneTransaction`). The author's tests of the commands have no session, so they did not see it; the run in three VMs of 2027-01-01 ended with the same words | High; before the merge. Fails closed | Count no name of the kind `NormalAcceptanceKind` in `written`, or in `own` |
+| 16 | **Behind the first set A never trims its own journal again,** also once the set is discarded. `ownEvidencePins` keeps the records of a set until the node's book says that it has them, and `belowStarts` gives the trim no book (`CatchUpRetention.Records` is nil). Part 24, item 3, says that nothing waits for a set. The journal grows until its 1,024 instances or the disk are full, or until it is more than a takeover makes a report of (256 MiB), and `holdsRecords` keeps it behind a takeover too. The next A has the same, as the end of a held set is in its journal (`TestRvTxnTheTrimGoesOnBehindASet`: 8 of 9 journals and copies are trimmed, and without a set 9) | High; before the merge. A healthy volume stops for good | Give `belowStarts` the book of the daemon as `Records` |
+| 17 | **A transaction of before the rollback is done a second time.** The command `transaction` has one session for the whole life of a volume (`transactSession`), and no launch in it. The new authority does not know it, so `status` of a number whose rename is in the set says `never_asked`, and the same command again is done again: in the test it moves a new file over the one that the first run had moved there, whose content is lost (`TestRvTxnTheCommandBehindARollback`). Part 24, item 5, says that an ID belongs to a launch and that whoever asks hears that the volume went back. Both are wrong for this session | High; before the merge | Keep for each session the highest number that the start has used, in the base of the rollback. Up to it the answer is "the volume went back, not known here", and nothing is done. Or put the recovery generation into the session and make the command name it |
+| 18 | Behind a rollback **and** a takeover, `EarlierAnswer` says "nothing was done" for an ID of before the set; under the rollback itself it says that it does not know. `inheritedRuns.answer` has no `RolledBack`. This was a finding of R1, and its test fails with `HFS_TAKEOVER_TRANSACTIONS=1`, also as it waits for an answer of the next launch, which stays "not ready" (`TestRvTxnTheAnswerBehindARollbackAndATakeover` is the first half). The one caller, the mount, asks only for IDs of its own launch | Low; before another caller comes | Keep "came of a rollback" in what a successor with transactions begins with |
+| 19 | `keepstore.ReadStart` ends at the first note that it cannot read, though its text says that nothing else in the directory matters. Which note comes first is up to the file system. So a set is refused, and the hold tool refuses a snapshot, for damage in a start that nobody needs (`TestRvTxnDamageBesideTheStartOfTheSet`) | Low; before use on the lab. Fails closed | Go on to the next note, and tell of the damage only if the start is not found |
+
+**What was tried and holds**
+
+- **Four sets while clients of B and C write and sync and a third moves files** (`TestRvTxnSetsUnderLoad`): each set has every name and move that was told before its cut, no move twice or
+  half, and nothing that was asked for later. The starts go on behind them, over the records of syncs too.
+- **The gate.** A run asks it under the lock of A's stream, so none is between the question and the drain. The first run of a successor passes, and the drain and `Unfinished` wait for it. Every wait has an end.
+- **`withoutBooks`.** Which payloads can name a book was read one by one. The sources of a sync and of a run name choices, results, certificates and barriers only, a report of a lifetime does not occur
+  with transactions, and frontiers go with what they name. `verifyFrames` still has every frame. Two takeovers behind a held set pass over many starts (`TestRvTxnTwoTakeoversBehindAHeldSet`).
+- **Takeovers behind a rollback:** one before the first change, the lost node back, 150 changes, and a second one (`TestRvTxnTwoTakeoversBehindARollback`). B started again alone does not begin with the files of
+  the set once more, and a takeover with the journals of A has every answered write (`TestRvTxnBIsStartedAgainBehindARollback`). A second rollback, to a set of the restored volume (`TestRvTxnASecondRollback`).
+- **Damage:** one byte of each part of the start, in every directory, is noticed (`TestRvTxnDamagedFilesOfTheStart`).
+- **Volumes without transactions:** `dropBases` reads the authority file now and removes nothing if that is damaged. Nothing else was found that changed for them.
+
+**Not checked:** real ZFS, FreeBSD and VMs; a power cut within the cut of a set; a full disk; how long A's journal of finding 16 takes to fill (read, not run); the race detector.
