@@ -393,11 +393,13 @@ row_way() { echo "$LAB/native-suite-way.sh"; }
 # row_end: whatever is left of the test on this machine, its ssh calls too. They are one
 # session. A driver that died left the number in the evidence.
 row_end() {
-	local s=${ROW_SESSION:-$(cat "$E/row-session" 2>/dev/null)} i
+	local s=${ROW_SESSION:-$(cat "$E/row-session" 2>/dev/null)} i p ours
 	[[ $s =~ ^[1-9][0-9]*$ ]] || return 0
 	# By its environment: the number could be another session's by now.
 	for i in 1 2 3 4 5 6 7 8 9 10 KILL; do
-		pgrep -s "$s" | while read -r p; do tr '\0' '\n' 2>/dev/null <"/proc/$p/environ" | grep -qx "HFS_ROWS_RUN=$FRUN"; echo $?; done | grep -q '^0$' || break
+		ours=0
+		for p in $(pgrep -s "$s"); do if grep -zqsx "HFS_ROWS_RUN=$FRUN" "/proc/$p/environ"; then ours=1; fi; done
+		[ "$ours" = 1 ] || break
 		if [ "$i" = KILL ]; then pkill -KILL -s "$s"; else pkill -TERM -s "$s"; sleep 1; fi
 	done
 	ROW_SESSION=''
@@ -414,6 +416,8 @@ part_row() {
 	say "$test runs, at most $ROW_MAX s: $D/test.log"
 	(
 		cd "$REPO/internal/daemoncli" || exit 2
+		# Whatever outlives this driver may hold neither its lock nor its output.
+		exec 8>&-
 		[ -z "${LOCK_FD-}" ] || exec {LOCK_FD}>&-
 		exec setsid env HFS_ROWS_RUN="$FRUN" HFS_ROWS_WAY="$(row_way)" HFS_ROWS_BUILT="$PRIV/rows" HFS_ROWS_LOGS="$ROOT/parts/$C" TMPDIR="$PRIV/rows/tmp" \
 			HFS_M1_VMS='hfs-test0 hfs-test1 hfs-test2' "$PRIV/rows/rows.test" -test.v -test.count=1 -test.timeout "${ROW_MAX}s" -test.run "^$test\$" </dev/null
