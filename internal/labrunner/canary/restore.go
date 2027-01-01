@@ -92,8 +92,9 @@ func (b *builder) keeps(set string) {
 		}
 		own := b.work(n) + "/own"
 		b.add(Step{Name: "pack-" + letter(i), At: n.Name, Does: "read the held snapshots into archives", Limit: b.Limits.Settle, Keep: "packs-" + letter(i),
-			Script: "[ -e " + own + "/.whole ] || { rm -rf " + own + "; mkdir -m 700 " + own + "; " + b.Program + " snapshot pack --config " + b.config(n) + " --set " + set + " --allowlist " + b.work(n) + "/allow.json --entries " + b.work(n) + "/held --out " + own + papers +
-				" >&2; touch " + own + "/.whole; }; tar -C " + own + " --exclude .whole -cf - ."})
+			// An earlier try may still be at work there, so each has a directory of its own until it is whole.
+			Script: "t=" + own + ".$$; [ -d " + own + " ] || { mkdir -m 700 $t; " + b.Program + " snapshot pack --config " + b.config(n) + " --set " + set + " --allowlist " + b.work(n) + "/allow.json --entries " + b.work(n) + "/held --out $t" + papers +
+				" >&2; [ -d " + own + " ] || mv $t " + own + "; }; tar -C " + own + " -cf - ."})
 		b.add(Step{Name: "packs-" + letter(i), At: k.Sealer.Name, Does: "bring them to the sealer", From: "packs-" + letter(i), Script: unpacks(sealer+"/packs", "-xf")})
 	}
 	p := k.Sealer.Program
@@ -157,7 +158,7 @@ func (b *builder) brings() {
 	b.add(Step{Name: "compare", At: here, Does: "every name is there as the client saw it, and none more", Judge: true, Check: "compare"})
 	b.add(Step{Name: "no-packs", At: k.Sealer.Name, Does: "the archives have the files in clear, and the set has them too", Script: "rm -rf " + k.Sealer.Dir + b.nth() + "/packs"})
 	for i, n := range b.Nodes {
-		b.add(Step{Name: "no-packs-" + letter(i), At: n.Name, Does: "the same on the node", Script: "rm -rf " + b.work(n) + "/own"})
+		b.add(Step{Name: "no-packs-" + letter(i), At: n.Name, Does: "the same on the node", Script: "rm -rf " + b.work(n) + "/own " + b.work(n) + "/own.*"})
 	}
 	b.add(Step{Name: "store-is-bare-again", At: k.Store.Name, Does: "take away the package that this exercise installed, for the next one",
 		Script: "[ ! -e " + shelfProgram + " ] || pkg delete -fy $(pkg which -q -o " + shelfProgram + ") >/dev/null; [ ! -e " + shelfProgram + " ]"})
