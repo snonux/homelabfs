@@ -47,7 +47,7 @@ Tests: `review_or3_r8_linux_test.go`, `review_or3_r8b_linux_test.go`.
 
 **Verdict of the first look: BLOCK, until 15, 16 and 17 are cured.** No way was found to capture a set that lacks a change or a transaction that
 a client was told of, and none by which two authorities act. The cut, the check, the authority of a rollback and `withoutBooks` hold. What did not hold is around them.
-The tests are in `daemoncli/review_or3_txn_lab_linux_test.go`. **All five are cured the same day**, and the tests of the findings pass:
+The tests are in `daemoncli/review_or3_txn_lab_linux_test.go`. **All five are cured the same day**, the tests of the findings pass, and the second look at the cures agreed (by reading; its one remark is in part 24, item 3):
 
 - **15** as proposed (`olddir/named.go`). **16** as proposed (`CatchUpOptions.Snapshots`). **19** as proposed.
 - **17** by the recovery generation: behind a rollback the command takes a number only with `--generation`, and its session has the generation in its name

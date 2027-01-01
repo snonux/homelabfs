@@ -19,7 +19,8 @@ One volume, as everywhere with these keys. The sets themselves are in [the barri
 
 3. **The trim** ([part 20](20-the-trim-in-a-daemon.md)) goes on behind a set. What a set is restored from is in its own ZFS snapshots, so nothing in the running volume waits for it. While the gate is closed
    no later start can be made, so nothing at the cut can go before the snapshots are there. The records of a set in A's own journal go too, once the node's book of sets has them
-   (`CatchUpOptions.Snapshots`): a journal that kept them would never get shorter again behind the first set.
+   (`CatchUpOptions.Snapshots`): a journal that kept them would never get shorter again behind the first set. So `all_origin_snapshot_holder` stays once there was a set: without it
+   the daemon has no such book, and the trim stops at these records.
 
 4. **The check** (`rollback.Check`, `restore.Validate`) takes the start from any received control directory: one whole copy is enough, and the digest says whether it is the right one. It compares
    the authority and the slot with the record of the cut, and looks for the last frame of each node's journal in the received journals: so files and journals are of one moment. A set whose
