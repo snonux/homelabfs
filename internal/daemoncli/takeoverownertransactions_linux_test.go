@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
@@ -154,5 +155,58 @@ func TestAMountWithTransactionsGoesOnWhileAnOwnerStays(t *testing.T) {
 	}
 	if one.unknown+one.untrue != 0 || one.waits+one.held == 0 {
 		t.Errorf("%d calls got an error, %d a wrong answer, and %d had to wait", one.unknown, one.untrue, one.waits+one.held)
+	}
+}
+
+// A person's command goes on with its question at the A that stays: one transaction was under way as B was lost, and it ends; the
+// numbers of before keep their answers, and new ones are decided.
+func TestTheTransactionCommandGoesOnWhileAnOwnerStays(t *testing.T) {
+	l := newTxnMountLab(t, &atomic.Bool{}, &atomic.Bool{}, labSteps{})
+	l.losesB()
+	one, kept := l.mountAt(2, "one"), l.mountAt(2, "kept")
+	kept.makes("moved0", "of before")
+	stop := make(chan struct{})
+	var client, person sync.WaitGroup
+	client.Go(func() { one.changes(stop) })
+	said, asked := []admin.Transaction{}, atomic.Int64{}
+	ask := func(n int) (got admin.Transaction) {
+		for t.Context().Err() == nil {
+			got, err := l.x.commands(0, uint64(n), "rename", "/moved"+itoa(n-1), "/moved"+itoa(n)) //nolint:gosec // a count
+			if err == nil && got.State == admin.TransactionCommitted {
+				return got
+			}
+			t.Logf("%d: %+v, %v", n, got, err)
+		}
+		return got
+	}
+	ends := make(chan struct{})
+	person.Go(func() {
+		for n := 1; ; n++ {
+			said = append(said, ask(n))
+			asked.Store(int64(n))
+			select {
+			case <-ends:
+				return
+			default:
+			}
+		}
+	})
+	l.p.await("transactions before", func() bool { return asked.Load() > 4 })
+	l.stopOne(1)
+	attempt := l.ownerStaysOnce()
+	l.approves(l.waitsForAPerson(), attempt)
+	if c := l.isOver(); c.State != "FINISHED" || c.Attempt != attempt {
+		t.Fatalf("%+v", c)
+	}
+	before := asked.Load()
+	l.p.await("transactions behind it", func() bool { return t.Failed() || asked.Load() > before+3 })
+	close(stop)
+	client.Wait()
+	close(ends)
+	person.Wait()
+	for n, was := range said {
+		if got := ask(n + 1); got != was {
+			t.Errorf("%d: %+v, and told %+v", n+1, got, was)
+		}
 	}
 }

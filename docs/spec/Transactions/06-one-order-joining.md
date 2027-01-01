@@ -61,7 +61,11 @@ owner's delegation, and the owner may override.
      is taken back after `slotHolderWait` (5 s). Runs are then off for this authority for good,
      also if the word comes later, but only runs: with the word B gets what it lacks, and A's
      own writes go on: a run without the old sessions and floors before it is what
-     part 5 forbids. The adopted transactions without a COMMIT decision give up the view's
+     part 5 forbids. Those 5 s begin only when A takes writes at all: while a node has not said that it
+     looked at its disk, or the etcd gate is shut, A refuses each write at its door, so none waits
+     behind that run, and B's session may come later than 5 s behind a takeover
+     (`Machine.NothingWaits`; n15, 2027-01-01). Once runs are off, `replication-lag` says it at A:
+     `transactions`, `off`. The adopted transactions without a COMMIT decision give up the view's
      reservation; the next `Recover` aborts them, which has no effect. Nothing of the old
      chain is lost: it stays, unanswered here, and the next `Recover` must read past an
      authority without phases (slice 5).

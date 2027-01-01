@@ -129,7 +129,7 @@ Do it on two volumes, one after the other: one with the keys of section 2, and o
 | 3 | At A: `takeover-start --config FILE --volume UUID --lost-node B --authority HASH --owner-stays` | JSON with `attempt`. **From now on never start A's or C's daemon or guest again.** With A's launch the attempt is over, and then only B's disk opens the volume |
 | 4 | The approval and the broker, as steps 4 to 6 of section 3, with the status read at A. The target is **B's guest** | A status that says `WAITING(restart)` at A meanwhile is right, and no reason to start A: read its whole text |
 | 5 | Wait for `FINISHED` in the status of A | A's guest has the launch of before. C's clients go on without a new mount |
-| 6 | With transactions: each number again at A, with the same words | The same answer as in the list. One that was under way may say `aborted`, which is final |
+| 6 | With transactions: each number again at A, with the same words | The same answer as in the list. One that was under way may say `aborted`, which is final. If each stays `unknown` with `no_authority`, read `transactions` in the status of A: with `off` there no transaction goes on before another takeover. Write down its text, and report it as a fault |
 | 7 | B comes back as A does in section 3, with `takeover-base` from A or C, **and with the build of A and C**: an older one cannot read what the base has | B is no member of the pair; its copies fill |
 | 8 | Then the takeover of section 3, with A as the lost node and the command at B | Every confirmed write and every answer is there. With transactions ask each number again, now at C, which is the A of this authority |
 

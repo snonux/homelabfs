@@ -72,10 +72,12 @@ type ReplicationLag struct {
 // sequencer while a write of its own waits for the owner partner, and with it every write behind.
 // PartnerPin is there on the owner partner while it keeps its copy of the sequencer's journal.
 // Restart is why this node waits for what only a new start of it ends; then PartnerWait is not there.
+// Off is there on the sequencer if no transaction begins any more before a new authority; the writes of others go on.
 type Transactions struct {
 	PartnerWait *PartnerWait `json:"partner_wait,omitempty"`
 	PartnerPin  *PartnerPin  `json:"partner_pin,omitempty"`
 	Restart     string       `json:"restart,omitempty"`
+	Off         string       `json:"off,omitempty"`
 }
 
 // PartnerWait names the open slot, since when the sequencer sees it open, and the node of the
