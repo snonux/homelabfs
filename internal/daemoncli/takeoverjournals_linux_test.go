@@ -191,6 +191,7 @@ func TestTheJournalsOfASuccessor(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 	p.await("the gate of the third authority", func() bool { return l.serves[0].etcdGate.keeper.Status().State == etcdgate.Open })
+	l.firstRead(0)
 	x.at = 2
 	x.register()
 	l.repeats(1, "one", "three", first)

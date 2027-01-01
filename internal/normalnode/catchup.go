@@ -143,11 +143,11 @@ type catchUpRound struct {
 	// returning: node A told a returning node its floor, and the return is not complete.
 	returning func() bool
 	delivery  *asyncDelivery
-	trims     *retentionGC                     // nil without a lease holder, or when refused
-	refused   error                            // why this round has no trims
-	replicas  []record.Launch                  // as delivery has them
-	resync    *resyncRun                       // the latest one, or nil (resync_run.go)
-	starts    *startRound                      // run_starts.go
+	trims     *retentionGC                      // nil without a lease holder, or when refused
+	refused   error                             // why this round has no trims
+	replicas  []record.Launch                   // as delivery has them
+	resync    *resyncRun                        // the latest one, or nil (resync_run.go)
+	starts    *startRound                       // run_starts.go
 	passed    map[record.OriginStream]*passedOn // run_gone.go
 	// stays are own journals of an earlier authority with records that nobody else has (retention_ended.go).
 	stays map[record.OriginStream]bool
