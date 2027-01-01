@@ -24,7 +24,7 @@ At any time the nodes have these roles. `power-status` and each report say them 
 - **While it is away the volume bears no other loss:** each write is on two disks, as always, and those are all that run. Losing the partner then stops the writes, and losing the sequencer needs the node back. So keep it short, and never begin with a second node before `NODE_WHOLE`. `node-down` refuses a cluster that is not whole.
 - **A volume with transactions** can take no writes while a node is away ([why, and the bound](spec/Transactions/18-one-node-away.md)). `node-down` refuses it unless the manifest says `"writes_stop": true`.
 
-**Only a new program, and no guest goes down?** Then [the upgrade](#see-also) has a shorter order: the daemons of two nodes start again in their living guests, and one takeover serves for all three, with one pause. It has fewer whole copies meanwhile, which is right for minutes and not for hours.
+**Only a new program, and no guest goes down?** Then [the upgrade](Upgrade.md) has a shorter order: the daemons of two nodes start again in their living guests, and one takeover serves for all three, with one pause. It has fewer whole copies meanwhile, which is right for minutes and not for hours.
 
 ## What it does
 
@@ -126,4 +126,4 @@ Under the owner's delegation, the safest default each time; the owner may overri
 
 ## See also
 
-The order of an upgrade, where each daemon only changes its program, is the work of `m15`: [TODO](../TODO.md).
+[Upgrade three nodes without a full stop](Upgrade.md), where each daemon only changes its program.

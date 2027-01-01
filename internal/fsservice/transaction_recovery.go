@@ -14,6 +14,7 @@ import (
 	"git.buetow.org/homelabfs/internal/apply"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/recovery/selection"
 	"git.buetow.org/homelabfs/internal/storage"
@@ -71,6 +72,28 @@ type TransactionHistory struct {
 	authorities map[record.Hash]record.NormalAuthority
 	images      []storage.Snapshot
 	used        map[fsapi.UUID]bool // with WithoutReceipts, else nil
+	ends        bool                // a file ends with its last name (endsNameless)
+}
+
+// endsNameless is whether the authorities of in say that a file ends with its last name (all_origin_nameless_end). Each replay
+// has to do it at the same slot as the view did, or a later write does not fit. So all of them say the same, and so do the
+// images of a start; those before the first slot get the mark here (docs/spec/Transactions/22-removed-files.md).
+func endsNameless(in TransactionRecovery) (bool, error) {
+	on, _ := in.Evidence.Successor.NamelessEnd()
+	for _, a := range in.Evidence.Predecessors {
+		if was, _ := a.NamelessEnd(); was != on {
+			return false, fmt.Errorf("%w: all_origin_nameless_end is %t under one authority and %t under a later one", fsapi.Stale, was, on)
+		}
+	}
+	if on && !in.WithoutReceipts {
+		return false, fmt.Errorf("%w: files that end with their last name need the table of all operations", fsapi.Unsupported)
+	}
+	for _, s := range in.Images {
+		if s.Image.NamelessEnd != on && (in.Evidence.Start != nil || !on) {
+			return false, fmt.Errorf("%w: the images say %t of all_origin_nameless_end, and the authorities %t", fsapi.Stale, s.Image.NamelessEnd, on)
+		}
+	}
+	return on, nil
 }
 
 // Used are the operations of all slots of the images, in ascending order, if the images have no
@@ -162,6 +185,9 @@ func historyBase(ctx context.Context, in TransactionRecovery, recovered *origint
 		return nil, err
 	}
 	var err error
+	if h.ends, err = endsNameless(in); err != nil {
+		return nil, err
+	}
 	if h.images, err = successorImages(ctx, in, recovered.Began()); err != nil {
 		return nil, err
 	}
@@ -210,6 +236,11 @@ func (h *TransactionHistory) project(ctx context.Context, in TransactionRecovery
 	for _, op := range operations { // no image refuses an operation whose receipt it gave up
 		if h.used[op.ID] {
 			return fmt.Errorf("%w: operation %v took effect twice", fsapi.Stale, op.ID)
+		}
+		if h.ends { // nor an object that ended
+			if err := logicalview.CheckObjectNames(op); err != nil {
+				return err
+			}
 		}
 	}
 	for _, op := range operations {
@@ -289,6 +320,7 @@ func successorImages(ctx context.Context, in TransactionRecovery, began int) ([]
 			return nil, fmt.Errorf("%w: an image that the first authority was not installed over, or that is not of the start", fsapi.Stale)
 		}
 		n := next.Volumes[i] // Recover checked that the members are the same
+		image.Image.NamelessEnd, _ = next.NamelessEnd()
 		p := &image.Image.Position
 		p.Generation, p.Configuration, p.Epoch = n.Generation, n.Configuration, n.Epoch
 		image, err := storage.Project(ctx, image, nil, in.Limits, in.MaxBytes)

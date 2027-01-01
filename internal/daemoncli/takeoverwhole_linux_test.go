@@ -120,6 +120,9 @@ func newWholeLabBetween(t *testing.T, set func(m int, c *Config), do labSteps, m
 	l.settings = record.SettingsManifest(l.configs[0].AllOriginNamelessEnd)
 	if l.configs[0].AllOriginTransactions {
 		l.settings = record.RunsManifest()
+		if l.configs[0].AllOriginNamelessEnd {
+			l.settings = record.RunsNamelessManifest()
+		}
 	}
 	l.p = &proof{catchUpCluster: l.catchUpCluster, e: l.e, stop: make(chan struct{})}
 	l.p.revision = livePolicy(t, l.e.client(coord.Operator), l.serveCluster)
