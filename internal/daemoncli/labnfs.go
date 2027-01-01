@@ -235,7 +235,10 @@ func (l *labNFS) run(ctx context.Context, s *replicationServe) {
 	for !l.told {
 		if m, ok := l.endpoint.(*normalnode.LabMount); ok && m.Leads() && ctx.Err() == nil {
 			s.log.Info("lab NFS: this node leads now, so its export passes the calls of its clients on from now on")
-			if err := l.turns(m); err != nil {
+			if err := l.turns(ctx, m); err != nil {
+				if ctx.Err() != nil {
+					return // close does the rest
+				}
 				l.told = true
 				l.facts.saw(labEnded)
 				s.log.Error("lab NFS: this node's export is over: it could not be closed to pass calls on", "err", err)
@@ -405,7 +408,7 @@ func (l *labNFS) serve(client *normalnode.Client, c nfsfront.Config) (bool, erro
 
 // turns closes the export of m, whose node leads now. The loop then starts one that passes the calls on. The
 // clients connect again and keep their handles. Those whose change was under way are told IO.
-func (l *labNFS) turns(m *normalnode.LabMount) error {
+func (l *labNFS) turns(ctx context.Context, m *normalnode.LabMount) error {
 	l.mu.Lock()
 	closed, server, served := l.closed, l.server, l.served
 	l.mu.Unlock()
@@ -413,9 +416,9 @@ func (l *labNFS) turns(m *normalnode.LabMount) error {
 		return nil
 	}
 	m.Quit()
-	err := errors.Join(server.Close(), l.auth.Revoke(context.Background()))
+	err := errors.Join(server.Close(), l.auth.Revoke(ctx))
 	end := <-served
-	served <- end // close may read it too
+	served <- end // close reads it too
 	if err = errors.Join(err, end); err != nil {
 		return err
 	}
