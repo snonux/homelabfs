@@ -57,7 +57,7 @@ func (v view) clientsNode() bool {
 	if (v.partnerToo || v.goesOn && record.TakenOver(a)) && v.sender == a.OwnerPartner && v.receiver == a.Sequencer {
 		return true
 	}
-	return !(v.goesOn && record.TakenOver(a)) && frontendPair(a, v.sender, v.receiver)
+	return (!v.goesOn || !record.TakenOver(a)) && frontendPair(a, v.sender, v.receiver)
 }
 
 // passesOn says whether the sequencer may pass the calls of its clients on between these two: to a node whose clients write.
@@ -67,7 +67,7 @@ func (v view) passesOn() bool {
 	if v.partnerToo && (v.sender == a.Sequencer && v.receiver == a.OwnerPartner || v.sender == a.OwnerPartner && v.receiver == a.Sequencer) {
 		return true
 	}
-	return !(v.goesOn && record.TakenOver(a)) && frontendPair(a, v.sender, v.receiver)
+	return (!v.goesOn || !record.TakenOver(a)) && frontendPair(a, v.sender, v.receiver)
 }
 
 func (v view) frontend(f transport.Frame) error {

@@ -496,15 +496,8 @@ func (m *LabMount) sync(ctx context.Context, cred fsapi.Cred, q fsapi.Command) f
 	if err := checkSync(q); err != nil {
 		return failed(err)
 	}
-	for !m.barrier.TryLock() {
-		if m.leaves(ctx) {
-			return failed(fsapi.IO)
-		}
-		if _, passed := relayed(ctx); !passed || !m.client.partner {
-			m.barrier.Lock()
-			break
-		}
-		time.Sleep(time.Millisecond)
+	if !m.turn(ctx) {
+		return failed(fsapi.IO)
 	}
 	defer m.barrier.Unlock()
 	m.mu.Lock()
@@ -533,6 +526,28 @@ func (m *LabMount) sync(ctx context.Context, cred fsapi.Cred, q fsapi.Command) f
 	defer m.mu.Unlock()
 	m.covered = max(m.covered, seen)
 	return r
+}
+
+// turn takes m.barrier. False: the call left before (leaves). It keeps its place among the syncs that wait, so busy clients of this
+// node do not starve those of A.
+func (m *LabMount) turn(ctx context.Context) bool {
+	if _, passed := relayed(ctx); !passed || !m.client.partner {
+		m.barrier.Lock()
+		return true
+	}
+	got := make(chan struct{})
+	go func() { m.barrier.Lock(); close(got) }()
+	for {
+		select {
+		case <-got:
+			return true
+		case <-time.After(doubtPause):
+			if m.leaves(ctx) {
+				go func() { <-got; m.barrier.Unlock() }()
+				return false
+			}
+		}
+	}
 }
 
 func (m *LabMount) run(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fsapi.Result {

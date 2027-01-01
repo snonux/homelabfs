@@ -20,7 +20,6 @@ type partnerMounts struct {
 	mounts [3]*LabMount // none at A
 	ran    [3]atomic.Int64
 	within atomic.Pointer[func(node int)] // called in a call, before it does anything
-	ab     fsapi.UUID
 }
 
 func nfsRecord(proc uint32, name string) []byte {
@@ -72,7 +71,7 @@ func (w *partnerMounts) server(role int) func(context.Context, []byte) []byte {
 			q.Mount = w.root.Home
 			return w.mounts[role].call(ctx, fsapi.Cred{}, q).Code
 		}
-		code := fsapi.OK
+		var code fsapi.Errno
 		if raw[23] == 8 {
 			code = do(fsapi.Command{Operation: fsapi.Create, Parent: w.root, Name: string(raw[24:]), Mode: 0o644, Flags: clientFlags})
 			if code == fsapi.OK {
