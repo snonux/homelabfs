@@ -424,7 +424,11 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 	}
 	c.forgetOthers(a)
 	r.replicas = c.receivers(a, r.volume)
-	r.delivery, err = newAsyncDelivery(c.self, DeliveryOptions{Volume: r.volume.Volume, Replicas: r.replicas, Held: r.held(), Dial: c.transport.dial,
+	patience := time.Duration(0)
+	if !c.o.Returns && keepsNoCopy(a, r.volume.Volume, c.self.Node) {
+		patience = spareDialPatience
+	}
+	r.delivery, err = newAsyncDelivery(c.self, DeliveryOptions{DialPatience: patience, Volume: r.volume.Volume, Replicas: r.replicas, Held: r.held(), Dial: c.transport.dial,
 		Credits: c.roles.Budget, Interval: c.o.Interval, PassTimeout: max(cmp.Or(c.o.pass, defaultCatchUpPass), c.o.Interval)})
 	if err != nil {
 		return err

@@ -2,7 +2,7 @@ package daemoncli
 
 import (
 	"bytes"
-	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -15,8 +15,8 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
-// Four admitted nodes, of which D (daemon 3) has no copy of the volume (docs/design/Fourth-node.md, slice 1). Its writes are on its own disk and in
-// A's memory when they are acknowledged, as those of C, and go to the three copies. It keeps no copy of anybody's journal.
+// Four admitted nodes, of which D (daemon 3) has no copy of the volume (docs/design/Fourth-node.md, slice 1). Its writes are on its own disk, in
+// A's memory and on the disk of B or C when they are acknowledged, and go to the three copies. It keeps no copy of anybody's journal.
 func TestTheFourthNodeWritesAndReads(t *testing.T) {
 	s := newClientClusterOf(t, 4)
 	s.run(retentionServeOptions)
@@ -80,7 +80,7 @@ func TestTheFourthNodeGoesAway(t *testing.T) {
 	}
 }
 
-// B goes away: D goes on as C does, since A's memory and the writer's disk hold a write.
+// B goes away: D goes on as C does, since C's disk holds its writes too.
 func TestTheFourthNodeWithoutB(t *testing.T) {
 	s := newClientClusterOf(t, 4)
 	s.run(retentionServeOptions)
@@ -162,6 +162,7 @@ func TestAuthorityFirstOfFourNodes(t *testing.T) {
 	s.await("four daemons ready", s.allReady)
 	s.await("A has every report", func() bool { return s.serves[0].node.Replication().FirstWriteWait() == nil })
 	c := &catchUpCluster{serveCluster: s}
+	c.secondDisk()
 	c.must(3, createCommand(c.root(3), "of D"))
 }
 
@@ -188,7 +189,7 @@ func TestTheKeysThatFourNodesCannotHave(t *testing.T) {
 func TestTheFourthNodeWaitsForASecondDisk(t *testing.T) {
 	s := newClientClusterOf(t, 4)
 	opts := retentionServeOptions
-	opts.tick = 500 * time.Millisecond // a write that waits for a tick shows in the time
+	opts.tick = time.Second // a write that waits for a tick shows in the time
 	s.run(opts)
 	root := s.root(3)
 	s.must(3, createCommand(root, "first"))
@@ -218,14 +219,15 @@ func TestTheFourthNodeWaitsForASecondDisk(t *testing.T) {
 	s.stopOne(1)
 	s.must(3, createCommand(root, "without B"))
 	s.stopOne(2)
-	c, request := createCommand(root, "without both"), fsapi.NewRequest(clientRoot)
-	c.Mount = uuidN(7)
-	if err := s.serves[3].node.Client().Dispatch(t.Context(), request, c); err != nil {
-		t.Fatal(err)
+	// It asks for no slot then, which would stop the others.
+	s.await("the end of the sessions with B and C", func() bool {
+		r := s.serves[3].node.Replication()
+		return !r.SessionReady(s.session(3, 1)) && !r.SessionReady(s.session(3, 2))
+	})
+	if _, err := s.call(3, clientRoot, createCommand(root, "without both")); !errors.Is(err, fsapi.Unavailable) {
+		t.Fatalf("without a second disk: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
-	defer cancel()
-	if r, err := request.Completion().Wait(ctx); err == nil {
-		t.Fatalf("answered without a second disk: %+v", r)
+	if w := s.serves[0].node.Replication().SlotWait(); w != nil {
+		t.Errorf("A waits for %v", w)
 	}
 }

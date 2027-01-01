@@ -48,9 +48,11 @@ D alone keeps no copy of the volume. By the rule of C a write of D could be on D
 
 - **D sends its choice (COMMIT or DECLINE) to A only once B or C has confirmed it,** by a receiver checkpoint, which is a frame in that node's own journal. The fragment with the data lies before the choice in D's journal, and a copy has no gaps, so it is there too. A selects no slot without the choice. So every choice of D that was ever selected is on the disk of B or C (`origin/covered.go`, `normalnode/second_disk.go`).
 - **The price is small while B is there.** D delivers at once when it has chosen, and B confirms at once. Without B the confirmation is C's, with its next tick, so a write of D then takes about a second. It also takes up to some seconds after a session begins, since no node confirms on a new one sooner. A write of D costs B one frame more in its own journal.
-- **If B and C are both away, D's write waits,** and with it the slot and the writes of all. That is no new limit: an A without B and C has no second copy of anything.
+- **D needs a second node besides A.** While it has no READY session with B or C it asks for no slot, and its clients hear `UNAVAILABLE`, as when A is away. *What stays open:* if both break away after A gave D a slot, or the sessions live and no frame gets through, the slot is open until one is back, and the writes of all nodes wait for it. With C's rule they would not. That is the price of the rule; the cure, an A that hands D's frames on to B, is not built.
+- A node that answers nothing does not hold up the other one: D's dials run beside its deliveries (`delivery/dial.go`, only at a node that keeps no copy).
 - *What is in the way of it:* a full disk at B and at C. Then neither takes a frame of D. Its writes wait until one has room.
-- It is no key. Every node that keeps no copy does it, if it knows the other nodes (the mesh). By the ordered port without a takeover it knows A alone, and there the rule of C stays.
+- It is no key. Every node that keeps no copy does it, if its catch-up service runs and knows the other nodes (the mesh). By the ordered port without a takeover it knows A alone, and there the rule of C stays. **No takeover may build on the rule there:** slice 3b has to refuse to serve at such a node with the takeover key, and not only to leave the rule out.
+- B's checkpoints come with each write of D, not once a second. A keeps 512 of them in memory for its copy of B's journal. If D writes more than that, then B writes once and its disk is lost before the next delivery, within a second, A's copy of B's journal stays behind that write.
 
 ## How a node is taken in
 
@@ -71,8 +73,9 @@ Two ways were compared for slice 5.
 **Chosen: the second.** What follows from it:
 
 - **D is excluded like the lost A,** if it lives too: the fence broker stops its guest (C3), and no report of it is waited for. D's clients have a pause, and D comes back as A does, as a node behind a takeover.
+- **Both B and C have to be read,** or A and the one that is left. Either alone may be the one that did not confirm.
 - **A slot of D without a choice at B and C** was never selected: it has no effect, and no client was told of it. If it lies at or below the highest slot that is selected, then a disk lost something, and the attempt waits with a contradiction.
-- With `--owner-stays` the lost node is B, and B may be the one that confirmed. Then A, which lives, has the frame in its memory and brings it to its own disk before it promises, as it does for a write of B.
+- With `--owner-stays` the lost node is B, and B may be the one that confirmed. Then A, which lives, has the frame in its memory and has to bring it to its own disk before it promises. It does so for a write of B today (`takeover_selected_owner.go`), and not yet for one of D.
 - **The loss of A and D together loses nothing** that was acknowledged.
 
 ## Open

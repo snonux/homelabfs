@@ -102,6 +102,9 @@ func (c *Client) sendOnce(call clientCall, seen *namedObjects, id record.Request
 	if call.only.Valid() && header.Session != call.only {
 		return failed(fsapi.Unavailable)
 	}
+	if c.repl.noSecondDisk(a) {
+		return failed(fsapi.Unavailable) // before A gives a slot for it
+	}
 	stream := originStream(a, header.Sender.Node, c.repl.roles.cfg.Journal)
 	call.names = a.NamesObjects()
 	call.row, _ = a.Runs()

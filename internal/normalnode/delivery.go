@@ -47,6 +47,8 @@ type DeliveryOptions struct {
 	Batch       int
 	Interval    time.Duration
 	PassTimeout time.Duration
+	// DialPatience is delivery.SenderConfig.DialPatience. A dial that ends behind its pass brings the next one.
+	DialPatience time.Duration
 }
 
 // DeliveryObservation is the last finished pass of the loop. Lag holds one
@@ -106,12 +108,12 @@ func newAsyncDelivery(self record.Launch, o DeliveryOptions) (*asyncDelivery, er
 	if o.Interval < 0 || o.PassTimeout < 0 {
 		return nil, fmt.Errorf("delivery interval and pass timeout must not be negative")
 	}
-	s, err := delivery.NewSender(delivery.SenderConfig{Self: self,
-		Volume: o.Volume, Replicas: o.Replicas, Held: o.Held, Dial: o.Dial, Credits: o.Credits, Batch: o.Batch})
-	if err != nil {
+	d := &asyncDelivery{interval: o.Interval, bound: o.PassTimeout, done: make(chan struct{}), soon: make(chan struct{}, 1)}
+	var err error
+	if d.sender, err = delivery.NewSender(delivery.SenderConfig{Self: self, Volume: o.Volume, Replicas: o.Replicas, Held: o.Held, Dial: o.Dial,
+		Credits: o.Credits, Batch: o.Batch, DialPatience: o.DialPatience, Dialed: d.now}); err != nil {
 		return nil, err
 	}
-	d := &asyncDelivery{sender: s, interval: o.Interval, bound: o.PassTimeout, done: make(chan struct{}), soon: make(chan struct{}, 1)}
 	if d.interval == 0 {
 		d.interval = defaultDeliveryInterval
 	}
