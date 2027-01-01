@@ -194,7 +194,7 @@ func TestTakeoverPromisedHelper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &serveCluster{t: t}
+	s := bareServeCluster(t, 3)
 	for m, node := range strings.Split(os.Getenv(promisedHelper+"_NODES"), ",") {
 		s.configs[m].NodeID, s.configs[m].AllOriginAuthority = node, loaded.AllOriginAuthority
 	}

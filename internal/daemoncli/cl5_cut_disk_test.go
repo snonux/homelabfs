@@ -374,7 +374,8 @@ func cl5Look(t *testing.T, dir string, marks []cl5Mark, peek bool) {
 		t.Log("LOOK before the beginning")
 		return
 	}
-	s := &catchUpCluster{serveCluster: &serveCluster{t: t, limit: 10 * time.Minute}} // an emulated VM is slow
+	s := &catchUpCluster{serveCluster: bareServeCluster(t, 3)}
+	s.limit = 10 * time.Minute // an emulated VM is slow
 	raw, err := os.ReadFile(filepath.Join(dir, "configs.json"))
 	cl5Must(t, err, json.Unmarshal(raw, &s.configs))
 	last := marks[len(marks)-1].Do

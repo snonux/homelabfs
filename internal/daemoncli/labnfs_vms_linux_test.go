@@ -149,7 +149,7 @@ func newLabVMs(t *testing.T, export func(*Config, string)) *labVMs {
 		t.Skip("HFS_M1_VMS does not name four VMs (A, B, C, client): run tools/cloud/three-nodes.sh")
 	}
 	v := &labVMs{export: export, names: [4]string(names), volume: uuidN(7), port: 7640, dir: "/hfsdata0/m1-" + time.Now().UTC().Format("20060102-150405"),
-		labProcesses: &labProcesses{catchUpCluster: &catchUpCluster{serveCluster: &serveCluster{t: t}}}}
+		labProcesses: &labProcesses{catchUpCluster: &catchUpCluster{serveCluster: bareServeCluster(t, 3)}}}
 	for m, name := range names {
 		out, err := v.vm(t.Context(), "address", name).Output()
 		if err != nil {
