@@ -10,7 +10,7 @@
 #   PartnerRestarts                                    34 minutes, with a whole takeover
 #   NewPartner                                         46 minutes, with two whole takeovers
 #   NewPartnerTransactions                             34 minutes, the same with transactions on the volume
-#   ThirdGivenUp                                       minutes not measured yet, with two whole takeovers and transactions
+#   ThirdGivenUp                                       37 min, with two whole takeovers and transactions
 #   NewDisk                                            32 minutes, with two whole takeovers; each node loses its disk once
 #   NewDiskInATakeover                                 17 minutes, with a whole takeover behind one that is lost with the disk of C
 #   AllRestart TakeoverRace                            30 and 13 minutes, with a whole takeover each
@@ -18,6 +18,8 @@
 #                                                      (HFS_ROWS_FULL_SPEED=1: its clients write without a pause)
 #   FullDisk BrokenDisk SlowPair                       22, 20 and 28 minutes, the disk of each node in turn
 #   DamagedJournal                                     50 minutes, with a whole takeover
+#   SharedNames                                        15 minutes, clients at two nodes at the same names, with a whole takeover
+#   SharedMounts                                       20 minutes, programs in three mounts at the same names, with a whole takeover
 # As for takeover.sh the VMs must be off before and are off afterwards; what is missing is made. etcd
 # runs on this machine. Each test leaves its folder /hfsdata0/m1-TIME on every VM.
 #
@@ -27,7 +29,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 readonly VM=tools/cloud/vm.sh
 export MEM=${MEM:-2048} TB=${TB:-256}
-readonly ALL="EtcdAndLinks LostHistory PartnerDies SlowReplica ResyncInterrupted LaggingSuccessor PausedOwner OldOwnerReturns PartnerStops PartnerRestarts NewPartner NewPartnerTransactions ThirdGivenUp NewDisk NewDiskInATakeover AllRestart TakeoverRace ThreeVolumes FullDisk BrokenDisk SlowPair DamagedJournal"
+readonly ALL="EtcdAndLinks LostHistory PartnerDies SlowReplica ResyncInterrupted LaggingSuccessor PausedOwner OldOwnerReturns PartnerStops PartnerRestarts NewPartner NewPartnerTransactions ThirdGivenUp NewDisk NewDiskInATakeover AllRestart TakeoverRace ThreeVolumes FullDisk BrokenDisk SlowPair DamagedJournal SharedNames SharedMounts"
 [ $# -gt 0 ] || read -ra all <<<"$ALL"
 [ $# -gt 0 ] || set -- "${all[@]}"
 [ -z "$(printf '%s\n' "$@" | sort | uniq -d)" ] || { echo "a name is there twice"; exit 2; }

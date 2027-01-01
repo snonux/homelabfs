@@ -23,12 +23,15 @@ import (
 //	fence-join-v1/<cluster>/<authority, 64 hex>/<node>-<incarnation>.hfsnjoi
 const JoinDirectory = "fence-join-v1"
 
+// MaxJoinAuthorities is how many authorities a store has join records of. It is asked behind C1, so what lets a takeover begin has to stay below.
+const MaxJoinAuthorities = 1024
+
 const (
 	joinMagic  = "HFSNJOI\x00"
 	joinSuffix = ".hfsnjoi"
 	// maxJoins is the most launches under one authority. All of them go in one message.
 	maxJoins          = 1024
-	maxJoinsAuthority = 1024 // authorities
+	maxJoinsAuthority = MaxJoinAuthorities
 )
 
 // ErrJoinConflict: a launch has another join record already. A launch runs in one guest, so one of the two is wrong.

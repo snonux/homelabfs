@@ -344,3 +344,30 @@ func TestConcurrentUnknownCreateWithoutCapturedAllocation(t *testing.T) {
 	f.trace.Calls[1] = chmod
 	concurrentRequire(t, f.trace, ConcurrentPass)
 }
+
+// A committed removal without its object is explained by any object that the name had, and by none if the name had none. Only a reply that
+// could have named one may say that it does not.
+func TestConcurrentUnknownObjectOfAReply(t *testing.T) {
+	f := concurrentFixtureForTest()
+	gone := f.call("gone", "unlink", f.a, 10, 20)
+	gone.Reply.Object, gone.Reply.ObjectUnknown = fsapi.ObjectID{}, true
+	absent := ConcurrentRead{ID: "absent", Origin: f.w, Invoked: 30, Returned: 31, Probe: &ConcurrentProbe{Kind: "lookup", Path: ConcurrentPath{f.volume, "file"}, Cred: fsapi.Cred{UID: 1000}, Code: "not_found"}}
+	f.trace.Calls, f.trace.Reads = []ConcurrentCall{gone}, []ConcurrentRead{absent}
+	concurrentRequire(t, f.trace, ConcurrentPass)
+	for what, x := range map[string]struct {
+		want   ConcurrentVerdict
+		change func(w *ConcurrentTrace)
+	}{
+		"a second removal":              {ConcurrentFail, func(w *ConcurrentTrace) { w.Calls = append(w.Calls, f.call("again", "unlink", f.b, 21, 25)) }},
+		"not said that it is unknown":   {ConcurrentFail, func(w *ConcurrentTrace) { w.Calls[0].Reply.ObjectUnknown = false }},
+		"unknown, and an object":        {ConcurrentInconclusive, func(w *ConcurrentTrace) { w.Calls[0].Reply.Object = f.file }},
+		"a refusal":                     {ConcurrentInconclusive, func(w *ConcurrentTrace) { w.Calls[0].Reply.Status, w.Calls[0].Reply.Code = "rejected", "not_found" }},
+		"a file that was made, unknown": {ConcurrentInconclusive, func(w *ConcurrentTrace) { w.Calls[0].Intent.Kind = "create" }},
+	} {
+		w := f.trace.Clone()
+		x.change(&w)
+		if got := CheckConcurrentHistory(t.Context(), w, ConcurrentLimits{States: 1000}); got.Verdict != x.want {
+			t.Errorf("%s: %+v, want %s", what, got, x.want)
+		}
+	}
+}

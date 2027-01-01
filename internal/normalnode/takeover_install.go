@@ -171,6 +171,9 @@ func (r *nodeReport) stores(next record.NormalAuthority, hash record.Hash, write
 
 // storeEnd gives the names of what only a person or a new start ends.
 func storeEnd(err error) error {
+	if errors.Is(err, ErrNoMoreTakeovers) {
+		return endsHere("successor-room", err)
+	}
 	for name, is := range map[string]error{"authority-file": ErrInstalledFile, "activation-file": ErrActivationFile, "activation-other": ErrOtherActivation, "successor-room": ErrSuccessorRoom, "successor-file": ErrSuccessorFile, "successor-refused": ErrNotSuccessor, "successor-unsynced": ErrSuccessorUnsynced} {
 		if errors.Is(err, is) {
 			return endsHere(name, err)

@@ -497,7 +497,7 @@ func TestLabTakeoverTwiceThreeVMs(t *testing.T) {
 	x.until("a plan of A without a block", x.unblocked)
 	t.Log("B loses its power")
 	x.gone[1] = true
-	x.notices(func() { x.host("cut", 1) })
+	x.host("cut", 1) // A is the third node now, which is never READY, so its log does not say when it noticed
 	x.takesOver(nil)
 }
 
@@ -730,7 +730,7 @@ func (x *takeoverVMs) cutOff(m int) {
 }
 
 // notices does what makes x.lost unreachable, and logs how long x.at took to see it: until its daemon said that it is not READY. Only a person or a
-// program begins a takeover, so that is all there is of a detection.
+// program begins a takeover, so that is all there is of a detection. Behind a takeover the third node is never READY, so it cannot be x.at then.
 func (x *takeoverVMs) notices(loss func()) {
 	x.t.Helper()
 	const ready, not = `"msg":"replication READY changed","ready":true`, `"msg":"replication READY changed","ready":false`

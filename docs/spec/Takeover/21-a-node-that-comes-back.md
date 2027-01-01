@@ -1,7 +1,7 @@
 # Ownership, fencing and takeover, part 21: a node that comes back
 
 > **What:** what happens to a node, a guest or a daemon that starts again, before, in and behind a takeover. **When:** before you start
-> one again, or change `FollowSuccessor`, `takeover/cold.go` or `ended.go`. **Sections:** The return; The base; Checkpoints behind a takeover;
+> one again, or change `FollowSuccessor`, `takeover/cold.go` or `ended.go`. **Sections:** The return; The base; What a takeover leaves behind; Checkpoints behind a takeover;
 > The cold start (before the commit, the free space, of a successor); A daemon that was started again in its guest; A lost floor, and a new
 > key of the broker. The text decides, not this block.
 
@@ -39,6 +39,29 @@ The first slot of a successor follows the last one of the authority before. So t
 
 **Shown by** `TestProofASecondTakeover`: A is lost and comes back, B is lost, C and A take over. A takes the clients, has each earlier file and knows each earlier answer, and then B comes back in its turn. `TestOneCommandRunsASecondTakeover`: the same by commands alone, `takeover-start` at A, up to `FINISHED`. `TestTheNodeThatCameBackStartsAgain`: A is started three times more, before the second takeover and in the middle of it. `TestTheBaseIsAPrivateFile`.
 
+## What a takeover leaves behind
+
+Each takeover stores an authority (some KB) and a base (the whole volume) at both nodes of the pair, and so does an attempt that ended between `I3` and `I4`.
+Until 2027-01-02 nothing ever went, and with 16 authorities beside the installed file the plan and `D1` refused every further takeover of that volume for good.
+
+- **An authority is over** once this node keeps the activation of another one in a higher epoch of the same volumes and the same recovery generation. Etcd gives each
+  epoch to one attempt and activates only upwards, so nothing can name it any more. One that cannot be read is never over.
+- **The bases go** (`Node.DropOldBases`), in the loop of the daemon, once it has installed the authority whose activation it keeps. Two stay: that of the present
+  authority, which a returning node, a new disk and the next takeover need, and that of the one right before it. So does each base in a higher epoch than the
+  present one, as its attempt may still end well, and each whose authority is missing, damaged or of another recovery generation. A failure is in the log and is
+  tried again after a minute; it holds nothing up. A base that a power cut brings back goes at the next start.
+- **The authorities stay**, as an older set of snapshots and a rollback read them. Those that are over and the present one take no place from the next takeover. The
+  bound of 16 is for those that could still be activated and for damaged ones: attempts that ended behind `I3` since the last takeover. In all there are at most 512.
+- **What ends it at last,** each refused by the plan and `D1`, before anything is stopped: the line of authorities in the kept activation takes 256 (64 before, and the
+  65th takeover would have failed behind `I4`; a build from before 2027-01-02 cannot read more than 64), the answer store takes 4,096 answers, 4 for each
+  attempt, and an authority 4,096 fences. The line comes first, unless attempts fail often. The join records take 1,024 authorities, which the other bounds stay below.
+- **A rollback ends them all.** It names every authority that the directories have, those of ended attempts too, and takes 1,599 of all disks together (31 in
+  a build from before 2027-01-02, too few behind about 30 takeovers). Three disks have at most 1,537, and the build refuses bounds that do not fit. Only an order of
+  more than 256 MiB is refused, which takes thousands of fences in each of them.
+
+*Why by the epoch, and not by the activation in etcd:* the disk alone shows it, also while etcd is away, and it stays right for an etcd that was set back, as
+the kept activation refuses that one. Tests: `TestManyTakeoversLeaveRoom` (70 takeovers), `TestARollbackBehindAllTakeovers` (256), `TestTheDaemonsClearWhatAnEndedAttemptLeft`.
+
 ## Checkpoints behind a takeover
 
 Without them the view of the sequencer keeps every claim, and after some thousand writes a client gets `NO_SPACE`. **Built** 2026-12-30.
@@ -72,7 +95,7 @@ T15, 2026-12-30 (`takeover/cold.go`). All three nodes were down and start again.
 From `I4` on the volume has only the successor. If a node of the pair ends before the first write of C, a moment behind `V1`, the next takeover reads its disk. Without what follows that disk looks like one that lost what it had, and nobody passes over that. Until 2026-12-30 the volume was then closed for good.
 
 - **At `I3` each node of the pair writes, in this order:** the authority, the join record of its launch under it, [the base](#the-base), and the first frame of its journal in the new epoch (`OriginOpen`), each synced. Only then it answers. An `I3` that only looks, and so `I4`, wants to find all of them (`no-successor`).
-- **None of it is a right.** etcd does not name the authority yet, the node answers as the stopped one that it is, and the epoch was reserved for this attempt alone. If the attempt ends before `I4`, nobody reads them again. They stay, one authority and one base for each such attempt, up to the 16 files; nothing deletes them (*open*).
+- **None of it is a right.** etcd does not name the authority yet, the node answers as the stopped one that it is, and the epoch was reserved for this attempt alone. If the attempt ends before `I4`, nobody reads them again. They stay, one authority and one base for each such attempt, until [a later takeover is done](#what-a-takeover-leaves-behind).
 - **Without room at `I3`** nothing is committed, but the volume is closed since `C1`, and it waits until a person makes room. So [the look before the command, `D1` and `D5`](#the-free-space) ask for the room first.
 - **A build that does not prepare** is refused before anything is stopped (`OLDER_BUILD`, `AsksLast`).
 - **So no rule is weaker for a lost journal.** A node of the pair whose own journal has no frame under the successor is refused as before (without any journal `ErrNoOwnJournal`, else by the plan). A journal without a whole frame is of a launch that ended, or had no room, before its first one: it is passed over beside one that has a frame. *Instead of:* a proof that no launch ever joined, which is a proof that something is absent.

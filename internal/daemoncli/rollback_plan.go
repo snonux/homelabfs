@@ -256,7 +256,7 @@ func planRollback(ctx context.Context, c Config, a planArgs) (_ rollback.Planned
 
 // newDaemons reads what the three new daemons say of themselves, and holds it to the configuration of the one on this host.
 func newDaemons(ctx context.Context, c Config, names [3]string) (d rollback.Daemons, _ error) {
-	m, err := firstRegistry(ctx, c)
+	m, err := firstRegistry(ctx, c, 3)
 	if err != nil {
 		return d, err
 	}
@@ -267,7 +267,7 @@ func newDaemons(ctx context.Context, c Config, names [3]string) (d rollback.Daem
 	var first firstNode
 	here := false
 	for i, name := range names {
-		x, err := readFirstIdentity(name, true)
+		x, err := readFirstIdentity(name, true, 3)
 		if err != nil {
 			return d, fmt.Errorf("identity file %s: %w", name, err)
 		}

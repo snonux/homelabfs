@@ -23,7 +23,7 @@ import (
 const orderedUsage = "for a formation with --ordered-formation-dir: the daemons have readiness and the etcd keys, and started with that flag and with --ordered-restart-port, or with all_origin_takeover without that port"
 
 // orderedNext is part of the output, as the wrong order costs the cluster ID.
-const orderedNext = "run authority-register before the three authority-install"
+const orderedNext = "run authority-register before the authority-install of each node"
 
 // checkFirstMode is what the keys of one node must be.
 func checkFirstMode(c Config, ordered bool) error {
@@ -83,7 +83,7 @@ func oneFormation(id, first string) error {
 func gateNote(ctx context.Context, o firstArgs) (string, error) {
 	var t firstTerms
 	if o.identities {
-		x, err := readFirstIdentity(o.nodes[0], o.ordered)
+		x, err := readFirstIdentity(o.nodes[0], o.ordered, len(o.nodes))
 		if err != nil {
 			return "", err
 		}
@@ -136,10 +136,16 @@ func checkRegistered(ctx context.Context, c Config, a record.NormalAuthority) (r
 }
 
 // firstFormat is the format of an identity file. A node writes format 2 for an ordered
-// formation, so neither kind is taken for the other, nor by a build that knows only one.
-func firstFormat(ordered bool) uint64 {
-	if ordered {
+// formation, so neither kind is taken for the other, nor by a build that knows only one. Formats 3 and 4 are 1 and 2 of a node whose
+// registry has four nodes: without them three such files would pass for all of a registry.
+func firstFormat(ordered bool, nodes int) uint64 {
+	switch {
+	case ordered && nodes == 4:
+		return 4
+	case ordered:
 		return 2
+	case nodes == 4:
+		return 3
 	}
 	return 1
 }
@@ -181,14 +187,14 @@ type orderedIdentity struct {
 
 // file is what is written.
 func (x firstNode) file() any {
-	if x.Version == firstFormat(false) {
+	if x.Version != firstFormat(true, 3) && x.Version != firstFormat(true, 4) {
 		return x.firstIdentity
 	}
 	return orderedIdentity{Version: x.Version, Cluster: x.Cluster, Revision: x.Revision, Registry: x.Registry, Volume: x.Volume, Promise: x.Promise, Port: x.Port,
 		NFSLab: x.NFSLab, Large: x.Large, LabPartner: x.labPartner, Retires: x.Retires, NamelessEnd: x.Ends, Takeover: x.takeover, Gate: x.gate, Restored: x.restored, Transacts: x.transactions, Formation: x.formation, Node: x.Node, Incarnation: x.Incarnation}
 }
 
-func readFirstIdentity(name string, ordered bool) (x firstNode, err error) {
+func readFirstIdentity(name string, ordered bool, nodes int) (x firstNode, err error) {
 	raw, err := readPrivateFile(name)
 	if err != nil {
 		return x, err
@@ -196,8 +202,8 @@ func readFirstIdentity(name string, ordered bool) (x firstNode, err error) {
 	var kind struct {
 		Version uint64 `json:"format_version"`
 	}
-	if want := firstFormat(ordered); json.Unmarshal(raw, &kind) == nil && kind.Version != want {
-		return x, fmt.Errorf("unsupported format %d, need %d: format 1 is written without --ordered, 2 with it", kind.Version, want)
+	if want := firstFormat(ordered, nodes); json.Unmarshal(raw, &kind) == nil && kind.Version != want {
+		return x, fmt.Errorf("unsupported format %d, need %d: format 1 is written without --ordered, 2 with it, and 3 and 4 for the same by a node of a registry with four nodes", kind.Version, want)
 	}
 	if !ordered {
 		err = cluster.DecodeStrict(raw, &x.firstIdentity)
@@ -205,7 +211,7 @@ func readFirstIdentity(name string, ordered bool) (x firstNode, err error) {
 	}
 	var file orderedIdentity
 	if err := cluster.DecodeStrict(raw, &file); err != nil {
-		return x, fmt.Errorf("format 2, with all_origin_nfs_lab_partner, all_origin_retirement, all_origin_nameless_end, all_origin_takeover, all_origin_etcd_gate, all_origin_restored, all_origin_transactions and formation_id: %w", err)
+		return x, fmt.Errorf("format %d, with all_origin_nfs_lab_partner, all_origin_retirement, all_origin_nameless_end, all_origin_takeover, all_origin_etcd_gate, all_origin_restored, all_origin_transactions and formation_id: %w", kind.Version, err)
 	}
 	if _, err := fsapi.ParseUUID(file.Formation); err != nil {
 		return x, fmt.Errorf("formation_id: %w", err)

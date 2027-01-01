@@ -140,6 +140,8 @@ A run of the [transaction service](14-the-rights-of-a-serving-node.md#the-transa
 
 ## Where the code knows three nodes only
 
+**The order of the work** is in [A fourth node](../../design/Fourth-node.md) since 2027-01-01; `authority-first` takes a fourth node since then.
+
 Found 2027-01-01, by reading. Each of these has to change before a daemon runs with four admitted nodes, beside N3 to N6 and N9:
 
 - *The authority and its start:* `daemoncli/authority_first.go`, `normalnode/formation_scope.go`, `replication/authz` want three admitted nodes, each with a replica.
