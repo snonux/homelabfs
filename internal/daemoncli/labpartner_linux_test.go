@@ -311,7 +311,7 @@ func TestTheMountAtBGoesOnWhenBLeads(t *testing.T) {
 // The same beside transactions: the clients at A and B go on without C, and so do the transactions.
 func TestClientsGoOnBesideTransactions(t *testing.T) {
 	l := &partnerLab{}
-	x := newTxnMountLab(t, &atomic.Bool{}, &atomic.Bool{}, l.steps())
+	x := newTxnMountLab(t, false, &atomic.Bool{}, &atomic.Bool{}, l.steps())
 	l.wholeLab = x.wholeLab
 	all := []*mountClient{l.mountAt(0, "a"), l.mountAt(1, "b"), l.mountAt(2, "c")}
 	all[0].makes("moved0", "of before")
