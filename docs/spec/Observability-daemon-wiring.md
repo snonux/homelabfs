@@ -123,7 +123,7 @@ question scans the volume or waits for the worker or a disk.
   a hundredth of the time, so after one of over 1.8 s `disk_age_seconds` can pass 180; earlier
   workspaces are read once, and again when some were removed. If a question hangs or is
   refused, the last answer stays and its age grows: check the age. A young answer
-  does not prove a healthy disk: a suspended ZFS pool may answer from memory (not tried).
+  does not prove a healthy disk: a suspended ZFS pool answers from memory (seen 2027-01-01 with `df`).
 - **After an unclean stop** `used_bytes` is exact: a start counts it from what it recovered,
   so it is the sum of the recovered files. It can differ from the last answer
   before the stop by commands that were not acknowledged. The disk numbers

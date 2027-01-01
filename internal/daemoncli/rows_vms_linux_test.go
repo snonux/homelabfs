@@ -482,21 +482,24 @@ func TestLabRowPausedOwnerThreeVMs(t *testing.T) {
 	x.rowsHold(2)
 }
 
+// authority is what etcd has of the volume. Nobody may have reserved a takeover.
+func (x *takeoverVMs) authority() coord.Observation {
+	x.t.Helper()
+	c := (&proof{e: x.etcd, catchUpCluster: &catchUpCluster{serveCluster: x.serveCluster}}).attemptsAt("controller", x.etcd.endpoints[0])
+	is, err := c.Observe(x.t.Context(), uuidN(7))
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	if r, err := c.GetReservation(x.t.Context(), uuidN(7)); !errors.Is(err, coord.ErrNotFound) {
+		x.t.Errorf("somebody has reserved the volume: %+v, %v", r, err)
+	}
+	return is
+}
+
 // F04 and F03: etcd loses its leader, then its majority; then A alone loses etcd, and then the other nodes. Nobody takes over, nothing is
 // confirmed that may not be, and each time the same authority goes on by itself.
 func TestLabRowEtcdAndLinksThreeVMs(t *testing.T) {
 	x := newRowVMs(t, func(x *takeoverVMs) { x.members = 3 })
-	authority := func() coord.Observation {
-		c := (&proof{e: x.etcd, catchUpCluster: &catchUpCluster{serveCluster: x.serveCluster}}).attemptsAt("controller", x.etcd.endpoints[0])
-		is, err := c.Observe(t.Context(), uuidN(7))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if r, err := c.GetReservation(t.Context(), uuidN(7)); !errors.Is(err, coord.ErrNotFound) {
-			t.Errorf("somebody has reserved the volume: %+v, %v", r, err)
-		}
-		return is
-	}
 	goOn := func(after string) {
 		t.Helper()
 		x.looksAgain()
@@ -506,7 +509,7 @@ func TestLabRowEtcdAndLinksThreeVMs(t *testing.T) {
 		}
 		t.Log("both clients go on after ", after)
 	}
-	first := authority()
+	first := x.authority()
 
 	leader := slices.IndexFunc(x.etcd.servers, func(s *embed.Etcd) bool { return s.Server.Leader() == s.Server.MemberID() })
 	if leader < 0 {
@@ -553,7 +556,7 @@ func TestLabRowEtcdAndLinksThreeVMs(t *testing.T) {
 	x.heals(0, wireOff)
 	goOn("the return of A's links")
 
-	if is := authority(); !reflect.DeepEqual(is, first) {
+	if is := x.authority(); !reflect.DeepEqual(is, first) {
 		t.Errorf("etcd had %+v, %+v and has %+v, %+v", first.Grant, first.Activation, is.Grant, is.Activation)
 	}
 	x.holdsAll()

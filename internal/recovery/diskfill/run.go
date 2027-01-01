@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/normalnode"
@@ -51,6 +52,9 @@ func (h *Held) mark(p Plan) ([]byte, error) {
 	for _, d := range h.disks {
 		m.Disks = append(m.Disks, d.dir)
 	}
+	if h.last != nil {
+		m.Disks = append(m.Disks, h.last.dir)
+	}
 	for _, j := range p.Journals {
 		m.Journals = append(m.Journals, markJournal{j.Stream.Origin.String(), j.Stream.Journal.String(), j.Has, j.Ends, j.From})
 	}
@@ -88,8 +92,10 @@ func (h *Held) beganNew() (bool, error) {
 // earlier says how far each journal of A and B goes by the marks of the fills before. One that did not end can have been the only one that knew of a
 // frame, and the disks of now can be older than those of then. The journals of this node need no such floor: with A's journal all the certificates of
 // then are there again, and they name what has to be there. The rest was never certified, and the only disk that had it can be gone since.
+// It also keeps the starts that those brought, or wanted to bring: a disk that knew of one can be gone or not be named now.
 func (h *Held) earlier(ctx context.Context) (map[floor]uint64, error) {
 	out := map[floor]uint64{}
+	h.marked = nil
 	for _, name := range []string{cluster.FillBegunName, cluster.FillDoneName} {
 		raw, err := os.ReadFile(filepath.Join(h.in.Control, name))
 		if errors.Is(err, fs.ErrNotExist) {
@@ -104,6 +110,13 @@ func (h *Held) earlier(ctx context.Context) (map[floor]uint64, error) {
 		}
 		if err != nil {
 			return nil, refused("%s of an earlier fill: %w", name, err)
+		}
+		for _, text := range m.Launches {
+			id, err := fsapi.ParseUUID(text)
+			if err != nil {
+				return nil, refused("%s of an earlier fill: %w", name, err)
+			}
+			h.marked = append(h.marked, id)
 		}
 		if m.Authority != hex.EncodeToString(h.hash[:]) {
 			continue // a takeover came since, and its journals are other ones
@@ -211,7 +224,13 @@ func (h *Held) bring(ctx context.Context) error {
 // records brings the starts first: a report asks for the frames of those that the disk knows.
 func (h *Held) records(ctx context.Context, p Plan) (retErr error) {
 	control := h.disks[0].control
+	if err := cluster.AddLaterLaunches(ctx, control, p.later, h.step); err != nil {
+		return err
+	}
 	for _, id := range p.Launches {
+		if len(p.later.Starts) > 0 {
+			break // they are among those
+		}
 		if err := cluster.AddLaunch(ctx, control, cluster.Identity{Cluster: h.in.Cluster, Node: h.in.Node, Incarnation: id}); err != nil {
 			return err
 		}

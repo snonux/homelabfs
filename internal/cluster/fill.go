@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -84,6 +86,112 @@ func OrdersLaunches(ctx context.Context, disk vfs.Discovery) (bool, error) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// Later are the starts that the chain of a disk lacks, oldest first.
+type Later struct {
+	Starts []Identity
+	before Identity // the last one in the chain of the disk, if there is one
+	number int      // the place of the first one in the chain
+}
+
+// LaterLaunches compares two directories of the node self that keep their starts as a chain, for disk-fill. The chain of disk has to be the beginning
+// of that of last, which has to be whole. self needs no incarnation.
+func LaterLaunches(ctx context.Context, disk, last *vfs.OS, self Identity) (l Later, err error) {
+	whole, ids, err := launchChain(ctx, last, self)
+	if err != nil {
+		return l, err
+	}
+	if len(ids) != len(whole) {
+		without := maps.Clone(ids)
+		for _, one := range whole {
+			delete(without, one.Incarnation)
+		}
+		if len(without) != 1 || len(ids) != len(whole)+1 {
+			return l, fmt.Errorf("it has %d starts, and its chain %d", len(ids), len(whole))
+		}
+		for id := range without { // the last one was cut off before it got its place
+			whole = append(whole, Identity{Cluster: self.Cluster, Node: self.Node, Incarnation: id})
+		}
+	}
+	mine, ids, err := launchChain(ctx, disk, self)
+	if err != nil {
+		return l, err
+	}
+	if len(mine) > len(whole) || !slices.Equal(mine, whole[:len(mine)]) {
+		return l, errors.New("the chain of starts there is not a longer one than this disk has: the two went different ways")
+	}
+	l = Later{Starts: whole[len(mine):], number: len(mine) + 1}
+	for _, one := range mine {
+		delete(ids, one.Incarnation)
+	}
+	if len(l.Starts) > 0 {
+		delete(ids, l.Starts[0].Incarnation) // of a fill that was stopped between its two records
+	}
+	if len(ids) > 0 {
+		return l, errors.New("this disk has a start that is not in its chain")
+	}
+	if len(mine) > 0 {
+		l.before = mine[len(mine)-1]
+	}
+	return l, nil
+}
+
+// launchChain reads the chain of starts, and the starts that have a record. What a stopped fill did not publish does not count.
+func launchChain(ctx context.Context, disk *vfs.OS, self Identity) (chain []Identity, ids map[fsapi.UUID]bool, err error) {
+	published := func(dir string) ([]vfs.Entry, error) {
+		all, err := listBounded(ctx, disk, dir, 4097)
+		return slices.DeleteFunc(all, func(e vfs.Entry) bool { return strings.HasSuffix(e.Name, ".tmp") }), err
+	}
+	all, err := published(incarnationsDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	ids = map[fsapi.UUID]bool{}
+	for _, e := range all {
+		id, err := fsapi.ParseUUID(strings.TrimSuffix(e.Name, ".json"))
+		if err != nil {
+			return nil, nil, err
+		}
+		ids[id] = true
+	}
+	entries, err := published(orderDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	chain, err = verifyOrder(ctx, disk, self, entries)
+	return chain, ids, err
+}
+
+// AddLaterLaunches puts these starts at the end of the chain of disk. The caller holds the directory, in which a mark says that a fill is under
+// way: between the two records of a start none would go on here. step runs behind each one.
+func AddLaterLaunches(ctx context.Context, disk *vfs.OS, l Later, step func(string) error) error {
+	before := l.before
+	for i, one := range l.Starts {
+		if err := AddLaunch(ctx, disk, one); err != nil {
+			return err
+		}
+		if err := step("launch"); err != nil {
+			return err
+		}
+		entry, err := orderedEntry(ctx, disk, one, before, l.number+i)
+		if err != nil {
+			return err
+		}
+		raw, err := json.Marshal(entry)
+		if err != nil {
+			return err
+		}
+		name := orderDir + "/" + orderName(l.number+i, one.Incarnation)
+		if err := vfs.PublishFile(ctx, disk, name+".tmp", name, append(raw, '\n'), nil); err != nil {
+			return err
+		}
+		if err := step("order"); err != nil {
+			return err
+		}
+		before = one
+	}
+	return nil
 }
 
 // FilledAttempts are the takeovers that the marks of disk-fill in the control directory dir name, by the hash in hex of the authority that they

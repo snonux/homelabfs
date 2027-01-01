@@ -2,6 +2,7 @@ package daemoncli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -31,6 +32,7 @@ type labVMs struct {
 	names     [4]string // A, B, C, client
 	addresses [4]string
 	dir       string // this run's folder, on every VM; kept
+	logsIn    string // the folder of the daemons' logs; "" is dir
 	starts    int    // of all daemons
 	members   int    // of etcd; 0 is one
 	flags     string // of replication-serve
@@ -255,7 +257,7 @@ func (v *labVMs) configure() *etcdMembers {
 func (v *labVMs) launch(m int) {
 	v.t.Helper()
 	v.starts++
-	log := v.dir + "/log" + itoa(v.starts)
+	log := cmp.Or(v.logsIn, v.dir) + "/log" + itoa(v.starts)
 	daemon := v.daemon
 	if daemon == "" {
 		daemon = v.program() + "replication-serve"

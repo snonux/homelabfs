@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -22,6 +23,7 @@ var diskFillLimits segment.OriginLimits
 type diskFillFlags struct {
 	config, a, b string
 	own          []string
+	starts       string
 	newDisk      bool
 	confirm      bool
 }
@@ -36,15 +38,20 @@ func parseDiskFill(args []string, stderr io.Writer) (v diskFillFlags, err error)
 		v.own = append(v.own, dir)
 		return nil
 	})
+	f.StringVar(&v.starts, "starts", "", "the disk of this node that it ran on last, if its journals are damaged: only its starts are read, and what it promised")
 	f.BoolVar(&v.newDisk, "new-disk", false, "the disk of this node is gone, and control_dir is a new one: only its node.json and an empty normal-journal")
 	f.BoolVar(&v.confirm, "confirm", false, "write; without it the command only says what is missing")
 	if err := f.Parse(args); err != nil {
 		return v, err
 	}
 	if v.config == "" || v.a == "" || v.b == "" || f.NArg() != 0 {
-		return v, errors.New("disk-fill requires --config FILE --a DIR --b DIR, and takes --own DIR, --new-disk and --confirm")
+		return v, errors.New("disk-fill requires --config FILE --a DIR --b DIR, and takes --own DIR, --starts DIR or --new-disk, and --confirm")
 	}
-	for _, dir := range append([]string{v.a, v.b}, v.own...) {
+	dirs := append([]string{v.a, v.b}, v.own...)
+	if v.starts != "" {
+		dirs = append(dirs, v.starts)
+	}
+	for _, dir := range dirs {
 		if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
 			return v, fmt.Errorf("%s: a directory is given as a clean absolute path", dir)
 		}
@@ -71,7 +78,7 @@ func runDiskFill(ctx context.Context, args []string, output, stderr io.Writer) (
 	if err != nil {
 		return err
 	}
-	h, err := diskfill.Hold(ctx, diskfill.Input{Control: c.ControlDir, Authority: c.AllOriginAuthority, Node: d.Node, Cluster: d.Cluster, A: v.a, B: v.b, Own: v.own, NewDisk: v.newDisk,
+	h, err := diskfill.Hold(ctx, diskfill.Input{Control: c.ControlDir, Authority: c.AllOriginAuthority, Node: d.Node, Cluster: d.Cluster, A: v.a, B: v.b, Own: v.own, Starts: v.starts, NewDisk: v.newDisk,
 		Named: append(namedFiles(c, v.config), c.VolumeDir, c.Mountpoint, c.AllOriginTakeoverFenceDir, c.AllOriginAdminRecoveryDir), Limits: diskFillLimits})
 	if err != nil {
 		return err
@@ -79,6 +86,9 @@ func runDiskFill(ctx context.Context, args []string, output, stderr io.Writer) (
 	defer func() { retErr = errors.Join(retErr, h.Close()) }()
 	p, err := h.Plan(ctx)
 	if err != nil {
+		if len(v.own) > 0 && v.starts == "" && strings.Contains(err.Error(), "of --own") {
+			err = fmt.Errorf("%w. (If it is the journals of that disk that are damaged, and this node ran on it last, name it by --starts)", err)
+		}
 		return err
 	}
 	if err := printDiskFill(output, p, d.Node); err != nil {
@@ -148,6 +158,9 @@ func printDiskFill(output io.Writer, p diskfill.Plan, self fsapi.UUID) (err erro
 		if j.Half() {
 			say("Behind it is half a frame, which was never written whole. It stays, and the takeover leaves it out.")
 		}
+	}
+	if p.NoStarts {
+		say("The disk of --starts knows no start of this node that this disk lacks.")
 	}
 	for _, id := range p.Launches {
 		say("This disk does not know the start %s of this node. It is recorded.", id)

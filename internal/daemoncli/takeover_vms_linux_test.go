@@ -441,7 +441,7 @@ func TestLabTakeoverThreeVMs(t *testing.T) {
 	x.ready()
 	t.Log("A loses its power")
 	x.gone[0] = true
-	x.host("cut", 0)
+	x.notices(func() { x.host("cut", 0) })
 	x.takesOver(nil)
 }
 
@@ -453,8 +453,8 @@ func TestLabTakeoverCutOffThreeVMs(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Log("the disk of B is slow, and A is cut off")
-	x.gone[0] = true // it may end by itself
-	x.cutOff(0)
+	x.gone[0] = true                  // it may end by itself
+	x.notices(func() { x.cutOff(0) }) // the time has the login and the check of the cut in it, some seconds
 	x.takesOver(func() {
 		t.Logf("the daemon of A lives: %s", x.on(0, nil, "ps -p $(cat "+x.dir+"/pid) >/dev/null && echo yes || echo no"))
 	})
@@ -467,7 +467,7 @@ func TestLabTakeoverTwiceThreeVMs(t *testing.T) {
 	x.ready()
 	t.Log("A loses its power")
 	x.gone[0] = true
-	x.host("cut", 0)
+	x.notices(func() { x.host("cut", 0) })
 	x.takesOver(nil)
 
 	x.comesBack(0)
@@ -476,7 +476,7 @@ func TestLabTakeoverTwiceThreeVMs(t *testing.T) {
 	x.until("a plan of A without a block", x.unblocked)
 	t.Log("B loses its power")
 	x.gone[1] = true
-	x.host("cut", 1)
+	x.notices(func() { x.host("cut", 1) })
 	x.takesOver(nil)
 }
 
@@ -695,6 +695,31 @@ func (x *takeoverVMs) cutOff(m int) {
 		"ipfw -q add deny ip from any to 10.77.0.0/24 && ipfw -q add deny ip from 10.77.0.0/24 to any && "+
 		"ipfw -q add deny tcp from any to "+hostFromVM+" dst-port "+port+" && "+
 		"! nc -z -w 2 "+other+" 7640 && ! nc -z -w 2 "+hostFromVM+" "+port)
+}
+
+// notices does what makes x.lost unreachable, and logs how long x.at took to see it: until its daemon said that it is not READY. Only a person or a
+// program begins a takeover, so that is all there is of a detection.
+func (x *takeoverVMs) notices(loss func()) {
+	x.t.Helper()
+	const ready, not = `"msg":"replication READY changed","ready":true`, `"msg":"replication READY changed","ready":false`
+	is := func() bool {
+		log := x.logs[x.at].String()
+		return strings.LastIndex(log, ready) > strings.LastIndex(log, not)
+	}
+	x.until(x.names[x.at]+" to be READY", func() error {
+		if !is() {
+			return errors.New("it is not")
+		}
+		return nil
+	})
+	began := time.Now()
+	loss()
+	for end := time.Now().Add(2 * time.Minute); is(); time.Sleep(200 * time.Millisecond) {
+		if time.Now().After(end) {
+			x.t.Fatal(x.names[x.at], " is READY long after ", x.names[x.lost], " was gone")
+		}
+	}
+	x.t.Logf("%s noticed the loss after %v", x.names[x.at], time.Since(began).Round(100*time.Millisecond))
 }
 
 // takesOver has the controller at x.at take the volume over: takeover-start, a carrier to the fence host, and the approval that the status asks for.

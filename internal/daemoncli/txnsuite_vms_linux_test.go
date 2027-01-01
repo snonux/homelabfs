@@ -1,6 +1,7 @@
 package daemoncli
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"fmt"
@@ -214,5 +215,102 @@ func TestLabTakeoverMountTransactionsThreeVMs(t *testing.T) {
 		t.Errorf("%+v behind the takeover, and it was %+v", again, first)
 	}
 	commits(1, 2, admin.TransactRename, "/moved", "/through-a")
+	x.roundsEnd(c)
+}
+
+// A program at A moves a directory there and back, one transaction after the other, and A loses its power while one is asked for, about in the middle
+// of the time that one takes. Whether A had begun it then is only logged. A Linux client writes at C meanwhile. Behind the takeover each transaction that the program had an answer for says the same at B, which is A then. The one
+// without an answer is done or not done, and the tree that the client sees is what its status says. Asked again it is done, once; or the takeover has
+// ended it as aborted, and then it keeps that answer, and the move goes by the next number.
+func TestLabTakeoverTransactionsCutThreeVMs(t *testing.T) {
+	x, c := roundsAtCWith(t, "", "ROUND_TIMES=10 ROUND_PAUSE=4", func(c *Config) { withTransactionsInstead(0, c) })
+	places := []string{"/through-a", "/moved"} // behind a transaction with an even number, and with an odd one
+	words := func(number uint64) []string {
+		return []string{admin.TransactRename, places[(number+1)%2], places[number%2]}
+	}
+	sees := func(why string, number uint64) {
+		t.Helper()
+		if got := string(x.on(3, nil, "cat "+c+places[number%2]+"/file && ls "+c)); !strings.HasPrefix(got, "of A\n") || strings.Contains(got, places[(number+1)%2][1:]) {
+			t.Errorf("%s: the client sees %q, and number %d was the last one", why, got, number)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	program := x.vm(ctx, "ssh", x.names[0], `n=1; while :; do [ $((n % 2)) = 0 ] && w="/moved /through-a" || w="/through-a /moved"
+echo asks; `+x.program()+"transaction --config "+x.dir+"/config.json --volume "+x.configs[0].VolumeID+` --number $n rename $w || exit 1; n=$((n + 1)); done`)
+	said, err := program.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := program.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var answers []admin.Transaction
+	var took, asked time.Duration
+	began := time.Now()
+	lines := bufio.NewScanner(said)
+	for lines.Scan() {
+		if lines.Text() == "asks" {
+			if asked = time.Since(began); len(answers) < 5 {
+				continue
+			}
+			break
+		}
+		number := uint64(len(answers)) + 1
+		got, err := answerOf(number, words(number), lines.Bytes(), nil)
+		if err != nil || got.Number != number {
+			t.Fatalf("number %d: %s: %v", number, lines.Text(), err)
+		}
+		answers, took = append(answers, got), time.Since(began)-asked
+	}
+	if len(answers) < 5 {
+		t.Fatalf("the program ends after %d transactions: %v", len(answers), lines.Err())
+	}
+	time.Sleep(took / 2)
+	x.gone[0] = true
+	x.host("cut", 0)
+	t.Logf("A lost its power %v after the last question, and the one before took %v", time.Since(began)-asked, took)
+	time.AfterFunc(10*time.Second, cancel) // if ssh does not notice
+	for lines.Scan() {                     // an answer that came just before the cut counts
+		number := uint64(len(answers)) + 1
+		if got, err := answerOf(number, words(number), lines.Bytes(), nil); err == nil && got.Number == number {
+			answers = append(answers, got)
+		}
+	}
+	cancel()
+	_ = program.Wait() // it ended with A
+	x.finishes(x.begins(""), x.noRound)
+
+	open := uint64(len(answers)) + 1
+	status, err := x.asksAt(1, open, admin.TransactStatus)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%d transactions had an answer, and the next one: %+v", len(answers), status)
+	last := open - 1
+	if status.State == admin.TransactionCommitted {
+		last = open
+	}
+	sees("behind the takeover", last)
+	for n, want := range answers {
+		if again, err := x.asksAt(1, want.Number, words(want.Number)...); err != nil || again != want {
+			t.Errorf("answer %d was %+v, and is %+v: %v", n+1, want, again, err)
+		}
+	}
+	sees("behind the same commands again", last)
+	number := open
+	if status.State == admin.TransactionAborted {
+		if got, err := x.asksAt(1, open, words(open)...); err != nil || got != status {
+			t.Errorf("number %d was %+v, and asked again it is %+v: %v", open, status, got, err)
+		}
+		sees("behind the aborted one", last)
+		number++
+	}
+	for move := open; move <= open+2 || move%2 == 0; move, number = move+1, number+1 { // the last one leaves the directory where roundsEnd looks
+		if got, err := x.asksAt(1, number, words(move)...); err != nil || got.State != admin.TransactionCommitted {
+			t.Fatalf("number %d: %+v, %v", number, got, err)
+		}
+		sees("behind the next one", move)
+	}
 	x.roundsEnd(c)
 }

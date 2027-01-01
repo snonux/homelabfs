@@ -70,7 +70,7 @@ New datasets have other GUIDs. So the allowlist of the next [snapshot set](../Ba
 
 - `disk-fill --new-disk` on a directory with anything but `node.json`, an empty `normal-journal` and what the configuration names: it may be a word that the node gave. If only the control dataset is gone and the journals are left, they are kept aside, and the node gets both anew. A directory that was started too early is given up, and another one is made.
 - `disk-fill` on an empty directory *without* `--new-disk`. The usual reason for an empty one is a dataset that is not mounted.
-- `--new-disk` with `--own`: if a disk of the node is left, that one is filled.
+- `--new-disk` with `--own` or `--starts`: if a disk of the node is left, that one is filled.
 - A or B as the node of `disk-fill`: first the takeover.
 - C with [what `disk-fill` refuses anyway](../../design/Fill-an-older-disk.md#what-it-refuses): transactions, first frames that were released, a certified frame that neither A nor B has.
 - A volume that was [rolled back](../../design/Rollback-in-the-daemon.md) before (`ErrNewDisk`). Its first authority needs a record that this was never tried with.

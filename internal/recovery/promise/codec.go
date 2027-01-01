@@ -30,6 +30,9 @@ type Counter struct {
 // Directory is the store's directory in a node's control directory.
 const Directory = "promise-v1"
 
+// CounterSuffix ends the name of a counter floor, which a node takes from etcd by itself. Every other entry is a word that it gave.
+const CounterSuffix = ".hfsc"
+
 const (
 	headerBytes      = 24
 	lineageBytes     = 48
@@ -189,7 +192,7 @@ const (
 const tmpSuffix = ".tmp"
 
 func promiseName(e, t uint64) string { return fmt.Sprintf("p%020d-%020d.hfsp", e, t) }
-func counterName(e, t uint64) string { return fmt.Sprintf("c%020d-%020d.hfsc", e, t) }
+func counterName(e, t uint64) string { return fmt.Sprintf("c%020d-%020d"+CounterSuffix, e, t) }
 
 // parseName accepts only the exact spelling promiseName/counterName produce.
 func parseName(name string) (entryKind, uint64, uint64, bool) {

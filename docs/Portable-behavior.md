@@ -39,6 +39,7 @@ Successful runs remove only their own test directory. Failed runs preserve their
 data; each report records the exact directory. Three helper processes have fixed
 credentials, run no further programs and use private pipes. Commands normally
 have a five-second deadline and the standalone run has a 45-second deadline.
+`-slower N` (1 to 60) multiplies both, for an emulated machine or a remote mount.
 Cleanup waits are bounded; failure to stop a helper prevents owned unmount.
 All mutating peers exit and revoke before the sole remaining main helper closes
 its retained lock fd and removes successful run data through a bounded RPC. No
