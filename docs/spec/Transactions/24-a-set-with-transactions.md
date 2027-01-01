@@ -4,7 +4,7 @@
 > **When:** before changing the snapshot barrier, the check of a set, or what an authority of a rollback begins from.
 
 Status: built 2027-01-01, off by default: it needs `all_origin_transactions` with `all_origin_snapshot_holder`, and `all_origin_restored` for the way back.
-One volume, as everywhere with these keys. The sets themselves are in [Snapshots and restore](../Snapshots-and-restore.md), the rollback in
+One volume, as everywhere with these keys. The sets themselves are in [the barrier](../Backup-policy/02-restore-plan-and-barrier.md), the rollback in
 [its design](../../design/Rollback-in-the-daemon.md).
 
 1. **What stands for the checkpoint.** No published checkpoint can hold a transaction. But the nodes of such a volume agree on *starts* all the time
@@ -34,6 +34,13 @@ One volume, as everywhere with these keys. The sets themselves are in [Snapshots
    | The plan takes nodes whose last frames are of transactions, if the authority of the set says that it has them | The set and the nodes have to be of one kind. A volume cannot change the key on its way back |
 
 6. **A takeover beside a set** goes as without transactions: the next sequencer ends the set as `INCOMPLETE` before its first write, and then takes sets of its own.
+   Its record of that end names one in the journal of the sequencer before, and so do the first two frames of a rollback. No slot rests on such a record, so the graph that a
+   start is checked by leaves them out (`closure.withoutBooks`). Until 2027-01-01 it did not, and no start could be made behind one.
 
 7. **What is still refused:** more than one volume; a set of a volume that began without transactions, to go on with them, and the other way round; a new disk (`disk-fill`) for a node of a volume that was rolled back
    ([Takeover, part 24](../Takeover/24-a-new-disk.md)). A set before the first change of an authority is refused, as without transactions: there is no cut to take.
+
+Checked with three real daemons and a real etcd: `TestASnapshotSetHasTheTransactions`, `TestATakeoverWithTransactionsEndsAHeldSet`, `TestAVolumeWithTransactionsGoesBackToASet`,
+`TestATakeoverFarBehindARollbackWithTransactions`, `TestARollbackByItsCommandsWithTransactions`, `TestARollbackOfAPackedSetWithTransactions`, `TestNoStatementOverADamagedStart`. The other tests
+of a rollback pass with transactions too (`HFS_TAKEOVER_TRANSACTIONS=1`), but for those of a cold start and of `disk-fill`, which such a volume refuses. Over simulated disks: `TestASnapshotSetIsCutAtAStartOfAllNodes`,
+`TestACutWaitsForEachNodesStart`, `TestACutIsOfOneInstall`.

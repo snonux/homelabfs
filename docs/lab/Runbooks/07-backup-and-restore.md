@@ -24,7 +24,7 @@ be, that sets are made on time (nothing makes them by itself), or a set of sever
 
 ## What you need
 
-- A volume that was formed with these keys, on all three nodes from the first start on: `all_origin_snapshot_holder`, `all_origin_checkpoints`, `all_origin_admin_policy`, `all_origin_admin_recovery_dir`, and what they need
+- A volume that was formed with these keys, on all three nodes from the first start on: `all_origin_snapshot_holder`, `all_origin_checkpoints` (or `all_origin_transactions` in its place, [the same steps](../../spec/Transactions/24-a-set-with-transactions.md)), `all_origin_admin_policy`, `all_origin_admin_recovery_dir`, and what they need
   ([configuration](../../spec/Configuration.md), [the hold tool](../../spec/Backup-policy/05-hold-tool.md)). The policy names a user for Recovery who is not the daemon's.
 - `control_dir`, its `normal-journal` and `volume_dir` each on a dataset of its own, below `POOL/ROLE/hfs-run-K/`. A user other than root needs `zfs allow -u USER snapshot,hold,userprop DATASET`.
 - The allowlist of these nine datasets, written by you as [canonical JSON](../../spec/Backup-policy/02-restore-plan-and-barrier.md#dataset-allowlist-schema). No command writes it. `zfs get -Hp -o value guid,encryptionroot DATASET` gives two of the fields.
