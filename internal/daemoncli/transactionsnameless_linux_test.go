@@ -8,11 +8,17 @@ package daemoncli
 import (
 	"bytes"
 	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -176,4 +182,69 @@ func TestChangesBeyondTheRoomForAnswers(t *testing.T) {
 	x.saves(2, 30, "document")
 	room(1, 42*7)
 	x.shows(2, "document", "document 29"+strings.Repeat(" ", 89))
+}
+
+// More changes than the old end of a volume, with the daemon's own limits and trims, then a takeover and more of them. What the three daemons have
+// in memory and on a disk does not grow with them.
+func TestAVolumeGoesOnBehindItsOldEnd(t *testing.T) {
+	if os.Getenv("HFS_LONG_CHANGES") == "" {
+		t.Skip("HFS_LONG_CHANGES=1 runs it: half an hour")
+	}
+	const changes, looks = ledgerLimit + 1000, 8
+	l := newTxnLabWith(t, endsNames, func(o *serveOptions) { o.trimPause, o.journals = 0, segment.OriginLimits{} })
+	x := l.x
+	var heap [looks]uint64
+	look := func(n int) uint64 {
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		var disk int64
+		_ = filepath.WalkDir(l.configs[1].ControlDir, func(_ string, e fs.DirEntry, err error) error {
+			if err == nil && !e.IsDir() {
+				if info, err := e.Info(); err == nil {
+					disk += info.Size()
+				}
+			}
+			return nil //nolint:nilerr // a trim takes files away meanwhile
+		})
+		use, _, _ := x.serves[x.at].node.Replication().Ledger()
+		t.Logf("after %d changes: heap of the three %d KiB, disk of B %d KiB, %+v", n, m.HeapAlloc>>10, disk>>10, use)
+		return m.HeapAlloc
+	}
+	save := func(m, n int) { // three changes
+		root, tmp := x.root(m), ".tmp"+itoa(m)
+		made := x.fits(m, createCommand(root, tmp)).Attr.Object
+		x.fits(m, fsapi.Command{Operation: fsapi.Write, Object: made, Data: []byte("save " + itoa(n))})
+		if n%50 == 0 {
+			x.replacement = fsapi.Replace
+			if out := x.rename(tmp, "document"); out.State != fsapi.Committed {
+				t.Fatalf("save %d: %+v", n, out)
+			}
+			x.replacement = 0
+			return
+		}
+		x.fits(m, fsapi.Command{Operation: fsapi.RenameOp, Parent: root, Name: tmp, Destination: root, DestinationMount: root.Home, NewName: "document"})
+	}
+	began, at := time.Now(), 0
+	for n := range changes / 3 {
+		if n == at*(changes/3)/looks {
+			heap[at] = look(3 * n)
+			at++
+		}
+		save(1+n%2, n)
+	}
+	t.Logf("%d changes in %v", changes, time.Since(began))
+	if heap[looks-1] > heap[2]+heap[2]/2+8<<20 {
+		t.Errorf("the memory grows: %v", heap)
+	}
+	l.comesBack()
+	x.at = 1
+	x.register()
+	for n := range 20 {
+		save(2, n)
+	}
+	look(60)
+	if got := x.fits(2, fsapi.Command{Operation: fsapi.Lookup, Unreferenced: true, Parent: x.root(2), Name: "document"}); got.Attr.Object == (fsapi.ObjectID{}) {
+		t.Error("no document")
+	}
 }
