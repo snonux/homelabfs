@@ -124,8 +124,8 @@ esac
 echo "$GUEST_N mdconfig $*" >> "$T/row-calls"
 case $1 in -a) echo "$5" > "$p" ;; -d) rm "$p" ;; esac
 ''',
-    'fsync': '#!/bin/sh\n', 'kldload': '#!/bin/sh\n', 'kldstat': '#!/bin/sh\nexit 1\n', 'mount': '#!/bin/sh\n',
-    'ipfw': '#!/bin/sh\nexit 9\n', 'jot': '#!/bin/sh\n', 'nc': '#!/bin/sh\n', 'pwait': '#!/bin/sh\n', 'umount': '#!/bin/sh\n',
+    'fsync': '#!/bin/sh\n', 'kldload': '#!/bin/sh\n', 'kldstat': '#!/bin/sh\ntest -e "$T/ipfw-$GUEST_N"\n', 'mount': '#!/bin/sh\n',
+    'ipfw': '#!/bin/sh\n[ "$1" != list ] || cat "$T/ipfw-$GUEST_N"\n', 'jot': '#!/bin/sh\n', 'nc': '#!/bin/sh\n', 'pwait': '#!/bin/sh\n', 'umount': '#!/bin/sh\n',
 }
 
 # The test of a part row-*: it starts a "daemon" on the pool of guest 0 by the way that it is given, and says what

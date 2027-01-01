@@ -183,7 +183,8 @@ rows_facts() {
 	if filed; then bad "a memory disk $UNIT is there"; else ok "no memory disk $UNIT"; fi
 	used=$(sockstat -4l -p 7640 | awk 'NR > 1')
 	if [ -z "$used" ]; then ok 'port 7640 is free'; else bad "port 7640: $used"; fi
-	if kldstat -q -m ipfw && [ "$(ipfw list | wc -l)" -gt 1 ]; then bad 'ipfw has rules'; else ok 'ipfw has no rule of its own'; fi
+	# 65535 is its own, in two lines once a rule was there.
+	if kldstat -q -m ipfw && ipfw list | grep -qv '^65535 '; then bad 'ipfw has rules'; else ok 'ipfw has no rule of its own'; fi
 	missing=
 	for c in fsync gnop jot kldload mdconfig mount nc pwait timeout truncate umount; do command -v "$c" >/dev/null || missing="$missing $c"; done
 	if [ -z "$missing" ]; then ok 'commands'; else bad "commands missing:$missing"; fi

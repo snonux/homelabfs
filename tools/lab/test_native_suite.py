@@ -279,6 +279,11 @@ class Guest(fakes.Lab):
 
     def test_a_pool_that_stays_is_said_and_the_next_part_is_refused(self):
         self.ok(self.guest(1, 'setup', fakes.RUN))
+        mine = '65535 count ip from any to any not // orphaned dynamic states counter\n65535 allow ip from any to any\n'
+        fakes.write(self.t / 'ipfw-1', mine)  # as a part leaves it
+        self.assertNotIn('BAD', self.ok(self.guest(1, 'rows-facts', fakes.RUN)))
+        fakes.write(self.t / 'ipfw-1', '00100 deny ip from any to any\n' + mine)
+        self.assertIn('BAD ipfw has rules', self.ok(self.guest(1, 'rows-facts', fakes.RUN), 1))
         self.ok(self.guest(1, 'rows-on', fakes.RUN, 'row-full-disk'))
         self.ok(self.guest(1, 'rows-on', fakes.RUN, 'row-slow-pair'), 2)
         fakes.write(self.t / 'busy-1', '')
