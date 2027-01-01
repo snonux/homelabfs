@@ -138,7 +138,7 @@ func (l *wholeLab) comesBackFrom(from, m int, hash record.Hash) {
 		l.t.Fatalf("%+v, %v", r, err)
 	}
 	l.mu.Lock()
-	l.rig.Boot(l.node(m), byte(60+m), true)
+	l.rig.Boot(l.node(m), byte(60+m+10*(len(l.p.lives[m])-1)), true)
 	l.mu.Unlock()
 	l.boots(m, l.configs[m].AllOriginTakeoverGuestLaunch)
 	l.p.ontoCopy(m)

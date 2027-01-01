@@ -158,6 +158,7 @@ type Replication struct {
 	checked    record.Hash                  // the authority this node's own disk passed the check for
 	phaseSlots bool                         // the control directory says that the journals may hold phase slots (Node.markPhaseSlots)
 	confirmed  map[fsapi.UUID]bool          // nodes that said so of theirs, under hash (unconfirmed)
+	claims     map[fsapi.UUID]record.Launch // at A: the launches that have a right again behind a takeover, under hash (claimLocked)
 	// earlier refuses an authority over data on this node's disk, whoever installs it.
 	// Set before the first install, and only by takeJournal; or nil.
 	earlier func(context.Context, record.NormalAuthority) error
@@ -340,7 +341,7 @@ func (r *Replication) mayInstallLocked(ctx context.Context, runs bool, look runL
 func (r *Replication) replaceLocked(authority record.NormalAuthority, hash record.Hash) error {
 	r.authority, r.reads = nil, nil
 	if r.hash != hash {
-		r.confirmed = nil // what a node showed holds for one authority only
+		r.confirmed, r.claims = nil, nil // what a node showed holds for one authority only
 	}
 	r.resetRolesLocked(hash) // the previous install's roles are released first
 	var reads *sequencer.ReadServer

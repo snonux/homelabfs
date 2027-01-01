@@ -108,7 +108,7 @@ func (r *Replication) joinMesh() {
 // What it says is a durable fact of its disk, which a later lifetime of that
 // node still has; so an old lifetime pinned first does no harm.
 //
-// A node that a takeover gave up has no right at any node (ErrKeepsCopies), so each of its launches is taken, one after the other
+// A node that a takeover gave up has no right at any node (ErrKeepsCopies), or only one launch of it has (claimLocked), so each of its launches is taken, one after the other
 // (transport.Endpoint.AnyLaunch).
 func (r *Replication) pinFirst(peer cluster.Identity) {
 	r.mu.Lock()

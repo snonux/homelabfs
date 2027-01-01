@@ -22,7 +22,7 @@ Each slice is merged alone. Until its own slice comes, each thing refuses four n
 | 2 | **Built.** The ordered formation, and the registration in etcd | - |
 | 3a | **Built.** A write of D counts only once B or C has it on its disk | - |
 | 3b | **Built.** A takeover of four nodes, and by it a C that starts again with its data | - |
-| 3c | D takes writes again behind a takeover | `UNSUPPORTED` for its clients |
+| 3c | **Built.** D takes writes again behind a takeover | - |
 | 4 | The lab mount at D | the other keys of `checkFourthKeys`; `Authorizer.Install` with a frontend |
 | 5 | `ADMIT`: D is taken into a volume that has three nodes and runs | there is no command |
 | 6 | `PLACEMENT`: a copy moves from C to D | there is no command |
@@ -74,7 +74,7 @@ A takeover with four admitted nodes, off without the [keys of a whole takeover](
 2. An allowlist with all four guests, a statement of each of them (`homelabfs fence-statement`), and `takeover-floors` at A, B and C. Not at D.
 3. Each node writes one file, D too. Until then A makes no checkpoint, and the writes of all stop at 63 changes ([why](Core-client-retirement.md)).
 4. `takeover-start` as always, also with D healthy. **The status asks for two approvals, the lost node's guest and D's:** D's clients have a pause, and its guest is stopped.
-5. `takeover-base` at a node of the new pair, and its files to the lost node and to D, as in [part 21](../spec/Takeover/21-a-node-that-comes-back.md). D starts, and serves no client until slice 3c. **A D that missed two takeovers** does not follow by these files, as any node ([limit](../spec/Takeover/21-a-node-that-comes-back.md#the-base)). Nobody needs its disk: give it a new, empty one with its ID by `takeover-base --new-disk` ([part 24](../spec/Takeover/24-a-new-disk.md)).
+5. `takeover-base` at a node of the new pair, and its files to the lost node and to D, as in [part 21](../spec/Takeover/21-a-node-that-comes-back.md). D starts and serves, **but only in its first start behind this takeover** ([slice 3c](#slice-3c)). So copy both files before its daemon starts, and start it again only if it has to be. **A D that missed two takeovers** does not follow by these files, as any node ([limit](../spec/Takeover/21-a-node-that-comes-back.md#the-base)). Nobody needs its disk: give it a new, empty one with its ID by `takeover-base --new-disk` ([part 24](../spec/Takeover/24-a-new-disk.md)).
 6. If D was started again in a *new* guest before the takeover, `takeover-start` needs `--stops-recorded`, as for any node.
 
 **Shown** with four real daemons, a real etcd and the real state machine of the broker (`takeoverfourth_linux_test.go`): A lost under a D that lives and writes; A and D lost together; B and D lost together while A stays, with writes of D that only B had confirmed; two takeovers in a row; a cold start with and without D; a D that stays away over two takeovers, and comes back on an empty disk; a D that started again before, or in the middle of the attempt, in the same guest and in a new one; links of D cut at random under writes, and then A, or B and D, lost at once (`review_fourth3b_linux_test.go`); the formation by the operator's commands. Each write that a client was told of is there. **Not shown:** VMs, a real broker with four guests, more than some 100 writes behind a takeover, all the keys that are allowed beside each other.
@@ -83,9 +83,18 @@ A takeover with four admitted nodes, off without the [keys of a whole takeover](
 
 ## Slice 3c
 
-*Not built.* A successor gives rights to its own pair and keeps the other nodes as keepers of copies ([part 21](../spec/Takeover/21-a-node-that-comes-back.md)): a node that was given up may come back in any launch, and nobody can tell then which one wrote last. C is in the pair after most takeovers, so with three nodes that costs the returned A its clients. **D can never be in the pair,** so behind the first takeover it would serve nobody for good.
+A successor gives rights to its own pair and keeps the other nodes as keepers of copies ([part 21](../spec/Takeover/21-a-node-that-comes-back.md)): a node that was given up may come back in any launch, and nobody can tell then which one wrote last. C is in the pair after most takeovers, so with three nodes that costs the returned A its clients. **D can never be in the pair,** so behind the first takeover it would serve nobody for good.
 
-The idea: every launch of D before the successor is excluded. So the *first* launch of D that joins under the successor can have rights, with a new journal, as nobody wrote before it under this authority. Two of the three nodes with a copy have to say that they know no other launch of D there. A later launch gets its right by an attempt again, one in which nobody is lost. Whether the returned A can have the same is to be looked at with it.
+**The rule: the first launch of D that joins under a successor serves,** from an empty journal (`normalnode/successor_fourth.go`). The takeover has decided each write of the launches before, and no launch of D wrote under this authority yet.
+
+- **Who knows that it is the first one:** the sequencer. D brings its join record there, and asks for all records that are there. Another launch of D among them is a no for good, for each later one too. *Why one node is enough:* the sequencer has one launch under its authority and keeps its disk as long as anybody serves, no record ever goes, and each launch that serves was there before. The two records that [slice 3b](#slice-3b) wants are for the next takeover, and D needs them as before.
+- **The sequencer holds D to it:** it takes requests only of the first launch that says that it looked at its disk. Only one with a right says so.
+- **D needs the base** (`takeover-base`), which has the root of the volume and the answers to earlier requests. Without it D waits and says so.
+- **A later launch of D** installs the authority and serves nobody (`UNSUPPORTED`), writes no frame and has no origin. It brings the frames that the one before left on the same disk, so the writes of the others go on. It serves again behind the next takeover. *As under a first authority:* a D that ended in the middle of its own write leaves the slot open, and the writes of all wait for a takeover.
+- **The next takeover** finds the launch of D by its join record and stops its guest. A write of D counts once a node with a copy has it, and that can be the former A, which then is in the next pair.
+- *Not done, possible:* the same for the returned A. What it writes would rest on its own disk, which the survey behind the next loss does not read as that of a node with rights. So it is a change of the survey and not only of this rule.
+
+**Shown** with four real daemons (`takeoverfourth_linux_test.go`): D serves behind a takeover, more writes than the sequencer has room for without checkpoints; its last ones, on the disk of the former A alone, are there behind the loss of B and D at once; it serves behind the second takeover too, beside an A that stays, and on a new, empty disk. A second launch of it serves nobody, and C writes on. **Not shown:** VMs.
 
 ## How a node is taken in
 
@@ -105,7 +114,7 @@ Two ways were compared for slice 5.
 
 **Chosen: the second.** What follows from it:
 
-- **D is excluded like the lost A,** if it lives too: the fence broker stops its guest (C3), and no report of it is waited for. D's clients have a pause, and D comes back as A does, as a node behind a takeover.
+- **D is excluded like the lost A,** if it lives too: the fence broker stops its guest (C3), and no report of it is waited for. D's clients have a pause, and D comes back behind the takeover, and serves ([slice 3c](#slice-3c)).
 - **Both B and C have to be read,** or A and the one that is left. Either alone may be the one that did not confirm.
 - **A slot of D without a choice at B and C** was never selected: it has no effect, and no client was told of it. If it lies at or below the highest slot that is selected, then a disk lost something, and the attempt waits with a contradiction.
 - With `--owner-stays` the lost node is B, and B may be the one that confirmed. Then A, which lives, has the frame in its memory and has to bring it to its own disk before it promises. It does so for the writes of both (`takeover_selected_owner.go`).
@@ -115,5 +124,4 @@ Two ways were compared for slice 5.
 
 - Whether D's journal on its own disk may be trimmed by the rule of the three copies. It looks so by the code (`retention.Trim` takes the replicas), and is not shown.
 - A new, empty disk for A, B or C of such a volume (`takeover-base --new-disk`) is not tried. For D it is shown.
-- *For slice 3c:* if B or C comes back on an empty disk under the same authority, a join record of D can be at one node only.
 - What is left that holds three: [the list](../spec/Takeover/17-moving-a-replica.md#where-the-code-knows-three-nodes-only).

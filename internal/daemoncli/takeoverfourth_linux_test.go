@@ -105,23 +105,10 @@ func (l cutToListener) Accept() (net.Conn, error) {
 }
 
 // D has no connection with C, so its last writes are on the disk of B alone, and in the memory of A. Then B and D are lost together. A, which
-// stays, brings them to its own disk before it promises, so the new pair of A and C has each one that a client of D was told of.
+// stays, brings them to its own disk before it promises, so the new pair of A and C has each one that a client of D was told of. Then D comes back and serves.
 func TestAnOwnerThatStaysHasTheWritesOfTheFourthNode(t *testing.T) {
 	ofFour(t)
-	mark := filepath.Join(t.TempDir(), "cut")
-	var fourth string
-	l := newWholeLabWith(t, func(m int, c *Config) {
-		if m == 3 {
-			fourth = c.NodeID
-		}
-	}, func(o *serveOptions) {
-		o.network = func(c Config, below transport.Network) transport.Network {
-			if c.NodeID == fourth {
-				return cutTo{cutNet{below, mark}, netip.MustParseAddr(serveAddress(2))}
-			}
-			return below
-		}
-	})
+	l, mark := fourthCutFrom(t, 2)
 	l.secondDisk()
 	l.p.write(1, 2, 3)
 	if err := os.WriteFile(mark, nil, 0o600); err != nil {
@@ -142,14 +129,54 @@ func TestAnOwnerThatStaysHasTheWritesOfTheFourthNode(t *testing.T) {
 	l.nowStops(0, 1, 0, 1)
 	l.p.ends()
 	l.servesWithout("new")
-	l.authorityIs(0, 2)
+	if err := os.Remove(mark); err != nil {
+		t.Fatal(err)
+	}
+	l.comesBackFrom(0, 3, l.authorityIs(0, 2)) // and A, which gave its launch up, takes the writes of the next one
+	l.writesAt(3, "back", 5)
+	if got := l.p.reads(2, "back"); got != "write 4" {
+		t.Errorf("C reads %q", got)
+	}
 }
 
-// A and D are lost at once, and come back behind the takeover. Neither serves a client then (slice 3c), and both are known to the next takeover,
-// which ends without B and stops the guest of D once more.
+// fourthCutFrom is a lab of four in which D has no connection with node m while the file mark is there.
+func fourthCutFrom(t *testing.T, m int) (l *wholeLab, mark string) {
+	mark = filepath.Join(t.TempDir(), "cut")
+	var fourth string
+	return newWholeLabWith(t, func(m int, c *Config) {
+		if m == 3 {
+			fourth = c.NodeID
+		}
+	}, func(o *serveOptions) {
+		o.network = func(c Config, below transport.Network) transport.Network {
+			if c.NodeID == fourth {
+				return cutTo{cutNet{below, mark}, netip.MustParseAddr(serveAddress(m))}
+			}
+			return below
+		}
+	}), mark
+}
+
+// writesAt has a client at node m make a file with n writes, once that node serves.
+func (l *wholeLab) writesAt(m int, name string, n int) {
+	l.t.Helper()
+	p := l.p
+	p.await("a client of "+nameOf(m), func() bool {
+		_, err := p.call(m, clientRoot, createCommand(p.root(m), name))
+		return err == nil || errors.Is(err, fsapi.Exists)
+	})
+	file := p.must(m, fsapi.Command{Operation: fsapi.Lookup, Parent: p.root(m), Name: name, Unreferenced: true}).Attr.Object
+	for i := range n {
+		p.must(m, fsapi.Command{Operation: fsapi.Write, Object: file, Data: []byte("write " + itoa(i))})
+	}
+}
+
+// A and D are lost at once, and come back behind the takeover. A keeps copies and serves no client. D serves again, more writes than A has room
+// for without its checkpoints, and has the files of before. Its last ones are on the disk of the former A alone. Then B and D are lost at once. The
+// next takeover knows both launches, stops the guest of D once more, and has each write of D. Then D comes back and serves again.
 func TestTwoTakeoversOfFourNodes(t *testing.T) {
 	ofFour(t)
-	l := newWholeLabWith(t, nil)
+	l, mark := fourthCutFrom(t, 2)
 	p := l.p
 	l.secondDisk()
 	p.write(1, 2, 3)
@@ -170,14 +197,23 @@ func TestTwoTakeoversOfFourNodes(t *testing.T) {
 	for _, m := range []int{0, 3} {
 		l.comesBackFrom(2, m, second)
 	}
-	for _, m := range []int{0, 3} {
-		if _, err := p.call(m, clientRoot, createCommand(p.root(2), "at "+nameOf(m))); !errors.Is(err, fsapi.Unsupported) {
-			t.Errorf("a client of %s behind the takeover: %v", nameOf(m), err)
-		}
+	if _, err := p.call(0, clientRoot, createCommand(p.root(2), "at A")); !errors.Is(err, fsapi.Unsupported) {
+		t.Errorf("a client of A behind the takeover: %v", err)
 	}
+	l.writesAt(3, "far", 90)
+	if got := p.reads(3, "new"); got != "write 19" {
+		t.Errorf("D reads %q", got)
+	}
+	x.writes("beside D")
 	for _, m := range []int{1, 2} {
 		p.await("the copy of daemon "+itoa(m)+" at A", func() bool { return p.behind(m, 0) == 0 })
 	}
+	if err := os.WriteFile(mark, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p.await("the end of the session of D and C", func() bool { return !l.serves[3].node.Replication().SessionReady(l.session(3, 2)) })
+	l.writesAt(3, "last", 5)
+	l.stopOne(3)
 
 	l.mu.Lock()
 	l.at, l.lost = 0, l.node(1)
@@ -202,6 +238,58 @@ func TestTwoTakeoversOfFourNodes(t *testing.T) {
 		if _, err := p.call(0, clientRoot, fsapi.Command{Operation: fsapi.Lookup, Parent: p.root(0), Name: name, Unreferenced: true}); err != nil {
 			t.Errorf("%s at A: %v", name, err)
 		}
+	}
+	for name, want := range map[string]string{"far": "write 89", "last": "write 4"} {
+		if got := p.reads(0, name); got != want {
+			t.Errorf("the file %s of D has %q, and %q was acknowledged", name, got, want)
+		}
+	}
+	if err := os.Remove(mark); err != nil {
+		t.Fatal(err)
+	}
+	l.comesBackFrom(2, 3, l.authorityIs(2, 0))
+	l.writesAt(3, "again", 5)
+	if got := p.reads(0, "again"); got != "write 4" {
+		t.Errorf("A reads %q", got)
+	}
+}
+
+// D starts again behind a takeover, with and without writes of the launch before. Only the first one serves. The other one brings what that left, so
+// the others write on, more than A has room for without its checkpoints.
+func TestTheFourthNodeHasOneLaunch(t *testing.T) {
+	for name, writes := range map[string]int{"wrote": 7, "idle": 0} {
+		t.Run(name, func(t *testing.T) {
+			ofFour(t)
+			l := &coldLab{wholeLab: newWholeLabWith(t, nil)}
+			p := l.p
+			l.secondDisk()
+			p.write(1, 2, 3)
+			l.stopOne(0)
+			l.approvesEach(l.begins(2))
+			if c := l.isOver(); c.State != "FINISHED" {
+				t.Fatalf("%+v", c)
+			}
+			p.ends()
+			l.servesAgain()
+			l.stopOne(3)
+			l.comesBackFrom(2, 3, l.authorityIs(1, 2))
+			if writes > 0 {
+				l.writesAt(3, "first", writes)
+			}
+			p.await("D ready", func() bool { return l.serves[3].node.Replication().Ready() == nil })
+			l.stopOne(3)
+			l.startsHere(3)
+			p.await("D under the successor", func() bool { return l.serves[3].node.Replication().Installed() })
+			if _, err := p.call(3, clientRoot, createCommand(p.root(2), "of the second launch")); !errors.Is(err, fsapi.Unsupported) {
+				t.Errorf("a client of D's second launch: %v", err)
+			}
+			l.writesAt(2, "far", 100)
+			if writes > 0 {
+				if got, want := p.reads(2, "first"), "write "+itoa(writes-1); got != want {
+					t.Errorf("the file of D has %q, want %q", got, want)
+				}
+			}
+		})
 	}
 }
 
@@ -385,4 +473,8 @@ func TestTheFourthNodeMissesTwoTakeovers(t *testing.T) {
 		return ok && has == third
 	})
 	writes("with D", 10)
+	l.writesAt(3, "of D", 10)
+	if got := p.reads(0, "of D"); got != "write 9" {
+		t.Errorf("A reads %q", got)
+	}
 }

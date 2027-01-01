@@ -18,7 +18,8 @@ serves since that takeover. It writes what the authority began with beside the a
 this node, and prints two files. Copy both, under the same names, beside the authority file of the
 node that comes back, for the user of its daemon and with nobody else able to write them (0600).
 Then start its daemon. It takes the authority that etcd names and keeps copies again. It serves
-no client: those stay where they are.
+no client: those stay where they are. Only the fourth node, which keeps no copy, serves again, in its
+first start with both files: have them there before you start its daemon.
 
 The daemon of that node needs ` + fenceDirField + ` and ` + guestField + `, and the
 second one has to be of this start of its guest. Without the files it stays under the

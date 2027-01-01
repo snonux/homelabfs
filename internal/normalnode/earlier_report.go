@@ -79,6 +79,9 @@ func (r *Replication) peerChecked(id fsapi.UUID, rule uint8) error {
 	s.checked = rule&^earlierRulePhaseSlots == r.earlierRuleLocked() &&
 		(rule&earlierRulePhaseSlots != 0 || r.roles == nil || r.roles.cfg.runs == nil)
 	r.confirmLocked(s)
+	if s.checked {
+		r.claimLocked(s.peer)
+	}
 	return nil
 }
 
