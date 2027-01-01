@@ -18,7 +18,8 @@ import (
 
 const (
 	// spaceSteps is for what is small or has a fixed limit: the promise, the answers, the recovery (1 MiB at most), the manifest, the
-	// authority (1 MiB at most), the join records, the first frame, and what a file system takes beside each of them.
+	// authority (1 MiB at most), the join records, the first frame, and what a file system takes beside each of them. Also for the request to
+	// the fence broker and its answer, if they go to the same file system: some KiB, though a reader takes up to 4 MiB of each.
 	spaceSteps = 8 << 20
 	// spaceOfWork is how many bytes of a disk one byte of work is at the most (record.WorkOf, record.DiskOf): a frame counts there with
 	// 1 KiB beside its bytes, and here with 4. The frames that are not there yet can all be small.
@@ -27,7 +28,10 @@ const (
 	spaceFrame = 4 << 10
 )
 
-// spaceAt is what one place has free (record.PlaceJournals and the next ones). err is why nobody knows it.
+// placeFence is FenceOptions.Dir. The other node brings nothing there, so no controller hears of it beside the blocks (told).
+const placeFence = record.PlaceBeside + 1
+
+// spaceAt is what one place has free (record.PlaceJournals and the next ones, and placeFence). err is why nobody knows it.
 type spaceAt struct {
 	place uint8
 	free  uint64
@@ -45,9 +49,11 @@ func (s spaceAt) unmeasured() bool {
 }
 
 // spaceBeside is the space of the directory of file. It opens that each time, so nothing of it stays open.
-func spaceBeside(file string) SpaceSource {
+func spaceBeside(file string) SpaceSource { return spaceOf(filepath.Dir(file)) }
+
+func spaceOf(directory string) SpaceSource {
 	return func(ctx context.Context) (vfs.Space, error) {
-		dir, err := vfs.NewOS(ctx, filepath.Dir(file))
+		dir, err := vfs.NewOS(ctx, directory)
 		if err != nil {
 			return vfs.Space{}, err
 		}
@@ -60,7 +66,7 @@ func spaceBeside(file string) SpaceSource {
 // look at the disk, which nobody waits for longer than its time.
 func (t *takeoverStart) spaces(ctx context.Context, journals SpaceSource) (out []spaceAt) {
 	seen := map[uint64]bool{0: true} // 0: not known
-	for i, ask := range []SpaceSource{journals, t.space, t.besideSpace} {
+	for i, ask := range []SpaceSource{journals, t.space, t.besideSpace, t.fenceSpace} {
 		if ask == nil {
 			continue
 		}
@@ -121,6 +127,9 @@ func (n *Node) planDiskWithRoom(ctx context.Context, a record.NormalAuthority, h
 // one pool, so each counts what goes to those behind it too. What nobody knows has a limit instead: the frames that still come, by the
 // old authority and from A.
 func (d planDisk) needs(s spaceAt) uint64 {
+	if s.place == placeFence {
+		return spaceSteps // one request and one answer of at most 4 MiB, and some approvals
+	}
 	need := spaceSteps + d.files + d.slots()*takeover.RoomSlot
 	if s.place == record.PlaceBeside {
 		return need
@@ -171,7 +180,7 @@ func (d planDisk) told() *record.FactsSpace {
 		return nil // and REPORT_TOO_LARGE
 	}
 	for _, s := range d.spaces {
-		if s.err == nil && !d.closed {
+		if s.err == nil && !d.closed && s.place != placeFence {
 			out.Places = append(out.Places, d.placeOf(s))
 		}
 	}
@@ -192,7 +201,10 @@ func (d planDisk) spaceBlocks(l *planLines) {
 	}
 	mine := d.told()
 	for _, s := range d.spaces {
-		p, more := d.placeOf(s), takeover.Brought(s.place, mine, d.other)
+		p, more := d.placeOf(s), uint64(0)
+		if s.place != placeFence {
+			more = takeover.Brought(s.place, mine, d.other)
+		}
 		switch {
 		case s.err != nil && !s.unmeasured():
 			l.add(BlockDiscovery, "see to the disk of this node", "how much is free in %s is not known: %v", takeover.PlaceName(s.place), s.err)
