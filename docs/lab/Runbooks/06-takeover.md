@@ -2,7 +2,7 @@
 
 > **What:** the last step of `ad5` (T16): the guest of A dies or is cut off on a real host, a person approves, and B and C go on; the rows F01, F02, F04, R01 and R09, and a part of F05, of the [test matrix](../../Integration-tests.md).
 > **When:** not yet: some things are missing. What to do today is section 1; the rest is the frame for the sheet that has to be written then; for an agent that has only this repository.
-> **Sections:** State: blocked; 1, what can be done today; 2, the order from nothing to a first takeover; 3, one takeover; 4, the rows; 5, a new partner beside an A that runs; Limits and stop rules; The way back; Evidence and report.
+> **Sections:** State: blocked; 1, what can be done today; 2, the order from nothing to a first takeover; 3, one takeover; 4, the rows; 5, a new partner beside an A that runs; 6, a node on a new disk; Limits and stop rules; The way back; Evidence and report.
 > This summary is not normative; the text below decides, and for the protocol the [specs](../../spec/Takeover/19-the-successor.md) decide.
 
 Read [01, before every run](01-before-every-run.md) first. It is not repeated here.
@@ -134,6 +134,27 @@ Do it on two volumes, one after the other: one with the keys of section 2, and o
 | 8 | Then the takeover of section 3, with A as the lost node and the command at B | Every confirmed write and every answer is there. With transactions ask each number again, now at C, which is the A of this authority |
 
 Stop and report if A or C ends between steps 3 and 5: [what is left then](../../spec/Takeover/23-a-new-partner.md#if-something-else-fails-meanwhile).
+
+## 6. A node on a new disk
+
+The disk of a node is gone for good, and the node comes back under its old ID on a new, empty one ([Takeover part 24](../../spec/Takeover/24-a-new-disk.md)). Sections 1 and 2 hold, with the same blocks. In VMs: `tools/cloud/rows.sh NewDisk`.
+
+**On the lab only the datasets inside of the guest are made anew.** The guest, its virtual disk and its datasets on the host stay, as the broker knows them by name: another one is [a new store of the broker](../../spec/Takeover/21-a-node-that-comes-back.md#a-lost-floor-and-a-new-key-of-the-broker). Destroy nothing but the two datasets that the sheet names (`control_dir` and its `normal-journal`), on a disposable volume of this run, and only once the evidence of the row before is saved.
+`DIR` is `control_dir`, `NODE` the ID of the node, as it was. Before step 2 take a last snapshot of the old datasets off the guest, as evidence; it is never mounted as a `control_dir` again.
+
+| Step | Do | Must show |
+|---|---|---|
+| 1 | A dies, and section 3 is done up to `FINISHED`. A's guest starts again with the grant, as there. **Its daemon does not start** | C has every confirmed write |
+| 2 | In A's guest: destroy both datasets and make them again with the same mount points, 0700, for the user of the daemon. `homelabfs node-init --control SOMEWHERE --node-id NODE`, and copy its `node.json` to `DIR`, with owner and mode | `DIR` has `node.json` and the empty `normal-journal`, nothing else |
+| 3 | At C: `homelabfs takeover-base --config FILE --volume UUID --new-disk` | 4 names, or 5 if this was not the first takeover of the volume. Copy all into `DIR` of A, same names, 0600, the user of the daemon |
+| 4 | Start A's daemon, without `--ordered-formation-dir` | `replication-lag` at B and C: nothing behind at A after a while. An error that names *predecessors* or *activation*: a file of step 3 is missing |
+| 5 | **At A: `homelabfs takeover-floors --config FILE --volume UUID`, while all three run,** without `--new-guests` | *each guest of the allowlist has a floor at this node* |
+| 6 | At A: `takeover-plan`, with B's node as the lost one | exit 0, no block. `NO_FLOOR` or `floor-lost`: step 5 was not done |
+| 7 | Steps 10 and 11 of section 2 for A's guest. Then section 3 once more, with B as the lost node and the command at A | A serves with every confirmed write, from the new disk |
+| 8 | *The third node C:* its daemon and its guest end, and the broker records that. Step 2 at C. Then pictures of B first and of A, `disk-fill ... --new-disk`, and again with `--confirm` ([how](../../design/Fill-an-older-disk.md#for-the-operator), step 3) | *Everything is there that these disks can show*. A certified frame is on none: make new pictures, of B first |
+| 9 | Start C. `takeover-floors` at C. If the volume was never taken over, `takeover-start --stops-recorded` at C; else it follows by itself | as in steps 5 and 6 |
+
+Stop and report if a node that got a new disk says `disk-set-back` or `no-selected-slot`: it was the third node, and got the files of step 3 without the fill of step 8. Nothing was stopped. End its daemon, and begin again with step 2.
 
 ## Limits and stop rules
 

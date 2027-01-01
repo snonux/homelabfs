@@ -60,7 +60,7 @@
 - [docs/spec/Replication-protocol.md](spec/Replication-protocol.md) (S): All-origin normal replication, commitment and visibility. [5 parts](spec/Replication-protocol/), M to L.
 - [docs/spec/Replication-protocol-formation-recovery.md](spec/Replication-protocol-formation-recovery.md) (M): Part: operator recovery of a half-formed W1 formation group (055).
 - [docs/spec/Replication-protocol-W1-config.md](spec/Replication-protocol-W1-config.md) (L): Part of the replication protocol: replication-serve's W1 configuration keys (155), the transition participant (255).
-- [docs/spec/Takeover.md](spec/Takeover.md) (M): Ownership, fencing, takeover and closure recovery (safety spec). [23 parts](spec/Takeover/), S to L.
+- [docs/spec/Takeover.md](spec/Takeover.md) (M): Ownership, fencing, takeover and closure recovery (safety spec). [24 parts](spec/Takeover/), S to L.
 - [docs/spec/Fence-store.md](spec/Fence-store.md) (L): Fence broker store (8b5, lb5): file store, record checks, external tombstone copy, readers, installation check.
 - [docs/spec/Durability.md](spec/Durability.md) (S): Durability and read-freshness contract (safety spec). [6 parts](spec/Durability/), M.
 - [docs/spec/Emergency.md](spec/Emergency.md) (S): Emergency activation, admission and exit protocol. [3 parts](spec/Emergency/), M.

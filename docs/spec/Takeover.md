@@ -63,6 +63,7 @@ other, are marked in place; most are in
 | [21. A node that comes back](Takeover/21-a-node-that-comes-back.md) | The return of the lost node behind a takeover; The base of a second takeover; The cold start of all three; A daemon that was started again in its guest; A lost floor, a new key of the broker | new |
 | [22. Nodes that start again under a mount](Takeover/22-nodes-that-start-again-under-a-mount.md) | C, B or all three reboot before a takeover: the steps of the operator, a call under way, what is refused | new |
 | [23. A new partner beside an owner that stays](Takeover/23-a-new-partner.md) | B alone is lost, and A runs on: the attempt, the survey, what the owner looks at first, who joins, what else can fail, for the operator | new |
+| [24. A node on a new disk](Takeover/24-a-new-disk.md) | The disk of a node is gone for good: why it keeps its ID, what the new disk lacks, for the operator, what is refused | new |
 
 ## Section map
 

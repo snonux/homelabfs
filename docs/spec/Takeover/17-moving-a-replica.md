@@ -136,5 +136,17 @@ A run of the [transaction service](14-the-rights-of-a-serving-node.md#the-transa
 | N9 | The offer of `I3` is repeated, and the status says who has not installed; a crash attempt can give a node the activated authority that it lacks, with a test in which A is lost right after `I4` | `I4` has a caller |
 
 **What of `n15` is built without them** (2026-12-31): a new B beside an A that stays, [by the steps of a takeover](23-a-new-partner.md). It has no `I6` to `I8`, so none of these conditions concerns it, but for N3: a closure with runs is refused.
+**And a dead node needs no fourth one** (2027-01-01): a new machine or disk takes over its ID, [part 24](24-a-new-disk.md). What is left for a node with an ID of its own is the whole table, and [what three nodes are taken for](#where-the-code-knows-three-nodes-only).
+
+## Where the code knows three nodes only
+
+Found 2027-01-01, by reading. Each of these has to change before a daemon runs with four admitted nodes, beside N3 to N6 and N9:
+
+- *The authority and its start:* `daemoncli/authority_first.go`, `normalnode/formation_scope.go`, `replication/authz` want three admitted nodes, each with a replica.
+- *Who takes part:* `normalnode/takeover_plan_blocks.go` ("the first version knows three nodes, each with a copy"), `takeover_joins.go`, `takeover_fence_config.go`, `recovery/takeover/look.go`. The survey asks the two that are left, and a D outside of R(V) is an origin that it has to ask too.
+- *The bounds:* the facts of a takeover (`journal/record/normal_takeover_facts.go`) and the broker's allowlist (`maxTargets`) hold three.
+- *Around it:* the lab mount (`lab_origin.go`, `lab_endpoint.go`), the rollback plan, the emergency registry, and the runner of the smoke tests.
+
+*The size of it:* five messages with both their sides, sessions for a node outside of S, records with another R(V), these places, a model check of the messages, and a suite with four VMs. That is a project of weeks with its reviews, and not of days. It was judged so on 2027-01-01, with the first version due on 2027-01-05.
 
 Open from part 3, unchanged: a receiver that stages outside R(V) while it checks against the predecessor, and the cuts of the streams in the request of `P2`.
