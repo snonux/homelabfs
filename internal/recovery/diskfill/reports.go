@@ -41,8 +41,8 @@ func (j *Journal) has(ctx context.Context, ref record.NormalRef) error {
 	return err
 }
 
-// reports puts the frames of each report behind the journal that it was in. All of a report has to be there, and every end that it names: the other
-// node keeps the report first and brings the frames then.
+// reports puts the frames of each report behind the journal that it was in. Every end that they name has to be there: the other node brings those frames
+// first and keeps the report then (a build from before 2027-01-02 did it the other way round).
 func (w *walk) reports(ctx context.Context) error {
 	slices.SortStableFunc(w.kept, func(x, y keptFrame) int {
 		return cmp.Or(bytes.Compare(x.ref.Stream.Journal[:], y.ref.Stream.Journal[:]), cmp.Compare(x.ref.Sequence, y.ref.Sequence))
@@ -80,6 +80,7 @@ func (w *walk) reports(ctx context.Context) error {
 func (w *walk) whole() error {
 	type report struct{ attempt, launch record.UUID }
 	frames, by, promises, ends := map[report][][]byte{}, map[report]record.NormalRef{}, map[report]record.TransitionPromise{}, map[report]record.NormalRef{}
+	ended := map[report]bool{}
 	var last record.NormalRef
 	for _, f := range w.kept {
 		if f.ref == last {
@@ -99,6 +100,7 @@ func (w *walk) whole() error {
 		}
 		at := report{p.Promise.Transition, r.Creator.Incarnation}
 		frames[at], by[at], promises[at], ends[at] = append(frames[at], f.raw), f.by, p.Promise, f.ref
+		ended[at] = p.Origin == p.Reporter // that record is the last one of a report
 		for _, x := range p.Frontiers {
 			for _, source := range x.Sources {
 				w.names = append(w.names, named{source.Last, f.ref})
@@ -109,8 +111,11 @@ func (w *walk) whole() error {
 		if end := ends[at]; w.streams[end.Stream].Ends > end.Sequence {
 			continue // the journal goes on behind what is kept of it, so the rest is there as well
 		}
+		if !ended[at] {
+			continue // the other node ended while it wrote them. A report that a crash ended is no report at either node: the next attempt passes it over (survey.Find)
+		}
 		if _, err := survey.ReadSet(w.h.authority, promises[at], all); err != nil {
-			return refused("node %s has only a part of the report of this node for the takeover %s, and nobody has the rest: %w", by[at].Stream.Origin, at.attempt, err)
+			return refused("what node %s keeps of the report of this node for the takeover %s is no report: %w", by[at].Stream.Origin, at.attempt, err)
 		}
 	}
 	return nil

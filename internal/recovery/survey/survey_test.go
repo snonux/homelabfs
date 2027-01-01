@@ -249,3 +249,34 @@ func TestUnknownTypeIsNotPassedOver(t *testing.T) {
 		t.Fatalf("%v", s.unknown)
 	}
 }
+
+// The frame that a promise names proves nothing: a first frame of a journal that the new disk of its node does not have is no contradiction, also
+// within another record. Another frame in its place is one, and so is the same name anywhere else, or one of a later frame.
+func TestThePromiseWantsNoFirstFrame(t *testing.T) {
+	c, err := scopeOf(authority())
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := record.NormalRef{Stream: streamOf(nC), Sequence: 1, Kind: record.NormalOpen}
+	later := record.NormalRef{Stream: streamOf(nC), Sequence: 2, Kind: record.NormalFrontierKind}
+	promise := func(r record.NormalRef) record.TransitionPromise {
+		return record.TransitionPromise{Exclusions: []record.NormalRef{r}}
+	}
+	for _, x := range []struct {
+		name string
+		v    any
+		want uint64
+	}{
+		{"promise", promise(open), 0},
+		{"report", record.OriginCloseReport{Promise: promise(open)}, 0},
+		{"recovery", record.ReportEquivalent{Promise: promise(open)}, 0},
+		{"later frame", promise(later), 2},
+		{"elsewhere", record.ReportEquivalent{FrontierProof: []record.NormalRef{open}}, 1},
+	} {
+		s := sayings{scope: c}
+		s.walk(reflect.ValueOf(x.v))
+		if s.unknown != nil || len(s.statements) != 1 || s.statements[0].Through != x.want || s.statements[0].Frame == nil {
+			t.Errorf("%s: %+v %v", x.name, s.statements, s.unknown)
+		}
+	}
+}

@@ -32,6 +32,11 @@ func (p *paper) installs(d *desk, q record.ReportAsk) ([]byte, error) {
 	}
 	says := record.ReportInstalled{At: p.manifestOf(d, q.Attempt)}
 	if s := streamOf(p.self); says.At == nil && c.Writes && q.What == record.ReportManifest {
+		for _, ref := range c.Manifest.Recoveries { // or a lost disk of the other node leaves a manifest that names what nobody has
+			if !p.has(d, ref) {
+				d.t.Errorf("node %s writes a manifest that names the recovery of node %s, which it does not have", p.self.Node, ref.Stream.Origin)
+			}
+		}
 		p.frames[s] = append(slices.Clone(p.frames[s]), d.encode(p.self, uint64(len(p.frames[s]))+1, c.Manifest))
 		p.writes++
 		says.At = p.manifestOf(d, q.Attempt)

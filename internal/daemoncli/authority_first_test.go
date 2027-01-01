@@ -153,7 +153,7 @@ func TestAuthorityFirstStartupWaits(t *testing.T) {
 func TestAuthorityFirstIncarnations(t *testing.T) {
 	c := Config{VolumeID: uuidN(7).String(), AllOriginPromiseGeneration: uuidN(11).String()}
 	m := cluster.Config{Cluster: uuidN(1), Revision: 17}
-	var launches [3]record.Launch
+	launches := make([]record.Launch, 3)
 	for i := range launches {
 		launches[i] = record.Launch{Node: uuidN(byte(i + 2)), Incarnation: uuidN(byte(i + 20))}
 	}

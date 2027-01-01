@@ -36,7 +36,8 @@ type mark struct {
 	Launches  []string      `json:"launches,omitempty"`
 	Silent    []string      `json:"launches_without_a_frame,omitempty"`
 	NewDisk   bool          `json:"new_disk,omitempty"`
-	Attempts  []string      `json:"attempts,omitempty"` // Plan.Attempts; cluster.FilledAttempts reads them
+	Attempts  []string      `json:"attempts,omitempty"`     // Plan.Attempts; cluster.FilledAttempts reads them
+	Unserved  bool          `json:"never_served,omitempty"` // Plan.Unserved; cluster.FilledUnserved reads it
 }
 
 type markJournal struct {
@@ -48,7 +49,7 @@ type markJournal struct {
 }
 
 func (h *Held) mark(p Plan) ([]byte, error) {
-	m := mark{Format: markFormat, Authority: hex.EncodeToString(h.hash[:]), NewDisk: h.in.NewDisk}
+	m := mark{Format: markFormat, Authority: hex.EncodeToString(h.hash[:]), NewDisk: h.in.NewDisk, Unserved: h.unserved}
 	for _, d := range h.disks {
 		m.Disks = append(m.Disks, d.dir)
 	}

@@ -27,9 +27,11 @@ import (
 // belongs to UID 0.
 var clientRoot = fsapi.Cred{}
 
-func newClientCluster(t *testing.T) *catchUpCluster {
+func newClientCluster(t *testing.T) *catchUpCluster { return newClientClusterOf(t, 3) }
+
+func newClientClusterOf(t *testing.T, n int) *catchUpCluster {
 	t.Helper()
-	s := newCatchUpCluster(t)
+	s := newCatchUpClusterOf(t, n)
 	for m := range s.configs {
 		s.configs[m].AllOriginClientIO = true
 		writeAllOrigin(t, configName(s.configs[m]), s.configs[m])

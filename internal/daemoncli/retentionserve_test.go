@@ -42,9 +42,11 @@ type catchUpCluster struct {
 	behindInstall func()
 }
 
-func newCatchUpCluster(t *testing.T) *catchUpCluster {
+func newCatchUpCluster(t *testing.T) *catchUpCluster { return newCatchUpClusterOf(t, 3) }
+
+func newCatchUpClusterOf(t *testing.T, n int) *catchUpCluster {
 	t.Helper()
-	s := &catchUpCluster{serveCluster: newServeCluster(t)}
+	s := &catchUpCluster{serveCluster: newServeClusterOf(t, n)}
 	for m := range s.configs {
 		withRetention(&s.configs[m])
 		writeAllOrigin(t, configName(s.configs[m]), s.configs[m])
@@ -169,6 +171,10 @@ func (s *catchUpCluster) disk(m int) *vfs.OS {
 func (s *catchUpCluster) converged(m int, stream record.OriginStream, through uint64) {
 	s.t.Helper()
 	var o normalnode.DeliveryObservation
+	others := s.copies // with a copy, beside m
+	if m < s.copies {
+		others--
+	}
 	defer func() {
 		if s.t.Failed() {
 			s.t.Logf("daemon %d: %+v", m, o)
@@ -186,7 +192,7 @@ func (s *catchUpCluster) converged(m int, stream record.OriginStream, through ui
 				n++
 			}
 		}
-		return ok && o.Converged && n == 2
+		return ok && o.Converged && n == others
 	})
 }
 
