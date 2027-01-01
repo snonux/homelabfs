@@ -161,17 +161,20 @@ part_routes_moved() {
 # The host's other rules keep state, as f3's do (docs/lab/Runbooks/05-mesh.md). With the block lines alone (the control) an
 # open connection leaves wg0; with the runbook's pass lines, or with the host's own rules bound to wg0, nothing does.
 part_stateful() {
-	all guard off && all wire6 on && fresh "$FRAMES" || return 1
-	kept 4 blocks && kept 4 lines && kept 4 narrow && all family 6 && kept 6 blocks && kept 6 lines && kept 6 narrow && all family 4 && all wire6 off && all guard off
+	all guard off && all wire6 on && fresh 0 || return 1
+	kept 1 4 blocks && kept 2 4 lines && kept 3 4 narrow && all family 6 && kept 4 6 blocks && kept 5 6 lines && kept 6 6 narrow && all family 4 && all wire6 off && all guard off
 }
-kept() { # FAMILY RULES: the daemons start behind the rules; then the routes between n0 and n1 move, and wg0 of n1 goes
-	local l=v$1-$2 six=()
-	[ "$1" = 4 ] || six=(6)
-	all guard "$2" && stage "$l" && begin 0 1 2 && authority 0 1 2 && all_well && all states "$C" "$l" || return 1
-	act 0 watch "$l-moved" && act 1 watch "$l-moved" && act 0 detour on 1 "${six[@]}" && act 1 detour on 0 "${six[@]}" && stage "$l-moved" && kept_hold "$2" || return 1
+# kept NUMBER FAMILY RULES: the daemons start behind the rules. While n1 sends n0 its frames (without them an open connection may
+# carry nothing) the routes between the two move; once all is well again, wg0 of n1 goes.
+kept() {
+	local l=v$2-$3 six=()
+	[ "$2" = 4 ] || six=(6)
+	all guard "$3" && each seed -part "$C" -number "$1" -frames $((5 * FRAMES)) && act 0 watch "$l-moved" && act 1 watch "$l-moved" || return 1
+	stage "$l" && begin 0 1 2 && authority 0 1 2 && stage "$l-moved" && awaits 1 under-way-0 || return 1
+	act 1 since "$C" "$l-moved" detour on 0 "${six[@]}" && act 0 detour on 1 "${six[@]}" && kept_hold "$3" || return 1
 	act 0 unwatch "$C" "$l-moved" && act 1 unwatch "$C" "$l-moved" && stage "$l-moved-back" || return 1
 	act 0 detour off 1 "${six[@]}" && act 1 detour off 0 "${six[@]}" && all_well && all states "$C" "$l-moved-back" || return 1
-	act 0 watch "$l-gone" && act 1 watch "$l-gone" && act 1 tunnel gone && stage "$l-gone" && kept_hold "$2" || return 1
+	act 0 watch "$l-gone" && act 1 watch "$l-gone" && act 1 tunnel gone && stage "$l-gone" && kept_hold "$3" || return 1
 	act 0 unwatch "$C" "$l-gone" && act 1 unwatch "$C" "$l-gone" && stage "$l-gone-back" && act 1 tunnel again && all_well && all states "$C" "$l-gone-back" && halt
 }
 kept_hold() { # RULES: the control only has to leak

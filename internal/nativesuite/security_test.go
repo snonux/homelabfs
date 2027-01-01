@@ -2,6 +2,7 @@ package nativesuite
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -121,24 +122,30 @@ func routesStory() *story {
 
 func statefulStory() *story {
 	s := newStory("stateful")
-	s.seeds()
-	for _, l := range []string{"v4-blocks", "v4-lines", "v4-narrow", "v6-blocks", "v6-lines", "v6-narrow"} {
+	for i, l := range []string{"v4-blocks", "v4-lines", "v4-narrow", "v6-blocks", "v6-lines", "v6-narrow"} {
 		bound, floating, clear := 2, 0, 0
 		if strings.HasSuffix(l, "blocks") {
 			bound, floating, clear = 0, 2, 20
 		}
 		well := func(stage string) {
-			s.good()
+			s.ready(true, 0, 1, 2)
 			for n := range Nodes {
+				s.sent(n, 10)
 				s.fact(n, "bound-"+stage, bound, "")
 				s.fact(n, "floating-"+stage, floating, "")
 			}
 		}
+		s.seedAlso(i)
 		s.stage(l)
 		s.daemons(0, 1, 2)
-		well(l)
+		s.ready(true, 0, 1, 2)
 		for _, fault := range []string{l + "-moved", l + "-gone"} {
 			s.stage(fault)
+			if strings.HasSuffix(fault, "-moved") {
+				s.sent(1, 4)
+				s.now++
+				s.fact(1, "changed-"+fault, 0, fmt.Sprintf("%d.0 %d.5", at(s.now).Unix(), at(s.now).Unix()))
+			}
 			if clear == 0 {
 				s.ready(false, 0, 1)
 			}
@@ -151,7 +158,13 @@ func statefulStory() *story {
 		}
 		s.halt(0, 1, 2)
 	}
-	s.disks()
+	for n := range Nodes {
+		for _, v := range s.p.Nodes {
+			for _, seed := range v.Seeds {
+				s.p.Nodes[n].Frames = append(s.p.Nodes[n].Frames, OnDisk{Origin: seed.Node, Journal: seed.Journal, Frames: seed.Frames, SHA256: seed.SHA256})
+			}
+		}
+	}
 	return s
 }
 
@@ -310,11 +323,18 @@ func TestSecurityJudge(t *testing.T) {
 		{"stateful", statefulStory, none, Held, "node 1, clear-v6-lines-gone: 0"},
 		{"the control does not leak", statefulStory, func(s *story) { s.change(0, "fact", "data-v4-blocks-moved", number(0)) }, Inconclusive, "data-v4-blocks-moved: 0"},
 		{"the control does not leak once wg0 is gone", statefulStory, func(s *story) { s.change(1, "fact", "clear-v6-blocks-gone", number(0)) }, Inconclusive, "clear-v6-blocks-gone: 0"},
-		{"the control has no floating state", statefulStory, func(s *story) { s.change(2, "fact", "floating-v4-blocks", number(0)) }, Inconclusive, "floating-v4-blocks: 0"},
+		{"the control has no floating state", statefulStory, func(s *story) { s.change(2, "fact", "floating-v4-blocks-moved-back", number(0)) }, Inconclusive, "floating-v4-blocks-moved-back: 0"},
 		{"the lines leak", statefulStory, func(s *story) { s.change(1, "fact", "clear-v4-lines-gone", number(1)) }, Failed, "clear-v4-lines-gone: 1"},
 		{"the narrow rules leak over IPv6", statefulStory, func(s *story) { s.change(0, "fact", "clear-v6-narrow-moved", number(1)) }, Failed, "clear-v6-narrow-moved: 1"},
 		{"a new state floats once wg0 is back", statefulStory, func(s *story) { s.change(1, "fact", "floating-v4-lines-gone-back", number(1)) }, Failed, "floating-v4-lines-gone-back: 1"},
-		{"no state was seen", statefulStory, func(s *story) { s.change(1, "fact", "bound-v4-lines", number(0)) }, Inconclusive, "bound-v4-lines: 0"},
+		{"no state was seen", statefulStory, func(s *story) { s.change(1, "fact", "bound-v4-lines-moved-back", number(0)) }, Inconclusive, "bound-v4-lines-moved-back: 0"},
+		{"nothing was under way in the control", statefulStory, func(s *story) {
+			s.p.Nodes[1].Samples = slices.DeleteFunc(s.p.Nodes[1].Samples, func(v Sample) bool { return !v.Converged })
+		}, Inconclusive, "v4-blocks-moved: node 0 had 0 of the 0 frames"},
+		{"a load does not arrive once the routes are back", statefulStory, func(s *story) {
+			r, _ := s.p.Nodes[1].stage("v6-lines-moved-back")
+			s.p.Nodes[1].Samples = slices.DeleteFunc(s.p.Nodes[1].Samples, func(v Sample) bool { return r.holds(v.T) })
+		}, Failed, "node 1, v6-lines-moved-back: not seen: all it owes is delivered"},
 		{"the rules had nothing to stop", statefulStory, func(s *story) { s.change(0, "fact", "cut-v4-lines-moved", number(0)) }, Inconclusive, "cut-v4-lines-moved: 0"},
 		{"clear packets were not counted", statefulStory, func(s *story) { s.drop(0, "fact", "clear-v4-lines-moved") }, Inconclusive, "did not measure clear-v4-lines-moved"},
 		{"a session lives behind the lines", statefulStory, func(s *story) {

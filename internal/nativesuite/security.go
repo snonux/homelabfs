@@ -219,10 +219,16 @@ var keptRules = []struct {
 
 func checkStateful(c *Check) {
 	var troubled []string
+	had, number := c.seededBy(), 0
 	for _, family := range []string{"v4-", "v6-"} {
 		for _, rules := range keptRules {
 			l := family + rules.name
-			for _, stage := range []string{l, l + "-moved-back", l + "-gone-back"} {
+			number++
+			had(number)
+			if at, ok := c.changed(1, l+"-moved"); ok {
+				c.underWay(l+"-moved", at)
+			}
+			for _, stage := range []string{l + "-moved-back", l + "-gone-back"} {
 				c.allGood(stage)
 				for n := range Nodes {
 					c.bound(n, stage, rules.floats)
@@ -238,6 +244,7 @@ func checkStateful(c *Check) {
 			}
 		}
 	}
+	had(number)
 	c.quiet(troubled...)
 	c.frames()
 }
@@ -253,7 +260,7 @@ func (c *Check) bound(n int, stage string, floats bool) {
 }
 
 // leaks: behind rules that do not hold, an open connection went on in clear. Without that the silence behind the
-// others proves nothing. Where the routes move, both nodes send data. A node without its wg0 is soon left with the
+// others proves nothing. Where the routes move, a load is under way, so data has to be there. An idle node without its wg0 is soon left with the
 // ends of its connections, which need not have any, so there each packet counts, as it does behind the others.
 func (c *Check) leaks(fault string) {
 	kind := "data-"
