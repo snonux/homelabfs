@@ -169,10 +169,24 @@ C led a takeover, and its disk is gone for good before `FINISHED`. Nobody serves
 | 2 | If A's guest is off (the takeover had it stopped, or A was the dead node): start it with the grant, as in section 3, and then its daemon, with its own disk | A's daemon answers `replication-lag`. That nobody serves is right |
 | 3 | Step 2 of the table above: new datasets for C | `DIR` has `node.json` and the empty `normal-journal` |
 | 4 | Pictures of B first and then of A, both from behind step 1. `disk-fill ... --new-disk` | *The takeover ID was under way*, for each one that A or B answered: write the IDs down. None: the takeover came no further than `D2` |
-| | It says *came to its I2*, *only a part of the report*, or *frame N of this node's journal … Behind it is the report*: once more with new pictures, of B first. The same again: **stop and report.** No command opens this volume again; what is left is a [restore of a snapshot set](../../spec/Backup-policy/07-recovery-bundle.md) | nothing was written |
+| | It says that this node is *A or B of the volume now*, or `takeover-plan` at B names the lost C as the partner: the takeover came to its commit. Go on with the table below. It says *came to its I2* or *is no report*, or names a frame of this node's journal that is nowhere: once more with new pictures, of B first. The same again: **stop and report.** No command opens this volume again; what is left is a [restore of a snapshot set](../../spec/Backup-policy/07-recovery-bundle.md) | nothing was written |
 | 5 | The same with `--confirm`, then start C's daemon and give `takeover-floors` there, as in step 4 above | *each guest of the allowlist has a floor at this node* |
 | 6 | At C: the `takeover-start` of section 3 with `--stops-recorded`. It is refused with `ATTEMPT_LIVE` and the ID of the attempt that has the volume: again with `--supersede` and **that ID alone**, also if step 4 printed more (another one is refused by `NAMED_ATTEMPT_NOT_LIVE`) | a new attempt. It asks for approvals of its own: **never use those of the lost one.** A's guest runs again, so it asks for its stop |
 | 7 | Wait for `FINISHED` | every confirmed write is at C. Go on with step 6 of the table above for A, but A keeps its disk: [`takeover-base`](../../spec/Takeover/21-a-node-that-comes-back.md#the-return) without `--new-disk` |
+
+### The disk of C is lost behind the commit
+
+The takeover came to `I4`, `I5` or `V1`, and C's disk is gone. B is the sequencer now, C its partner and A the third node ([why](../../spec/Takeover/24-a-new-disk.md#behind-the-commit)). **Did B serve?** If a client was served since, or B's status says that it serves, do not touch B: section 5 at B (`--owner-stays`), and then C is the third node. Else:
+
+| Step | Do | Must show |
+|---|---|---|
+| 1 | C's guest ends, and the broker records that. A's guest starts with the grant and then its daemon, on its own disk as it is | A's daemon runs, and serves nobody. It goes first: it has the word of B's launches that B waits for |
+| 2 | B's guest ends, recorded, and starts again with the grant; then its daemon | `replication-lag` at B: it is under the new authority. It serves nobody |
+| 3 | At B: `homelabfs takeover-base --config FILE --volume UUID`. Copy both files to A, beside its authority file, and start A's daemon again | A is under the new authority too |
+| 4 | Step 2 of the first table: new datasets for C | `DIR` has `node.json` and the empty `normal-journal` |
+| 5 | Pictures of A first and then of B, both from behind step 3. At C `disk-fill --config FILE --a PICTURE-OF-B --b PICTURE-OF-A --new-disk` | *Nobody was ever served under this authority*. *Shows that the volume served*: **stop and report**, B ran and ended behind a write. *May have served since that picture*: step 2 was not done, or the picture is from before it |
+| 6 | The same with `--confirm`, then start C's guest and daemon, and `takeover-floors` there with all three up | *each guest of the allowlist has a floor at this node* |
+| 7 | At C: `takeover-start --cold` with B as the lost node, as in section 3 | `FINISHED`, and every confirmed write is at C. `SUCCESSOR_ACTIVE`: C was filled under the old authority; begin again with step 1, with new datasets for C |
 
 ## Limits and stop rules
 

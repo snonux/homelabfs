@@ -141,6 +141,7 @@ type takeoverStart struct {
 	known record.Hash
 
 	filled    map[string][]record.UUID // cluster.FilledAttempts at the start, which no daemon changes
+	unserved  map[string]bool          // cluster.FilledUnserved, the same
 	filledErr error
 
 	streams map[record.Hash][]record.TransitionPromise // what streamPromises read, by the authority
@@ -199,6 +200,9 @@ func (n *Node) startTakeover(ctx context.Context, controlDir string, clusterID r
 	t := &takeoverStart{pause: o.Pause, barred: o.Barred, held: Held{Reason: HeldNoAuthority, Since: time.Now(), Floor: FloorUnknown}, etcd: map[record.UUID]etcdSays{}, started: time.Now(), root: root,
 		isEmergency: o.IsEmergency, emergencyChanged: o.EmergencyChanged, frontEnd: o.FrontEnd, space: root.Space, besideSpace: spaceBeside(authorityFile)}
 	t.filled, t.filledErr = cluster.FilledAttempts(controlDir)
+	if t.filledErr == nil {
+		t.unserved, t.filledErr = cluster.FilledUnserved(controlDir)
+	}
 	t.successors, t.noSuccessor = NewSuccessorFiles(authorityFile, n.lifetime.Identity().Node)
 	if t.pause <= 0 {
 		t.pause = startupPause

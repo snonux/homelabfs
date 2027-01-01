@@ -198,30 +198,55 @@ func AddLaterLaunches(ctx context.Context, disk *vfs.OS, l Later, step func(stri
 // were against. Another node answered them, and this one may have done so on a disk that is gone.
 func FilledAttempts(dir string) (map[string][]fsapi.UUID, error) {
 	out := map[string][]fsapi.UUID{}
+	marks, err := filled(dir)
+	for _, m := range marks {
+		for _, text := range m.Attempts {
+			id, err := fsapi.ParseUUID(text)
+			if err != nil {
+				return nil, fmt.Errorf("%s: attempt %q: %w", m.name, text, err)
+			}
+			if !slices.Contains(out[m.Authority], id) {
+				out[m.Authority] = append(out[m.Authority], id)
+			}
+		}
+	}
+	return out, err
+}
+
+// FilledUnserved are the authorities, by their hash in hex, of which disk-fill proved that they never served, and under which this node is the partner
+// on a new disk. So the disk lacks no frame that anybody was told of, though it has none of the launch that the authority names.
+func FilledUnserved(dir string) (map[string]bool, error) {
+	out := map[string]bool{}
+	marks, err := filled(dir)
+	for _, m := range marks {
+		if m.Unserved {
+			out[m.Authority] = true
+		}
+	}
+	return out, err
+}
+
+type filledMark struct {
+	name      string
+	Authority string   `json:"authority"`
+	Attempts  []string `json:"attempts"`
+	Unserved  bool     `json:"never_served"`
+}
+
+func filled(dir string) (out []filledMark, err error) {
 	for _, name := range []string{FillBegunName, FillDoneName} {
 		raw, err := os.ReadFile(filepath.Join(dir, name))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		var m struct {
-			Authority string   `json:"authority"`
-			Attempts  []string `json:"attempts"`
-		}
+		m := filledMark{name: name}
 		if err == nil {
 			err = json.Unmarshal(raw, &m)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
-		for _, text := range m.Attempts {
-			id, err := fsapi.ParseUUID(text)
-			if err != nil {
-				return nil, fmt.Errorf("%s: attempt %q: %w", name, text, err)
-			}
-			if !slices.Contains(out[m.Authority], id) {
-				out[m.Authority] = append(out[m.Authority], id)
-			}
-		}
+		out = append(out, m)
 	}
 	return out, nil
 }

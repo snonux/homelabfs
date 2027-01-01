@@ -32,8 +32,8 @@ func parseDiskFill(args []string, stderr io.Writer) (v diskFillFlags, err error)
 	f := flag.NewFlagSet("disk-fill", flag.ContinueOnError)
 	f.SetOutput(stderr)
 	f.StringVar(&v.config, "config", "", "this node's configuration file; its control_dir is the disk that is filled")
-	f.StringVar(&v.a, "a", "", "the control directory of A: a snapshot or a copy from after the stop of this node")
-	f.StringVar(&v.b, "b", "", "the same of B")
+	f.StringVar(&v.a, "a", "", "the control directory of A, the sequencer now: a snapshot or a copy from after the stop of this node")
+	f.StringVar(&v.b, "b", "", "the same of B, its partner; of the third node if this node is that partner and the volume never served since the last takeover")
 	f.Func("own", "another disk of this node itself, on which it ran before; may be given more than once", func(dir string) error {
 		v.own = append(v.own, dir)
 		return nil
@@ -122,6 +122,9 @@ func runDiskFill(ctx context.Context, args []string, output, stderr io.Writer) (
 			next = "Start replication. This node follows the other two then, without a takeover. Once all three nodes run, give takeover-floors here: without it this node can be of no takeover." + began
 		}
 	}
+	if p.Unserved {
+		next = "Start replication. Once all three nodes run, give takeover-floors here, and then takeover-start --cold here or at the third node: the sequencer is the lost one. Nobody serves until that is FINISHED."
+	}
 	_, err = fmt.Fprintf(output, "Everything is there that these disks can show. %s\n%s\n", next, keep)
 	return err
 }
@@ -132,7 +135,11 @@ func printDiskFill(output io.Writer, p diskfill.Plan, self fsapi.UUID) (err erro
 			_, err = fmt.Fprintf(output, format+"\n", args...)
 		}
 	}
-	say("The sequencer A is node %s now, and its partner B node %s.", p.A, p.B)
+	if p.Unserved {
+		say("The sequencer A is node %s now, and this node is its partner. Nobody was ever served under this authority, so this disk lacks nothing that a client was told of. Node %s is the third one.", p.A, p.B)
+	} else {
+		say("The sequencer A is node %s now, and its partner B node %s.", p.A, p.B)
+	}
 	if p.Begun {
 		say("An earlier fill of this disk did not end.")
 	}

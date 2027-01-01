@@ -13,6 +13,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
@@ -104,7 +105,41 @@ func (n *Node) follows(ctx context.Context, etcd ActivationReader, c AuthorityCh
 	if err := n.promises.Shut(a); err != nil {
 		return err
 	}
+	if t.neverServed(a) {
+		if err := n.opensUnserved(ctx, a); err != nil {
+			return fmt.Errorf("normalnode: the first frame of the partner on a new disk: %w", err)
+		}
+	}
 	return n.repl.installOwn(ctx, a)
+}
+
+// opensUnserved gives this node a frame of its own under a, as the launch that a names had before the commit: the next takeover wants to name one (C2),
+// and the promise too. A launch on this disk that wrote one before is enough. Its join record is there.
+func (n *Node) opensUnserved(ctx context.Context, a record.NormalAuthority) error {
+	if n.repl.roles == nil || n.journal == nil {
+		return nil
+	}
+	roles, self := n.repl.roles.cfg, n.repl.local
+	shared, ok := roles.Journals.(interface{ Shared() *SharedJournals })
+	if !ok {
+		return errors.New("the journals of this node are not shared with its catch-up")
+	}
+	if c := n.catchUp.Load(); c != nil {
+		defer c.begins()()
+	}
+	had, err := EarlierStreams(ctx, n.journal, a, self.Node, roles.Journal)
+	if err != nil {
+		return err
+	}
+	for _, s := range had {
+		switch src, _, err := (&segment.OriginLooks{}).Look(ctx, n.journal, s, shared.Shared().limits); {
+		case err != nil:
+			return err
+		case src != nil && src.Next() > 1:
+			return nil
+		}
+	}
+	return shared.Shared().begin(ctx, originStream(a, self.Node, roles.Journal), self)
 }
 
 // takesBase takes what the authority hash began with, if its file is there and this node does not have it yet. Without it the node
