@@ -50,6 +50,8 @@ var (
 	ErrNotSuccessor = errors.New("normalnode: the authority is no successor of the installed one at this node")
 	// ErrSuccessorRoom refuses one more successor beside maxSuccessorFiles others.
 	ErrSuccessorRoom = errors.New("normalnode: too many stored successor authorities; an operator must look which can go")
+	// ErrNoMoreTakeovers: the volume had as many as it can have. No file helps.
+	ErrNoMoreTakeovers = errors.New("normalnode: no further takeover of this volume is possible, and no file helps")
 	// ErrSuccessorUnsynced reports a failed sync of the directory or of a file that has its
 	// name. Nothing more is stored or chosen until the next start: the system may answer the
 	// next sync of what it lost with success. A new file whose bytes fail to sync is no such

@@ -100,7 +100,8 @@ func TestReviewOverTheFencesFit(t *testing.T) {
 	}
 }
 
-// A rollback ends every authority that the directories have, and takes 31. They all stay, so behind that no set can be restored any more.
+// A rollback ends every authority that the directories have, and takes 31. They all stay, so behind that no set can be restored any more, and the plan
+// of a takeover says so before (the cure of the rollback itself is open).
 func TestReviewOverARollbackStaysPossible(t *testing.T) {
 	b := newBeside(t)
 	b.life(20, nil)
@@ -108,8 +109,11 @@ func TestReviewOverARollbackStaysPossible(t *testing.T) {
 	if err := b.process().each(successorInfix, 2*len(record.Hash{}), func(os.DirEntry) error { stored++; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if room := b.process().Room(); room == nil && stored > coord.MaxClosureMembers-1 {
-		t.Errorf("%d authorities are there and the next takeover is let through, and a rollback ends at most %d", stored, coord.MaxClosureMembers-1)
+	said := func(n int) bool {
+		return slices.Contains(planNames(planFacts{disk: planDisk{authorities: n}, known: true}.notKnown()), UnknownRollback)
+	}
+	if got := b.process().authorities(); got != stored || stored <= coord.MaxClosureMembers-1 || !said(got) || said(2) {
+		t.Errorf("%d authorities are there, %d are counted, a rollback ends at most %d, and the plan says nothing of it", stored, got, coord.MaxClosureMembers-1)
 	}
 }
 
@@ -136,7 +140,7 @@ func TestReviewOverAFailedSyncHoldsNothing(t *testing.T) {
 
 // How long Room, which each plan, D1 and D5 ask first, takes at the bound.
 func TestReviewOverHowLongRoomTakes(t *testing.T) {
-	b, now := reviewOverLine(t, 1000)
+	b, now := reviewOverLine(t, record.MaxSeenLineage-1)
 	for i := range 1000 {
 		var h record.Hash
 		binary.BigEndian.PutUint64(h[:], uint64(i+1000))
@@ -144,7 +148,7 @@ func TestReviewOverHowLongRoomTakes(t *testing.T) {
 	}
 	slices.SortFunc(now.FenceLineage, func(x, y record.Hash) int { return slices.Compare(x[:], y[:]) })
 	s := b.process()
-	for i := range 2000 {
+	for i := range maxSuccessorsEver - 3 {
 		a := now
 		a.Volumes = slices.Clone(now.Volumes)
 		for j := range a.Volumes {
@@ -159,5 +163,5 @@ func TestReviewOverHowLongRoomTakes(t *testing.T) {
 	}
 	began := time.Now()
 	err := s.Room()
-	t.Logf("2000 authorities of 1000 fences: %v, %v", time.Since(began), err)
+	t.Logf("all authorities of 1000 fences: %v, %v", time.Since(began), err)
 }

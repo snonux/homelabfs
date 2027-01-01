@@ -98,8 +98,11 @@ func (s *Store) Held(authority record.Hash) error {
 	return g.Held(authority)
 }
 
+// answersOfOne is not below what one attempt stores, one for each step (transition.Steps). A takeover begins only if all of them fit, or it would stop behind its first ones.
+const answersOfOne = 32
+
 // Takes is why this Store can store no answer any more, or nil: a write ended uncertainly, it is closed, or it is
-// full. Held names none of them beside an answer that is there. It waits for no answer that is being stored.
+// full, which here is also one without room for a whole attempt. Held names none of them beside an answer that is there. It waits for no answer that is being stored.
 func (s *Store) Takes() error {
 	s.shown.Lock()
 	defer s.shown.Unlock()
@@ -112,7 +115,7 @@ func (s *Store) Takes() error {
 		return fmt.Errorf("%w: %w", ErrFailed, s.failed)
 	case s.lock == nil:
 		return errClosed
-	case n >= maxAnswers:
+	case n >= maxAnswers || n+min(answersOfOne, maxAnswers) > maxAnswers:
 		return ErrFull
 	}
 	return nil

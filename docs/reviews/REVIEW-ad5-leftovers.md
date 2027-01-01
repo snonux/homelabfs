@@ -2,10 +2,10 @@
 
 > **Summary (not normative; the text below decides).** What: the independent review of "A volume can be taken over more than 16 times, and
 > old bases go". When: before work on `successor_over.go`, on the files beside the authority file, or on any bound that counts takeovers.
-> Sections: Findings, Can a base go that somebody needs, The epoch rule, Other questions, What ran, Not checked.
+> Sections: Findings, Cured by the author, Can a base go that somebody needs, The epoch rule, Other questions, What ran, Not checked.
 
 Review of 2027-01-02 of a2d99ef87 and 49f654e34, on aff7ecd94. Report and tests only, no product code changed. The tests are in
-`internal/normalnode/review_ad5_over_test.go`. Four are red and hold what should be, so they go in with the cures; the fifth only measures.
+`internal/normalnode/review_ad5_over_test.go`. Four were red and hold what should be; the fifth only measures.
 
 **Verdict: PASS with conditions: findings 1 and 2 before the merge.** No base goes that anybody needs, and the epoch rule holds. But the new
 bounds are wider than others that count the same takeovers, and one of those is found only behind `C1`.
@@ -23,6 +23,13 @@ bounds are wider than others that count the same takeovers, and one of those is 
 
 Also, older than this change: the answer store takes 4,096 answers for good, and `D1` asks only whether it is full now. So an attempt can begin with room
 for one answer and stop behind its first. More takeovers for a volume make that nearer. `D1` should want room for all answers of one attempt.
+
+## Cured by the author
+
+1, 3 and 6: the line takes 256 and not 1,024, so the join records have room for twice as many authorities, which the build checks; `Room` refuses at the end
+of the line and near that of the fences, with a text of its own (`ErrNoMoreTakeovers`). 2: part 21, the notes of `or3` and the plan
+(`WHETHER_A_ROLLBACK_IS_POSSIBLE`) say it; the cure of the rollback is open. 4: a failed sync of the removal sets nothing. 5: at most 512 authorities are read,
+0.35 s with 1,000 fences each. The older one: the plan and `D1` want room for all answers of one attempt.
 
 ## Can a base go that somebody needs
 

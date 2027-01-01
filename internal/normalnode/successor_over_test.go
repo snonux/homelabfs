@@ -199,10 +199,10 @@ func TestTheLineOfAuthoritiesIsFull(t *testing.T) {
 	if err := b.process().writeActivation(raw); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.process().Room(); !errors.Is(err, ErrSuccessorRoom) || !strings.Contains(err.Error(), "takes no more") {
+	if err := b.process().Room(); !errors.Is(err, ErrNoMoreTakeovers) {
 		t.Fatal(err)
 	}
-	if err := b.process().Store(b.next(now, 9), []record.Hash{x.Authority}); !errors.Is(err, ErrSuccessorRoom) {
+	if err := b.process().Store(b.next(now, 9), []record.Hash{x.Authority}); !errors.Is(err, ErrNoMoreTakeovers) {
 		t.Fatal(err)
 	}
 	x.Lineage = append(x.Lineage, record.Hash{0xef})

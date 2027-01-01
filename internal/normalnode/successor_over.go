@@ -17,10 +17,18 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/participant"
 )
 
-// maxSuccessorsEver bounds the authorities beside one installed file, of every takeover and every attempt that came as far as I3.
-const maxSuccessorsEver = 2 * record.MaxSeenLineage
+const (
+	// maxSuccessorsEver bounds the authorities beside one installed file, of every takeover and every attempt that came as far as I3.
+	maxSuccessorsEver = 2 * record.MaxSeenLineage
+	// An authority takes 4,096 fences, and L1, behind C1, adds one for each launch that the takeover excludes.
+	maxFences, fencesOfOne = 4096, 64
+)
+
+// Each of those authorities and the first one have a place in the store of join records, which I3 writes to.
+var _ [participant.MaxJoinAuthorities - maxSuccessorsEver - 1]struct{}
 
 // clearPause is from a try that failed to the next one.
 const clearPause = time.Minute
@@ -63,14 +71,17 @@ func (s *SuccessorFiles) isOver(hash record.Hash, now *presentAuthority) bool {
 }
 
 // room counts what attempts left behind that could still be activated, and what nobody can read: that lies on the same disk. The present
-// authority and those that are over do not count. It also refuses a takeover whose activation could not be kept behind I4.
+// authority and those that are over do not count. It also refuses a takeover that would meet another bound behind C1.
 func (s *SuccessorFiles) room() error {
 	now, err := s.present()
 	if err != nil {
 		now = nil // every other step names that fault; here all of them count
 	}
 	if now != nil && now.lineage >= record.MaxSeenLineage {
-		return fmt.Errorf("%w: this volume had %d takeovers, and the line of its authorities takes no more", ErrSuccessorRoom, now.lineage)
+		return fmt.Errorf("%w: it had %d", ErrNoMoreTakeovers, now.lineage)
+	}
+	if fences := s.fences(now); fences > maxFences-fencesOfOne {
+		return fmt.Errorf("%w: its authority has %d fences of at most %d", ErrNoMoreTakeovers, fences, maxFences)
 	}
 	open, all := 0, 0
 	err = s.each(successorInfix, 2*len(record.Hash{}), func(e os.DirEntry) error {
@@ -84,6 +95,25 @@ func (s *SuccessorFiles) room() error {
 		err = fmt.Errorf("%w: %d beside %s, and %d of them could still be activated or cannot be read", ErrSuccessorRoom, all, s.name, open)
 	}
 	return err
+}
+
+// fences are those of the present authority, or of the installed one without a kept activation. None if it cannot be read, which has its own name.
+func (s *SuccessorFiles) fences(now *presentAuthority) int {
+	if now != nil {
+		return len(now.authority.FenceLineage)
+	}
+	a, _, err := loadAuthorityFile(s.name, func(string) error { return nil })
+	if err != nil {
+		return 0
+	}
+	return len(a.FenceLineage)
+}
+
+// authorities is how many this disk has, with the installed one.
+func (s *SuccessorFiles) authorities() int {
+	n := 1
+	_ = s.each(successorInfix, 2*len(record.Hash{}), func(os.DirEntry) error { n++; return nil }) // only for a word in the plan
+	return n
 }
 
 // hashOfName is the hash at the end of the name of an authority or a base.
@@ -118,7 +148,8 @@ func (s *SuccessorFiles) dropBases(installed record.Hash) (names []string, err e
 		return nil
 	})
 	if len(names) > 0 {
-		err = errors.Join(err, s.syncNames(dir))
+		// Not syncNames: nobody relies on it, as a file that a power cut brings back goes at the next start. So a failure holds no takeover.
+		err = errors.Join(err, s.syncDir(dir))
 	}
 	return slices.Clip(names), err
 }

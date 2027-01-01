@@ -49,11 +49,14 @@ Until 2027-01-02 nothing ever went, and with 16 authorities beside the installed
 - **The bases go** (`Node.DropOldBases`), in the loop of the daemon, once it has installed the authority whose activation it keeps. Two stay: that of the present
   authority, which a returning node, a new disk and the next takeover need, and that of the one right before it. So does each base in a higher epoch than the
   present one, as its attempt may still end well, and each whose authority is missing, damaged or of another recovery generation. A failure is in the log and is
-  tried again after a minute; it holds nothing up.
+  tried again after a minute; it holds nothing up. A base that a power cut brings back goes at the next start.
 - **The authorities stay**, as an older set of snapshots and a rollback read them. Those that are over and the present one take no place from the next takeover. The
-  bound of 16 is for those that could still be activated and for damaged ones: attempts that ended behind `I3` since the last takeover. In all there are at most 2,048.
-- **The line of authorities** in the kept activation takes 1,024 (64 before). At its end the plan and `D1` refuse; before, a 65th takeover would have failed behind `I4`.
-  A build from before 2027-01-02 cannot read a line of more than 64.
+  bound of 16 is for those that could still be activated and for damaged ones: attempts that ended behind `I3` since the last takeover. In all there are at most 512.
+- **What ends it at last,** each refused by the plan and `D1`, before anything is stopped: the line of authorities in the kept activation takes 256 (64 before, and the
+  65th takeover would have failed behind `I4`; a build from before 2027-01-02 cannot read more than 64), the answer store takes 4,096 answers, some 17 for each
+  attempt, so about 240 takeovers, and an authority 4,096 fences. The join records take 1,024 authorities, which the other bounds stay below.
+- **A rollback ends at most 31 authorities** (*open*, [or3](../../todo-notes/or3.md)), those of all nodes and of ended attempts too. Behind about 30 takeovers a volume
+  cannot go back to a set of snapshots any more. The plan of a takeover says so from 24 on, as `WHETHER_A_ROLLBACK_IS_POSSIBLE`; it is no block.
 
 *Why by the epoch, and not by the activation in etcd:* the disk alone shows it, also while etcd is away, and it stays right for an etcd that was set back, as
 the kept activation refuses that one. Tests: `TestManyTakeoversLeaveRoom` (70 takeovers), `TestTheDaemonsClearWhatAnEndedAttemptLeft`.
