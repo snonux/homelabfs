@@ -25,12 +25,10 @@ So do not leave a day between the steps. Behind the takeover the third copy is b
 
 - One with the [keys of a whole takeover](spec/Takeover/19-the-successor.md#the-keys-of-a-whole-takeover) on all three nodes, and for NFS clients with `all_origin_nfs_lab_takeover`. Without them every step stops all three, as in `tools/cloud/mixed-versions.sh`.
   With `all_origin_nfs_lab_restart` instead, [C comes back by itself](design/Lab-mount.md#node-c-comes-back), but A never does, and `--version-gate` is refused there.
-<<<<<<< HEAD
-- **Transactions:** the same steps, but while any node is away a change of a client waits. So the restart of B is a pause too, and B has no session until the takeover: then all changes wait from B's stop on. Not tried. A build from before 2027-01-02 (PR 209) ends up to five sessions over each trim of a later one. And unless A and the lost node both have PR 209, `takeover-start --owner-stays` can be refused for good if that node was lost right after a trim.
-=======
 - **With transactions** the order is [another one](#with-transactions), and all changes wait from the first stop to the end of the takeover.
->>>>>>> origin/main
 - **The old and the new build must know each other's records.** The notes of a release say it. In doubt try it in VMs: `HFS_UPGRADE_FROM=COMMIT` with the test below.
+  A build from before PR 209 (2027-01-02) ends up to five sessions with each newer node over the first frame of that node's journal and over each trim. Each comes back by itself.
+  And unless A and the lost node both have PR 209, `takeover-start --owner-stays` can be refused for good if that node was lost right behind one of these.
   The daemon of a build from before 2026-12-31, 19:04 (PR 156) does not say what it loaded, so the broker has no [inventory](spec/Takeover/11-broker-process.md#who-writes-the-inventory) for A's guest and cannot stop it: not by this page.
   A build from before 2026-12-31 gives its NFS clients other [file handles](design/Lab-mount.md#file-handles): they have to mount again.
 - A serves no client then ([why](spec/Takeover/21-a-node-that-comes-back.md#the-cold-start)). A mount at A moves to C first.
