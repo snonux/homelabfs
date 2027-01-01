@@ -75,10 +75,11 @@ func InputOf(a Attempt, reports []Report) (selection.Input, error) {
 	for _, g := range in.Grants {
 		in.Frontier.Through = max(in.Frontier.Through, g.Serial)
 	}
+	gone, beside := a.givenUp()
 	switch {
 	case !reported[a.Authority.Sequencer.Node]:
 		a.withoutSequencer(&in, counted)
-	case !reported[a.Authority.OwnerPartner.Node]:
+	case !reported[a.Authority.OwnerPartner.Node] || beside && !reported[gone]:
 		a.withoutPartner(&in, counted)
 	default:
 		in.Frontier.Basis = selection.FrontierSurvey

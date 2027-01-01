@@ -157,6 +157,9 @@ type RecoverInput struct {
 	// what these disks have of B's journal. The caller vouches for all of that (lost_partner.go):
 	// no witness here names the launch that reported, so nothing here can see that the sequencer was started again.
 	LostPartners []record.Hash
+	// LostThirds are those of which the one node that was neither sequencer nor partner is given up in the same way, and both of these
+	// went on.
+	LostThirds []record.Hash
 
 	skipped []record.NormalAuthority // the predecessors up to Start
 	inside  *inside                  // of the first of Predecessors, if Start is inside it
@@ -371,9 +374,9 @@ type lineage struct {
 	cut              []selection.Slot
 	verdicts         []selection.TxnVerdict
 	decided          decision
-	lost             bool       // see RecoverInput.Lost
-	lostB            bool       // see RecoverInput.LostPartners
-	later            []*lineage // the authorities after it
+	lost             bool         // see RecoverInput.Lost
+	givenUp          *record.UUID // the node given up beside an A that lives, see RecoverInput.LostPartners and LostThirds
+	later            []*lineage   // the authorities after it
 	all              []*lineage
 	streams          []record.OriginStream // with a frame of any kind in a journal or copy
 	// See certificate.go: A's certificates by their grant, the nodes whose journal they
@@ -468,7 +471,7 @@ func (r *Recovered) addAuthority(in RecoverInput, c *lineage, next record.Normal
 	if err := c.covered(in); err != nil {
 		return err
 	}
-	if err := errors.Join(c.checkLost(in), c.checkLostPartner(in)); err != nil {
+	if err := errors.Join(c.checkLost(in), c.checkGivenUp(in)); err != nil {
 		return err
 	}
 	if err := c.shorter(in); err != nil {
@@ -575,7 +578,7 @@ func (c *lineage) choose(evidence RecoverInput, baseline record.Hash, without *r
 	}
 	closeOrigins(&in, last, gone)
 	c.withoutA(&in)
-	c.withoutB(&in)
+	c.besideA(&in)
 	for stream, ref := range c.through {
 		in.Sources = append(in.Sources, record.SourceCoverage{Stream: stream, Holder: ref.Creator, Through: ref.Sequence, Last: ref})
 	}

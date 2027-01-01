@@ -56,6 +56,9 @@ func (c *Controller) fences(ctx context.Context, l *lines, cmd Command, own reco
 	if cfg == nil || cfg.Exclusion == nil || cfg.Exclusion.Look == nil || !s.pair[0].Node.Valid() {
 		return
 	}
+	if cmd.OwnerStays {
+		c.ranOnce(ctx, l, cmd.LostNode, s)
+	}
 	asked, _, _ := c.asked(own) // an error comes back with the next one that reads the log
 	err := cfg.Exclusion.Look(ctx, s.authority, s.pair)
 	if (cmd.Cold || cmd.StopsRecorded) && strings.HasPrefix(WaitReason(err), NoRecordedStop) { // the last thing that the look says, so nothing else is hidden by it
@@ -89,6 +92,18 @@ func (c *Controller) fences(ctx context.Context, l *lines, cmd Command, own reco
 	}
 }
 
+// ranOnce: each successor stands on the proven end of a launch of the lost node. The third node can have none under this authority, if it was away
+// since the takeover that made it: then there is nothing to exclude, and no successor could be told from a wrong one.
+func (c *Controller) ranOnce(ctx context.Context, l *lines, lost record.UUID, s seen) {
+	joined, err := c.cfg.Close.Exclusion.Domains(ctx, s.authority, s.pair)
+	switch {
+	case err != nil: // and Look says the same
+	case !slices.ContainsFunc(joined, func(d fence.Domain) bool { return d.Launch.Node == lost }):
+		l.add(BlockNeverJoined, "bring that node to this authority once (takeover-base; with --new-disk if its disk is gone), on any host that is enrolled as its guest. After that it can be given up again",
+			"no launch of node %s ever joined this authority, so there is no end to prove, and a new authority would have nothing new to stand on", lost)
+	}
+}
+
 var errNoJoinRecord = errors.New("no join record names it")
 
 // allJoined: C4 waits for the join record of each launch that a node told of or a log names, for good if that is over (inventory).
@@ -97,7 +112,7 @@ func (c *Controller) allJoined(ctx context.Context, s seen) error {
 	if err != nil || len(c.told[hash]) == 0 {
 		return err
 	}
-	joined, err := c.cfg.Close.Exclusion.Domains(ctx, s.authority)
+	joined, err := c.cfg.Close.Exclusion.Domains(ctx, s.authority, s.pair)
 	if err != nil {
 		return WaitFor("discovery", err)
 	}

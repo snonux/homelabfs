@@ -152,9 +152,11 @@ func (l *planLab) plan(m int, args ...string) admin.TakeoverPlan {
 		l.t.Fatalf("daemon %d: %d blocks, %s, but %v", m, len(p.Blocks), p.Verdict, err)
 	}
 	least := 8
-	if slices.ContainsFunc(p.NotKnown, func(u admin.PlanLine) bool { return u.Name == normalnode.UnknownLifeOfB }) {
-		least = 6 // A makes the plan about a lost B: nothing is unknown about the disk of A
-		if labTransactions {
+	if slices.ContainsFunc(p.NotKnown, func(u admin.PlanLine) bool {
+		return u.Name == normalnode.UnknownLifeOfB || u.Name == normalnode.UnknownLifeOfC
+	}) {
+		least = 6 // A makes the plan about a lost B or C: nothing is unknown about the disk of A
+		if l.configs[m].AllOriginTransactions {
 			least = 5 // and there is no checkpoint of which it read the header only
 		}
 	}

@@ -114,7 +114,7 @@ func (b *bench) tryOpen() (err error) {
 		}
 	}
 	cfg := exclusion.Config{Asks: b.asks, Broker: b.rig.Client(), Allowlist: b.rig.Allowlist, Orders: b.rig, Clock: b.rig.Clock,
-		Runs: func(context.Context, record.NormalAuthority) ([]exclusion.Run, error) {
+		Runs: func(context.Context, record.NormalAuthority, [2]record.Launch) ([]exclusion.Run, error) {
 			return slices.Clone(b.runs), b.runsOf
 		},
 		Creators: func(context.Context, record.NormalAuthority) ([]record.Launch, error) { return b.wrote, nil },
@@ -181,7 +181,7 @@ func (b *bench) request(n byte, open ...record.Launch) takeover.Case {
 	next := old
 	next.Epoch, next.CoordinatorTerm, next.Owner, next.Partner, next.OwnerIncarnation, next.PartnerIncarnation = 2, 2, id(nodeB), id(nodeC), daemonB.Incarnation, daemonC.Incarnation
 	c := takeover.Case{Attempt: id(n), Authority: b.auth, Promise: b.promise(n), Pair: [2]record.Launch{daemonB, daemonC}, Predecessors: []record.Authority{old}, Successors: []record.Authority{next}}
-	domains, err := b.exc.Domains(b.t.Context(), b.auth)
+	domains, err := b.exc.Domains(b.t.Context(), b.auth, [2]record.Launch{daemonB, daemonC})
 	if err != nil {
 		b.t.Fatal(err)
 	}

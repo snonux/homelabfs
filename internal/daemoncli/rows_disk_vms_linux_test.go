@@ -27,9 +27,19 @@ const (
 // stops neither. With nop each pool can fail (breaks).
 func newDiskVMs(t *testing.T, nop bool) *takeoverVMs {
 	t.Helper()
-	x := newRowVMs(t, func(x *takeoverVMs) {
+	return newDiskVMsWith(t, nop, withVMTakeover, func(*takeoverVMs) func(int) { return func(int) {} })
+}
+
+// newDiskVMsWith is newDiskVMs with other keys, and with what prepares gives for each node before its first start.
+func newDiskVMsWith(t *testing.T, nop bool, keys func(*Config, string), prepares func(*takeoverVMs) func(m int)) *takeoverVMs {
+	t.Helper()
+	x := newRowVMsWith(t, keys, func(x *takeoverVMs) {
 		x.logsIn = "/var/tmp/" + path.Base(x.dir)
-		x.prepared = func(m int) { x.on(m, nil, "mkdir -m 700 "+x.logsIn) }
+		prepare := prepares(x)
+		x.prepared = func(m int) {
+			x.on(m, nil, "mkdir -m 700 "+x.logsIn)
+			prepare(m)
+		}
 		if !nop {
 			return
 		}

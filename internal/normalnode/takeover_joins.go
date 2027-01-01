@@ -20,6 +20,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
+	"git.buetow.org/homelabfs/internal/recovery/transition"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -436,18 +437,21 @@ func (n *Node) closedToJoins(authority record.Hash, node record.UUID) error {
 	return nil
 }
 
-// lostIn is the node that attempt ends the authority a without: B if A stays (takeover.Command.OwnerStays), else A. So a C that promised
-// such an attempt lets B in again once it promised a later one, a cold start behind the loss of A too.
+// lostIn is the node that attempt ends the authority a without: B or the third node if A stays (takeover.Command.OwnerStays), else A. So a
+// node that promised such an attempt lets the lost one in again once it promised a later one, a cold start behind the loss of A too.
 func (n *Node) lostIn(a record.NormalAuthority, authority record.Hash, attempt record.UUID) (record.UUID, error) {
 	self := n.lifetime.Identity().Node
-	stays := self == a.Sequencer.Node // it promises only an attempt that it leads itself
-	if t := n.takeover; !stays && t != nil && t.answers != nil {
+	var by transition.Trigger
+	if t := n.takeover; t != nil && t.answers != nil {
 		var err error
-		if stays, err = t.answers.ReplacesPartner(attempt, self, authority); err != nil {
+		if by, err = t.answers.Staying(attempt, self, authority); err != nil {
 			return record.UUID{}, fmt.Errorf("which node attempt %s gives up is not known here: %w", attempt, err)
 		}
 	}
-	if stays {
+	switch third, ok := takeover.Third(a); {
+	case by == transition.TriggerThird && ok:
+		return third, nil
+	case by.Stays(), self == a.Sequencer.Node: // that one promises only an attempt that it leads itself
 		return a.OwnerPartner.Node, nil
 	}
 	return a.Sequencer.Node, nil
@@ -455,9 +459,14 @@ func (n *Node) lostIn(a record.NormalAuthority, authority record.Hash, attempt r
 
 // joinsEndOf is the node whose new launches may not join under a any more, and why; no reason if there is none yet.
 func (n *Node) joinsEndOf(a record.NormalAuthority, authority record.Hash) (record.UUID, error) {
-	err := n.closedToJoins(authority, a.OwnerPartner.Node)
-	if errors.Is(err, ErrJoinsClosed) && n.closedToJoins(authority, a.Sequencer.Node) == nil {
-		return a.OwnerPartner.Node, err
+	beside := []record.UUID{a.OwnerPartner.Node}
+	if third, ok := takeover.Third(a); ok {
+		beside = append(beside, third)
+	}
+	for _, node := range beside {
+		if err := n.closedToJoins(authority, node); errors.Is(err, ErrJoinsClosed) && n.closedToJoins(authority, a.Sequencer.Node) == nil {
+			return node, err
+		}
 	}
 	return a.Sequencer.Node, n.closedToJoins(authority, a.Sequencer.Node)
 }

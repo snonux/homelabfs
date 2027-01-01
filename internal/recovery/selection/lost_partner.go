@@ -6,7 +6,8 @@ import "git.buetow.org/homelabfs/internal/journal/record"
 // survey"). Every grant and every selection is in the journal of the sequencer, which reports it whole. A client of the partner was
 // only answered behind the selection. So a slot of the partner's that is not selected, and of which no disk has the choice, was
 // promised to nobody, and the sequencer, which is closed, selects none any more: it has no effect. A selected one without its choice
-// waits, as the choice was on the lost disk alone.
+// waits, as the choice was on the lost disk alone. All of this holds for a node without a role too: it is an origin like the partner, and the
+// sequencer is its memory holder as well (25-a-third-node-given-up.md). "Partner" stands for both here.
 
 // checkLostPartner requires what the proof stands on: no disk of the partner, that of everybody else, and each grant from a
 // sequencer that reported itself.

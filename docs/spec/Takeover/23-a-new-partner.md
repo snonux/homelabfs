@@ -20,11 +20,11 @@ Without B the volume goes on (but if B died with a write of its own open, then [
 
 *Why:* each rule of the longer way was proven on the running code, and a pause is what every takeover has. Part 6 stays as it is, for a later version. **Not here:** a fourth node (`PLACEMENT`, `ADMIT`, [part 17](17-moving-a-replica.md)), and an attempt that begins by itself.
 
-In the code the trigger is `TriggerReplace` (7), since 2 is the unbuilt one. The manifest of the successor says `PARTNER` (2), which is what happened.
+In the code the trigger is `TriggerReplace` (7), since 2 is the unbuilt one ([8 for a lost C](25-a-third-node-given-up.md#what-is-built)). The manifest of the successor says `PARTNER` (2), which is what happened.
 
 ## The attempt
 
-- **The place.** Only at A, and only in the launch that the authority names (`COMMAND_NOT_ON_A`, `OWN_LAUNCH_OVER`). A later launch of A does not know what the one before gave out from its memory. The lost node is the node of B (`LOST_NODE_NOT_B`). `--cold` with it is refused, `--on-b` means nothing here.
+- **The place.** Only at A, and only in the launch that the authority names (`COMMAND_NOT_ON_A`, `OWN_LAUNCH_OVER`). A later launch of A does not know what the one before gave out from its memory. The lost node is the node of B, or [that of C](25-a-third-node-given-up.md); any other is `LOST_NODE_NOT_B`. `--cold` with it is refused, `--on-b` means nothing here.
 - **A is asked like any node of a pair.** It stops its gates at `D3`, promises, closes, and reports its own journal. It gets no exception from [the rights of part 14](14-the-rights-of-a-serving-node.md) for being the one that goes on: its old view, its place in the order and its budget end with the old authority, and `I5` gives it new ones, as at a B that becomes A.
 - **C keeps its clients.** Those of its mount wait, as [over a takeover](../../design/Lab-mount.md#over-a-takeover), and go on at `V1`. Clients of B's mount move to C. A serves none of its own, before and after.
 - **B comes back** as [a node that comes back](21-a-node-that-comes-back.md) does, with `takeover-base` from A or C, and keeps copies. Behind a change with transactions it needs the build of A and C, as an older one cannot read that base. From then on the next takeover can lose A or C. *A B whose disk was set back* comes back on that disk, by [these steps](../../design/Fill-an-older-disk.md#the-disk-of-the-partner-or-of-the-sequencer).

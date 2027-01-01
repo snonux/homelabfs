@@ -97,7 +97,7 @@ func (e *Excluder) Verify(_ context.Context, attempt, node record.UUID, ev []tra
 // Proofs implements takeover.Exclusion: one attestation for each open daemon launch whose guest launch has a proof of this
 // attempt. The log has no proof of another one under this attempt.
 func (e *Excluder) Proofs(ctx context.Context, c takeover.Case) ([]fence.Reply, []fence.Attestation, error) {
-	runs, err := e.runs(ctx, c.Authority)
+	runs, err := e.runs(ctx, c.Authority, c.Pair)
 	if err != nil {
 		return nil, nil, err
 	}

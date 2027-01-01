@@ -181,14 +181,18 @@ type Basis struct {
 	Own     selection.OwnWrites
 }
 
-// GaveUpPartner is whether the attempt goes on without the owner partner of a, beside a sequencer that lives. Check holds that against the reports.
-func (b Basis) GaveUpPartner(a record.NormalAuthority) bool {
-	return len(b.GivenUp) > 0 && b.GivenUp[0].Node == a.OwnerPartner.Node
+// GaveUpBeside is the node without which the attempt goes on beside a sequencer of a that lives, false if it is the sequencer that is given up
+// or nobody. Check holds that against the reports.
+func (b Basis) GaveUpBeside(a record.NormalAuthority) (record.UUID, bool) {
+	if len(b.GivenUp) == 0 || b.GivenUp[0].Node == a.Sequencer.Node {
+		return record.UUID{}, false
+	}
+	return b.GivenUp[0].Node, true
 }
 
-// proof is what stands for the launches that are given up: those of the owner partner, or of the sequencer.
+// proof is what stands for the launches that are given up: those of a node beside a sequencer that lives, or of the sequencer.
 func (b Basis) proof(a record.NormalAuthority) selection.FrontierBasis {
-	if b.GaveUpPartner(a) {
+	if _, beside := b.GaveUpBeside(a); beside {
 		return selection.FrontierLostPartner
 	}
 	return selection.FrontierLostSequencer
@@ -245,7 +249,7 @@ func (b Both) Check(a record.NormalAuthority, p record.TransitionPromise) error 
 			err = errors.Join(err, fmt.Errorf("%w: a word about clients of a sequencer that is not lost", ErrNotProven))
 		}
 		if err != nil {
-			return fmt.Errorf("%w: what is said to be proven of the lost owner partner is not so by the reports: %w", ErrPair, err)
+			return fmt.Errorf("%w: what is said to be proven of the node that is lost beside its sequencer is not so by the reports: %w", ErrPair, err)
 		}
 		return nil
 	}

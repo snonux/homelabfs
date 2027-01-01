@@ -45,7 +45,7 @@ type Survey struct {
 	Excluded  []record.Launch // every old launch but the two that report. C4 closed each
 	Missing   []record.Launch // those of them that no report speaks of
 	Cold      bool            // Command.Cold: no B lives that could say what it accepted
-	// OwnerStays is Command.OwnerStays: the node without a report is B, and A has one.
+	// OwnerStays is Command.OwnerStays: the node without a report is B or the third one, and A has one.
 	OwnerStays bool
 }
 

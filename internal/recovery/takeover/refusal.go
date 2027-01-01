@@ -28,6 +28,7 @@ const (
 	BlockOnA         = "COMMAND_ON_A"
 	BlockLostNotB    = "LOST_NODE_NOT_B"
 	BlockNotOnA      = "COMMAND_NOT_ON_A"
+	BlockNeverJoined = "LOST_NODE_NEVER_JOINED"
 	BlockNotInS      = "NODE_NOT_IN_S"
 	BlockCopies      = "NOT_THREE_COPIES"
 	BlockVolumes     = "MORE_THAN_ONE_VOLUME"

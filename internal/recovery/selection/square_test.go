@@ -77,11 +77,11 @@ func (r *random) slot(serial uint64) {
 	}
 }
 
-// closes gives the disks and the reports of all nodes, of all but the sequencer's, or of all but the owner partner's.
+// closes gives the disks and the reports of all nodes, of all but the sequencer's, or of all but one other's, the owner partner or the node without a role.
 func (r *random) closes(slots uint64) {
 	in := &r.in
 	in.Frontier = selection.Frontier{Through: slots, Basis: selection.FrontierSurvey}
-	lost, lostPartner := r.one(2), r.one(2)
+	lost, beside := r.one(2), byte(r.IntN(4)) // 1 and 2 are the two others, and any other number is none
 	for n := range byte(3) {
 		node := record.UUID{n + 1}
 		in.Admitted = append(in.Admitted, node)
@@ -95,7 +95,7 @@ func (r *random) closes(slots uint64) {
 			}
 			continue
 		}
-		if n == 1 && !lost && lostPartner {
+		if n > 0 && !lost && n == beside {
 			in.Frontier.Basis, in.LostPartner = selection.FrontierLostPartner, &node
 			for _, l := range mine {
 				in.Excluded = append(in.Excluded, l)

@@ -50,7 +50,7 @@ func (b *broker) StoredBytes(context.Context, record.UUID, record.UUID) ([]recor
 	return nil, nil
 }
 
-func (b *broker) tells(context.Context, record.NormalAuthority) ([]fence.Domain, error) {
+func (b *broker) tells(context.Context, record.NormalAuthority, [2]record.Launch) ([]fence.Domain, error) {
 	b.w.mu.Lock()
 	defer b.w.mu.Unlock()
 	launches := append([]record.Launch{launch(nodeA, lifeA)}, b.knows...)

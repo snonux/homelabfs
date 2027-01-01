@@ -1,12 +1,13 @@
 package takeover
 
-// A new partner beside an owner that lives (task n15; docs/spec/Takeover/23-a-new-partner.md): B alone is lost. The attempt is that of a
-// takeover, with the same steps in the same order, but A itself leads it and is the next sequencer in its present launch, and the
-// third node is the next partner. So A promises, is closed and reports like any node of a pair, and the lost B is excluded as a
-// lost A is. The volume rests from D3 to V1.
+// An attempt in which the owner stays, as it lives (docs/spec/Takeover/23-a-new-partner.md, task n15, and 25-a-third-node-given-up.md, task hb5).
+// Either B alone is lost, and the third node is the next partner, or the third node alone is, and B stays the partner. The attempt is that of a
+// takeover, with the same steps in the same order, but A itself leads it and is the next sequencer in its present launch. So A promises, is closed
+// and reports like any node of a pair, and the lost node is excluded as a lost A is. The volume rests from D3 to V1.
 
 import (
 	"errors"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/selection"
@@ -16,10 +17,19 @@ import (
 // NeedsTakeover is the way on where A cannot stay.
 const NeedsTakeover = "a takeover without --owner-stays, at node C, with the node of A as the lost one. It needs the node of B up with its disk"
 
-// ownerStays is what the command and the authority alone say against a new partner.
+// Third is the node of a without a role, false if there is not exactly one.
+func Third(a record.NormalAuthority) (record.UUID, bool) {
+	rest := slices.DeleteFunc(slices.Clone(a.Admitted), func(n record.UUID) bool { return n == a.Sequencer.Node || n == a.OwnerPartner.Node })
+	if len(rest) != 1 {
+		return record.UUID{}, false
+	}
+	return rest[0], true
+}
+
+// ownerStays is what the command and the authority alone say against an attempt in which A stays.
 func (l *lines) ownerStays(cmd Command, a record.NormalAuthority, self record.Launch) {
-	if a.OwnerPartner.Node != cmd.LostNode {
-		l.add(BlockLostNotB, "make a plan, and name exactly what is to end", "node %s is named, and the owner is to stay, but its partner B is %s", cmd.LostNode, a.OwnerPartner.Node)
+	if third, ok := Third(a); cmd.LostNode != a.OwnerPartner.Node && (!ok || cmd.LostNode != third) {
+		l.add(BlockLostNotB, "make a plan, and name exactly what is to end", "node %s is named, and the owner is to stay: that gives up its partner B, %s, or the third node, %s", cmd.LostNode, a.OwnerPartner.Node, third)
 	}
 	switch {
 	case self == a.Sequencer:
@@ -33,8 +43,8 @@ func (l *lines) ownerStays(cmd Command, a record.NormalAuthority, self record.La
 	}
 }
 
-// withoutPartner is S4 for a partner whose disk never comes, beside an A that lives.
-func withoutPartner(s Survey) ([]selection.Equivalent, error) {
+// besideOwner is S4 for a node whose disk never comes, beside an A that lives.
+func besideOwner(s Survey) ([]selection.Equivalent, error) {
 	var said []record.OriginCloseReport
 	for _, set := range s.Sets {
 		said = append(said, set.Records...)
