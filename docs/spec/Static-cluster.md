@@ -273,10 +273,11 @@ its disk for earlier data before it installs. With `all_origin_nfs_lab` no node 
 
 `--d CONFIG_D` (or `--d FILE_D`) adds a node that takes writes and keeps no copy of the
 volume ([A fourth node](../design/Fourth-node.md)). The registry has to have four nodes then,
-and the steps above are done on four hosts. Each identity file says by its format (3) that it
-is of such a registry, so three of them alone are refused. For trials only: `--ordered`, a
+and the steps above are done on four hosts. Each identity file says by its format (3, or 4 with
+`--ordered`) that it is of such a registry, so three of them alone are refused. For trials only: a
 mount, a takeover, transactions, retirement and checkpoints are refused beside it, and no node
-can start a second time.
+can start a second time. With `--ordered` all four nodes give their attestation and receipt, and
+`authority-register` writes the four nodes and the three copies to etcd.
 
 ### The first authority of an ordered formation
 
@@ -325,7 +326,7 @@ before clients write: the gate stays closed without it.
 ### The first authority in etcd
 
 A takeover needs the first authority in etcd (`ad5`, T17). Run once for each formation, on one node, **after
-`authority-first` and before the three `authority-install`**:
+`authority-first` and before the `authority-install` of each node**:
 
 `homelabfs authority-register --config CONFIG --authority FILE --cluster UUID --etcd-cert FILE --etcd-key FILE [--also FILE]...`
 

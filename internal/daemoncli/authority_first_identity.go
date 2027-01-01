@@ -91,9 +91,7 @@ func identifyFirst(ctx context.Context, name, dst string, ordered bool) (firstNo
 	}
 	m, err := firstRegistry(ctx, c, 3, 4)
 	if err == nil && len(m.Nodes) == 4 {
-		if err = checkFourthKeys(c); ordered {
-			err = errFourthOrdered
-		}
+		err = checkFourthKeys(c)
 	}
 	if err != nil {
 		return zero, err

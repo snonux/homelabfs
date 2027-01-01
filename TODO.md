@@ -191,14 +191,14 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/n15.md) · needs `205`
 
 - State: **If B is lost, C becomes the partner of the A that runs** (`takeover-start --owner-stays`, [Takeover part 23](docs/spec/Takeover/23-a-new-partner.md), off by default, 2026-12-31; with transactions on the volume too since 2027-01-01), by the steps of a takeover and with its pause. That is all that three nodes need. A move to a fourth node is not wired: A can stop its new grants and answer `I6` (`Replication.Quiesce`), and nobody asks it. The conditions are in the last table of [Takeover part 17](docs/spec/Takeover/17-moving-a-replica.md#conditions-for-n15); N1, N2, N7 and N8 are kept, the last three in the library.
-- Next: A fourth node, in the [slices of its design page](docs/design/Fourth-node.md), with `nr3`: slice 1 is built (`authority-first --d`, 2027-01-01), next is slice 2. Behind them N3 to N6 and N9, and the [places that know three nodes only](docs/spec/Takeover/17-moving-a-replica.md#where-the-code-knows-three-nodes-only). Judged 2027-01-01: weeks of work, not before 2027-01-05. A dead node does not need it.
+- Next: A fourth node, in the [slices of its design page](docs/design/Fourth-node.md), with `nr3`: slices 1 and 2 are built (`authority-first --d`, also `--ordered`, 2027-01-01), next is slice 3, the takeover. Behind them N3 to N6 and N9, and the [places that know three nodes only](docs/spec/Takeover/17-moving-a-replica.md#where-the-code-knows-three-nodes-only). Judged 2027-01-01: weeks of work, not before 2027-01-05. A dead node does not need it.
 
 ### nr3: Admit a new node and change a replica set
 
 [notes](docs/todo-notes/nr3.md) · needs `n15`
 
 - State: Specified and modelled ([part 3](docs/spec/Takeover/03-fr3-promotion-and-admission.md#joint-node-and-replica-set-admission-nr3), and [part 17](docs/spec/Takeover/17-moving-a-replica.md) beside the rules of a takeover). An unwired controller and its simulations exist (`internal/recovery/placement`); no daemon calls them. **A dead disk is replaced without them** (2027-01-01, off by default): the node keeps its ID and comes back on a new, empty disk, by `takeover-base --new-disk` or `disk-fill --new-disk` ([part 24](docs/spec/Takeover/24-a-new-disk.md)).
-- Next: A fourth node with an ID of its own, by the [slices](docs/design/Fourth-node.md) (1 is built), with `n15`; conditions N1 to N9 of part 17. Smaller, of part 24: the third node on a volume with transactions, and a new guest or host, which needs a new store of the broker. N2, N7 and N8 are kept in the unwired code since 2026-12-27; the table there says what the wiring still owes them.
+- Next: A fourth node with an ID of its own, by the [slices](docs/design/Fourth-node.md) (1 and 2 are built), with `n15`; conditions N1 to N9 of part 17. Smaller, of part 24: the third node on a volume with transactions, and a new guest or host, which needs a new store of the broker. N2, N7 and N8 are kept in the unwired code since 2026-12-27; the table there says what the wiring still owes them.
 
 ### o15: Security: event log, recovery level for admins, tests SEC01, 03, 09, 10
 
@@ -271,8 +271,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/jr3.md) · needs `205`, `br3`
 
-- State: Each row of R and F has a test in VMs ([run sheet](docs/lab/Native-suite.md#8-rows-in-vms)), and `tools/cloud/takeover_times.py` gives the time of each part. They ran one by one, on several commits.
-- Next: All of them on one commit (`tools/cloud/rows.sh` and `takeover.sh`), and the times from that. With it one history of clients at B and C that change the same names, given to `sim.CheckConcurrentHistory` (audit, D5): the rows judge each client alone. Then the lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md).
+- State: Each row of R and F has a test in VMs ([run sheet](docs/lab/Native-suite.md#8-rows-in-vms)), and `tools/cloud/takeover_times.py` gives the time of each part. They ran one by one, on several commits. Clients at B and C, and mounts at all three nodes, change the same names, and `sim.CheckConcurrentHistory` judges each history of all of them (audit, D5).
+- Next: All of them on one commit (`tools/cloud/rows.sh` and `takeover.sh`), and the times from that. Then the lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md).
 
 ### aw3: Transactions
 

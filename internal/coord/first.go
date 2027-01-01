@@ -161,7 +161,7 @@ func (c *Client) firstRecords(p Policy, f First) (Grant, Activation, error) {
 	if err := a.validateRoles(); err != nil {
 		return Grant{}, Activation{}, err
 	}
-	if err := validHashes(a.Lineage); err != nil {
+	if err := validHashes(a.Lineage, MaxClosureMembers); err != nil {
 		return Grant{}, Activation{}, err
 	}
 	g := Grant{Format: 1, Cluster: c.cluster, Volume: f.Volume, Owner: f.Sequencer.Node, Incarnation: f.Sequencer.Incarnation, History: f.History}

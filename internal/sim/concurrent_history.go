@@ -97,10 +97,14 @@ type ConcurrentIntent struct {
 // receiver. Object/Count/Offset are immutable terminal result fields.
 // StableResult holds exact canonical application result/decision bytes and is
 // required for anchored terminal replies; adapters separately validate authority.
+// ObjectUnknown says that the client was not told which object a committed call was
+// about, as a kernel does not say of a rename or a removal: Object is zero then,
+// and any object that the rest of the history allows explains the reply.
 type ConcurrentResult struct {
 	Status, Code  string
 	Origin        ConcurrentOrigin
 	Object        fsapi.ObjectID
+	ObjectUnknown bool `json:",omitempty"`
 	Count, Offset int64
 	StableResult  []byte
 }
