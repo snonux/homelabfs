@@ -53,8 +53,8 @@ func patient(o *serveOptions) {
 
 // waitsLonger is patient for the test itself.
 func (s *catchUpCluster) waitsLonger() {
-	if proofRace {
-		s.limit = max(s.limit, 2*time.Minute)
+	if proofRace { // a write in a full view waits for up to three starts, and on a loaded machine one takes over a minute (2027-01-01)
+		s.limit = max(s.limit, 10*time.Minute)
 	}
 }
 
