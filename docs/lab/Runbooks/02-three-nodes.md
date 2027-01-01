@@ -197,7 +197,7 @@ CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go test -c -trimpath -o "$B/rows/daemon-
   A part takes MINUTES, and is ended after 45 minutes. **No new part starts later than 75 minutes after Rocky's stop. With the last part, the clean-up and the stops Rocky can be down for two and a half hours.** Take two or three parts for one window.
   Each part looks first for 20 GiB on f3, as its three files of up to 4 GiB stay until the review.
 - **The workstation is part of the test**: the etcd runs in it, and the guests reach it through ssh. If its network goes, the part fails, and that says nothing about HomelabFS.
-- The good end of a part: `PART row-full-disk HELD (a part of D01, not the row)`. The whole test is in `parts/NAME/test.log`, the daemons' logs in `parts/NAME/nodeN`. On a failure begin with the first line `rows...go:LINE:`.
+- The good end of a part: `PART row-full-disk HELD (a part of D01, not the row)`. The whole test is in `parts/NAME/test.log`, the daemons' logs in `parts/NAME/nodeN`. On a failure begin with the last line `..._test.go:LINE:` before the first `daemon N on hfs-testN`.
 - **Step 9**: `$N judge` without a part reads only window 1. Read `verdict.txt`, or `hfs-native judge -part row-full-disk EVIDENCE` with the program from step 2.
 
 **A pool that does not go.** A guest that still has the pool of a part may never shut down. So the driver repeats its clean-up in each guest for up to 10 minutes, and then stops with

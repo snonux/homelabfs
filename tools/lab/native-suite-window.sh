@@ -467,7 +467,8 @@ part_row() {
 	# It goes into a public repository, as the log of this driver does.
 	sed -i "s#$HOME/#$TILDE#g" "$D/test.log"
 	[ "$rc" != 0 ] || return 0
-	OUTCOME=failed BY="$test ended with $rc: $(grep -m 1 -E '^ +[a-z_]+\.go:[0-9]+: |^panic: ' "$D/test.log" | cut -c 1-400)"
+	# The last thing it said before its clean-up showed the daemons' logs.
+	OUTCOME=failed BY="$test ended with $rc: $(sed -n '/ daemon [0-2] on hfs-test/q;p' "$D/test.log" | grep -E '^ +[a-z0-9_]+\.go:[0-9]+: |^panic: ' | tail -n 1 | cut -c 1-400)"
 	all_ssh || OUTCOME=no-answer
 	return 1
 }
