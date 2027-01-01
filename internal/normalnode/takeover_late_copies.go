@@ -40,7 +40,7 @@ func (c *CatchUp) isStopped(hash record.Hash) bool {
 }
 
 // ingestLate is Ingest of the receiver of r, but a late frame that does not fit any more is Blocked, and stays owed. What S2 brings does not
-// come here. The caller holds c.mu shared.
+// come here. A frame that was under way at the stop is not counted: one of at most 1 MiB for each connection. The caller holds c.mu shared.
 func (c *CatchUp) ingestLate(ctx context.Context, r *catchUpRound, from record.UUID, frame []byte) (receiver.Reply, error) {
 	if r.late == nil || !c.isStopped(r.hash) { // every frame of a node without a takeover comes here
 		return r.receiver.Ingest(ctx, from, frame)
@@ -49,7 +49,8 @@ func (c *CatchUp) ingestLate(ctx context.Context, r *catchUpRound, from record.U
 	if err != nil || !r.late(ref.Stream) {
 		return r.receiver.Ingest(ctx, from, frame) // it says what is wrong with the frame
 	}
-	if has := r.receiver.Status(ref.Stream).Through; ref.Sequence <= has {
+	has := r.receiver.Status(ref.Stream).Through
+	if ref.Sequence <= has {
 		return r.receiver.Ingest(ctx, from, frame)
 	}
 	work := record.WorkOf(frame)
@@ -58,10 +59,11 @@ func (c *CatchUp) ingestLate(ctx context.Context, r *catchUpRound, from record.U
 		c.o.Report("late frames refused", record.UUID{}, fmt.Errorf("%w: %d MiB", errLateFull, record.ReportWorkUnderWay>>20))
 	}
 	if !fits {
-		return receiver.Reply{Stream: ref.Stream, Action: receiver.Blocked}, nil
+		return receiver.Reply{Stream: ref.Stream, Action: receiver.Blocked, Through: has}, nil
 	}
 	out, err := r.receiver.Ingest(ctx, from, frame)
-	if err == nil && out.Action != receiver.Appended { // behind an error some of it can be on the disk
+	nothing := errors.Is(err, receiver.ErrRejected) || errors.Is(err, receiver.ErrReleased) // behind any other error some of it can be on the disk
+	if nothing || err == nil && out.Action != receiver.Appended {
 		c.lateCopies.gives(r.hash, work)
 	}
 	return out, err

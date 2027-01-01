@@ -2,7 +2,7 @@
 
 > **Summary (not normative; the text below decides).** What: the independent review of "Bound the late copies of a stopped node,
 > and look at two more places". When: before work on the catch-up of a stopped node, on `S2`, or on the look at free space.
-> Sections: Findings, The questions, What ran, Not checked.
+> Sections: Findings, The questions, What ran, Not checked, What the author did, Second look.
 
 Review of 2027-01-01 of commit d52b5d75a, on 4d45f7435. Report and tests only, no product code changed. The tests are in
 `internal/normalnode/review_ad5_late_copies_test.go`. Both fail today and hold what should be, so they go in with the cure.
@@ -69,3 +69,29 @@ Findings 1 to 6, each at its place:
 4. Said in the comment of `lateCopies`.
 5. Said in part 13. Runbook 06 says already that there is no way back behind `D2`, and that the command has to be given again.
 6. Said in the comment of `spaceSteps` and in part 21: beside another place the files of the fence are some KiB, and nothing is added for them.
+
+## Second look
+
+2027-01-01, commit 6c81dfcde. **PASS.** Findings 1 and 2 are cured, and the limit outside of the receiver opens nothing that can lose a write or
+hold a takeover. The tests are in `internal/normalnode/review_ad5_late_second_test.go`; the second one is red until finding 7 is cured.
+
+| # | Severity | Finding | Due | Cure |
+| --- | --- | --- | --- | --- |
+| 7 | Low | **A frame that the receiver rejects keeps its room.** Nothing is given back behind any error. That is right for a write that failed, but behind `ErrRejected` and `ErrReleased` nothing was written. Each costs its size, and as a full count stays full, enough of them end the late copies before 8 MiB came. Only the safe side: fewer late frames, and `S2` does not ask the count. A rejected frame also ends its connection, so they come slowly. `TestReviewAd5ARejectedFrameTakesNoRoom`: five took 6,480 bytes | with the next change here; until then the test stays out | Give back behind these two errors too |
+| 8 | Low | **A frame under way at the stop is not counted.** `isStopped` is asked before the write, where the commit before this asked behind it. A frame that waits for a slow disk while the stop is answered can land behind the look of `D5`: one for each connection, 1 MiB at most. By reading | with finding 7 | Say it in the comment, or ask again behind the write and count it then |
+| 9 | Low, text | The `Blocked` of `ingestLate` has no `Through`, so the log says "not taken after 0" | with finding 7 | Put `has` in it |
+
+- **`Blocked` in the transport:** the stream becomes `copyFull` and its frames are dropped, as with a full disk; the other streams go on. `roomAgain` is false, so
+  nobody asks A. A new connection costs one refused frame.
+- **In the filling of a copy** it cannot come: that runs at the sequencer, for the streams of others, and only the sequencer's own is late.
+- **At or below `Through`:** the receiver still sees the frame, so a duplicate is one and a conflict is found, also with a full count and behind `S2` (`TestReviewAd5FullCountBesideS2`).
+- **A hole:** its room is given back. With a full count it is `Blocked`, which ends no connection.
+- **No room on the disk:** given back, and `roomAgain` decides as before, as the late count is not full.
+- **Beside another connection:** the same frame twice holds its room twice for a moment, and a refusal in that moment stays. So the count can be full
+  too early by what is under way, never too late. `gives` of an earlier authority changes nothing.
+- **Another authority:** `roomAgain` asks with the hash of the new round, so a stream that was full goes on.
+
+Ran: these two tests by name, three times each (the first passes, the second fails as said), and `go vet` of the package. No race run, no VMs, and
+none of the author's runs again.
+
+**The author, the same day:** 7 and 9 are cured as proposed (`TestReviewAd5ARejectedFrameTakesNoRoom` is green), 8 is said in the comment of `ingestLate`.
