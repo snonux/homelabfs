@@ -202,11 +202,15 @@ func preparedRoomCluster(t *testing.T, bounded int, reserve bool, edits ...func(
 }
 
 // awaitAdmission waits until A grants. Three daemons can be READY before each has said to A that
-// its disk holds no earlier data, and until then A refuses every write as Unavailable. A node
-// without the key never says it, so with such a node there is nothing to wait for.
+// its disk holds no earlier data, and until then A refuses every write as Unavailable. They say it with
+// all_origin_snapshot_checkpoints or all_origin_snapshot_holder, and A takes it only from a node that
+// looked as A itself does. Where the first key is not the same on all, or neither is set, there is nothing to wait for.
 func (e *evidenceCluster) awaitAdmission(a int) {
 	e.t.Helper()
-	says := !slices.ContainsFunc(e.configs[:], func(c Config) bool { return !c.AllOriginSnapshotCheckpoints })
+	says := !slices.ContainsFunc(e.configs[:], func(c Config) bool {
+		return c.AllOriginSnapshotCheckpoints != e.configs[a].AllOriginSnapshotCheckpoints ||
+			!c.AllOriginSnapshotCheckpoints && c.AllOriginSnapshotHolder == ""
+	})
 	e.await("admission", func() bool {
 		r := e.serves[a].node.Replication()
 		return e.allReady() && len(r.SnapshotHolds()) == 0 && (!says || r.FirstWriteWait() == nil)
