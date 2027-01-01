@@ -142,7 +142,6 @@ func (x *takeoverVMs) rowsHold(at int, others ...int) {
 // rowsShow is rowsHold for the clients with these letters, and says what node at shows of them.
 func (x *takeoverVMs) rowsShow(at int, clients string, others ...int) (got rowsShown) {
 	x.t.Helper()
-	dir := x.client(at)
 	for _, m := range append(others, at) {
 		x.on(m, nil, "touch "+x.client(m)+"/rows-hold")
 		defer x.on(m, nil, "rm "+x.client(m)+"/rows-hold")
@@ -162,6 +161,21 @@ func (x *takeoverVMs) rowsShow(at int, clients string, others ...int) (got rowsS
 		said[client], ask.Logs[client] = rowsOf(x.earlier[(c-'a')%3]+x.logs[(c-'a')%3].String(), client), nil
 		ask.Names = append(ask.Names, rowsAsked(client)...)
 	}
+	got = x.rowsAsk(at, ask)
+	for client, r := range said {
+		faults, late := r.judge(client, got)
+		for _, fault := range faults {
+			x.t.Error(fault)
+		}
+		x.t.Logf("client %s: %d of %d records and %d of %d renames were confirmed. Without an answer, and over a later record that has one: %v", client, len(r.logDone), len(r.logSent), len(r.nameDone), len(r.nameSent), late)
+	}
+	return got
+}
+
+// rowsAsk has the second client at node at look for these names and logs.
+func (x *takeoverVMs) rowsAsk(at int, ask rowsShown) (got rowsShown) {
+	x.t.Helper()
+	dir := x.client(at)
 	raw, err := json.Marshal(ask)
 	if err != nil {
 		x.t.Fatal(err)
@@ -169,13 +183,6 @@ func (x *takeoverVMs) rowsShow(at int, clients string, others ...int) (got rowsS
 	x.on(at, bytes.NewReader(raw), "rm -f "+dir+"/rows-shown; cat >"+dir+"/rows-read.part && mv "+dir+"/rows-read.part "+dir+"/rows-read")
 	if err := json.Unmarshal(x.on(at, nil, "for i in $(jot 150); do test -s "+dir+"/rows-shown && exec cat "+dir+"/rows-shown; sleep 1; done; exit 1"), &got); err != nil || got.Error != "" {
 		x.t.Fatalf("%v %s", err, got.Error)
-	}
-	for client, r := range said {
-		faults, late := r.judge(client, got)
-		for _, fault := range faults {
-			x.t.Error(fault)
-		}
-		x.t.Logf("client %s: %d of %d records and %d of %d renames were confirmed. Without an answer, and over a later record that has one: %v", client, len(r.logDone), len(r.logSent), len(r.nameDone), len(r.nameSent), late)
 	}
 	return got
 }

@@ -162,7 +162,7 @@ type restartWait struct {
 
 // notIfItStays stands before the advice to start a stopped A again. A change that keeps this A (docs/spec/Takeover/23-a-new-partner.md) ends such
 // a wait, and a new start would end that change, with the volume closed.
-const notIfItStays = "If takeover-start --owner-stays was given here, do nothing: it ends this, and it needs this process. Else: "
+const notIfItStays = "If takeover-start --owner-stays is under way here, follow its status and start nothing again: it ends this, and it needs this process. Else: "
 
 func (w *restartWait) Error() string {
 	decided := "this process was not told whether its COMMIT is decided; the disks say it"

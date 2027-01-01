@@ -38,6 +38,7 @@ func rowNewPartner(x *takeoverVMs, asks *vmAsks) {
 	x.finishes(attempt, func() { x.quiet("A and C are stopped", 2) })
 	asks.goesOnBehind(3)
 	asks.again(0)
+	asks.shows(2)
 	x.at, x.next = 2, 0
 	x.goesOn(2, 2*vmFiles)
 	x.rowsGoOn(2, 5)
@@ -67,4 +68,5 @@ func rowNewPartner(x *takeoverVMs, asks *vmAsks) {
 	asks.goesOn(2, 3)
 	x.rowsGoOn(1, 5)
 	x.rowsShow(1, "bce")
+	asks.shows(1)
 }

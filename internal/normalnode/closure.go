@@ -32,7 +32,8 @@ type closure struct {
 	spent          bool         // its Machine gave out a slot, as far as release knows (errSpent)
 	gaveRun        func() bool  // Machine.GaveRun, or it has to finish one (Machine.Unfinished)
 	restart        *restartWait // why the released closure is held for good, or nil (roleState.reset)
-	passes         bool         // the released closure waits for its last reader only (stillRead)
+	passes         bool         // the authority of the released closure has a successor here, so it waits for its last reader only (stillRead)
+	left           error        // why its Machine was not abandoned, or nil
 	view           *logicalview.Store
 	planner        *fsservice.LogicalPlanner
 	permissions    fsservice.UnixPermissions
@@ -519,7 +520,7 @@ func (c *closure) releaseUnder(succeeded bool) bool {
 	// Under the lock and behind the fence: this Machine gives out nothing more.
 	c.spent = c.spent || c.machine != nil && c.machine.Spent()
 	if succeeded && c.machine != nil {
-		if c.machine.Abandon() != nil {
+		if c.left = c.machine.Abandon(); c.left != nil {
 			return false // the budget is that of the next Machine too
 		}
 		c.runs.leaves()
@@ -649,6 +650,9 @@ func (s *roleState) heldErr() error {
 	for _, c := range s.held {
 		if c.restart != nil {
 			return c.restart
+		}
+		if c.left != nil {
+			return fmt.Errorf("%w: what its Machine has of the budget does not come back: %w", errHeld, c.left)
 		}
 		if c.passes {
 			return stillRead{}

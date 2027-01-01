@@ -3,6 +3,7 @@ package daemoncli
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -31,6 +32,8 @@ type vmAsks struct {
 	x     *takeoverVMs
 	said  []vmAsked
 	moved int
+	first string // the name that the file had, and keeps
+	taken int    // how many were taken back
 
 	mu   sync.Mutex // the count alone: one goroutine asks at a time
 	done int
@@ -46,8 +49,8 @@ type vmAsked struct {
 
 func newVMAsks(x *takeoverVMs) *vmAsks {
 	x.t.Helper()
-	a := &vmAsks{x: x}
-	if s := a.ask(0, "link /"+vmFile(x.letter(2), 0)+" /moved0"); s.State != admin.TransactionCommitted {
+	a := &vmAsks{x: x, first: vmFile(x.letter(2), 0)}
+	if s := a.ask(0, "link /"+a.first+" /moved0"); s.State != admin.TransactionCommitted {
 		x.t.Fatalf("%+v", s)
 	}
 	return a
@@ -99,7 +102,8 @@ func (a *vmAsks) moves(m int) bool {
 		a.mu.Lock()
 		a.done++
 		a.mu.Unlock()
-	case got.State == admin.TransactionAborted: // as it was under way when its authority ended: nothing was done, and the next one goes from there
+	case got.State == admin.TransactionAborted && a.taken < 2: // as it was under way when its authority ended, of which there are two here: nothing was done, and the next one goes from there
+		a.taken++
 	default:
 		a.x.t.Errorf("transaction %d from moved%d: %+v", len(a.said), a.moved, got)
 		return false
@@ -161,7 +165,7 @@ func (a *vmAsks) again(m int) {
 		return
 	}
 	a.x.t.Helper()
-	repeated, taken := 0, 0
+	repeated := 0
 	for i, s := range a.said {
 		var got admin.Transaction
 		a.x.until("transaction "+itoa(i+1)+" again at "+a.x.names[m], func() (err error) {
@@ -176,9 +180,23 @@ func (a *vmAsks) again(m int) {
 		if s.asked > 1 {
 			repeated++
 		}
-		if s.answer.State == admin.TransactionAborted {
-			taken++
-		}
 	}
-	a.x.t.Logf("%s gives the same answer to each of %d transactions, %d of them taken back; %d had to be asked more than once. The file had %d names before", a.x.names[m], len(a.said), taken, repeated, a.moved)
+	a.x.t.Logf("%s gives the same answer to each of %d transactions, %d of them taken back; %d had to be asked more than once. The file had %d names before", a.x.names[m], len(a.said), a.taken, repeated, a.moved)
+}
+
+// shows holds that the file has the name that the last move gave it and the one that it keeps, at node m, and no other one.
+func (a *vmAsks) shows(m int) {
+	if a == nil {
+		return
+	}
+	a.x.t.Helper()
+	ask := rowsShown{Names: []string{a.first}}
+	for n := range a.moved + 3 {
+		ask.Names = append(ask.Names, "moved"+itoa(n))
+	}
+	got, want := a.x.rowsAsk(m, ask).Names, []string{a.first, "moved" + itoa(a.moved)}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		a.x.t.Errorf("%s has the names %v, want %v", a.x.names[m], got, want)
+	}
 }
