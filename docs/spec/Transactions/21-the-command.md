@@ -57,4 +57,5 @@ homelabfs transaction --config FILE --volume UUID --number N status|cancel|retir
 9. **How long it takes.** About 50 ms beside other writes or without them: whoever asks wakes A's Machine (`TestATransactionWaitsForNoTick`; until 2026-12-31 it waited for the next look at the clock, up to 0.5 s).
    A view that is full waits for the next start, up to 5 s in a test with three daemons on one machine.
 
-Checked: `TestTheTransactionCommand` (three real daemons), `TestTheTransactionCommandBehindATakeover`, `TestTransaction…` in `internal/admin`.
+Checked: `TestTheTransactionCommand` (three real daemons), `TestTheTransactionCommandBehindATakeover`, `TestTransaction…` in `internal/admin`. Beside two real mounts, at A and at C: the cases of `internal/txconformance`
+in `TestTransactionSuiteOverTwoMounts` (one process) and `TestTransactionSuiteThreeVMs` (a Linux kernel), and behind a takeover `TestLabTakeoverMountTransactionsThreeVMs`.

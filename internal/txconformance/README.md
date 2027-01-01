@@ -1,10 +1,9 @@
 # txconformance: transaction and alias conformance (SN25, local half)
 
-Status: pre-zq3 test suite. Its only targets are the in-process `Fake` and
-planted defective fakes. No FUSE, VM or lab run is part of this package. The
-native runs are the W8 gate: they need multi-mount process identity, which is
-not implemented (`docs/spec/FUSE-adapter.md:24-30`), and the alias and mmap
-gate of `docs/spec/Transactions.md:272-280`.
+Status: the suite has two targets: the in-process `Fake` with its planted
+defects, and since 2026-12-31 (task u15) a real volume with two mounts
+(`MountSuite`, see "Two real mounts" below). FUSE mounts of several nodes are
+not a target: the guest path is a local NFS mount (`docs/NFS-guest-path.md`).
 
 ## Pieces
 
@@ -26,10 +25,10 @@ gate of `docs/spec/Transactions.md:272-280`.
   - every snapshot equal to the expected state, with no partial install, no
     premature reclaim, no leak, and a visibility generation that never
     decreases.
-- `Cases()`: 22 cases in seven families: `rename` (file, symlink, directory,
+- `Cases()`: 25 cases in seven families: `rename` (file, symlink, directory,
   there and back, replace), `hardlink` (shared bytes and metadata, locks, open-unlink,
   same-object rename), `negatives` (rejections, cross-volume cycle,
-  permissions), `duplicates` (same-ID retry, ID conflict, concurrent origins,
+  expected objects and revisions, permissions, another user, read-only views), `duplicates` (same-ID retry, ID conflict, concurrent origins,
   unknown and retired IDs), `delayed-apply` (held commit invisible, cancel
   before and after commit), `closure-recovery` (crash after decision) and
   `cache` (alias write coherence, mmap across restart).
@@ -45,10 +44,41 @@ the claim. `TestCrossMountPOSIXReportsEXDEV` reads
 `HOMELABFS_TXCONF_EXDEV_DIRS=dirA:dirB`. Nothing sets it today. Without it,
 the test is a plain local baseline (the test temporary directory against
 `/dev/shm`) that involves no FUSE, and it skips when both are on one
-filesystem. **The EXDEV cases do not run on the Linux FUSE matrix.** Running
-them there needs two simultaneous HomelabFS mounts in `tools/ci`. That work
-moved to W8 (task u15), by orchestrator decision of 2026-12-13 under the
-owner's delegation.
+filesystem. Two real mounts of one volume run
+these cases in `TestTransactionSuiteThreeVMs`.
+
+## Two real mounts
+
+`MountSuite` (`mounts.go`) runs the cases on one volume of three real daemons.
+The fixture's two volumes are two folders of it. The first is used through the
+mount at A and the second through the mount at C, and every transaction goes by
+the command `homelabfs transaction`. Each snapshot is a walk through both mounts,
+which have to show the same, C first. A name in any other place of the volume is an
+error, and so is a change that comes only when the numbers of a case are given up. The
+oracle is the same one.
+
+- `TestTransactionSuiteOverTwoMounts` (`internal/daemoncli`): three daemons in one
+  process and plain NFS calls. 18 cases pass in 20 s, and `negatives/permissions`
+  too if the test runs as another user than root.
+- `TestTransactionSuiteThreeVMs` (`tools/cloud/transactions.sh`): daemons on three
+  FreeBSD VMs as an ordinary user, and two mounts of a Linux kernel in
+  a fourth. `Folders` does the file operations there, in `cmd/hfs-mount-ops`.
+- `TestMountSuiteOverAFolder`: `MountSuite` itself, with a stand-in for the command
+  that is right, and with three that are wrong and have to fail.
+  `TestReviewC1TheSuiteNoticesAWrongCommand` has 18 more of these.
+
+What it skips, with the reason in the result: locks (the mounts have `nolock`),
+views, expected objects and other users (the command has no words for them), and
+the four cases that hold or crash the service inside a transaction. The last ones
+run against the service itself in `internal/fsservice`, and a crash of A under a
+real mount is `TestLabTakeoverMountTransactionsThreeVMs`. What it cannot prove: the
+decision, the positions and the replaced object of a receipt, which the command
+does not tell. `MountSuite` fills them in. Nothing here looks at times, and two
+requests with one number are not at work at once: the command refuses the second as
+busy until the first is over (`internal/fsservice` has that case).
+
+One tree serves all cases: what a case changed is put back with ordinary changes,
+as a lab volume keeps the room of every file it ever had, about 45.
 
 ## Decided result-code mapping
 

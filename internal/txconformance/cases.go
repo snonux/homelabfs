@@ -78,6 +78,25 @@ func renameCases() []Case {
 			_, err = e.rename(v1("d/sub"), v2("t/emptydir"), fsapi.Replace)
 			return err
 		}},
+		{"rename/replace-one-of-two-names", func(e *Env) error {
+			// The replaced file lives on under its other name with one link less, and the moved one keeps its own mode.
+			// A target without ordinary changes shows only the first half: its files have one mode.
+			aliases, err := e.Aliases()
+			if err == nil {
+				moved, _ := e.Oracle.Lookup(v1("d/f"))
+				if err := aliases.Chmod(v1("d/f"), 0o640, User); err != nil {
+					return err
+				}
+				e.Oracle.Chmodded(moved, 0o640)
+			} else if !errors.Is(err, ErrSkip) {
+				return err
+			}
+			if _, err := e.link(v2("t/existing"), v1("d/second")); err != nil {
+				return err
+			}
+			_, err = e.rename(v1("d/f"), v2("t/existing"), fsapi.Replace)
+			return err
+		}},
 	}
 }
 
@@ -241,7 +260,12 @@ func negativeCases() []Case {
 			}
 			return e.rejected([]rejection{{"cycle", fsapi.CycleOrRoot, plain(fsapi.Rename, v2("t"), v2("t/d/sub/t"), fsapi.NoReplace), User}})
 		}},
+		{"negatives/expectations", func(e *Env) error { return e.rejected(expectations()) }},
 		{"negatives/permissions", permissions},
+		{"negatives/another-user", func(e *Env) error {
+			return e.rejected([]rejection{{"without parent write", fsapi.AccessDenied, plain(fsapi.Rename, v1("d/f"), v2("t/f"), fsapi.NoReplace), Other}})
+		}},
+		{"negatives/read-only-views", readOnlyViews},
 	}
 }
 
@@ -259,6 +283,13 @@ func rejections() []rejection {
 		{"link a symlink", fsapi.UnsupportedOperation, plain(l, v1("d/s"), v2("t/l"), fsapi.NoReplace), User},
 		{"intermediate symlink", fsapi.InvalidInput, plain(r, v1("lnk/f"), v2("t/f"), fsapi.NoReplace), User},
 		{"into own descendant", fsapi.CycleOrRoot, plain(r, v1("d"), v1("d/sub/d"), fsapi.NoReplace), User},
+	}
+}
+
+// expectations are the rejections of what a request can say beyond its two paths.
+func expectations() []rejection {
+	r := fsapi.Rename
+	return []rejection{
 		{"view of another volume", fsapi.InvalidInput, func(e *Env) fsapi.TransactionSpec {
 			spec := e.Spec(r, v1("d/f"), v2("t/f"), fsapi.NoReplace)
 			spec.Source.View = spec.Destination.View
@@ -303,11 +334,20 @@ func readOnly(op fsapi.NamespaceOperation, src, dst VolumePath, source bool) fun
 }
 
 func permissions(e *Env) error {
+	if rooted, ok := e.Target.(Rooted); ok {
+		if err := rooted.AllRights(); err != nil {
+			return err
+		}
+	}
+	return e.rejected([]rejection{
+		{"source parent not writable", fsapi.AccessDenied, plain(fsapi.Rename, v1("locked/k"), v2("t/k"), fsapi.NoReplace), User},
+		{"link a foreign 0600 file", fsapi.AccessDenied, plain(fsapi.Link, v1("d/foreign"), v2("t/l"), fsapi.NoReplace), User},
+	})
+}
+
+func readOnlyViews(e *Env) error {
 	r, l := fsapi.Rename, fsapi.Link
 	err := e.rejected([]rejection{
-		{"other user without parent write", fsapi.AccessDenied, plain(r, v1("d/f"), v2("t/f"), fsapi.NoReplace), Other},
-		{"source parent not writable", fsapi.AccessDenied, plain(r, v1("locked/k"), v2("t/k"), fsapi.NoReplace), User},
-		{"link a foreign 0600 file", fsapi.AccessDenied, plain(l, v1("d/foreign"), v2("t/l"), fsapi.NoReplace), User},
 		{"rename from a read-only view", fsapi.ReadOnlyView, readOnly(r, v1("d/f"), v2("t/f"), true), User},
 		{"link into a read-only view", fsapi.ReadOnlyView, readOnly(l, v1("d/f"), v2("t/l"), false), User},
 	})
@@ -322,6 +362,7 @@ func permissions(e *Env) error {
 func duplicateCases() []Case {
 	return []Case{
 		{"duplicates/same-id-retry", sameIDRetry},
+		{"duplicates/retry-after-back", retryAfterBack},
 		{"duplicates/id-conflict", func(e *Env) error {
 			spec := e.Spec(fsapi.Rename, v1("d/f"), v2("t/a"), fsapi.NoReplace)
 			if _, err := e.commit(spec, User); err != nil {
@@ -354,6 +395,22 @@ func sameIDRetry(e *Env) error {
 		}
 	}
 	return e.Check()
+}
+
+// retryAfterBack repeats a request whose source is there again, so that it could run a second time. The file belongs to another user and keeps
+// its owner and mode.
+func retryAfterBack(e *Env) error {
+	first := e.Spec(fsapi.Rename, v1("d/foreign"), v2("t/foreign"), fsapi.NoReplace)
+	if _, err := e.commit(first, User); err != nil {
+		return err
+	}
+	if _, err := e.rename(v2("t/foreign"), v1("d/foreign"), fsapi.NoReplace); err != nil {
+		return fmt.Errorf("back: %w", err)
+	}
+	if _, err := e.commit(first, User); err != nil {
+		return fmt.Errorf("retry: %w", err)
+	}
+	return nil
 }
 
 // concurrentOrigins submits one ID with two different intents at once, as two
@@ -425,7 +482,7 @@ func (e *Env) retire(spec fsapi.TransactionSpec) error {
 	if err != nil {
 		return err
 	}
-	floor, err := wait(e.Target.RetireSession(request))
+	floor, err := wait(e, e.Target.RetireSession(request))
 	if err != nil {
 		return err
 	}

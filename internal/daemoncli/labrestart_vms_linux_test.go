@@ -19,7 +19,7 @@ func (v *labVMs) formationDirs() string {
 	v.t.Helper()
 	dir := v.dir + "/" + uuidN(101).String()
 	for m := range v.configs {
-		v.on(m, nil, "mkdir -m 700 "+dir)
+		v.on(m, nil, "mkdir -m 700 "+dir+v.given(dir))
 	}
 	flags := " --ordered-formation-dir " + dir
 	if v.configs[0].AllOriginNFSLabRestart {

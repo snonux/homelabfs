@@ -68,17 +68,18 @@ Then in this order. The minutes are those of an emulated machine; with KVM nobod
 | 3 | `tools/cloud/mixed-versions.sh` | any | 22 min | exit 0, the parts `etcd` and `upgrade` `HELD` |
 | 4 | `tools/cloud/security-suite.sh` | any | 60 min | exit 0, each of the 8 parts `HELD`. A line `FINDING` is no fault |
 | 5 | `for v in n0 n1 n2 r0; do tools/cloud/vm.sh stop $v; done` | | 2 min | `NAME is off` four times |
-| 6 | `tools/cloud/takeover.sh` | **n0 to n2 off** | 13 tests, about 20 min each | last line `PASS, log FILE`, exit 0 |
-| 7 | `tools/cloud/rows.sh $ROWS` (below) | **all four off** | 7 to 8 hours | last line `PASS, log FILE`, exit 0 |
-| 8 | `MEM=3072 tools/cloud/rows.sh ThreeVolumes` | **all four off** | 62 min | the same |
-| 9 | `package-vm.sh` (below) | two new ones | 30 min | last line `RESULT ALL STEPS PASS`, exit 0 |
+| 6 | `tools/cloud/takeover.sh` | **n0 to n2 off** | 17 tests, about 20 min each | last line `PASS, log FILE`, exit 0 |
+| 7 | `tools/cloud/transactions.sh` | **n0 to n2 off** | 50 min (47 measured, emulated) | last line `PASS, log FILE`, exit 0 |
+| 8 | `tools/cloud/rows.sh $ROWS` (below) | **all four off** | 7 to 8 hours | last line `PASS, log FILE`, exit 0 |
+| 9 | `MEM=3072 tools/cloud/rows.sh ThreeVolumes` | **all four off** | 62 min | the same |
+| 10 | `package-vm.sh` (below) | two new ones | 30 min | last line `RESULT ALL STEPS PASS`, exit 0 |
 
 ```sh
 ROWS="EtcdAndLinks LostHistory PartnerDies SlowReplica ResyncInterrupted LaggingSuccessor PausedOwner OldOwnerReturns
   PartnerStops PartnerRestarts NewPartner NewPartnerTransactions AllRestart TakeoverRace"     # in bash; zsh does not split $ROWS
 ```
 
-- **Anything else in steps 1, 6, 7 and 8** ends with `NOT GREEN, log FILE`. Read the log for `--- FAIL` and `--- SKIP`; a skip is no pass. `these VMs run: stop them first` is exit 2:
+- **Anything else in steps 1 and 6 to 9** ends with `NOT GREEN`, and the log. Read the log for `--- FAIL` and `--- SKIP`; a skip is no pass. `these VMs run: stop them first` is exit 2:
   do step 5 again. The log is in `/tmp`, so copy it. Each test leaves its folder `/hfsdata0/m1-TIME` on every VM.
 - **Exit codes of steps 2 to 4:** 1 a part failed; 4 a part was inconclusive or did not run; 2 refused, nothing was done; 3 all held, but the undo failed; 130 interrupted.
   Look into `verdict.txt` in the evidence folder: `~/hfs-vms/native-suite/RUN` or `~/hfs-vms/security-suite/RUN`. The keys are beside it in `RUN.private` and never leave the machine.
@@ -86,7 +87,7 @@ ROWS="EtcdAndLinks LostHistory PartnerDies SlowReplica ResyncInterrupted Lagging
 - **The limits of time** in the tests were set for emulation. A test that passes there and fails with KVM has found a race, which is the point of this stage: report it, change no limit.
 - `TestLabMountTwoGuestsThreeVMs` is in no script. It needs a fifth VM; the header of `three-nodes.sh` has the commands.
 
-**Step 9, the package.** It needs FreeBSD's `pkg` for Linux, which no package of Linux brings: build pkg 2.10 from its source (`libarchive-dev` and `libbsd-dev`, `./configure && make`;
+**Step 10, the package.** It needs FreeBSD's `pkg` for Linux, which no package of Linux brings: build pkg 2.10 from its source (`libarchive-dev` and `libbsd-dev`, `./configure && make`;
 the program is `src/pkg`). The checkout must be clean. The two VMs are used once:
 
 ```sh
@@ -222,6 +223,6 @@ Each line needs a driver with a review first. A takeover on the lab is [runbook 
 | `cb5`, S02 | `TestLabRollbackThreeVMs` (`takeover.sh`) | Any driver, and the takeover of runbook 06 |
 | `br3`, owners on different guests | Not started. Nearest: `MEM=3072 tools/cloud/rows.sh ThreeVolumes` | `8r3` first, then the test itself |
 | `jr3`, R and F as one suite | Not started. Nearest: `tools/cloud/rows.sh` | `205` and `br3` first |
-| `aw3`, transactions | Not started; only a [plan](../../../tools/lab/native-txn-plan.md), never run | `jr3`, `r15` and `u15` first |
-| `u15`, transactions on real FUSE | Not started | `r15` first, and Linux in a VM before FreeBSD |
+| `aw3`, transactions | As `u15`; an older [plan](../../../tools/lab/native-txn-plan.md) was never run | `jr3` first |
+| `u15`, transactions beside real mounts, one volume | `tools/cloud/transactions.sh` (stage 1 with KVM first): `TestTransactionSuiteThreeVMs`, and `TestLabTakeoverMountTransactionsThreeVMs` in `takeover.sh` | A part `transactions` in the lab's window driver: an [empty lab volume](../../../TODO.md#r15-transactions-permissions-locks-and-handles-in-the-file-service) for each run, `all_origin_transactions` on all three nodes, a client with mounts at A and at C, `cmd/hfs-mount-ops` on it, and `homelabfs transaction` as the daemon's user at A. For the takeover the program of runbook 06 |
 | `sr3`, emergency, membership, operations | Not started. The security rows: `tools/cloud/security-suite.sh`; on the real mesh only [runbook 05](05-mesh.md) | `jr3`, `nr3`, `or3`, `pr3` and `rr3` first; a fourth node for M01. The cases for a [later version](../../../TODO.md#6-a-later-version) stay "not run" |

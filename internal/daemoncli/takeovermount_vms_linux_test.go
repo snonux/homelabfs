@@ -12,9 +12,11 @@ import (
 // one that fails, or shows, if it is done twice or told as not done: a folder, a new file that must not exist, a rename, a removal, and a
 // line behind the others in a log. The slowest round is the one that waited for the takeover. With a third argument the daemon at the mount
 // starts again: a call that waited for that may be told of what it did itself (Lab-mount.md, "Over a takeover"). It says TWICE then and goes on.
-// rounds reads over that line, so only a person who looks at the output sees how often it was.
+// rounds reads over that line, so only a person who looks at the output sees how often it was. ROUND_TIMES makes the files smaller and ROUND_PAUSE the
+// rounds rarer, for a volume that keeps the room of a removed file.
 const labRounds = `import os, sys, time
 d, stop = sys.argv[1:3]
+times, pause = int(os.environ.get("ROUND_TIMES", "400")), float(os.environ.get("ROUND_PAUSE", "0"))
 def once(f, *a):
     start = time.time()
     try:
@@ -34,14 +36,15 @@ n = 0
 while not os.path.exists(stop):
     start = time.time()
     once(os.mkdir, d + "/dir")
-    put(d + "/new", os.O_EXCL, (b"round %d " % n) * 400)
+    put(d + "/new", os.O_EXCL, (b"round %d " % n) * times)
     once(os.rename, d + "/new", d + "/saved")
     put(d + "/log", os.O_APPEND, b"%d\n" % n)
     once(os.rmdir, d + "/dir")
-    assert open(d + "/saved", "rb").read() == (b"round %d " % n) * 400, n
+    assert open(d + "/saved", "rb").read() == (b"round %d " % n) * times, n
     assert open(d + "/log").read() == "".join("%d\n" % i for i in range(n + 1)), n
     print("ROUND", n, "%.1f" % (time.time() - start), flush=True)
     n += 1
+    time.sleep(pause)
 print("ALL", n, flush=True)
 `
 
@@ -83,10 +86,17 @@ func (x *takeoverVMs) moreRounds(more int) {
 // roundsAtC forms the volume, writes a file through a mount at A, and starts the program of the Linux client in a hard mount at C.
 func roundsAtC(t *testing.T, more string) (x *takeoverVMs, c string) {
 	t.Helper()
+	return roundsAtCWith(t, more, "", func(c *Config) { c.AllOriginNamelessEnd = true }) // each round removes a file, and the volume has 64 KiB
+}
+
+// roundsAtCWith is roundsAtC with another setting, and with an environment of the program.
+func roundsAtCWith(t *testing.T, more, environment string, set func(*Config)) (x *takeoverVMs, c string) {
+	t.Helper()
 	x = newTakeoverVMsWith(t, func(c *Config, listen string) {
 		withVMTakeover(c, listen)
 		withLabMount(c, listen)
-		c.AllOriginNFSLabTakeover, c.AllOriginNamelessEnd = true, true // each round removes a file, and the volume has 64 KiB
+		c.AllOriginNFSLabTakeover = true
+		set(c)
 	}, false)
 	x.opened()
 	x.on(3, nil, "mkdir -p -m 700 "+x.dir)
@@ -94,7 +104,7 @@ func roundsAtC(t *testing.T, more string) (x *takeoverVMs, c string) {
 	x.on(3, nil, "mkdir "+a+"/through-a && echo of A >"+a+"/through-a/file && sync -f "+a+"/through-a/file && umount "+a)
 	x.newGuests()
 	x.put(3, "rounds.py", strings.NewReader(labRounds))
-	x.on(3, nil, "cd "+x.dir+" && mkdir "+c+"/work && : >rounds && { setsid nohup python3 rounds.py "+c+"/work "+x.dir+"/stop"+more+" >rounds 2>&1 </dev/null & }")
+	x.on(3, nil, "cd "+x.dir+" && mkdir "+c+"/work && : >rounds && { setsid nohup env "+environment+" python3 rounds.py "+c+"/work "+x.dir+"/stop"+more+" >rounds 2>&1 </dev/null & }")
 	x.moreRounds(5)
 	return x, c
 }
