@@ -101,7 +101,7 @@ type mountClient struct {
 func (c *mountClient) ask(what string, proc uint32, args []byte) []byte {
 	again := false
 	for c.t.Context().Err() == nil {
-		_ = c.rpc.conn.SetDeadline(time.Now().Add(30 * time.Minute)) // a change in doubt has no answer before the takeover
+		_ = c.rpc.conn.SetDeadline(time.Now().Add(time.Hour)) // a change in doubt has no answer before the takeover, and with -race all of that took half an hour (2027-01-01)
 		asked := time.Now()
 		body, err := c.rpc.call(100003, 3, proc, args)
 		if time.Since(asked) > 5*time.Second {
