@@ -167,7 +167,15 @@ func TestReview9fAnAnswerBesideANewSession(t *testing.T) {
 
 // PUBLISHED of a write of each node is lost, and all nodes agree on a start above it. Also in the second life, whose generations have a base.
 func TestReview9fAStartAboveEachNodesWrite(t *testing.T) {
-	w := newBelowWorld(t, 9630, 24)
+	startAboveEachNodesWrite(t, newBelowWorld(t, 9630, 24))
+}
+
+// The same with both keys: A keeps the three answers for as long as they are awaited, and all behind them, and lets them go then.
+func TestAnAwaitedAnswerStays(t *testing.T) {
+	startAboveEachNodesWrite(t, newNamedWorld(t, 9631, 24, 200))
+}
+
+func startAboveEachNodesWrite(t *testing.T, w *cutWorld) {
 	edit := w.edit
 	w.edit = func(m int, s *startsConfig) { edit(m, s); s.frames = 1 }
 	for life := range 2 {
@@ -214,6 +222,15 @@ func TestReview9fAStartAboveEachNodesWrite(t *testing.T) {
 			if !w.sessionReady(w.net.b.sessions[[2]int{roleA, role}]) {
 				t.Errorf("life %d: no session with node %d: %v", life, role, w.net.carriers[roleA].LastError())
 			}
+		}
+		if w.authority.NamesObjects() {
+			left := func() int { return len(cl.published.serials) }
+			if cl.published.complete(next.Serial-1) == nil {
+				t.Errorf("life %d: the last awaited answer went", life)
+			}
+			w.known(4)
+			w.until("the end of the answers that all have", func() bool { return left() < 12 && cl.published.PublishedBelow() > next.Serial })
+			t.Logf("life %d: %d answers left", life, left())
 		}
 		if life == 0 {
 			w.stop2()

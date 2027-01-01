@@ -20,7 +20,7 @@ type ledger struct {
 	ids     []RecoveryIdentity   // by ID
 	objects []RecoveryAllocation // by object; the baseline's own have no claim
 	tops    *record.Operations   // nil without rows
-	entered int                  // with rows: the IDs that this view entered itself
+	entered int                  // with rows: the changes of this view whose answer A keeps (Answers), and those since
 }
 
 // Bytes of one ID and one object together, for the arena: in the ledger, in the copy
@@ -57,6 +57,20 @@ func (l *ledger) find(id fsapi.UUID) (int, bool) {
 
 func (l *ledger) findObject(id fsapi.ObjectID) (int, bool) {
 	return slices.BinarySearchFunc(l.objects, id, func(e RecoveryAllocation, id fsapi.ObjectID) int { return compareObject(e.Object, id) })
+}
+
+// Answers is how many of the changes of this view A still keeps an answer for, which is what bounds them with rows (operations). The caller
+// has A's stream lock, so none is on its way from here to that table but the open one.
+func (s *Store) Answers(kept int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ledger.tops == nil {
+		return
+	}
+	if s.pending != nil || s.transaction != nil {
+		kept++
+	}
+	s.ledger.entered = kept
 }
 
 // state is 0 for an ID that was never reserved, 1 for a reserved one, 2 for one with a
@@ -123,7 +137,8 @@ func (l *ledger) use(object fsapi.ObjectID, claim fsapi.UUID) {
 func (l *ledger) full(limit int) bool { return l.operations() >= limit || len(l.objects) >= limit }
 
 // ledgerFull is ledger.full and, with rows, whether the files have limit objects: the next view has them all in its
-// baseline, and would not open with more.
+// baseline, and would not open with more. A delete is refused then too, which alone could give room. The room of the view's memory is full long
+// before: a daemon's view has 512 KiB at the most, and an object takes over 1 KiB there.
 func (s *Store) ledgerFull(limit int) bool { return s.ledger.full(limit) || s.objects() >= limit }
 
 // objects is how many objects count against the limit. With rows those that ended do not: their operations are in the rows.
@@ -138,7 +153,7 @@ func (s *Store) objects() (n int) {
 }
 
 // operations is what counts of the IDs against the limit: each one, and with rows the rows, or those that came since the
-// view was made, whichever is more. The latter is for what A has in memory for each of them (normalnode/answers.go).
+// view was made and whose answer A still keeps (Answers), whichever is more. The latter is for that memory (normalnode/answers.go).
 func (l *ledger) operations() int {
 	if l.tops == nil {
 		return len(l.ids)
