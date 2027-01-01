@@ -172,7 +172,7 @@ func (x *takeoverVMs) forms(a record.NormalAuthority) {
 
 func (x *takeoverVMs) launches(m int, client bool) {
 	x.t.Helper()
-	x.daemon = "env " + vmDaemon + "=1 "
+	x.daemon = x.as() + "env " + vmDaemon + "=1 "
 	if x.memory != "" {
 		x.daemon += memoryLimitName + "=" + x.memory + " "
 	}
@@ -189,7 +189,7 @@ func (x *takeoverVMs) fence() string { return x.dir + "/fence" }
 // the host started it before it knew which node lives there: on a real host too, the enrolment needs a guest that runs.
 func (x *takeoverVMs) handsIn(m int) {
 	x.t.Helper()
-	x.on(m, nil, "mkdir -m 700 "+x.fence()+" "+x.dir+"/guest")
+	x.on(m, nil, "mkdir -m 700 "+x.fence()+" "+x.dir+"/guest"+x.given(x.fence()+" "+x.dir+"/guest"))
 	x.put(m, "fence/allowlist", bytes.NewReader(x.fences.Allowlist()))
 	x.on(m, nil, "mount -t tmpfs tmpfs "+x.dir+"/guest")
 	target, err := x.fences.Target(x.names[m])
@@ -303,7 +303,7 @@ func (x *takeoverVMs) buildDaemon() {
 // lag is the status of node m. No command asks for it, so the script speaks with the socket, as an operator has to.
 func (x *takeoverVMs) lag(m int) (admin.ReplicationLag, error) {
 	x.t.Helper()
-	out, err := x.try(m, nil, `echo '{"version":1,"operation":"replication-lag"}' | nc -N -U `+x.dir+"/control/"+serveAdminSocket)
+	out, err := x.try(m, nil, `echo '{"version":1,"operation":"replication-lag"}' | `+x.as()+`nc -N -U `+x.dir+"/control/"+serveAdminSocket)
 	var r admin.Response
 	if err == nil {
 		err = json.Unmarshal(out, &r)

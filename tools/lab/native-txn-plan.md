@@ -1,6 +1,9 @@
 # Native multi-mount transaction lab plan (SN25, not executed)
 
 Status: plan and driver skeleton only, 2026-12-13. **Nothing here has run.**
+Outdated since 2026-12-31: the guest path is NFS, and task u15 runs these cases beside real
+NFS mounts of one volume with `tools/cloud/transactions.sh`. Kept as history.
+
 The FUSE and VM runs are the W8 gate of the layer-3 plan. The plan is not
 approved: running it needs the owner's explicit approval of a disruptive VM
 window (AGENTS.md). The standing approval for routine verification batches does

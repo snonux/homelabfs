@@ -303,6 +303,7 @@ type rpcClient struct {
 	conn net.Conn
 	r    *bufio.Reader
 	xid  uint32
+	as   *fsapi.Cred // the user of each call; nil is the one of this process
 }
 
 func dialRPC(t *testing.T, addr string) *rpcClient {
@@ -330,9 +331,13 @@ func (c *rpcClient) call(prog, vers, proc uint32, args []byte) ([]byte, error) {
 	c.xid++
 	cred := be32(nil, 0)                         // stamp
 	cred = opaque(cred, []byte("hfs-nfs5-test")) // machine name
-	cred = be32(cred, uint32(os.Geteuid()))      // uid
-	cred = be32(cred, uint32(os.Getegid()))      // gid
-	cred = be32(cred, 0)                         // no groups
+	as := fsapi.Cred{UID: uint32(os.Geteuid()), GID: uint32(os.Getegid())}
+	if c.as != nil {
+		as = *c.as
+	}
+	cred = be32(cred, as.UID)
+	cred = be32(cred, as.GID)
+	cred = be32(cred, 0) // no groups
 	msg := be32(nil, c.xid)
 	msg = be32(msg, 0) // CALL
 	msg = be32(msg, 2) // RPC version

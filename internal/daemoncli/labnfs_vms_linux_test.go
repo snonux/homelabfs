@@ -116,13 +116,15 @@ func (v *labVMs) homelabfs(m int, args string) []byte {
 	return v.on(m, nil, v.program()+args)
 }
 
-// program is how a shell of root on a VM starts homelabfs as the daemon's user, as this
-// very process: chroot to / only changes the user.
-func (v *labVMs) program() string {
+// program is how a shell of root on a VM starts homelabfs as the daemon's user.
+func (v *labVMs) program() string { return v.as() + v.dir + "/homelabfs " }
+
+// as starts a program as the daemon's user and as this very process: chroot to / only changes the user.
+func (v *labVMs) as() string {
 	if v.user == "" {
-		return v.dir + "/homelabfs "
+		return ""
 	}
-	return "chroot -u " + v.user + " -g " + v.user + " / " + v.dir + "/homelabfs "
+	return "chroot -u " + v.user + " -g " + v.user + " / "
 }
 
 func (v *labVMs) address(m int) string { return v.addresses[m] }
