@@ -43,6 +43,11 @@ func readStatus(raw []byte) (admin.ReplicationLag, error) {
 	return *r.ReplicationLag, nil
 }
 
+// Holds says what the status of the daemon at node has against the claim that both others have all that it wrote. Nothing is what it has to be.
+func Holds(lag admin.ReplicationLag, node string, others []string) []string {
+	return lookAt(lag, node, others).holds
+}
+
 // lookAt judges the status of the daemon at node, whose frames both others have to have. What it does not know holds the drain up.
 func lookAt(lag admin.ReplicationLag, node string, others []string) look {
 	l := look{passes: lag.Passes}

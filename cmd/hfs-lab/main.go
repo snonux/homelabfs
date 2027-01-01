@@ -11,6 +11,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal"
 	"git.buetow.org/homelabfs/internal/labrunner"
+	"git.buetow.org/homelabfs/internal/labrunner/canary"
 	"git.buetow.org/homelabfs/internal/labrunner/powercycle"
 )
 
@@ -24,6 +25,8 @@ func main() {
 	run := labrunner.CLI
 	if len(os.Args) > 1 && (strings.HasPrefix(os.Args[1], "power-") || strings.HasPrefix(os.Args[1], "node-")) {
 		run = powercycle.CLI
+	} else if len(os.Args) > 1 && strings.HasPrefix(os.Args[1], "canary-") {
+		run = canary.CLI
 	}
 	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "hfs-lab:", err)

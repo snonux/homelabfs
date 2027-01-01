@@ -2,18 +2,21 @@ package daemoncli
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
-// Four admitted nodes, of which D (daemon 3) has no copy of the volume (docs/design/Fourth-node.md, slice 1). Its writes are on its own disk and in
-// A's memory when they are acknowledged, as those of C, and go to the three copies. It keeps no copy of anybody's journal.
+// Four admitted nodes, of which D (daemon 3) has no copy of the volume (docs/design/Fourth-node.md, slice 1). Its writes are on its own disk, in
+// A's memory and on the disk of B or C when they are acknowledged, and go to the three copies. It keeps no copy of anybody's journal.
 func TestTheFourthNodeWritesAndReads(t *testing.T) {
 	s := newClientClusterOf(t, 4)
 	s.run(retentionServeOptions)
@@ -77,7 +80,7 @@ func TestTheFourthNodeGoesAway(t *testing.T) {
 	}
 }
 
-// B goes away: D goes on as C does, since A's memory and the writer's disk hold a write.
+// B goes away: D goes on as C does, since C's disk holds its writes too.
 func TestTheFourthNodeWithoutB(t *testing.T) {
 	s := newClientClusterOf(t, 4)
 	s.run(retentionServeOptions)
@@ -159,24 +162,78 @@ func TestAuthorityFirstOfFourNodes(t *testing.T) {
 	s.await("four daemons ready", s.allReady)
 	s.await("A has every report", func() bool { return s.serves[0].node.Replication().FirstWriteWait() == nil })
 	c := &catchUpCluster{serveCluster: s}
+	c.secondDisk()
 	c.must(3, createCommand(c.root(3), "of D"))
 }
 
 // What does not know a fourth node is refused with its key.
 func TestTheKeysThatFourNodesCannotHave(t *testing.T) {
-	if err := checkFourthKeys(Config{AllOriginClientIO: true, AllOriginRetention: true}); err != nil {
-		t.Fatal(err)
+	for _, c := range []Config{
+		{AllOriginClientIO: true, AllOriginRetention: true},
+		{AllOriginTakeover: true, AllOriginRetirement: true, AllOriginCheckpoints: true, AllOriginNamelessEnd: true},
+	} {
+		if err := checkFourthKeys(c); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for name, c := range map[string]Config{
-		"all_origin_nfs_lab ":       {AllOriginNFSLab: true},
-		"all_origin_nfs_lab_mount ": {AllOriginNFSLabMount: true},
-		"all_origin_retirement ":    {AllOriginRetirement: true},
-		"all_origin_checkpoints ":   {AllOriginCheckpoints: true},
-		"all_origin_transactions ":  {AllOriginTransactions: true},
-		"all_origin_takeover ":      {AllOriginTakeover: true},
+		"all_origin_nfs_lab ":        {AllOriginNFSLab: true},
+		"all_origin_nfs_lab_mount ":  {AllOriginNFSLabMount: true},
+		"all_origin_retirement ":     {AllOriginRetirement: true},
+		"all_origin_checkpoints ":    {AllOriginCheckpoints: true},
+		"all_origin_transactions ":   {AllOriginTransactions: true, AllOriginTakeover: true},
+		"all_origin_restored ":       {AllOriginRestored: true, AllOriginTakeover: true},
+		"all_origin_replica_resync ": {AllOriginReplicaResync: true, AllOriginTakeover: true},
 	} {
 		if err := checkFourthKeys(c); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// A write of D is acknowledged only once B or C has it on its disk: then no takeover needs D's disk for it (normalnode, second_disk.go).
+func TestTheFourthNodeWaitsForASecondDisk(t *testing.T) {
+	s := newClientClusterOf(t, 4)
+	opts := retentionServeOptions
+	opts.tick = time.Second // a write that waits for a tick shows in the time
+	s.run(opts)
+	root := s.root(3)
+	s.must(3, createCommand(root, "first"))
+	choices := func(m int) (n int) {
+		for _, raw := range s.framesOf(m, s.own(3)) {
+			if ref, err := record.NormalReference(raw); err != nil {
+				t.Fatal(err)
+			} else if ref.Kind == record.NormalChoiceKind {
+				n++
+			}
+		}
+		return n
+	}
+	var took time.Duration
+	for i := range 10 {
+		began := time.Now()
+		s.must(3, createCommand(root, "f"+itoa(i)))
+		took += time.Since(began)
+		if has := max(choices(1), choices(2)); has != i+2 {
+			t.Fatalf("write %d of D was acknowledged, and B and C have %d choices", i+2, has)
+		}
+	}
+	t.Logf("ten writes of D took %v", took)
+	if took > 10*opts.tick/2 {
+		t.Error("each waited for a tick")
+	}
+	s.stopOne(1)
+	s.must(3, createCommand(root, "without B"))
+	s.stopOne(2)
+	// It asks for no slot then, which would stop the others.
+	s.await("the end of the sessions with B and C", func() bool {
+		r := s.serves[3].node.Replication()
+		return !r.SessionReady(s.session(3, 1)) && !r.SessionReady(s.session(3, 2))
+	})
+	if _, err := s.call(3, clientRoot, createCommand(root, "without both")); !errors.Is(err, fsapi.Unavailable) {
+		t.Fatalf("without a second disk: %v", err)
+	}
+	if w := s.serves[0].node.Replication().SlotWait(); w != nil {
+		t.Errorf("A waits for %v", w)
 	}
 }

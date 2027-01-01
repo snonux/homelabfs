@@ -3,6 +3,7 @@ package powercycle
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -68,6 +69,38 @@ type State struct {
 	Notes    []string         `json:"notes,omitempty"`
 	// Done is there once the last look of STOPPED or SERVING has passed.
 	Done bool `json:"done,omitempty"`
+}
+
+// ReadState is the state in dir, for a tool that reports on a run and does nothing to it. One of another version is refused: what it says elsewhere
+// would be missed.
+func ReadState(dir string) (s State, err error) {
+	path := filepath.Join(dir, "power.json")
+	if err := labrunner.ReadJSON(path, &s); err != nil {
+		return State{}, err
+	}
+	if s.Version != stateVersion {
+		return State{}, fmt.Errorf("%s has version %d, and this build reads %d", path, s.Version, stateVersion)
+	}
+	return s, nil
+}
+
+// Drain says whether the drain of every volume was complete, and why the stop was no clean one all the same.
+func (s State) Drain() (all bool, unclean []string) {
+	all = len(s.Parts) != 0
+	for _, id := range slices.Sorted(maps.Keys(s.Parts)) {
+		part := s.Parts[id]
+		if part == nil {
+			all = false
+			continue
+		}
+		all = all && part.Cut != nil && len(part.Unclean) == 0
+		for _, text := range part.Unclean {
+			if !slices.Contains(unclean, text) {
+				unclean = append(unclean, text)
+			}
+		}
+	}
+	return all, unclean
 }
 
 // ErrOther is a state that belongs to another manifest.

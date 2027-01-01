@@ -31,7 +31,7 @@ func checkSync(q fsapi.Command) error {
 func (c *Client) syncCall(call clientCall) fsapi.Result {
 	ctx, cancel := context.WithTimeout(c.ctx, c.timeout)
 	defer cancel()
-	if c.syncs >= c.barrierLimit {
+	if c.syncs.Load() >= int64(c.barrierLimit) {
 		return failed(fsapi.Busy)
 	}
 	mode := call.command.Durability
@@ -74,7 +74,7 @@ func (c *Client) syncBarrier(ctx context.Context, scope origin.BarrierScope, d *
 	if c.current(h) != nil || ctx.Err() != nil {
 		return failed(fsapi.Unavailable)
 	}
-	c.syncs++
+	c.syncs.Add(1)
 	if _, err := o.SubmitBarrier(sending(ctx), id, scope); err != nil {
 		if d != nil {
 			d.lost = syncLost(err)

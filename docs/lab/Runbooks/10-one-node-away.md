@@ -1,4 +1,4 @@
-# Runbook 09: take one node out for maintenance and bring it back
+# Runbook 10: take one node out for maintenance and bring it back
 
 > **What:** the drill on real hosts: each of the three guests goes down once, one behind the other, and a client writes meanwhile.
 > **When:** once runbook 08 has passed on the same hosts; for an agent that has only this repository.

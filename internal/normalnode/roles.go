@@ -115,6 +115,8 @@ type RoleConfig struct {
 	// rights makes the rights of this launch under an authority. Nil, the default: no takeover
 	// can stop the roles (ReplicationConfig.Takeover), and no role asks for one.
 	rights func(record.NormalAuthority, record.Hash) ([]*fence.Participant, error)
+	// successors: a takeover can end an authority here, and it rests on what second_disk.go says.
+	successors bool
 	// Resync lets this node take part in a resync that an operator asks for
 	// (CatchUp.RequestResync; Checkpoints E3 and E5, "Policy driver"): A writes the policies, every
 	// replica serves the checkpoint that it has, and a replica that A's policy names fetches and
@@ -208,9 +210,9 @@ type roleState struct {
 	// producer writes checkpoints beside the clients (client_checkpoint.go), or nil. A full
 	// view and the status ask it how its last pass ended.
 	producer atomic.Pointer[checkpointer]
-	// ids are those of this node's changes on a volume with transactions, and phaseIDs those of its service of
-	// transactions, which A's ledger never sees: in one row they would be gaps there.
-	ids, phaseIDs operationIDs
+	// ids are those of this node's changes on a volume with transactions. The phases of transactions have random ones: a successor
+	// asks for some again behind later ones, so no row could hold them.
+	ids operationIDs
 
 	mu      sync.Mutex
 	closure *closure             // A's closure state of the last built authority
@@ -232,6 +234,8 @@ type roleState struct {
 	keptRuns atomic.Pointer[record.Hash]
 	// evidence is that authority too, once the store has its evidence, and the start that this names. keptRuns waits for that start.
 	evidence atomic.Pointer[namedStart]
+	// catchUp is the service of this node, nil without one (second_disk.go).
+	catchUp atomic.Pointer[CatchUp]
 }
 
 // boundOrigin is this node's origin for one installed authority, bound to

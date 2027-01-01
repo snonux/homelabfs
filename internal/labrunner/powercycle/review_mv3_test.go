@@ -193,7 +193,7 @@ func TestReviewMV3WhatTheStatusSaysOfEarlierJournals(t *testing.T) {
 
 func TestReviewMV3SlipsThatPass(t *testing.T) {
 	for _, argv := range [][]string{{"/usr/bin/ssh", "a", "pkill -9 homelabfs"}, {"/usr/bin/killall", "-9", "homelabfs"}, {"/bin/umount", "--force", "/x"}, {"/bin/umount", "--lazy", "/x"}} {
-		if checkCommand(argv) == nil {
+		if CheckCommand(argv) == nil {
 			t.Errorf("%q passes", argv)
 		}
 	}

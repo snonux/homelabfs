@@ -308,17 +308,10 @@ func (r *Runner) against(looks map[string]look) (out []string) {
 
 // report is how the call ended, with a last look at every target.
 func (r *Runner) report(ctx context.Context, last Phase, err error) (Report, error) {
-	behind := !slices.Contains([]Phase{Planned, Quiescing, Draining}, r.Phase)
-	var unclean []string
+	behind, unclean := r.Drain()
+	behind = behind && !slices.Contains([]Phase{Planned, Quiescing, Draining}, r.Phase)
 	roles := map[string]map[string]string{}
 	for _, m := range r.Manifest.views() {
-		part := r.Parts[m.Volume]
-		behind = behind && part.Cut != nil && len(part.Unclean) == 0
-		for _, text := range part.Unclean {
-			if !slices.Contains(unclean, text) {
-				unclean = append(unclean, text)
-			}
-		}
 		if r.Manifest.Maintain != "" && r.Phase != Planned {
 			s, p, t := roleNow(m, r.Phase)
 			roles[m.Volume] = map[string]string{Sequencer: s.Name, Partner: p.Name, Third: t.Name}

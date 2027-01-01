@@ -1,7 +1,7 @@
 # One node away while the others serve: `hfs-lab node-down` and `node-up`
 
 > **What:** the harness for the maintenance of one node of three: it gives the node's role away, stops its daemon and its guest in order, and brings the node back whole, while the other two serve; for disposable volumes only.
-> **When:** before a guest or a host goes down for a while on purpose, and before you change that harness. On real hosts: [runbook 09](lab/Runbooks/09-one-node-away.md). To switch all off: [the power-off](Power-cycle-harness.md).
+> **When:** before a guest or a host goes down for a while on purpose, and before you change that harness. On real hosts: [runbook 10](lab/Runbooks/10-one-node-away.md). To switch all off: [the power-off](Power-cycle-harness.md).
 > **Sections:** State; Which node, and what its users see; What it does; The manifest; The next node; Several volumes; How a call ends; Decided; Not shown.
 
 ## State

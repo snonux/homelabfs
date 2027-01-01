@@ -138,7 +138,7 @@ func (f *Fold) Leave(ctx context.Context) (Inherited, error) {
 		state.Identities[i].State = 3 // also one that no grant ever used: it has no slot, and gets none
 	}
 	in := Inherited{Files: files, Identities: state.Identities, Used: state.Used, Allocations: state.Allocations, NamelessEnd: s.config.NamelessEnd}
-	known, err := restoreLedger(in.state(), nil, s.config.Limits)
+	known, err := restoreLedger(in.state(), nil, s.config.Limits, s.config.namesObjects())
 	if err != nil {
 		return Inherited{}, err
 	}

@@ -28,6 +28,9 @@ var (
 // (docs/spec/Transactions/22-removed-files.md). Then the operations alone keep the ID of an ended object from coming again.
 func (c Config) namesObjects() bool { return c.NamelessEnd && c.Authority.NamesObjects() }
 
+// NamesObjects is record.NormalAuthority.NamesObjects of the view's authority, if the view does so.
+func (s *Store) NamesObjects() bool { return s.config.namesObjects() }
+
 // CheckObjectNames holds the objects that op makes to that rule.
 func CheckObjectNames(op storage.Operation) error {
 	for _, c := range op.Objects {

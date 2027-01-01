@@ -32,3 +32,17 @@ By reading only: to be merged, with conditions. All are met.
 | 4 | Beside an authority elsewhere a key with a similar name was opened | Skipped |
 | 5 | `TestEveryMarkIsKnown` does not see a higher version of a known mark | It does for marks with the version in the eighth byte, and says what it misses |
 | 6 | Four sentences said more than the code does | Corrected |
+
+## The way back, and with transactions
+
+By reading only, of the page and the two tests that came later the same day (no product code). All are met.
+
+| # | Finding | Now |
+|---|---|---|
+| 1 | With transactions B's daemon, which has the only other copy of A's last work, was ended before anybody knew that the file of A's disk is good | The command has to end with 0 and both copies to be the same first; if not, a takeover without `--cold` is the way out. What a disk that was set back leaves open is said |
+| 2 | The fallback to an old build from before PR 178 needs the guests started again in step 5 too | Said at each place |
+| 3 | `OLDER_BUILD` is refused only if the newer build leads | Said; the operator looks at it |
+| 4 | A's daemon could start by itself at the next boot, the owner of the file was missing, and so was the bound while the third node is away | Said |
+| 5 | The way back with transactions was told too shortly, and A's node is no full trial: C's has files that A's has not | It refers to the same steps; C's start is the second trial |
+| 6 | Three sentences were false with transactions, also that there is a set to go back to | Corrected |
+| 7 | The tests read the number of rounds at the new mount and did not compare it, and did not look for the line of the gate at each start | They do |

@@ -13,10 +13,12 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
-func testAllowlist(t *testing.T) []byte {
+func testAllowlist(t *testing.T) []byte { return testAllowlistOf(t, codec.EnrolledNames) }
+
+func testAllowlistOf(t *testing.T, names []string) []byte {
 	t.Helper()
 	a := codec.Allowlist{HostKeySHA256: record.Hash{1}, Datastore: codec.Datastore, Root: codec.DatastoreRoot, AttestationKey: [32]byte{2}}
-	for i, name := range codec.EnrolledNames {
+	for i, name := range names {
 		n := byte(i + 1)
 		a.Targets = append(a.Targets, codec.EnrolledTarget{Name: name, VM: record.UUID{1, n}, Node: record.UUID{2, n}, Cluster: record.UUID{3},
 			ConfigPath: "/zroot/bhyve/homelabfs-lab/" + name + "/" + name + ".conf", ConfigSHA256: record.Hash{n},
@@ -135,7 +137,12 @@ func TestInstallationCheck(t *testing.T) {
 		change func(*installation)
 		want   []string
 	}{
-		"complete":            {func(*installation) {}, nil},
+		"complete": {func(*installation) {}, nil},
+		"the guest of a fourth node, which this host has not": {func(i *installation) {
+			for _, d := range []string{i.dir, i.copyDir} {
+				i.replace(d+"/allowlist.bin", testAllowlistOf(t, codec.AllowedNames), 0o400)
+			}
+		}, []string{"records: allowlist"}},
 		"root mode":           {func(i *installation) { chmod(t, i.dir, 0o750) }, []string{"store: root directory", "records: readable"}},
 		"directory mode":      {func(i *installation) { chmod(t, i.dir+"/audit", 0o755) }, []string{"store: directory audit"}},
 		"directory missing":   {func(i *installation) { move(t, i.dir+"/attest") }, []string{"store: directory attest", "records: readable"}},

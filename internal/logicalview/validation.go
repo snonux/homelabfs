@@ -34,7 +34,7 @@ func (s *Store) validateStage(ctx context.Context, g Stage) error {
 	if s.closed || s.pending != nil || s.transaction != nil || s.selected != s.visible {
 		return fsapi.Busy
 	}
-	if len(s.ledger.ids) >= l.ledger() && s.ledger.state(g.Claim) == 0 {
+	if s.ledger.operations() >= l.ledger() && s.ledger.state(g.Claim) == 0 {
 		return fsapi.NoSpace
 	}
 	if len(s.claims) >= l.Claims || len(s.versions) >= l.Versions {

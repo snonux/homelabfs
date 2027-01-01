@@ -206,6 +206,9 @@ func TestLabTakeoverMountTransactionsThreeVMs(t *testing.T) {
 		}
 		return got
 	}
+	for range 5 { // the volume would be full by now without the second key
+		x.moreRounds(7)
+	}
 	first := commits(0, 1, admin.TransactRename, "/through-a", "/moved")
 	if got := string(x.on(3, nil, "cat "+c+"/moved/file && ls "+c)); got != "of A\nmoved\nwork\n" {
 		t.Errorf("behind the first transaction: %q", got)
