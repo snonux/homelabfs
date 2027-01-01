@@ -49,6 +49,8 @@ What makes it safe is that **an ID gives no right**. Each right belongs to a lau
 
 **Why what is brought changes no survey.** Behind the report of a node only a recovery writes (kinds 17, 10 and 18). Such a frame is no work and no conflict (`survey.EndsOfCopies`), so a copy may have it at any time, and each later attempt finds the same work as without it.
 
+**What the promise names binds no new disk either.** Each report has the promise of its attempt in it, and [`Exclusions`](07-rc09-rc12-rc01-promise-store.md#t2-exclusions) there proves nothing. Under a successor that never served it is the first frame of a journal of C itself, and up to `S2` nobody has a copy of it. So a survey takes no end of a journal from it (`sayings.promise`), as it never took one from a certificate there: only if the journal has such a frame, it has to be that one. Until this was so, a loss of C's disk between `S1` and the copies of `S2` left the report of A naming what no disk had, and each later takeover ended `QUARANTINED(contradiction:0)`.
+
 An answer or a promise that cannot be read refuses the fill. An *older* disk of C is refused if A or B knows an attempt that it does not know: there can be a newer one, which would be the one to fill. If there is none for good, C gets a new one. An older disk that knows the attempt and lacks the promise gets it too.
 
 ## Behind the commit

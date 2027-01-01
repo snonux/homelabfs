@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
 // emptyDisk gives node m a new, empty disk. Its daemon is down.
@@ -89,13 +91,19 @@ func TestTheDiskIsLostAgain(t *testing.T) {
 	for _, x := range []struct {
 		name, step string
 		filled     bool
-	}{{"C2", "C2", false}, {"S2", "S2", false}, {"filled", "C1", true}} {
+		// at A: behind its S1 the report of A names the first frame of C, of which nobody has a copy yet.
+		atA bool
+	}{{"C2", "C2", false, false}, {"S1", "S1", false, true}, {"S2", "S2", false, false}, {"filled", "C1", true, false}} {
 		t.Run(x.name, func(t *testing.T) {
 			l := unserved(t)
 			if x.filled {
 				l.fillsAt(2, 0)
 			}
-			dead := l.risesUntil(2, 52, x.step)
+			var at fsapi.UUID
+			if x.atA {
+				at = l.node(0)
+			}
+			dead := l.risesUntilAt(2, 52, x.step, at)
 			l.settled2(2)
 			if x.filled {
 				l.hasFloors(2, l.named2())
