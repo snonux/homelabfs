@@ -224,7 +224,10 @@ credentials and original durable origin, and return one immutable terminal resul
 canonical `StableResult` bytes in addition to the independently checked semantic
 projection; later receipts cannot change their decision/result bytes. Actual
 certificate authority remains the adapter validator's obligation. A changed
-original receives conflict. Successful writes compare their actual
+original receives conflict. `ObjectUnknown` is for an adapter that is not told which
+object a committed call was about, as a kernel does not say of a rename or a removal:
+any object that the rest of the history allows then explains the reply. It is refused
+for a creation, for an anchored call and for any other status. Successful writes compare their actual
 returned byte count and selected offset with an independently computed prefix;
 unknown writes may have committed any short prefix, the entire input, or nothing.
 An actually observed protected aborted result establishes no effects, including

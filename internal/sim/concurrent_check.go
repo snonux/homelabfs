@@ -378,6 +378,9 @@ func validateConcurrentTrace(t ConcurrentTrace) ([]concurrentEvent, error) {
 			if call.Returned < call.Invoked || call.Returned == 0 {
 				return nil, fmt.Errorf("response outside call interval")
 			}
+			if call.Reply.ObjectUnknown && (call.Reply.Status != "committed" || call.Reply.Object != (fsapi.ObjectID{}) || call.Intent.Kind == "create" || call.Intent.Kind == "mkdir" || call.Identity.Anchor.Valid()) {
+				return nil, fmt.Errorf("unknown object of a reply that names one or has none")
+			}
 			switch call.Reply.Status {
 			case "committed", "rejected", "conflict", "aborted":
 				event.end = call.Returned
