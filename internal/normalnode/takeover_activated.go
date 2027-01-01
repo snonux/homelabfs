@@ -56,7 +56,8 @@ func (r *nodeReport) active(ctx context.Context, what uint8, q record.ReportActi
 	if r.server == nil {
 		return out, endsHere("serve-not-built", ErrServeNotBuilt)
 	}
-	*r.handed = h // before the call: it can change the authority of this node and not come back
+	r.memory().disk = nil // the server reads the disk anew
+	*r.handed = h         // before the call: it can change the authority of this node and not come back
 	says, err := r.server.ServeSuccessor(ctx, h.is)
 	if errors.Is(err, ErrServeNotBuilt) {
 		return out, endsHere("serve-not-built", err)

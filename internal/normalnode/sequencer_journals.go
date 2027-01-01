@@ -339,6 +339,7 @@ func (n *Node) takeJournals(ctx context.Context, a record.NormalAuthority, hash 
 
 // takeJournals reads the whole file before anything of it is kept.
 func (r *nodeReport) takeJournals(ctx context.Context, hash record.Hash, file string) error {
+	r.memory().disk = nil // its look begins anew, and what an ask left is of another one
 	d := r.look(ctx)
 	if err := errors.Join(d.hangs, d.unknown); err != nil || d.busy {
 		return fmt.Errorf("%w: %w", ErrReportDisk, errors.Join(err, stillLooks(d.busy)))

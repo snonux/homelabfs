@@ -86,7 +86,7 @@ func (c *CatchUp) lookUnopened(ctx context.Context, a record.NormalAuthority, ha
 	d.readAll(ctx, hash)
 	c.compareWords(ctx, a, d)
 	if now, ok := c.still(); !ok || now != before {
-		*d.kept, *d = planKept{now: d.kept.now, span: d.kept.span}, clean // somebody may have written what was read here
+		*d.kept, *d = planKept{now: d.kept.now, span: d.kept.span, most: d.kept.most}, clean // somebody may have written what was read here
 		d.unknown = errLookedBeside
 	}
 }
