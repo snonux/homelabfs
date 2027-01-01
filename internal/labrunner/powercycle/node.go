@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 )
 
 // The phases of the maintenance of one node, in their order. PLANNED, QUIESCING, DRAINING, RECOVERING, OPENING and RETURNING are as in a power-off
@@ -109,11 +110,30 @@ func (r *Runner) plansOne(ctx context.Context) error {
 	for _, t := range r.Manifest.of(Guest) {
 		r.Now[t.Name] = r.Ran[t.Name]
 	}
-	movers := 0
-	for _, v := range r.Manifest.views() {
-		movers += len(v.movers())
+	return r.room(r.Manifest.closing()+r.Manifest.stopping(), "all of it, from the first client to the takeover,")
+}
+
+// closing is how long everything before the first stop of a daemon can take, and stopping what comes behind it: nothing ends without the time to have
+// its role given to another one, for until then the volume serves nobody.
+func (m Manifest) closing() (n int) {
+	for _, v := range m.views() {
+		n += len(v.movers())*m.Limits.Client + m.Limits.Drain
 	}
-	return r.room(movers*r.Manifest.Limits.Client, "to close the clients")
+	return n
+}
+
+func (m Manifest) stopping() (n int) {
+	idle := false
+	for _, v := range m.views() {
+		if n += m.Limits.Daemon; v.gone().Role != Third {
+			n += m.Limits.Daemon // the start of the takeover
+		}
+		idle = v.idle
+	}
+	if idle {
+		return n + m.Limits.Guest
+	}
+	return n + m.Limits.Recover
 }
 
 // isWhole is for one volume.
@@ -131,16 +151,60 @@ func (r *Runner) isWhole(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !r.takesOver() && found.ManifestVersion < 2 {
+	if !r.takesOver() && !found.TakenOver {
 		return fmt.Errorf("%w: no takeover ever gave the roles of this volume, and until then a second start of %s gets none: maintain another node first", ErrOperator, r.Manifest.gone().Name)
 	}
+	return r.noneIsIll(ctx)
+}
+
+// noneIsIll holds that no node has anything against it, and that both that stay would have a part in the takeover. The leader alone says nothing of
+// what stands against it at the other one, and that would show only once the node is down and nobody serves.
+func (r *Runner) noneIsIll(ctx context.Context) error {
 	if held := r.ill(ctx); len(held) != 0 {
 		return fmt.Errorf("%w: a node is not whole, so no other one goes: %v", ErrWaiting, held)
+	}
+	if !r.takesOver() {
+		return nil
+	}
+	leader := r.Manifest.leads()
+	for _, t := range r.Manifest.pair() {
+		if t.Node == leader.Node {
+			continue // roles has asked it
+		}
+		if err := r.couldTakeOver(ctx, t, takeover.BlockLostNode); err != nil { // B is the lost node, and a plan that is not made at A is about A
+			return err
+		}
 	}
 	return nil
 }
 
-// ill is what stands against taking a node away now, whatever the clients write meanwhile. The third node may have nothing to say of itself.
+// couldTakeOver holds that nothing stands against a takeover at t, but for these blocks, which are only about the names in the command. What passes by
+// itself, as a session that is new, gets a little time.
+func (r *Runner) couldTakeOver(ctx context.Context, t Target, names ...string) error {
+	var is error
+	_, err := r.until(ctx, r.left(r.Manifest.Limits.Observe), func() bool {
+		is = r.blocksNothing(ctx, t, names)
+		return !errors.Is(is, ErrWaiting)
+	})
+	return errors.Join(is, err)
+}
+
+func (r *Runner) blocksNothing(ctx context.Context, t Target, names []string) error {
+	p, failed, err := r.takeoverPlan(ctx, t)
+	if err != nil {
+		return err
+	}
+	if p.Found.Node != t.Node {
+		return fmt.Errorf("%w: the plan of %s is one of node %q", ErrOperator, t.Name, p.Found.Node)
+	}
+	against := slices.DeleteFunc(slices.Clone(p.Blocks), func(l admin.PlanLine) bool { return slices.Contains(names, l.Name) })
+	if len(against) != 0 || len(p.Blocks) == 0 && failed != nil {
+		return errors.Join(fmt.Errorf("%w: %s could have no part in a takeover: %+v", ErrWaiting, t.Name, against), failed)
+	}
+	return nil
+}
+
+// ill is what stands against taking a node away now, whatever the clients write meanwhile.
 func (r *Runner) ill(ctx context.Context) (held []string) {
 	for _, t := range r.Manifest.of(Daemon) {
 		lag, err := r.status(ctx, t)
@@ -148,23 +212,31 @@ func (r *Runner) ill(ctx context.Context) (held []string) {
 			held = append(held, t.Name+": it gives no status")
 			continue
 		}
-		holds := sick(lag)
-		if t.Role == Third {
-			holds = idle(lag)
-		}
-		for _, h := range holds {
+		for _, h := range r.illness(lag, t) {
 			held = append(held, t.Name+": "+h)
 		}
 	}
 	return held
 }
 
-// idle is what a status says against a node that only keeps copies, or might.
-func idle(lag admin.ReplicationLag) (holds []string) {
-	if len(lag.Disconnected)+lag.DisconnectedOmitted != 0 {
-		holds = append(holds, fmt.Sprintf("it has no session with %v and %d more", lag.Disconnected, lag.DisconnectedOmitted))
+// illness is what the status of t says against it, whatever goes on meanwhile. Only the node that is the third one now may be one that never leads
+// again in this launch.
+func (r *Runner) illness(lag admin.ReplicationLag, t Target) []string {
+	if r.isThird(t) && lag.Takeover != nil && lag.Takeover.Restart != "" {
+		its := *lag.Takeover
+		its.Restart = ""
+		lag.Takeover = &its
 	}
-	return append(holds, closed(lag)...)
+	holds := sick(lag)
+	if !lag.Enabled || lag.Stopped != "" {
+		holds = append(holds, "it delivers nothing: "+lag.Stopped)
+	}
+	return holds
+}
+
+func (r *Runner) isThird(t Target) bool {
+	_, _, third := roleNow(r.Manifest, r.Phase)
+	return t.Node == third.Node
 }
 
 // closed is what a status says against a node that goes on while another one is away.
@@ -209,6 +281,12 @@ func (r *Runner) drainsOne(ctx context.Context) error {
 	r.Cut = nil
 	if err := r.save(); err != nil {
 		return err
+	}
+	if t, now := r.Manifest.gone().Name, r.sameDaemons(ctx); now.gone[t] && len(now.run) == 2 && r.asked(Stop, t) { // no way back: it gets no role again
+		if err := r.unclean(t + " ended late, by a stop of an earlier call, and the drain behind that call was not complete"); err != nil {
+			return err
+		}
+		return r.leaves()
 	}
 	if err := r.quiescesOne(ctx); err != nil { // a client that came back
 		return err
@@ -274,14 +352,12 @@ func (r *Runner) reaches(ctx context.Context, daemons []Target, limit int) (cut 
 
 // lookAtOne is what t says of the journals of its own, and where they end. A third node that only keeps copies can have none.
 func (r *Runner) lookAtOne(lag admin.ReplicationLag, t Target) look {
-	l := look{passes: lag.Passes, owed: map[Tail]uint64{}}
-	if t.Role == Third {
-		l.holds = idle(lag)
-	} else {
-		l.holds = sick(lag)
-	}
+	l := look{passes: lag.Passes, owed: map[Tail]uint64{}, holds: r.illness(lag, t)}
 	at := map[string]bool{}
 	for _, e := range lag.Entries {
+		if e.State == "CONFLICT" || e.State == "LOST" { // else it is only behind, or about to be
+			l.holds = append(l.holds, fmt.Sprintf("journal %s at %s is %s", e.StreamJournal, e.ReplicaNode, e.State))
+		}
 		if e.StreamOrigin == t.Node {
 			at[e.ReplicaNode] = true
 		}
@@ -289,7 +365,7 @@ func (r *Runner) lookAtOne(lag admin.ReplicationLag, t Target) look {
 		l.owed[Tail{Origin: e.StreamOrigin, Journal: e.StreamJournal, At: e.ReplicaNode}] = e.OwedTail
 	}
 	for _, o := range r.Manifest.of(Daemon) {
-		if o.Node != t.Node && !at[o.Node] && (t.Role != Third || len(at) != 0) {
+		if o.Node != t.Node && !at[o.Node] && (!r.isThird(t) || len(at) != 0) {
 			l.holds = append(l.holds, "it names nothing that "+o.Node+" has of it")
 		}
 	}
@@ -324,7 +400,11 @@ func behind(ends, now map[string]look) (held []string) {
 }
 
 // stopsNode ends the daemons of the node, and then its guest, unless the fence broker has to. One that ends by itself proves nothing to a takeover.
+// Right before the first stop every volume is looked at once more, so that none is closed while another one cannot follow.
 func (r *Runner) stopsNode(ctx context.Context) error {
+	if err := r.each((*Runner).lastLookAtOne)(ctx); err != nil {
+		return err
+	}
 	if err := r.each((*Runner).stopsOne)(ctx); err != nil {
 		return err
 	}
@@ -336,12 +416,14 @@ func (r *Runner) stopsNode(ctx context.Context) error {
 	if s := r.observe(ctx, g); s.known && s.up && s.id != r.Ran[g.Name] {
 		return fmt.Errorf("%w: %s runs in launch %s, and began in %s: somebody started it", ErrOperator, g.Name, s.id, r.Ran[g.Name])
 	}
+	if err := r.each((*Runner).pairServes)(ctx); err != nil { // another node may have gone since, and then this guest is the one that is needed
+		return err
+	}
 	_, err := r.brings(ctx, g, Stop, r.Manifest.Limits.Guest)
 	return err
 }
 
-// stopsOne ends the daemon of the node. Right before it all is looked at once more: the clients that move are closed, both others run as at the
-// beginning, and a takeover could follow.
+// stopsOne ends the daemon of the node.
 func (r *Runner) stopsOne(ctx context.Context) error {
 	t := r.Manifest.gone()
 	is := r.observe(ctx, t)
@@ -356,7 +438,7 @@ func (r *Runner) stopsOne(ctx context.Context) error {
 	case is.up && is.id != r.Ran[t.Name]:
 		return fmt.Errorf("%w: %s is not the launch of the beginning", ErrOperator, t.Name)
 	case is.up:
-		if err := r.lastLookAtOne(ctx); err != nil {
+		if err := r.othersStay(ctx); err != nil {
 			return err
 		}
 	}
@@ -366,18 +448,30 @@ func (r *Runner) stopsOne(ctx context.Context) error {
 	return r.leaves()
 }
 
+// lastLookAtOne holds that the clients that move are closed, that both others run as at the beginning, that a takeover could follow, and that there is
+// time for it.
 func (r *Runner) lastLookAtOne(ctx context.Context) error {
-	if !r.asked(Stop, r.Manifest.gone().Name) { // else it may be about to end, and then there is no way back
-		if err := r.sameDaemons(ctx).whole(); err != nil {
-			return err
-		}
-		if _, err := r.roles(ctx); err != nil {
-			return err
-		}
-		if held := r.ill(ctx); len(held) != 0 {
-			return fmt.Errorf("%w: a node is not whole, so no other one goes: %v", ErrWaiting, held)
-		}
+	t := r.Manifest.gone()
+	if is := r.observe(ctx, t); r.asked(Stop, t.Name) || is.known && !is.up { // it ends or has ended, and then there is no way back
+		return nil
 	}
+	if err := r.sameDaemons(ctx).whole(); err != nil {
+		return err
+	}
+	if _, err := r.roles(ctx); err != nil {
+		return err
+	}
+	if err := r.noneIsIll(ctx); err != nil {
+		return err
+	}
+	if err := r.othersStay(ctx); err != nil {
+		return err
+	}
+	return r.room(r.whole.stopping(), "the stop and what follows it")
+}
+
+// othersStay is the last of it, right before the stop.
+func (r *Runner) othersStay(ctx context.Context) error {
 	if err := r.restUp(ctx); err != nil {
 		return err
 	}
@@ -400,7 +494,17 @@ func (r *Runner) restUp(ctx context.Context) error {
 			return fmt.Errorf("%w: %s is %s", ErrWaiting, t.Name, s)
 		}
 	}
-	return r.pairLives(ctx)
+	if err := r.pairLives(ctx); err != nil {
+		return err
+	}
+	for _, d := range r.Manifest.pair() { // while another node is away, a guess is not enough
+		for _, t := range []Target{r.Manifest.guest(d.Node), d} {
+			if s := r.observe(ctx, t); !s.known || !s.up {
+				return fmt.Errorf("%w: %s is %s", ErrWaiting, t.Name, s)
+			}
+		}
+	}
+	return nil
 }
 
 // opensOne lets the clients in that had to move, once the pair serves. One that is mounted already, and not by this run, is still at its old node.
@@ -417,7 +521,7 @@ func (r *Runner) opensOne(ctx context.Context) error {
 }
 
 func (r *Runner) pairServes(ctx context.Context) error {
-	if err := r.pairLives(ctx); err != nil {
+	if err := r.restUp(ctx); err != nil {
 		return err
 	}
 	for _, t := range r.Manifest.pair() {
@@ -466,9 +570,6 @@ func (r *Runner) oneIsDown(ctx context.Context) error {
 
 // stays holds that what had to go on did: the pair serves, and each client that ran at the beginning runs.
 func (r *Runner) stays(ctx context.Context) error {
-	if err := r.restUp(ctx); err != nil {
-		return err
-	}
 	if err := r.pairServes(ctx); err != nil {
 		return err
 	}
@@ -515,7 +616,7 @@ func (r *Runner) returnsOne(ctx context.Context) error {
 	return nil
 }
 
-// allWhole is the last look of node-up.
+// allWhole is the last look of node-up. The node has to be one that could have a part in the next takeover, as another one may go now.
 func (r *Runner) allWhole(ctx context.Context) error {
 	t := r.Manifest.gone()
 	for _, up := range []Target{r.Manifest.guest(t.Node), t} {
@@ -527,8 +628,15 @@ func (r *Runner) allWhole(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if held := idle(lag); len(held) != 0 {
+	if held := r.illness(lag, t); len(held) != 0 {
 		return fmt.Errorf("%w: %s: %v", ErrWaiting, t.Name, held)
+	}
+	var old []string // the command has the names of the authority before the takeover
+	if r.takesOver() {
+		old = []string{takeover.BlockLostNode, takeover.BlockAuthority}
+	}
+	if err := r.couldTakeOver(ctx, t, old...); err != nil {
+		return err
 	}
 	return r.stays(ctx)
 }

@@ -44,7 +44,8 @@ type Runner struct {
 	Again []string
 
 	*store
-	*Part // of the volume that is at work (each)
+	*Part          // of the volume that is at work (each)
+	whole Manifest // of all volumes
 	end   time.Time
 	// changed is the first file that was found to be another one than the reviewed. Nothing that it was to say is known.
 	changed error
@@ -52,12 +53,14 @@ type Runner struct {
 
 // Report is how a call ended.
 type Report struct {
-	Run      string   `json:"run"`
-	Phase    Phase    `json:"phase"`
-	Complete bool     `json:"complete"`
-	Why      string   `json:"why,omitempty"`
-	Drained  bool     `json:"drained"` // every write was on all three disks, and nothing went on behind that
-	Unclean  []string `json:"unclean,omitempty"`
+	Run      string `json:"run"`
+	Phase    Phase  `json:"phase"`
+	Complete bool   `json:"complete"`
+	Why      string `json:"why,omitempty"`
+	// Drained: every write was on all three disks. Behind that nothing went on in a power-off. If one node goes, it is every write from before its clients
+	// were closed, and the others write on.
+	Drained bool     `json:"drained"`
+	Unclean []string `json:"unclean,omitempty"`
 	// Roles are who has which role of each volume now, if one node is maintained. The manifest for the next node needs them.
 	Roles    map[string]map[string]string `json:"roles,omitempty"`
 	Up       []string                     `json:"up"`
@@ -97,7 +100,7 @@ func (r *Runner) begin(create bool) error {
 	if r.Remaining > 0 && now.Add(r.Remaining).Before(r.end) {
 		r.end = now.Add(r.Remaining)
 	}
-	r.Part = nil
+	r.Part, r.whole = nil, r.Manifest
 	s, err := openStore(r.Manifest, now, create)
 	if err != nil {
 		return err
@@ -369,7 +372,7 @@ func (r *Runner) unclean(text string) error {
 	if slices.Contains(r.Unclean, text) {
 		return nil
 	}
-	r.say("no clean power-off: %s", text)
+	r.say("not clean: %s", text)
 	r.Unclean = append(r.Unclean, text)
 	return r.save()
 }

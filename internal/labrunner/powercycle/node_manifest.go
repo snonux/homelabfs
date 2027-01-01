@@ -31,11 +31,12 @@ func (m Manifest) hasForOne(t Target) (must, may []string, err error) {
 				must = append(must, Join)
 			}
 		}
-		if t.Node == m.leadsFrom() {
+		takesOver := m.roleOf(m.Maintain) != Third
+		if takesOver || here {
 			must = append(must, Plan)
-			if !here {
-				must = append(must, Takeover)
-			}
+		}
+		if takesOver && t.Node == m.leadsFrom() {
+			must = append(must, Takeover)
 		}
 	}
 	if t.Kind == Daemon && !slices.Contains([]string{Sequencer, Partner, Third}, t.Role) || t.Kind != Daemon && t.Role != "" {

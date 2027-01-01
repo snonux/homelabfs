@@ -35,6 +35,8 @@ const (
 const (
 	maxTries = 3 // of one step without its effect, over all calls
 	maxSteps = 4096
+
+	stateVersion = 2 // 1 knew one volume only
 )
 
 // Done is one command that had an effect. Ended is zero until its effect was seen: whoever finds it so looks first.
@@ -99,12 +101,14 @@ func openStore(m Manifest, now time.Time, create bool) (*store, error) {
 	err = labrunner.ReadJSON(s.path, &s.State)
 	switch {
 	case errors.Is(err, os.ErrNotExist) && create:
-		s.State = State{Version: 1, Manifest: hash, Run: m.Run, Phase: Planned, Since: now, Ran: map[string]string{}, Now: map[string]string{}, Parts: map[string]*Part{}}
+		s.State = State{Version: stateVersion, Manifest: hash, Run: m.Run, Phase: Planned, Since: now, Ran: map[string]string{}, Now: map[string]string{}, Parts: map[string]*Part{}}
 		for _, id := range m.volumes() {
 			s.Parts[id] = &Part{}
 		}
 		err = s.save()
-	case err == nil && (s.Version != 1 || s.Manifest != hash || s.Run != m.Run):
+	case err == nil && s.Version != stateVersion:
+		err = fmt.Errorf("%s has version %d, and this build writes %d: go on with the build that began the run", s.path, s.Version, stateVersion)
+	case err == nil && (s.Manifest != hash || s.Run != m.Run):
 		err = fmt.Errorf("%w: %s", ErrOther, s.path)
 	case err == nil && slices.ContainsFunc(m.volumes(), func(id string) bool { return s.Parts[id] == nil }):
 		err = fmt.Errorf("%s does not have every volume", s.path)

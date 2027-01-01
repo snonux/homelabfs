@@ -198,10 +198,16 @@ func (x *trio) Run(ctx context.Context, t Target, op string) ([]byte, error) {
 		if !x.runs(t.Node) {
 			return nil, errors.New("connection refused")
 		}
-		p := admin.TakeoverPlan{Found: admin.TakeoverFound{Node: t.Node, Installed: true, ManifestVersion: x.version, A: &admin.PlanLaunch{Node: x.a}, B: &admin.PlanLaunch{Node: x.b}}}
+		p := admin.TakeoverPlan{Found: admin.TakeoverFound{Node: t.Node, Installed: true, ManifestVersion: 1, TakenOver: x.version > 1, A: &admin.PlanLaunch{Node: x.a}, B: &admin.PlanLaunch{Node: x.b}}}
 		err := error(nil)
 		if x.over { // the command has the names of the old authority
-			p.Blocks, err = []admin.PlanLine{{Name: "AUTHORITY"}}, errors.New("exit 1")
+			p.Blocks = []admin.PlanLine{{Name: "OTHER_AUTHORITY"}}
+		}
+		if lost := x.m.Maintain; x.over || lost == nodeOf(x.m, Partner) && t.Role == Third { // a plan that is not made at A is about A
+			p.Blocks = append(p.Blocks, admin.PlanLine{Name: "LOST_NODE_NOT_A"})
+		}
+		if len(p.Blocks) != 0 {
+			err = errors.New("exit 1")
 		}
 		if x.plan != nil {
 			err = x.plan(&p)
@@ -247,6 +253,8 @@ func (x *trio) Run(ctx context.Context, t Target, op string) ([]byte, error) {
 	return out, nil
 }
 
+func nodeOf(m Manifest, role string) string { return m.daemon(role).Node }
+
 func (x *trio) rules(t Target, op string) {
 	bad := func(what string) { x.t.Errorf("%s of %s %s", op, t.Name, what) }
 	if t.Kind != Client && t.Node != x.m.Maintain && op != Takeover {
@@ -278,6 +286,11 @@ func (x *trio) rules(t Target, op string) {
 		}
 		if t.Node != x.c {
 			bad("proves nothing to the broker")
+		}
+		for _, node := range []string{x.a, x.b} {
+			if !x.runs(node) {
+				bad("while " + node + " is away too")
+			}
 		}
 	case "daemon takeover":
 		if x.up[daemons[x.m.Maintain]] {

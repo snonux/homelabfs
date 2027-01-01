@@ -203,11 +203,11 @@ func (p *vmHarness) manifest(run byte, gone int) powercycle.Manifest {
 				powercycle.Observe: on(name, "if "+runs+"; then echo up $p-$(stat -f %m "+x.dir+"/pid); else echo down; fi"),
 				powercycle.Status:  on(name, `echo '{"version":1,"operation":"replication-lag"}' | nc -N -U `+x.dir+"/control/"+serveAdminSocket),
 			}
-			if host == leads {
+			if host == leads || gone >= 0 && gone != c {
 				ops[powercycle.Plan] = on(name, x.program()+"takeover-plan"+x.named())
-				if gone != c {
-					ops[powercycle.Takeover] = on(name, x.program()+"takeover-start"+x.named()+stays)
-				}
+			}
+			if host == leads && gone != c {
+				ops[powercycle.Takeover] = on(name, x.program()+"takeover-start"+x.named()+stays)
 			}
 			if gone < 0 || host == gone {
 				ops[powercycle.Stop], ops[powercycle.Start] = on(name, runs+" && kill -TERM $p"), here

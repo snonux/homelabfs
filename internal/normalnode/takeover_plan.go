@@ -241,6 +241,7 @@ func (f planFacts) found() admin.TakeoverFound {
 	}
 	a, b := planLaunch(f.authority.Sequencer), planLaunch(f.authority.OwnerPartner)
 	out.Authority, out.ManifestVersion, out.A, out.B = hex.EncodeToString(f.hash[:]), f.authority.ManifestVersion, &a, &b
+	out.TakenOver = record.TakenOver(f.authority)
 	for _, v := range f.authority.Volumes {
 		out.Volumes = append(out.Volumes, admin.PlanVolume{Volume: v.Volume.String(), Epoch: v.Epoch, Configuration: v.Configuration.String()})
 	}

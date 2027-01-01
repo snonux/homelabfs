@@ -47,7 +47,7 @@ const (
 	Status   = "status"   // a daemon's answer to replication-lag, as it is
 	Takeover = "takeover" // takeover-start, as it is: --cold at the leader, or --stops-recorded (and --owner-stays) for one node
 	Join     = "join"     // brings the node that the takeover replaced the files of takeover-base
-	Plan     = "plan"     // takeover-plan at the same node, with the names that takeover has, as it is
+	Plan     = "plan"     // takeover-plan at this node, with the names that takeover has, as it is
 )
 
 // Target is one thing that the harness may touch, with every command that it may give there. A command is run without a shell.
@@ -173,6 +173,11 @@ func (m Manifest) Validate() error {
 		errs = append(errs, v.checkClients()...)
 	}
 	errs = append(errs, m.checkFiles()...)
+	if need := 0; len(errs) == 0 && m.Maintain != "" {
+		if need = m.closing() + m.stopping(); need > m.Seconds {
+			bad("seconds %d is less than the %d that the limits allow to a node that goes, up to the end of the takeover", m.Seconds, need)
+		}
+	}
 	return errors.Join(errs...)
 }
 

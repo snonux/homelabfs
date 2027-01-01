@@ -202,7 +202,7 @@ func TestTheLastLookAtOneNode(t *testing.T) {
 		"coordination went down":  {func(x *trio) { x.up["e0"] = false }, ErrWaiting, "e0 is down", NodeStopping},
 		"a client is back":        {func(x *trio) { x.up["user"] = true }, ErrWaiting, "the drain begins again: user", Draining},
 		"no takeover can follow":  {func(x *trio) { x.plan = func(*admin.TakeoverPlan) error { return errors.New("no room") } }, ErrWaiting, "no room", NodeStopping},
-		"it is in another launch": {func(x *trio) { x.starts["db"]++ }, ErrOperator, "db is not the launch", NodeStopping},
+		"it is in another launch": {func(x *trio) { x.starts["db"]++ }, ErrOperator, "db: not the launch", NodeStopping},
 		"the third lost a session": {func(x *trio) {
 			x.status = func(n string, l *admin.ReplicationLag) {
 				if n == nodeC {
@@ -457,6 +457,9 @@ func TestManifestsOfOneNode(t *testing.T) {
 		"no takeover":               {func(m *Manifest) { delete(m.Targets[7].Commands, Takeover) }, "no command for takeover"},
 		"no join":                   {func(m *Manifest) { delete(m.Targets[8].Commands, Join) }, "no command for join"},
 		"client at another node":    {func(m *Manifest) { m.Targets[0].Node = vol }, "is not the node of a daemon"},
+		"no plan of the third one":  {func(m *Manifest) { delete(m.Targets[9].Commands, Plan) }, "no command for plan"},
+		"a guest with a role":       {func(m *Manifest) { m.Targets[6].Role = Third }, `role "third"`},
+		"a daemon with no role":     {func(m *Manifest) { m.Targets[9].Role = "x" }, `role "x"`},
 		"client nowhere":            {func(m *Manifest) { m.Targets[0].Node = "" }, "node:"},
 		"a client that stays stops": {func(m *Manifest) { m.Targets[0].Node = nodeC }, `a client has no operation "stop" here`},
 	} {
