@@ -203,12 +203,13 @@ func TestWhatANewDiskDoesNotGetBehindALostTakeover(t *testing.T) {
 			w.has("b", stream(nodeB), w.encode(stream(nodeB), 22, 7, record.TransitionManifest{Transition: id(50), Trigger: 1, Predecessors: []record.Hash{w.hash}, Successor: record.Hash{9},
 				Promise: p, Reservation: record.Hash{2}, ReservationRevision: 1, Sequencer: b, Partner: c, Recoveries: []record.NormalRef{recovery(nodeB, b), recovery(nodeC, c)}, Frontend: id(80)}))
 		}, "came to its I2"},
-		"a part of the report": {func(w *world) {
+		"a report without its beginning": {func(w *world) {
 			w.usual()
 			w.answered("b", nodeB, w.hash)
 			p, _ := w.promised("b", 50, 8)
-			w.has("b", stream(nodeB), w.keeps(5, w.report(p, 7, w.ref(w.frames(stream(nodeC), 7, 7)[0]))[0])...)
-		}, "only a part of the report"},
+			w.has("b", stream(nodeB), w.keeps(5, w.encode(stream(nodeC), 24, 8, record.OriginCloseReport{Origin: record.Launch{Node: id(nodeC), Incarnation: id(24)},
+				Reporter: record.Launch{Node: id(nodeC), Incarnation: id(24)}, Promise: p, State: 2}))...)
+		}, "is no report"},
 		"frames before the report": {func(w *world) {
 			w.usual()
 			w.answered("b", nodeB, w.hash)
@@ -234,5 +235,26 @@ func TestWhatANewDiskDoesNotGetBehindALostTakeover(t *testing.T) {
 				t.Errorf("it wrote: %v", now)
 			}
 		})
+	}
+}
+
+// B went down while it wrote the report, so it has the first record of it alone. The new disk gets that one, as a disk of C that went down in the same
+// place would have it, and each end that it names has to be there as ever.
+func TestANewDiskGetsTheBeginningOfAReport(t *testing.T) {
+	w := newWorld(t)
+	w.usual()
+	w.answered("b", nodeB, w.hash)
+	p, _ := w.promised("b", 50, 8)
+	report := w.report(p, 7, w.ref(w.frames(stream(nodeC), 7, 7)[0]))
+	w.has("b", stream(nodeB), w.keeps(5, report[0])...)
+	if got, err := w.fill(w.newDisk(), nil); err != nil || got.Promise == "" {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	w.whole(nil, map[byte]uint64{nodeA: 5, nodeB: 5, nodeC: 8})
+	if got := w.raw(8); string(got) != string(report[0]) {
+		t.Error("frame 8 is another one")
+	}
+	if got, err := w.fill(w.input(), nil); err != nil || !got.Empty() {
+		t.Fatalf("it lacks something: %+v, %v", got, err)
 	}
 }
