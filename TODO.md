@@ -265,7 +265,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/br3.md)
 
 - State: Each case has a test that passed in VMs ([run sheet](docs/lab/Native-suite.md#8-rows-in-vms)): owners on three nodes, stops, cut links, a full, broken or slow disk, a damaged journal, and file operations through the mounts.
-- Next: The lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md), whose window driver has no clients and no disk faults yet.
+- Next: The lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md). Since 2027-01-01 its window driver runs five of them with clients, the full, broken and slow disks among them; the others stop a guest.
 
 ### jr3: Protocol and recovery suites
 

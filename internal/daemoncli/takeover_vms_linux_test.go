@@ -215,9 +215,9 @@ func (x *takeoverVMs) handsIn(m int) {
 	target, err := x.fences.Target(x.names[m])
 	raw, err2 := exclusion.EncodeGuest(target)
 	serial, _ := handin.Text(target)
-	is := strings.Fields(string(x.on(m, nil, "kenv smbios.system.serial; kenv smbios.system.uuid")))
-	if standing() {
-		is = []string{serial, target.VM.String()} // nobody put the launch into its firmware, and no broker stops it here
+	is := []string{serial, target.VM.String()}
+	if !standing() { // there nobody put the launch into the firmware, and no broker stops a guest
+		is = strings.Fields(string(x.on(m, nil, "kenv smbios.system.serial; kenv smbios.system.uuid")))
 	}
 	if err = errors.Join(err, err2); err != nil || !slices.Equal(is, []string{serial, target.VM.String()}) {
 		x.t.Errorf("%s says that it is %q, and the host started %+v: %v", x.names[m], is, target, err)

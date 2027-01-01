@@ -5,7 +5,7 @@
 > nodes, how, and what each row waits for. When: before running or changing the suite, or
 > the rows in VMs. Sections: the answer first, a hard node loss, the rows, how a row gets
 > shown later, evidence and verdicts, how to run it, windows, rows in VMs (since 2026-12-30:
-> clients that write while a node, its links or etcd fail).
+> clients that write while a node, its links or etcd fail), five of those rows in a window (since 2027-01-01).
 
 Status, 2026-12-31: window 1 is built and rehearsed with real daemons, on one Linux
 machine and on three FreeBSD VMs (section 6). Since then seventeen rows have tests with writing
@@ -18,7 +18,7 @@ carries production, so no window opens there until Paul decides how lab work goe
 
 - **The suite of window 1** (sections 3 to 7) tests named parts of the rows with `cmd/hfs-native`, without
   a client and without a takeover. Its report gives each part one of `HELD`, `FAILED`, `INCONCLUSIVE` and `NOT RUN`,
-  and each row `ROW NOT SHOWN: reason`. That stays so: its judge knows nothing of the other set.
+  and each row `ROW NOT SHOWN: reason`. That stays so, also with the five rows that a window can run since 2027-01-01 ([section 9](#9-rows-in-a-window)).
 - **The rows in VMs** ([section 8](#8-rows-in-vms)) have clients that write while the fault happens, with the keys for takeover, catch-up
   and the lab's NFS mount, which are all off by default. A client calls the daemon there or writes through NFS; nothing is a production workload.
 
@@ -226,3 +226,26 @@ later one that was confirmed; that looks like a loss of the later one, so the lo
 | `DamagedJournal` | D02 | all lose their power, and C's own journal ends in half a frame that B has whole, or has a changed byte in the middle. C finds both as it starts, no takeover begins, and its frames stay as they are. Then C's disk goes back to a snapshot from before its last writes, and `disk-fill --starts` brings those from the disks of A and B, and the starts from the damaged disk. With the beginning of a frame that was never whole at its end, a cold start at C then has every confirmed call | damage at A or B, or in a copy. Without a snapshot from before the damage C needs a [new disk](../spec/Takeover/24-a-new-disk.md). Half a frame at the end that no disk has whole counts as never written. If C had synced it and the damage came later, only a copy or a word of it on another disk shows that |
 
 F01, a cut-off A, is `TestLabTakeoverCutOffThreeVMs`.
+
+## 9. Rows in a window
+
+Since 2027-01-01 `native-suite-window.sh` can run five rows of section 8 on the guests of a lab window, those that stop no guest.
+They are parts that run only if `--parts` names them, and only with a plan that had `--rows`:
+
+| Part | Test | The fault |
+|---|---|---|
+| `row-etcd-and-links` | `EtcdAndLinks` | etcd without its leader, then its majority; A alone without etcd, then without the other nodes (`ipfw` in A's guest) |
+| `row-slow-replica` | `SlowReplica` | each read and write of C's disk waits for a second |
+| `row-full-disk` | `FullDisk` | a dataset that reserves the room of the pool |
+| `row-broken-disk` | `BrokenDisk` | each read and write of the disk fails, and ZFS stops the pool |
+| `row-slow-pair` | `SlowPair` | as `row-slow-replica`, at A, then at B |
+
+- **The test is the same program as in the VMs.** It runs on the workstation, reaches the guests by `tools/lab/native-suite-way.sh` in the place of `vm.sh`, and has
+  the etcd in itself. The guests reach that through a tunnel of ssh, as they have no way out. The way knows no start, stop or cut of a guest, and the
+  test's fence host refuses them too. So no other row can run like this: a takeover needs [runbook 06](Runbooks/06-takeover.md).
+- **The disk that fails is never the guest's.** Each part gets a pool of its own, `hfsrow`, on a sparse file of 4 GiB in the run's dataset, over `md77` and a `gnop` layer. That layer breaks or slows it. A full
+  disk is that pool too. ZFS below ZFS is slower than a disk, so no time of these parts is one of the hardware.
+- **What is taken back** after each part, and again by `undo` before a guest stops: the layer is mended first (a guest with a pool that stands still does not shut down), the daemons end, the pool is exported, layer and
+  memory disk go. The file stays for the review, and the daemons' logs are in the evidence. The modules `geom_nop` and `ipfw` (open by default) stay loaded until the guest stops.
+- **The verdict** is the test's own: `HELD` only if its log says once that it passed. `verdict.txt` names the row with "a part of D01, not the row". No row is shown by it.
+- In the three VMs: `tools/cloud/native-suite.sh --parts row-full-disk`. Only the way to a guest is another one there.

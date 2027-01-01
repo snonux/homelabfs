@@ -183,7 +183,7 @@ rows_on() {
 # rows_off: first the disk, since a process that waits for a broken one cannot end, and
 # a guest with a pool that stands still does not shut down.
 rows_off() {
-	if layered; then gnop configure -r 0 -w 0 -d 0 -q 0 -x 0 "md$UNIT.nop" || bad 'the layer under the pool is not mended'; fi
+	if layered; then gnop configure -r 0 -w 0 -q 0 -x 0 "md$UNIT.nop" || bad 'the layer under the pool is not mended'; fi
 	if there; then
 		timeout 60 zpool clear "$ROW" || bad "$ROW does not go on"
 		for p in $(of_rows); do kill -TERM "$p" 2>/dev/null || true; done

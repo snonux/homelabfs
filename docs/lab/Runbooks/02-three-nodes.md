@@ -3,7 +3,7 @@
 > **What:** how to run the three-node tests at full speed on a Linux machine with KVM, then window 1 of the
 > [native suite](../Native-suite.md) (task `205`) on `hfs-test0` to `hfs-test2`, and which other three-node tasks have no way to run on the lab yet.
 > **When:** before and at a lab window with three nodes; for an agent that has only this repository.
-> **Sections:** State; What it shows; What you need; Stop rules for these runs; Stage 1, the suites with KVM; Stage 2, window 1 on the lab;
+> **Sections:** State; What it shows; What you need; Stop rules for these runs; Stage 1, the suites with KVM; Stage 2, window 1 on the lab, and a second window with clients and disk faults;
 > When it stops, and the way back; Evidence and report; Stage 3, what has no lab driver.
 > This summary is not normative; the text below decides, and for the rows and verdicts the native suite's text decides.
 
@@ -178,6 +178,33 @@ $N judge docs/lab/results/YYYYMMDD-native-suite-rN
 
 Exit 0: all 8 parts `HELD`. 1: one `FAILED`. 4: one is `INCONCLUSIVE` or `NOT RUN`. All 15 lines `ROW ... NOT SHOWN` are right and stay.
 
+### A second window: clients that write, and disk faults
+
+Five failure rows with writing clients can run on the three guests, each as a part of its own ([what they are](../Native-suite.md#9-rows-in-a-window)): `row-etcd-and-links`, `row-slow-replica`,
+`row-full-disk`, `row-broken-disk`, `row-slow-pair`. Only after window 1 has passed, and as a new run with a new number. Steps 1 to 9 stay, with these differences:
+
+- **Step 2** also builds the test, for the workstation and for the guests. It stays one commit:
+
+```sh
+mkdir -p "$B/rows"
+CGO_ENABLED=0 go test -c -trimpath -o "$B/rows/rows.test" ./internal/daemoncli
+CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go test -c -trimpath -o "$B/rows/daemon-with-client" ./internal/daemoncli
+```
+
+- **Step 3**: the same `plan` with `--rows "$B/rows"` at its end. `facts` then wants 20 GiB free on f3 instead of 8.
+- **Steps 6 and 7**: name the parts, for example `$N window --run $R --parts row-etcd-and-links,row-slow-replica --apply`. They need no part `etcd`, and can stand beside those of window 1.
+  A part takes MINUTES, and is ended after 45 minutes. **No new part starts later than 75 minutes after Rocky's stop, so Rocky can be down for two hours.** Take two or three parts for one window,
+  and `row-broken-disk` last or alone: it is the one that can hold up the stop of a guest.
+- **The workstation is part of the test**: the etcd runs in it, and the guests reach it through ssh. If its network goes, the part fails, and that says nothing about HomelabFS.
+- The good end of a part: `PART row-full-disk HELD (a part of D01, not the row)`. The whole test is in `parts/NAME/test.log`, the daemons' logs in `parts/NAME/nodeN`. On a failure begin with the first line `rows...go:LINE:`.
+- **Step 9**: `$N judge` without a part reads only window 1. Read `verdict.txt`, or `hfs-native judge -part row-full-disk EVIDENCE` with the program from step 2.
+
+If a guest then does not shut down, its pool may still stand still. By ssh in that guest, and only these, then `finish --apply` again:
+
+```sh
+gnop configure -r 0 -w 0 md77.nop && zpool clear hfsrow     # the layer under the part's own pool, never another one
+```
+
 ## When it stops, and the way back
 
 There is one way back for all: `$N finish --run $R --apply`. The window calls it by itself at its end, and it can be repeated until it has passed; after that it says `REFUSED finish passed already`, which is fine. It stops what still runs, starts Rocky, checks it, and must end with
@@ -213,18 +240,18 @@ There is one way back for all: `$N finish --run $R --apply`. The window calls it
 
 ## Stage 3: what has no lab driver
 
-**Do not improvise these.** The Go tests reach their machines only through `tools/cloud/vm.sh`, and stop them by `fencehost`, so they cannot be pointed at the lab's guests.
+**Do not improvise these.** But for the five of the second window the Go tests start and stop their machines by `tools/cloud/vm.sh` and `fencehost`, so they cannot be pointed at the lab's guests.
 Each line needs a driver with a review first. A takeover on the lab is [runbook 06](06-takeover.md).
 
 | Task | What passed in VMs, and by what | What a lab run needs and does not exist |
 |---|---|---|
-| `205`, windows 2 and 3; the rows with clients | `tools/cloud/rows.sh`, `takeover.sh` | The parts of windows 2 and 3; clients in the lab's window driver; for F01, R08 and others a takeover |
+| `205`, windows 2 and 3; the rows with clients | `tools/cloud/rows.sh`, `takeover.sh` | Five rows have a driver since 2027-01-01: [the second window](#a-second-window-clients-that-write-and-disk-faults). The others stop a guest or need a takeover: the program of runbook 06. The parts of windows 2 and 3 without clients (R06, R08, the long F01 and R09) are not built |
 | `m15`, M03 | `tools/cloud/mixed-versions.sh`, 2026-12-29: old and new build in one cluster, node after node, all three daemons stopped at each step. `TestLabUpgradeThreeVMs` in `takeover.sh`, 2027-01-01: one after the other under a client, [with one takeover](../../Upgrade.md) | The part `upgrade` in `native-suite-window.sh`. For the second way the program of runbook 06 that stops a real host, and then the steps of the page |
 | `n15`, a new partner | `tools/cloud/rows.sh NewPartner`, 2026-12-31, and `NewPartnerTransactions`, 2027-01-01 | The program that stops a real host (as in runbook 06). The move to a fourth node is not wired (`nr3`), and there is no fourth guest |
 | `nr3`, a new disk for a dead one | `tools/cloud/rows.sh NewDisk NewDiskInATakeover`, 2027-01-01 | The program that stops a real host (as in runbook 06, [section 6](06-takeover.md#6-a-node-on-a-new-disk)) |
 | `cb5`, S01 | Steps 1 to 3 and 7: `TestSnapshotThreeVMs` (`three-nodes.sh`). 7 with a crash of A: `TestLabTakeoverSetThreeVMs`. 5: `TestLabRollbackThreeVMs` (both `takeover.sh`) | Any driver. Step 4: `TestLabOlderDiskThreeVMs`, by `disk-fill`, and `TestLabOlderPartnerDiskThreeVMs`, [without it](../../design/Fill-an-older-disk.md#the-disk-of-the-partner-or-of-the-sequencer) (both `takeover.sh`). Step 6 is at the start of the test of step 5; the refusals of step 5 ran in one process only |
 | `cb5`, S02 | `TestLabRollbackThreeVMs` (`takeover.sh`) | Any driver, and the takeover of runbook 06 |
-| `br3`, owners on different guests | Passed in VMs, each by its own test: three volumes with three owners (`MEM=3072 tools/cloud/rows.sh ThreeVolumes`); a daemon or guest that stops (`PartnerStops`, `PartnerRestarts`); cut links (`EtcdAndLinks`, `LaggingSuccessor`); disks that are full, broken or slow, a damaged journal (`FullDisk`, `BrokenDisk`, `SlowPair`, `SlowReplica`, `DamagedJournal`); the checks of `hfs-behavior` for P01, P02 and P04 through the mounts, without a crash or a failover (`TestLabMountBehaviorThreeVMs` in `three-nodes.sh`) | Clients and disk faults in the lab's window driver: a full disk by a dataset with `refreservation`, which has to go afterwards; a broken one by a `gnop` layer under the run's own pool. That pool is exported and imported for it, and has to be mended before its guest is shut down, or the shutdown hangs. **Never on a pool that holds anything else** |
+| `br3`, owners on different guests | Passed in VMs, each by its own test: three volumes with three owners (`MEM=3072 tools/cloud/rows.sh ThreeVolumes`); a daemon or guest that stops (`PartnerStops`, `PartnerRestarts`); cut links (`EtcdAndLinks`, `LaggingSuccessor`); disks that are full, broken or slow, a damaged journal (`FullDisk`, `BrokenDisk`, `SlowPair`, `SlowReplica`, `DamagedJournal`); the checks of `hfs-behavior` for P01, P02 and P04 through the mounts, without a crash or a failover (`TestLabMountBehaviorThreeVMs` in `three-nodes.sh`) | `EtcdAndLinks`, `SlowReplica`, `FullDisk`, `BrokenDisk` and `SlowPair` have a driver: [the second window](#a-second-window-clients-that-write-and-disk-faults). `PartnerStops`, `PartnerRestarts`, `LaggingSuccessor`, `DamagedJournal` and `ThreeVolumes` stop a guest: the program of runbook 06. `TestLabMountBehaviorThreeVMs`: a client with mounts |
 | `jr3`, R and F as one suite | `tools/cloud/rows.sh` without a name, then `tools/cloud/takeover.sh`; `tools/cloud/takeover_times.py LOG` has the time of each part | The program of runbook 06, and the parts of `205` |
 | `aw3`, transactions | As `u15`, and `TestLabTakeoverTransactionsCutThreeVMs` in `takeover.sh`: A dies while one is asked for. An older [plan](../../../tools/lab/native-txn-plan.md) was never run | As `u15` |
 | `u15`, transactions beside real mounts, one volume | `tools/cloud/transactions.sh` (stage 1 with KVM first): `TestTransactionSuiteThreeVMs`, and `TestLabTakeoverMountTransactionsThreeVMs` in `takeover.sh` | A part `transactions` in the lab's window driver: an [empty lab volume](../../../TODO.md#r15-transactions-permissions-locks-and-handles-in-the-file-service) for each run, `all_origin_transactions` on all three nodes, a client with mounts at A and at C, `cmd/hfs-mount-ops` on it, and `homelabfs transaction` as the daemon's user at A. For the takeover the program of runbook 06 |

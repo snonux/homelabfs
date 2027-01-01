@@ -84,9 +84,9 @@ func (x *takeoverVMs) slows(m, each int) {
 		}
 		return
 	}
-	often := 0
-	if each != 0 {
-		often = 100
+	if each == 0 {
+		x.on(m, nil, "gnop configure -q 0 -x 0 "+rowNop)
+		return
 	}
-	x.on(m, nil, fmt.Sprintf("gnop configure -d %d -q %d -x %d %s", guestSlow.Milliseconds(), often, often, rowNop))
+	x.on(m, nil, fmt.Sprintf("gnop configure -d %d -q 100 -x 100 %s", guestSlow.Milliseconds(), rowNop))
 }
