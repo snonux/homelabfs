@@ -267,8 +267,8 @@ A library that no daemon calls (`internal/recovery/nextview`, `logicalview.Fold`
 
 ### The setting in the authority
 
-`all_origin_nameless_end` stands in `NormalAuthority.ManifestSHA256`, which was zero: one fixed digest for off, one for on (`record.SettingsManifest`), and two more with [transactions](../Transactions/22-removed-files.md). No byte of an authority that exists changes, and every slot binds it. Any other value, also zero or the digest of an emergency exit, is *not known*, never "off".
+`all_origin_nameless_end` stands in `NormalAuthority.ManifestSHA256`, which was zero: one fixed digest for off, one for on (`record.SettingsManifest`), two more with [transactions](../Transactions/22-removed-files.md). No byte of an authority that exists changes, and every slot binds it. Any other value, also zero or the digest of an emergency exit, is *not known*, never "off".
 
-- **Who writes it:** `authority-first`, from the key that all three nodes have; [identity files](../Static-cluster.md#the-first-authority-of-an-ordered-formation) carry it. Whoever makes an authority in another way has to put it in, or its takeover needs a checkpoint.
-- **Who checks it:** `authority-install`, `-register` and `-replace` against the key of the node; A before it makes its view, so what the authority says is what A does; a stored or replaced successor, which has to keep it. An older build at A does not look.
+- **Who writes it:** `authority-first`, from the key that all three nodes have; [identity files](../Static-cluster.md#the-first-authority-of-an-ordered-formation) carry it. Who makes an authority otherwise has to put it in, or its takeover needs a checkpoint.
+- **Who checks it:** `authority-install`, `-register` and `-replace` against the key of the node; A before it makes its view, so what the authority says is what A does; a stored or replaced successor, which has to keep it. An older A does not look.
 - **With a checkpoint** both have to say the same. Either is enough alone, but a checkpoint that is there and cannot be read blocks.

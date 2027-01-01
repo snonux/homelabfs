@@ -154,10 +154,9 @@ func (w *reviewNamelessWorld) step() {
 	}
 	target := map[string]fsapi.ObjectID{}
 	key := func(d fsapi.ObjectID, name string) string { return fmt.Sprint(d, "/", name) }
-	var files, all []storage.Entry
+	var files []storage.Entry
 	for _, e := range x.Entries {
 		target[key(e.Parent, e.Name)] = *e.Target
-		all = append(all, e)
 		if kind[*e.Target] == fsapi.Directory {
 			dirs, path[*e.Target] = append(dirs, *e.Target), []string{e.Name}
 		} else {
