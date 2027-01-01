@@ -66,6 +66,9 @@ type ClientOptions struct {
 	// LabTakeover lets a LabMount go on over a takeover (lab_mount_takeover.go). All three peers must have it. It needs Retirement and
 	// excludes LabRestart. Transactions have it without a takeover too: the volume outlives a session with C, and so does C's mount.
 	LabTakeover bool
+	// LabPartner lets B serve the lab mount beside C, and A pass its clients' calls to either, so that the loss of C does not end
+	// the writing at A (lab_relay.go). All three peers must have it. It needs LabTakeover.
+	LabPartner bool
 	// LabAgain says that this node ran before. With LabTakeover its export then opens only under a successor that names this launch.
 	LabAgain bool
 	// ReplyTimeout bounds an origin's wait after submitting a mutation.
@@ -124,6 +127,7 @@ type Client struct {
 	returned     bool         // and this launch is not the node's first
 	survives     bool         // ClientOptions.LabTakeover
 	again        bool         // ClientOptions.LabAgain
+	partner      bool         // ClientOptions.LabPartner
 	open         atomic.Int32 // changes of the mount in doubt (doubts)
 	barrierLimit int
 	syncs        int           // run only, one call at a time: the barriers that the origin holds
@@ -184,6 +188,9 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	if c.Client.LabTakeover && (!c.Client.LabMount || !c.Client.Retirement || c.Client.LabRestart) {
 		return c, fmt.Errorf("a mount over a takeover needs the lab mount and retirement, and excludes a restart with data")
 	}
+	if c.Client.LabPartner && !c.Client.LabTakeover {
+		return c, fmt.Errorf("a mount at the partner needs one that goes on over a takeover")
+	}
 	if c.Client.Numbered && c.Roles != nil && c.Roles.runs != nil {
 		return c, fmt.Errorf("numbered requests need a single install without runs")
 	}
@@ -226,7 +233,7 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	k.barrierLimit = maxClientBarriers
 	if c.Client.LabMount {
 		k.mount, k.relay = &LabMount{client: k, handles: map[fsapi.OpenHandle]mountHandle{}}, &LabRelay{client: k}
-		k.survives, k.again, k.barrierLimit = c.Client.LabTakeover, c.Client.LabAgain, maxMountBarriers(l)
+		k.survives, k.again, k.partner, k.barrierLimit = c.Client.LabTakeover, c.Client.LabAgain, c.Client.LabPartner, maxMountBarriers(l)
 		if k.forgets {
 			k.barrierLimit += syncsBehind // keptSyncs
 		}
@@ -241,6 +248,9 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	}
 	roles := *c.Roles
 	k.barriers, roles.barriers, roles.barrierLimit = c.Client.Barriers, c.Client.Barriers, k.barrierLimit
+	if k.partner {
+		roles.barrierLimit += syncsBehind // of a second origin (keptSyncs)
+	}
 	if k.barriers {
 		n.repl.auth.AdmitClientBarriers()
 	}
@@ -248,6 +258,9 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 		err := n.repl.auth.AdmitLabFrontend()
 		if err == nil && k.survives {
 			err = n.repl.auth.AdmitLabTakeover()
+		}
+		if err == nil && k.partner {
+			err = n.repl.auth.AdmitLabPartner()
 		}
 		if err != nil {
 			k.halt()

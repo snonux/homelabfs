@@ -19,6 +19,8 @@ type labRoute struct {
 	wait *labWait
 	// words is, for each peer, the newest session on which it asked for something.
 	words map[record.UUID]record.UUID
+	// asked counts the REQUESTs that came from each peer. One is counted before it can have an effect (began).
+	asked map[record.UUID]uint64
 }
 
 type labMessage struct {
@@ -33,7 +35,7 @@ type labWait struct {
 }
 
 func (c *Client) startLab() {
-	r := &labRoute{c: c, work: make(chan labMessage, 1), words: map[record.UUID]record.UUID{}}
+	r := &labRoute{c: c, work: make(chan labMessage, 1), words: map[record.UUID]record.UUID{}, asked: map[record.UUID]uint64{}}
 	c.carrier.lab = r
 	c.repl.OnSessionClose(r.ended)
 	c.done.Go(r.serve)
@@ -84,13 +86,25 @@ func (r *labRoute) receive(link *carrierLink, frame transport.Frame) error {
 // heard notes a request on link. The peer sends one only when the
 // session is READY at its end too, and before that it refuses a record of A's,
 // which would cost the session. B asks too, and its word is none of C's.
-func (r *labRoute) heard(link carrierLink) {
+func (r *labRoute) heard(link carrierLink, change bool) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.words[link.peer.Node] = link.header.Session
+	if change {
+		r.asked[link.peer.Node]++
+	}
+}
+
+// began is how many changes the peer of link has asked for. If it is the same before a call was passed on and after that session has
+// ended, the call had no effect and never will: no REQUEST of an ended session is taken, and no other session begins its change
+// (clientCall.only).
+func (r *labRoute) began(link *carrierLink) uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.asked[link.peer.Node]
 }
 
 // listens reports whether C is known to take records on link.
