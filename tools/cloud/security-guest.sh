@@ -179,7 +179,12 @@ kept_rules() {
 guard() {
 	case $1 in
 	on) block_rules | filter ;;
-	blocks | lines | narrow) kept_rules "$1" | filter ;;
+	blocks | lines | narrow)
+		kept_rules "$1" | filter
+		# The daemons have ended, but the system can still send the end of a connection that the control broke, by its floating state.
+		pfctl -q -k $TUN.0/24
+		pfctl -q -k $TUN6/64
+		;;
 	off) # and no state of it is left for the next filter
 		! kldstat -q -n pf || { pfctl -q -d 2>/dev/null || true; pfctl -q -F states; }
 		;;

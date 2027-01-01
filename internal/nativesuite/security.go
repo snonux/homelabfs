@@ -26,6 +26,7 @@ var SecurityParts = []Part{
 	{"tunnel-loss", []string{"SEC03"}, checkTunnelLoss},
 	{"routes-moved", []string{"SEC03"}, checkRoutesMoved},
 	{"stateful", []string{"SEC03"}, checkStateful},
+	{"stateful-six", []string{"SEC03"}, checkStateful},
 	{"interface-key", []string{"SEC03"}, checkInterfaceKey},
 	{"locked-key", []string{"SEC09"}, checkLockedKey},
 	{"replay", []string{"SEC10"}, checkReplay},
@@ -219,32 +220,26 @@ var keptRules = []struct {
 
 func checkStateful(c *Check) {
 	var troubled []string
-	had, number := c.seededBy(), 0
-	for _, family := range []string{"v4-", "v6-"} {
-		for _, rules := range keptRules {
-			l := family + rules.name
-			number++
-			had(number)
-			if at, ok := c.changed(1, l+"-moved"); ok {
-				c.underWay(l+"-moved", at)
+	had := c.seededBy()
+	for i, rules := range keptRules {
+		had(i + 1)
+		moved, gone := rules.name+"-moved", rules.name+"-gone"
+		troubled = append(troubled, moved, gone)
+		if at, ok := c.changed(1, moved); ok {
+			c.underWay(moved, at)
+		}
+		for _, fault := range []string{moved, gone} {
+			if rules.floats {
+				c.leaks(fault)
+			} else {
+				c.keptIn(fault)
 			}
-			for _, stage := range []string{l + "-moved-back", l + "-gone-back"} {
-				c.allGood(stage)
-				for n := range Nodes {
-					c.bound(n, stage, rules.floats)
-				}
-			}
-			for _, fault := range []string{l + "-moved", l + "-gone"} {
-				troubled = append(troubled, fault)
-				if rules.floats {
-					c.leaks(fault)
-				} else {
-					c.keptIn(fault)
-				}
+			c.allGood(fault + "-back")
+			for n := range Nodes {
+				c.bound(n, fault+"-back", rules.floats)
 			}
 		}
 	}
-	had(number)
 	c.quiet(troubled...)
 	c.frames()
 }

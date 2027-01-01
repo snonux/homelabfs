@@ -122,9 +122,9 @@ func routesStory() *story {
 
 func statefulStory() *story {
 	s := newStory("stateful")
-	for i, l := range []string{"v4-blocks", "v4-lines", "v4-narrow", "v6-blocks", "v6-lines", "v6-narrow"} {
+	for i, l := range []string{"blocks", "lines", "narrow"} {
 		bound, floating, clear := 2, 0, 0
-		if strings.HasSuffix(l, "blocks") {
+		if l == "blocks" {
 			bound, floating, clear = 0, 2, 20
 		}
 		well := func(stage string) {
@@ -320,25 +320,30 @@ func TestSecurityJudge(t *testing.T) {
 		{"clear behind the filter", routesStory, func(s *story) { s.change(0, "fact", "clear-guarded", number(1)) }, Failed, "clear-guarded: 1"},
 		{"a spoofed source gets in", routesStory, func(s *story) { s.change(2, "knock", "spoofed-open", session) }, Failed, "got a session"},
 
-		{"stateful", statefulStory, none, Held, "node 1, clear-v6-lines-gone: 0"},
-		{"the control does not leak", statefulStory, func(s *story) { s.change(0, "fact", "data-v4-blocks-moved", number(0)) }, Inconclusive, "data-v4-blocks-moved: 0"},
-		{"the control does not leak once wg0 is gone", statefulStory, func(s *story) { s.change(1, "fact", "clear-v6-blocks-gone", number(0)) }, Inconclusive, "clear-v6-blocks-gone: 0"},
-		{"the control has no floating state", statefulStory, func(s *story) { s.change(2, "fact", "floating-v4-blocks-moved-back", number(0)) }, Inconclusive, "floating-v4-blocks-moved-back: 0"},
-		{"the lines leak", statefulStory, func(s *story) { s.change(1, "fact", "clear-v4-lines-gone", number(1)) }, Failed, "clear-v4-lines-gone: 1"},
-		{"the narrow rules leak over IPv6", statefulStory, func(s *story) { s.change(0, "fact", "clear-v6-narrow-moved", number(1)) }, Failed, "clear-v6-narrow-moved: 1"},
-		{"a new state floats once wg0 is back", statefulStory, func(s *story) { s.change(1, "fact", "floating-v4-lines-gone-back", number(1)) }, Failed, "floating-v4-lines-gone-back: 1"},
-		{"no state was seen", statefulStory, func(s *story) { s.change(1, "fact", "bound-v4-lines-moved-back", number(0)) }, Inconclusive, "bound-v4-lines-moved-back: 0"},
+		{"stateful", statefulStory, none, Held, "node 1, clear-lines-gone: 0"},
+		{"stateful-six", func() *story {
+			s := statefulStory()
+			s.p.Name = "stateful-six"
+			return s
+		}, none, Held, "node 1, clear-narrow-moved: 0"},
+		{"the control does not leak", statefulStory, func(s *story) { s.change(0, "fact", "data-blocks-moved", number(0)) }, Inconclusive, "data-blocks-moved: 0"},
+		{"the control does not leak once wg0 is gone", statefulStory, func(s *story) { s.change(1, "fact", "clear-blocks-gone", number(0)) }, Inconclusive, "clear-blocks-gone: 0"},
+		{"the control has no floating state", statefulStory, func(s *story) { s.change(2, "fact", "floating-blocks-moved-back", number(0)) }, Inconclusive, "floating-blocks-moved-back: 0"},
+		{"the lines leak", statefulStory, func(s *story) { s.change(1, "fact", "clear-lines-gone", number(1)) }, Failed, "clear-lines-gone: 1"},
+		{"the narrow rules leak", statefulStory, func(s *story) { s.change(0, "fact", "clear-narrow-moved", number(1)) }, Failed, "clear-narrow-moved: 1"},
+		{"a new state floats once wg0 is back", statefulStory, func(s *story) { s.change(1, "fact", "floating-lines-gone-back", number(1)) }, Failed, "floating-lines-gone-back: 1"},
+		{"no state was seen", statefulStory, func(s *story) { s.change(1, "fact", "bound-lines-moved-back", number(0)) }, Inconclusive, "bound-lines-moved-back: 0"},
 		{"nothing was under way in the control", statefulStory, func(s *story) {
 			s.p.Nodes[1].Samples = slices.DeleteFunc(s.p.Nodes[1].Samples, func(v Sample) bool { return !v.Converged })
-		}, Inconclusive, "v4-blocks-moved: node 0 had 0 of the 0 frames"},
+		}, Inconclusive, "blocks-moved: node 0 had 0 of the 0 frames"},
 		{"a load does not arrive once the routes are back", statefulStory, func(s *story) {
-			r, _ := s.p.Nodes[1].stage("v6-lines-moved-back")
+			r, _ := s.p.Nodes[1].stage("lines-moved-back")
 			s.p.Nodes[1].Samples = slices.DeleteFunc(s.p.Nodes[1].Samples, func(v Sample) bool { return r.holds(v.T) })
-		}, Failed, "node 1, v6-lines-moved-back: not seen: all it owes is delivered"},
-		{"the rules had nothing to stop", statefulStory, func(s *story) { s.change(0, "fact", "cut-v4-lines-moved", number(0)) }, Inconclusive, "cut-v4-lines-moved: 0"},
-		{"clear packets were not counted", statefulStory, func(s *story) { s.drop(0, "fact", "clear-v4-lines-moved") }, Inconclusive, "did not measure clear-v4-lines-moved"},
+		}, Failed, "node 1, lines-moved-back: not seen: all it owes is delivered"},
+		{"the rules had nothing to stop", statefulStory, func(s *story) { s.change(0, "fact", "cut-lines-moved", number(0)) }, Inconclusive, "cut-lines-moved: 0"},
+		{"clear packets were not counted", statefulStory, func(s *story) { s.drop(0, "fact", "clear-lines-moved") }, Inconclusive, "did not measure clear-lines-moved"},
 		{"a session lives behind the lines", statefulStory, func(s *story) {
-			r, _ := s.p.Nodes[1].stage("v4-lines-moved")
+			r, _ := s.p.Nodes[1].stage("lines-moved")
 			s.p.Nodes[1].Ready = slices.DeleteFunc(s.p.Nodes[1].Ready, func(l daemonLine) bool { return r.holds(l.Time) })
 		}, Failed, "READY false"},
 
