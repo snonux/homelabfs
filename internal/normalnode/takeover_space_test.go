@@ -134,6 +134,19 @@ func TestTheRoomAtD5IsNoLessThanAtD1(t *testing.T) {
 	}
 }
 
+// The directory of the fence can be a small file system of its own. Nothing of the volume goes there, also nothing that the other node has.
+func TestAFullFenceDirectoryIsSaid(t *testing.T) {
+	f := planGood(t)
+	f.disk.other = &record.FactsSpace{Slots: 1 << 30}
+	for free, want := range map[uint64]int{8<<20 - 1: 1, 8 << 20: 0} {
+		f.disk.spaces = []spaceAt{{place: placeFence, free: free}}
+		l := spaceLines(f)
+		if len(l) != want || want == 1 && (l[0].Name != takeover.BlockRoom || l[0].Reason != "7 MiB are free in the directory of the fence, and a takeover may need 8") {
+			t.Errorf("%d: %+v", free, l)
+		}
+	}
+}
+
 // The plan says what D1 would, with what the other node has. Without an answer it says that, and it is no block.
 func TestAPlanCountsWhatTheOtherNodeBrings(t *testing.T) {
 	f := planGood(t)
@@ -198,7 +211,7 @@ func TestAFullDiskIsABlockUntilC1(t *testing.T) {
 		}
 	}
 	full("the disk of this machine", false)
-	for _, at := range []*SpaceSource{&n.takeover.space, &n.takeover.besideSpace} {
+	for _, at := range []*SpaceSource{&n.takeover.space, &n.takeover.besideSpace, &n.takeover.fenceSpace} {
 		was := *at
 		*at = func(context.Context) (vfs.Space, error) { return vfs.Space{Total: 1 << 40, Free: 1 << 20}, nil }
 		full("1 MiB", true)
@@ -304,6 +317,15 @@ func TestTheRoomOfARealDisk(t *testing.T) {
 	}
 	if n.takeover.space, n.takeover.besideSpace = on(0), on(0); len(places(on(0))) != 3 {
 		t.Fatal("nobody knows whether they are the same")
+	}
+	n.takeover.fenceSpace = on(7)
+	if got := places(on(0)); len(got) != 4 || got[3] != placeFence {
+		t.Fatal(got)
+	}
+	fence := spaceAt{place: placeFence, free: 9 << 20}
+	d := planDisk{slot: 1 << 20, files: 1 << 30, streams: []planStream{{disk: 1}}, spaces: []spaceAt{fence, {place: record.PlaceControl}}}
+	if s := d.told(); d.needs(fence) != 8<<20 || s == nil || len(s.Places) != 1 || s.Places[0].Place != record.PlaceControl {
+		t.Fatalf("what the volume has goes into no file there, and no other node hears of that place: %+v", s)
 	}
 	if _, err := spaceBeside("/no/such/directory/authority")(t.Context()); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal(err)
