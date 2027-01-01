@@ -116,8 +116,7 @@ func (s *roleState) build(ctx context.Context, a record.NormalAuthority) (*closu
 	c.isolateRetries = s.cfg.isolateRetries && s.cfg.runs == nil
 	c.budget = s.cfg.Budget // one budget for the view and the Machine
 	if s.cfg.runs != nil {
-		c.runs = &closureRuns{partner: a.OwnerPartner, carrier: s.cfg.Carrier.(orderCarrier), held: s.cfg.runs.held, looked: func() error { return s.order.repl.everyNodeLooked(hash) },
-			shut: func() bool { return !s.order.repl.etcdGate.opened(hash) }}
+		c.runs = &closureRuns{partner: a.OwnerPartner, carrier: s.cfg.Carrier.(orderCarrier), held: s.cfg.runs.held, looked: func() error { return s.order.repl.everyNodeLooked(hash) }}
 		c.runs.unasked.Store(&errNotLooked)
 		c.runs.stopOwn = func() { s.stopOwnOrigin(c) }
 		c.runs.sweep = func() { c.runs.swept(c.checkHolder(time.Now, time.Hour)) }

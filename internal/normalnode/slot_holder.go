@@ -88,9 +88,7 @@ func (c *closure) checkHolder(clock func() time.Time, limit time.Duration) error
 					return err
 				}
 			}
-			if c.runs != nil && c.runs.takesNoWrite() {
-				c.machine.NothingWaits()
-			}
+			c.machine.NoHurry() // the first run of a successor waits for B's word
 			_, late := c.machine.AnswerOverdue(ctx) // nothing without runs
 			c.runs.notesOff(c.machine.RunsOff())
 			_, err := c.pump(ctx, record.UUID{})

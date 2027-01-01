@@ -61,12 +61,11 @@ type closureRuns struct {
 	held    func(context.Context, record.TxnID, logicalview.Domain, record.Hash) error // runsConfig.held
 	looked  func() error                                                               // Replication.everyNodeLooked, until it was nil once
 	unasked atomic.Pointer[error]
-	shut    func() bool           // the etcd gate is not open for the authority
-	off     atomic.Pointer[error] // Machine.RunsOff at the last look, for the status (notesOff)
-	rights  []*fence.Participant  // SequencerGate and OriginChoice, or none (takeGate)
-	unwatch context.CancelFunc    // of watchRights
-	later   func() bool           // a full view will soon have room (roomBelowStarts), or nil
-	stopAt  func() uint64         // RunGateConfig.StopAt, or nil
+	off     atomic.Pointer[runsOff] // Machine.RunsOff at the last look, for the status (notesOff)
+	rights  []*fence.Participant    // SequencerGate and OriginChoice, or none (takeGate)
+	unwatch context.CancelFunc      // of watchRights
+	later   func() bool             // a full view will soon have room (roomBelowStarts), or nil
+	stopAt  func() uint64           // RunGateConfig.StopAt, or nil
 }
 
 var _ record.TxnFrames = (*closureRuns)(nil)
@@ -113,14 +112,16 @@ func (r *closureRuns) firstWait() error {
 	return nil
 }
 
-// takesNoWrite reports that A refuses each new write at its door (refuseFirst, refuseGated), so none waits behind a successor's
-// first run.
-func (r *closureRuns) takesNoWrite() bool { return r.firstWait() != nil || r.shut() }
+// runsOff is why no transaction begins any more under the authority. All: every write is refused too.
+type runsOff struct {
+	why error
+	all bool
+}
 
-// notesOff keeps for the status why no transaction begins any more under this authority. The caller has the stream lock.
-func (r *closureRuns) notesOff(err error) {
-	if r != nil && err != nil {
-		r.off.Store(&err)
+// notesOff keeps that for the status. The caller has the stream lock.
+func (r *closureRuns) notesOff(why error, all bool) {
+	if r != nil && why != nil {
+		r.off.Store(&runsOff{why, all})
 	}
 }
 

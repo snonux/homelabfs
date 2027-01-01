@@ -14,7 +14,7 @@ const (
 	// its launch is gone, nor does an origin that is away know whether it comes back.
 	partnerWaitNeeds = "every other write waits behind this one; ask the partner's node for this same status: if its partner_pin is PIN_FULL, the wait ends once it has room; if that node was started again, or why names operations in doubt that stay, only a new authority ends it, and no takeover makes one once the partner's daemon was started again: only that launch had what this node did in its memory"
 	partnerPinNeeds  = "every node of the volume, so that they agree on a later start: a node that is away holds that up, and so this. A node that was started again stays away until a new authority, which takes a takeover, and that needs the launch of the partner that has this pin: do not start it again. Starting this node again with a higher bound needs a new authority too; nothing is lost meanwhile, but in the end every write waits"
-	runsOffNeeds     = "; the writes of others go on, and only a new authority ends this: a takeover, or with every node stopped a new install"
+	runsOffNeeds     = ", and only a new authority ends this: a takeover, or with every node stopped a new install"
 	// adminRestartBytes bounds the text of RestartWait: its beginning says what waits and its end
 	// what to do, so the middle goes.
 	adminRestartBytes = 900
@@ -46,13 +46,17 @@ func (r *Replication) adminTransactions() *admin.Transactions {
 	if err := r.RestartWait(); err != nil {
 		out.Restart, out.PartnerWait = restartText(err), nil // a stop came between the two
 	} else if off := r.runsOff(); off != nil {
-		out.Off = cutText(off.Error()) + runsOffNeeds
+		writes := "the writes of others go on"
+		if off.all {
+			writes = "every write is refused too"
+		}
+		out.Off = cutText(off.why.Error()) + "; " + writes + runsOffNeeds
 	}
 	return out
 }
 
 // runsOff is why no transaction begins any more under the installed authority, as the last look at the holder saw it, or nil.
-func (r *Replication) runsOff() error {
+func (r *Replication) runsOff() *runsOff {
 	r.mu.Lock()
 	s, hash := r.roles, r.hash
 	r.mu.Unlock()
@@ -62,10 +66,7 @@ func (r *Replication) runsOff() error {
 	if c == nil || c.hash != hash || c.runs == nil {
 		return nil
 	}
-	if off := c.runs.off.Load(); off != nil {
-		return *off
-	}
-	return nil
+	return c.runs.off.Load()
 }
 
 // restartText is the text of RestartWait for the status. One of these texts ends with a foreign
