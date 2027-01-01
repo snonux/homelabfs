@@ -55,6 +55,18 @@ func LaunchFile(l Identity) (name string, raw []byte, err error) {
 	return incarnationsDir + "/" + l.Incarnation.String() + ".json", append(raw, '\n'), err
 }
 
+// BindNewDisk does to a new control directory what the first start of node does, without a start: it names the cluster and makes the directory of
+// the starts. So starts from before can be recorded there (AddLaunch). Again it changes nothing. The caller holds the directory (HoldStopped).
+func BindNewDisk(ctx context.Context, disk *vfs.OS, cluster, node fsapi.UUID) error {
+	if err := bindCluster(ctx, disk, cluster, node); err != nil {
+		return err
+	}
+	if err := disk.Mkdir(ctx, incarnationsDir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	return disk.SyncDir(ctx, ".")
+}
+
 // AddLaunch records a start of the node that its disk does not know, for disk-fill. The caller holds the directory (HoldStopped).
 func AddLaunch(ctx context.Context, disk vfs.FS, l Identity) error {
 	name, raw, err := LaunchFile(l)

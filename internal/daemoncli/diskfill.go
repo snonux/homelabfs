@@ -22,6 +22,7 @@ var diskFillLimits segment.OriginLimits
 type diskFillFlags struct {
 	config, a, b string
 	own          []string
+	newDisk      bool
 	confirm      bool
 }
 
@@ -35,12 +36,13 @@ func parseDiskFill(args []string, stderr io.Writer) (v diskFillFlags, err error)
 		v.own = append(v.own, dir)
 		return nil
 	})
+	f.BoolVar(&v.newDisk, "new-disk", false, "the disk of this node is gone, and control_dir is a new one: only its node.json and an empty normal-journal")
 	f.BoolVar(&v.confirm, "confirm", false, "write; without it the command only says what is missing")
 	if err := f.Parse(args); err != nil {
 		return v, err
 	}
 	if v.config == "" || v.a == "" || v.b == "" || f.NArg() != 0 {
-		return v, errors.New("disk-fill requires --config FILE --a DIR --b DIR, and takes --own DIR and --confirm")
+		return v, errors.New("disk-fill requires --config FILE --a DIR --b DIR, and takes --own DIR, --new-disk and --confirm")
 	}
 	for _, dir := range append([]string{v.a, v.b}, v.own...) {
 		if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
@@ -69,7 +71,7 @@ func runDiskFill(ctx context.Context, args []string, output, stderr io.Writer) (
 	if err != nil {
 		return err
 	}
-	h, err := diskfill.Hold(ctx, diskfill.Input{Control: c.ControlDir, Authority: c.AllOriginAuthority, Node: d.Node, Cluster: d.Cluster, A: v.a, B: v.b, Own: v.own, Limits: diskFillLimits})
+	h, err := diskfill.Hold(ctx, diskfill.Input{Control: c.ControlDir, Authority: c.AllOriginAuthority, Node: d.Node, Cluster: d.Cluster, A: v.a, B: v.b, Own: v.own, NewDisk: v.newDisk, Limits: diskFillLimits})
 	if err != nil {
 		return err
 	}
@@ -99,6 +101,12 @@ func runDiskFill(ctx context.Context, args []string, output, stderr io.Writer) (
 	if p.Successor {
 		next = "Start replication. This node follows the other two then, without a takeover."
 	}
+	if v.newDisk {
+		next = "Start replication. Once all three nodes run, give takeover-floors here: without it this node can be of no takeover. Then bring this node back by takeover-start --stops-recorded."
+		if p.Successor {
+			next = "Start replication. This node follows the other two then, without a takeover. Once all three nodes run, give takeover-floors here: without it this node can be of no takeover."
+		}
+	}
 	_, err = fmt.Fprintf(output, "Everything is there that these disks can show. %s\nKeep the other disks of this node, and never start it on one of them again.\n", next)
 	return err
 }
@@ -112,6 +120,9 @@ func printDiskFill(output io.Writer, p diskfill.Plan, self fsapi.UUID) (err erro
 	say("The sequencer A is node %s now, and its partner B node %s.", p.A, p.B)
 	if p.Begun {
 		say("An earlier fill of this disk did not end.")
+	}
+	for _, name := range p.Files {
+		say("The new disk gets %s from the disk of A.", name)
 	}
 	for _, j := range p.Journals {
 		what := "its copy of the journal " + j.Stream.Journal.String() + " of node " + j.Stream.Origin.String()

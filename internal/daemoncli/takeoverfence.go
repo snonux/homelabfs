@@ -62,12 +62,13 @@ func inControlDir(c Config, path string) bool {
 
 // takeoverFence is what the keys name. A nil one is a daemon without them.
 type takeoverFence struct {
-	node   normalnode.FenceOptions
-	broker *brokerfiles.Client
-	orders *approvals.Orders
-	base   func(ctx context.Context) ([]string, error) // makes the file for a node that comes back
-	settle func(context.Context, normalnode.FloorWords) error
-	lacks  func(ctx context.Context) ([]string, error) // the guests without a floor here
+	node    normalnode.FenceOptions
+	broker  *brokerfiles.Client
+	orders  *approvals.Orders
+	base    func(ctx context.Context) ([]string, error)                // makes the file for a node that comes back
+	newDisk func(ctx context.Context, base []string) ([]string, error) // adds what a new disk needs beside it
+	settle  func(context.Context, normalnode.FloorWords) error
+	lacks   func(ctx context.Context) ([]string, error) // the guests without a floor here
 }
 
 // openTakeoverFence comes behind the lock of the journal, as brokerfiles.NewClient removes what an earlier launch asked.

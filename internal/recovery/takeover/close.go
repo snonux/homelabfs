@@ -52,7 +52,7 @@ func (l *lines) selected(ctx context.Context, cfg *CloseConfig, a record.NormalA
 		case err != nil:
 			l.add(BlockDiscovery, "see to this node", "this node cannot say what was selected last in volume %s: %v", v.Volume, err)
 		case !ok:
-			l.add(BlockNoSelected, "a person: a volume that was never written has no takeover", "this node has no certificate of a selected slot of volume %s", v.Volume)
+			l.add(BlockNoSelected, needsSlot, "this node has no certificate of a selected slot of volume %s", v.Volume)
 		}
 	}
 }
