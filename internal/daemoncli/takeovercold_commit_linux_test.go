@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
 )
@@ -35,9 +36,15 @@ func newCommitted(t *testing.T, step string) *coldAgain {
 // risesUntil is rises for a node at which the log of a controller takes nothing any more behind the end of that step.
 func (l *coldLab) risesUntil(m int, n byte, step string) *atomic.Bool {
 	l.t.Helper()
+	return l.risesUntilAt(m, n, step, fsapi.UUID{})
+}
+
+// risesUntilAt is risesUntil for a step that each node of the pair does, in the order of their IDs: behind the one of node at.
+func (l *coldLab) risesUntilAt(m int, n byte, step string, at fsapi.UUID) *atomic.Bool {
+	l.t.Helper()
 	dead, opts := new(atomic.Bool), l.opts()
 	opts.takeoverSeams.disk = func(r participant.Root) participant.Root {
-		return &deadDisk{Root: r, step: step, kind: transition.TypeComplete, behind: true, dead: dead}
+		return &deadDisk{Root: r, step: step, kind: transition.TypeComplete, behind: true, at: at, dead: dead}
 	}
 	l.risesWith(m, n, opts)
 	return dead

@@ -92,8 +92,8 @@
 | Step | What happens | Evidence |
 | --- | --- | --- |
 | `I1` | The controller makes the authority again from what is recorded, by the rules of `transition.CheckSuccessor`. It has to be the one of `L2`, whose digest binds what both recoveries say | the authority |
-| `I2` | [Ask 10](13-building-the-messages.md#the-messages-of-s1-and-s2), at B and then at C: the node holds the manifest against its own recovery, promise and reports, writes it (kind 18) into its own journal, syncs it and reads it back | the exact frame, from the exact launch |
-| `I3` | Ask 11, at B and then at C: the node stores the authority [beside the old one](06-rc02-steps-and-partner-trigger.md#the-successor-authority-on-a-nodes-disk-t18). **It takes it from the recovery on its own disk,** never from the message | the digest of the installation (`transition.InstallationDigest`), from the exact launch |
+| `I2` | [Ask 10](13-building-the-messages.md#the-messages-of-s1-and-s2), at both, the lower ID first: the node holds the manifest against its own recovery, promise and reports, writes it (kind 18) into its own journal, syncs it and reads it back | the exact frame, from the exact launch |
+| `I3` | Ask 11, in the same order: the node stores the authority [beside the old one](06-rc02-steps-and-partner-trigger.md#the-successor-authority-on-a-nodes-disk-t18). **It takes it from the recovery on its own disk,** never from the message | the digest of the installation (`transition.InstallationDigest`), from the exact launch |
 | `I4` | Everything is looked at again (below). Then one transaction in etcd writes `activations/<volume>` and the grant, both for B's launch. **The commit point** | a read of the activation with a quorum, behind the transaction |
 
 - **`I3` stores and [prepares](21-a-node-that-comes-back.md#before-the-commit).** No right, role or installed authority changes, and a node answers as the stopped one that it is.

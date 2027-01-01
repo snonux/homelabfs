@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
@@ -29,6 +30,7 @@ type deadDisk struct {
 	step   string
 	kind   uint8
 	behind bool
+	at     fsapi.UUID // if it is not zero, only the record of the step at this node
 	dead   *atomic.Bool
 }
 
@@ -45,7 +47,7 @@ func (d *deadDisk) Rename(ctx context.Context, from, to string) error {
 			n, _ := f.ReadAt(ctx, raw, 0)
 			_ = f.Close()
 			if r, err := transition.Decode(raw[:n]); err == nil && r.Step != 0 {
-				hit = stepName(r.Step) == d.step && r.Type == d.kind
+				hit = stepName(r.Step) == d.step && r.Type == d.kind && (d.at == fsapi.UUID{} || r.Instance != nil && *r.Instance == d.at)
 			}
 		}
 	}
