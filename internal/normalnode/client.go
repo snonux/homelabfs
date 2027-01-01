@@ -130,7 +130,7 @@ type Client struct {
 	partner      bool         // ClientOptions.LabPartner
 	open         atomic.Int32 // changes of the mount in doubt (doubts)
 	barrierLimit int
-	syncs        int           // run only, one call at a time: the barriers that the origin holds
+	syncs        atomic.Int64  // changed by run only, one call at a time: the barriers that the origin holds
 	gateWait     time.Duration // client_gate.go; zero without the snapshot gate
 	until        time.Time     // run only: when the wait of its call ends
 	replies      clientReplies
@@ -544,7 +544,7 @@ func (c *Client) forget() {
 		if c.open.Load() == 0 { // else what became of one of them would be forgotten too
 			o.ForgetAnswered()
 		}
-		c.syncs = o.ForgetBarriers()
+		c.syncs.Store(int64(o.ForgetBarriers()))
 	}
 }
 

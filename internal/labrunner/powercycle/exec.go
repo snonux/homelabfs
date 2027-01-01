@@ -42,7 +42,7 @@ func (c Commands) Run(ctx context.Context, t Target, op string) ([]byte, error) 
 	}
 	for _, f := range c.Manifest.Files {
 		if slices.Contains(argv, f.Path) {
-			if err := f.check(); err != nil {
+			if err := f.Check(); err != nil {
 				return nil, err
 			}
 		}
@@ -73,7 +73,8 @@ func (c Commands) Run(ctx context.Context, t Target, op string) ([]byte, error) 
 // ErrChanged is a file that is another one than a person reviewed.
 var ErrChanged = errors.New("the file is not the reviewed one")
 
-func (f File) check() error {
+// Check compares the file with its SHA-256.
+func (f File) Check() error {
 	r, err := os.Open(f.Path)
 	if err != nil {
 		return err

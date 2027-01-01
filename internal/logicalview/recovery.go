@@ -331,7 +331,7 @@ func (s *Store) restoreState(ctx context.Context, state RecoveryState) error {
 	} else if selected != visible {
 		return fsapi.Stale
 	}
-	known, err := restoreLedger(state, claims, l)
+	known, err := restoreLedger(state, claims, l, s.config.namesObjects())
 	if err != nil {
 		return err
 	}
