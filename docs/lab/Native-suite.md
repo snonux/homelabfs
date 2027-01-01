@@ -246,6 +246,7 @@ They are parts that run only if `--parts` names them, and only with a plan that 
 - **The disk that fails is never the guest's.** Each part gets a pool of its own, `hfsrow`, on a sparse file of 4 GiB in the run's dataset, over `md77` and a `gnop` layer. That layer breaks or slows it. A full
   disk is that pool too. ZFS below ZFS is slower than a disk, so no time of these parts is one of the hardware.
 - **What is taken back** after each part, and again by `undo` before a guest stops: the layer is mended first (a guest with a pool that stands still does not shut down), the daemons end, the pool is exported, layer and
-  memory disk go. The file stays for the review, and the daemons' logs are in the evidence. The modules `geom_nop` and `ipfw` (open by default) stay loaded until the guest stops.
+  memory disk go. It touches them only if this run made them. **While a guest may still have that pool, the driver asks no guest to shut down**, and Rocky stays down:
+  then a person mends it ([runbook 02](Runbooks/02-three-nodes.md#a-second-window-clients-that-write-and-disk-faults)). The file stays for the review, and the daemons' logs are in the evidence. The modules `geom_nop` and `ipfw` (open by default) stay loaded until the guest stops.
 - **The verdict** is the test's own: `HELD` only if its log says once that it passed. `verdict.txt` names the row with "a part of D01, not the row". No row is shown by it.
 - In the three VMs: `tools/cloud/native-suite.sh --parts row-full-disk`. Only the way to a guest is another one there.

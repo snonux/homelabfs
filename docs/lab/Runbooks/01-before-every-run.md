@@ -77,6 +77,8 @@ Look again right before the first step that changes something, and after the run
   `fence-window.sh`, `native-suite-window.sh`, `power-cut-window.sh` and `guest-vm-window.sh` (since 2027-01-01).
   - Say it only if you know that the target is out, and ask whether that is still so: it is a statement of yours, kept in the evidence as `no-target.txt`. REASON has no name and no address.
   - It takes the one error "the target does not answer", or a job that was taken out of the configuration. Any other error of zrepl still fails, and then you look at that error.
+    "Does not answer" is also a host that is up without its zrepl (`connection refused`). A dataset on f3 that was never sent since the target went is accepted too.
+    A push job under another name fails: then there is a target again.
   - `finish` of the same run goes by it. No other action takes the option, and each new `facts` has to say it again.
   - It fails while zrepl just tries (`Status: planning`): wait a minute and run `facts` again.
 - `nfs7-window.sh` has no such option: its last step compares the copies on f2, so that window needs the target.

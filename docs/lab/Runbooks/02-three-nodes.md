@@ -193,17 +193,24 @@ CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go test -c -trimpath -o "$B/rows/daemon-
 
 - **Step 3**: the same `plan` with `--rows "$B/rows"` at its end. `facts` then wants 20 GiB free on f3 instead of 8.
 - **Steps 6 and 7**: name the parts, for example `$N window --run $R --parts row-etcd-and-links,row-slow-replica --apply`. They need no part `etcd`, and can stand beside those of window 1.
-  A part takes MINUTES, and is ended after 45 minutes. **No new part starts later than 75 minutes after Rocky's stop, so Rocky can be down for two hours.** Take two or three parts for one window,
-  and `row-broken-disk` last or alone: it is the one that can hold up the stop of a guest.
+  A part takes MINUTES, and is ended after 45 minutes. **No new part starts later than 75 minutes after Rocky's stop. With the last part, the clean-up and the stops Rocky can be down for two and a half hours.** Take two or three parts for one window.
+  Each part looks first for 20 GiB on f3, as its three files of up to 4 GiB stay until the review.
 - **The workstation is part of the test**: the etcd runs in it, and the guests reach it through ssh. If its network goes, the part fails, and that says nothing about HomelabFS.
 - The good end of a part: `PART row-full-disk HELD (a part of D01, not the row)`. The whole test is in `parts/NAME/test.log`, the daemons' logs in `parts/NAME/nodeN`. On a failure begin with the first line `rows...go:LINE:`.
 - **Step 9**: `$N judge` without a part reads only window 1. Read `verdict.txt`, or `hfs-native judge -part row-full-disk EVIDENCE` with the program from step 2.
 
-If a guest then does not shut down, its pool may still stand still. By ssh in that guest, and only these, then `finish --apply` again:
+**A pool that does not go.** A guest that still has the pool of a part may never shut down. So the driver repeats its clean-up in each guest for up to 10 minutes, and then stops with
+`STOP: guest N may still have the pool hfsrow`, **before** it asks any guest to shut down. All three guests still run then, and Rocky is down. Read `finish/undo-N.txt` and
+`finish/rows-gone-N.txt` in the evidence. In that guest, by ssh (part 01), and only these, in this order:
 
 ```sh
-gnop configure -r 0 -w 0 md77.nop && zpool clear hfsrow     # the layer under the part's own pool, never another one
+mdconfig -l -v -u 77                                        # must name a file below /ns-DATE-rN/rows; if not, stop and tell Paul
+gnop configure -r 0 -w 0 -q 0 -x 0 md77.nop                 # the layer under the part's own pool, never another one
+zpool clear hfsrow; zpool list hfsrow                       # ONLINE
 ```
+
+Then `finish --apply` again: it does the rest. If ssh does not answer, try the guest's console from f3 (`doas vm console hfs-testN`, not tried for this runbook). A guest that hangs
+there too is Paul's to decide: force nothing.
 
 ## When it stops, and the way back
 
@@ -217,6 +224,7 @@ There is one way back for all: `$N finish --run $R --apply`. The window calls it
 | `STOP: Rocky is not proven down` | Rocky was asked and still runs, or f3 gives no answer | Wait and look at `vm list`. No force. `finish --apply` |
 | `STOP: a guest is not down` | A guest ran before the window's own start | Find out whose it is. `finish --apply` |
 | `STOP: not every guest gives ssh after 180 s`, `STOP: guest N: ...` | A guest does not boot, or its setup failed | `finish` runs by itself; the guest's disk stays for the review |
+| `STOP: guest N may still have the pool hfsrow ...` | The disk of a part `row-*` still hangs in that guest | "A pool that does not go", above |
 | `STOP: LIMIT s since Rocky stopped; no new part` | The time is up (4500 s) | Nothing: the rest is `NOT RUN`. Do not raise the limit for a second try without a reason that you write down |
 | `STOP: a guest is not proven down. Rocky stays as it is; nothing is forced ...` | Two rounds of ACPI and `shutdown` did not help | **Tell Paul.** Rocky stays down until then. Then `finish --apply` |
 | `STOP: Rocky is down and was not started ...` | A reason is above it: memory, a guest, `vm list says "Locked"` | Clear that one reason, then `finish --apply`. Remove no lock file by hand before you know that no process has the VM |
@@ -228,7 +236,7 @@ There is one way back for all: `$N finish --run $R --apply`. The window calls it
 **A debt that cannot end**, such as a check that can no longer pass: only while Rocky runs and the guests are proven down, and only after Paul has read the reason:
 `$N finish --run $R --close-by-hand 'REASON' --apply`. The reason stays in the evidence.
 
-**What stays in the guests:** the dataset `hfsdataN/ns-DATE-rN`, at most 2 GiB each. Routes and the second addresses (`172.31.253.21` to `.23`) are undone. Remove nothing before the review.
+**What stays in the guests:** the dataset `hfsdataN/ns-DATE-rN`, at most 2 GiB each, and up to 4 GiB more for each part `row-*`. Routes and the second addresses (`172.31.253.21` to `.23`) are undone. Remove nothing before the review.
 
 ## Evidence and report
 

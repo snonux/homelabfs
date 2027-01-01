@@ -43,7 +43,7 @@ out by any card, before any rule is read. Step 3 has the lines that close it. On
 ## 1. The suite in VMs, on the same commit
 
 ```sh
-tools/cloud/security-suite.sh          # about 100 minutes without KVM; exit 0, all 10 parts HELD
+tools/cloud/security-suite.sh          # about 100 minutes without KVM; exit 0, all 10 parts HELD (so far seen in several runs, not in one)
 ```
 
 Another exit code is explained in [runbook 02](02-three-nodes.md#stage-1-the-suites-with-kvm). Do not go on to a host then.
@@ -157,6 +157,7 @@ All good: `touch /root/pf-keep`. The way back then ends by itself and changes no
 
 A connection that was open **before** the load keeps its old state and is not bound to `wg0`. So the daemons of HomelabFS start after the load, or start again behind it, while the tunnel is whole.
 If it was not, the system itself can still send the end of a connection that a daemon had: seen once, 3 packets without data, two minutes after the daemon had ended. Do not kill the states of other programs for it.
+If `pfctl -ss` still shows lines that begin with `all` for the daemon's port after the daemon has ended, wait until they are gone before you start it. If they stay for an hour, ask Paul.
 
 ## 6. Keep
 
