@@ -69,6 +69,7 @@ func said(r Report) map[string]int {
 func TestTheNamesOfAnEarlierReportSayTheSame(t *testing.T) {
 	for seed := range uint64(60) {
 		h := newHistory(t, seed)
+		h.opens = seed%2 == 1
 		h.run()
 		h.crash()
 		for n := range nodes {

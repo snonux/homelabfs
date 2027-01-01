@@ -98,9 +98,13 @@ func (c *sayings) ref(r record.NormalRef) {
 	c.names(r, r.Sequence)
 }
 
-// promise takes what p names. Under a successor without a slot that is the first frame of a journal of the node that led the attempt, in the
-// place of a certificate. The reports of an attempt have it before anybody has a copy of that frame, so the disk of that node can be
+// promise takes what p names. Under a successor that is the first frame of a journal of the node that led the attempt, if that node had no
+// certificate to name. The reports of an attempt have it perhaps before anybody has a copy of that frame, so the disk of that node can be
 // lost with it, and a later attempt must not want it from the new disk. If the journal has such a frame, it is that one.
+//
+// So a survey does not see by this name that the disk lost that journal. Others do before it: a node of the pair without a frame of its own is
+// NEEDS_OPERATOR(no-last-frame) in the plan and at C2, and disk-fill gives the partner one only once it proved that the authority never
+// served (internal/recovery/diskfill/never.go). Whoever loosens one of these has to look here again.
 func (c *sayings) promise(p record.TransitionPromise) {
 	for _, r := range p.Exclusions {
 		if r.Kind == record.NormalOpen {
