@@ -62,7 +62,8 @@ func syncLost(err error) bool {
 	return errors.Is(err, origin.ErrUncertain) || errors.Is(err, origin.ErrFull) || errors.Is(err, origin.ErrRefused)
 }
 
-// mountsHere is nil on the node that takes the clients under the authority a: C, and behind a takeover the partner. A node that only
+// mountsHere is nil on a node that takes clients under the authority a: C, and behind a takeover the partner. With
+// ClientOptions.LabPartner the partner is always one. A node that only
 // keeps copies may be that one later. Under the first authority a launch that is not the node's first serves nobody, also if the
 // others never saw an earlier one: the authority names no launch of C, so nothing else is sure to stop it.
 func (c *Client) mountsHere(a record.NormalAuthority, hash record.Hash) error {
@@ -70,7 +71,7 @@ func (c *Client) mountsHere(a record.NormalAuthority, hash record.Hash) error {
 	switch {
 	case c.survives && c.again && !over:
 		return fsapi.Unavailable
-	case local == a.Sequencer, !over && local == a.OwnerPartner:
+	case local == a.Sequencer, !over && !c.partner && local == a.OwnerPartner:
 		return fsapi.Unsupported
 	case over && (local != a.OwnerPartner || c.repl.roles.succeeds(hash) == nil):
 		return fsapi.Unavailable

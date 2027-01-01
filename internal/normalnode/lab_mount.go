@@ -110,7 +110,8 @@ func (c *Client) LabMount(ctx context.Context) (*LabMount, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.returned || c.survives && record.TakenOver(a) { // the volume has a history, and its root perhaps another mode
+	// The volume has a history, and its root perhaps another mode. B waits for that of C: if both set it, the second could undo a client's.
+	if c.returned || c.survives && record.TakenOver(a) || c.partner && c.repl.local == a.OwnerPartner {
 		if r := m.run(ctx, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Getattr, Mount: root.Home, Object: root}); r.Code != fsapi.OK {
 			return nil, r.Code
 		}
@@ -131,7 +132,45 @@ func (c *Client) LabMount(ctx context.Context) (*LabMount, error) {
 
 // Serve gives the NFS server that answers what A passes on.
 func (m *LabMount) Serve(server func(ctx context.Context, record []byte) []byte) {
-	m.server.Store(&server)
+	if old := m.server.Swap(&server); old == nil && m.client.partner {
+		m.client.done.Go(m.greets)
+	}
+}
+
+// greetPause is between two looks for a new session with the sequencer, greetAgain behind a greeting that had no answer.
+const (
+	greetPause = 100 * time.Millisecond
+	greetAgain = time.Second
+)
+
+// greets asks the sequencer for the root on each new session until it has an answer, so that the sequencer knows that this node takes
+// its clients' calls there (labRoute.heard). It ends with the mount.
+func (m *LabMount) greets() {
+	var greeted record.UUID
+	for pause := greetPause; !m.Failed() && !m.ended(); {
+		if session, ok := m.client.sessionNow(); ok && session != greeted {
+			pause = greetAgain
+			root, err := m.client.Root()
+			if err == nil && m.once(m.client.ctx, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Getattr, Mount: root.Home, Object: root}, nil).Code == fsapi.OK {
+				greeted, pause = session, greetPause
+			}
+		}
+		select {
+		case <-m.client.ctx.Done():
+			return
+		case <-time.After(pause):
+		}
+	}
+}
+
+// sessionNow is the READY session with the sequencer, if there is one.
+func (c *Client) sessionNow() (record.UUID, bool) {
+	a, _, err := c.repl.clientAuthority()
+	if err != nil {
+		return record.UUID{}, false
+	}
+	h, _, err := c.session(a)
+	return h.Session, err == nil
 }
 
 // relayedOn is the key of the session on which A passed a call on, in the context of that call.
@@ -154,7 +193,8 @@ func (m *LabMount) Dispatch(ctx context.Context, r *fsapi.Request, q fsapi.Comma
 	return r.Completion().Complete(m.call(ctx, r.Credentials(), q))
 }
 
-// Failed reports that the mount has ended for good: every call answers IO.
+// Failed reports that the mount has ended for good: every call answers IO. A mount with LabPartner whose node leads now has ended too, but
+// its export goes on as a relay (Leads), so that is no failure, and its calls are told to come again.
 func (m *LabMount) Failed() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -165,6 +205,15 @@ func (m *LabMount) Failed() bool {
 	if !m.failed && gone {
 		m.end()
 	}
+	return m.failed && !m.Leads()
+}
+
+// Leads says that this node became the sequencer, with LabPartner: then LabRelay passes the calls of its clients on.
+func (m *LabMount) Leads() bool { return m.client.partner && m.leads() }
+
+func (m *LabMount) ended() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	return m.failed
 }
 
@@ -192,6 +241,9 @@ func (m *LabMount) end() {
 func (m *LabMount) call(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fsapi.Result {
 	if m.Failed() {
 		return failed(fsapi.IO)
+	}
+	if m.ended() { // Leads
+		return failed(fsapi.Unavailable)
 	}
 	if err := m.resolve(&q); err != nil {
 		return failed(err)

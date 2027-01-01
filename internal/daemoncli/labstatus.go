@@ -29,6 +29,7 @@ const (
 	labEnded  // for good
 	labNoPart // this node is B
 	labAlone  // at C: no session with a leading node
+	labNobody // at A, with all_origin_nfs_lab_partner: neither B nor C takes calls
 	labAgain  // this node, C, started again, and no takeover came since
 	labAAgain // the same at A
 	labBAgain // the same at B, without which A and C go on
@@ -36,7 +37,7 @@ const (
 )
 
 // labWaits are the wait reasons of a volume that is not served here.
-var labWaits = map[labState]string{labStarts: "the lab export has not started", labAway: "node C is gone", labEnded: "the lab run is over", labAlone: "there is no leading node",
+var labWaits = map[labState]string{labStarts: "the lab export has not started", labAway: "node C is gone", labEnded: "the lab run is over", labAlone: "there is no leading node", labNobody: "neither of the other nodes takes calls",
 	labAgain: labAgainReason, labAAgain: labAgainReason, labBAgain: "this node is B and started again: A and C go on without it. If they do not serve, nothing is served until a takeover-start", labBehind: "this node started again behind a takeover, and serves only behind the next one"}
 
 const labAgainReason = "this node started again: nothing is served here until a takeover-start"
@@ -58,7 +59,9 @@ func (f *labFacts) saw(s labState) { f.state.Store(int32(s)) }
 // nfs-serve does, and the export does not wait for it.
 func (f *labFacts) serves(ctx context.Context, log *slog.Logger) {
 	f.saw(labServes)
-	f.end = f.binary.start(ctx, takeOwnBinary, log)
+	if f.end == nil { // else the export turned from a mount into a relay
+		f.end = f.binary.start(ctx, takeOwnBinary, log)
+	}
 }
 
 // used is what counts against logical_bytes. Only A knows it: its view decides about room.

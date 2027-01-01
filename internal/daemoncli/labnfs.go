@@ -4,7 +4,7 @@ package daemoncli
 // all_origin_nfs_lab*, off by default; docs/design/Core-client-io.md, "M1 for
 // one disposable volume"): one uncached client that confirms every reply. A and
 // C have one export each; both lead to the single gate at C
-// (normalnode.LabEndpoint). B has none.
+// (normalnode.LabEndpoint). B has none, but with all_origin_nfs_lab_partner.
 
 import (
 	"context"
@@ -44,12 +44,14 @@ type labNFSSettings struct {
 	bytes  int64
 	// retires: node A forgets what its checkpoints prove, so the volume goes on.
 	retires bool
+	// partner: B serves too, and A goes on with it while C is gone.
+	partner bool
 	// outlived: with transactions the volume goes on where this node's export has ended.
 	outlived bool
 }
 
 func hasLabNFSKey(c Config) bool {
-	return c.AllOriginNFSLab || c.AllOriginNFSLabMount || c.AllOriginNFSLabRestart || c.AllOriginNFSLabTakeover || c.AllOriginNFSLabLarge || c.AllOriginNFSLabListen != "" || c.AllOriginNFSLabClient != "" || c.AllOriginNFSLabSecondClient != ""
+	return c.AllOriginNFSLab || c.AllOriginNFSLabMount || c.AllOriginNFSLabRestart || c.AllOriginNFSLabTakeover || c.AllOriginNFSLabPartner || c.AllOriginNFSLabLarge || c.AllOriginNFSLabListen != "" || c.AllOriginNFSLabClient != "" || c.AllOriginNFSLabSecondClient != ""
 }
 
 // labNFSSettingsOf validates the lab export's keys: nil without them. The nodes
@@ -66,6 +68,9 @@ func labNFSSettingsOf(c Config) (*labNFSSettings, error) {
 	}
 	if c.AllOriginNFSLabTakeover && (!c.AllOriginNFSLabMount || !hasFenceKey(c) || c.AllOriginNFSLabRestart || c.AllOriginNFSLabLarge) {
 		return nil, fmt.Errorf("all_origin_nfs_lab_takeover needs all_origin_nfs_lab_mount and %s, and excludes all_origin_nfs_lab_restart and all_origin_nfs_lab_large", fenceDirField)
+	}
+	if c.AllOriginNFSLabPartner && (!c.AllOriginNFSLabMount || !c.AllOriginNFSLabTakeover && !c.AllOriginTransactions) {
+		return nil, errors.New("all_origin_nfs_lab_partner needs all_origin_nfs_lab_mount and all_origin_nfs_lab_takeover or all_origin_transactions")
 	}
 	if c.AllOriginNFSLabLarge && (!c.AllOriginNFSLabMount || c.AllOriginSnapshotHolder != "" || c.AllOriginTakeover) {
 		return nil, errors.New("all_origin_nfs_lab_large needs all_origin_nfs_lab_mount and excludes all_origin_snapshot_holder and all_origin_takeover")
@@ -102,7 +107,7 @@ func labNFSSettingsOf(c Config) (*labNFSSettings, error) {
 			return nil, errors.New("all_origin_nfs_lab_second_client must differ from all_origin_nfs_lab_client")
 		}
 	}
-	return &labNFSSettings{listen, client, second, c.AllOriginNFSLabMount, c.AllOriginNFSLabRestart, c.AllOriginNFSLabTakeover, labLogicalBytes(c), c.AllOriginRetirement, c.AllOriginTransactions}, nil
+	return &labNFSSettings{listen, client, second, c.AllOriginNFSLabMount, c.AllOriginNFSLabRestart, c.AllOriginNFSLabTakeover, labLogicalBytes(c), c.AllOriginRetirement, c.AllOriginNFSLabPartner, c.AllOriginTransactions}, nil
 }
 
 // labClient is one address that an export at listen may admit.
@@ -168,6 +173,7 @@ type labNFS struct {
 
 	mu     sync.Mutex
 	closed bool
+	epoch  uint64 // of the last front end
 	server *nfsfront.Server
 	served chan error
 	// mounted is what server leads to at C.
@@ -225,7 +231,18 @@ func (l *labNFS) run(ctx context.Context, s *replicationServe) {
 	defer l.facts.stop()
 	l.saysWhy(s.log)
 	away, alone := false, false
+	var by fsapi.UUID // who takes this node's calls, with partner
 	for !l.told {
+		if m, ok := l.endpoint.(*normalnode.LabMount); ok && m.Leads() && ctx.Err() == nil {
+			s.log.Info("lab NFS: this node leads now, so its export passes the calls of its clients on from now on")
+			if err := l.turns(m); err != nil {
+				l.told = true
+				l.facts.saw(labEnded)
+				s.log.Error("lab NFS: this node's export is over: it could not be closed to pass calls on", "err", err)
+				continue
+			}
+			alone = false
+		}
 		if m, ok := l.endpoint.(*normalnode.LabMount); ok && m.Away() != alone {
 			if alone = !alone; alone {
 				l.facts.saw(labAlone)
@@ -241,11 +258,27 @@ func (l *labNFS) run(ctx context.Context, s *replicationServe) {
 		}
 		if r, ok := l.endpoint.(*normalnode.LabRelay); ok && r.Away() != away {
 			if away = !away; away {
-				l.facts.saw(labAway)
-				s.log.Warn("lab NFS: node C is gone. The clients of this node wait. Start C again with --restart")
+				if l.partner {
+					l.facts.saw(labNobody)
+					s.log.Warn("lab NFS: neither of the other two nodes takes calls. The clients of this node wait. If one of them is lost, a takeover names the one that serves")
+				} else {
+					l.facts.saw(labAway)
+					s.log.Warn("lab NFS: node C is gone. The clients of this node wait. Start C again with --restart")
+				}
 			} else if !r.Failed() {
 				l.facts.saw(labServes)
-				s.log.Info("lab NFS: node C is back with its data")
+				if !l.partner {
+					s.log.Info("lab NFS: node C is back with its data")
+				}
+			}
+			if l.partner && !away && !r.Failed() {
+				by = fsapi.UUID{} // say again who serves
+			}
+		}
+		if r, ok := l.endpoint.(*normalnode.LabRelay); ok && l.partner && !away {
+			if now := r.By(); now != by {
+				by = now
+				s.log.Info("lab NFS: the calls of this node's clients go to another node", "node", by.String())
 			}
 		}
 		if l.endpoint == nil {
@@ -357,9 +390,10 @@ func (l *labNFS) serve(client *normalnode.Client, c nfsfront.Config) (bool, erro
 	if err != nil {
 		return false, err
 	}
-	if err := l.auth.Grant(1); err != nil {
+	if err := l.auth.Grant(l.epoch + 1); err != nil {
 		return false, errors.Join(err, listener.Close())
 	}
+	l.epoch++
 	l.server, l.served = server, make(chan error, 1)
 	if m, ok := c.Service.(*normalnode.LabMount); ok {
 		l.mounted = m
@@ -367,6 +401,32 @@ func (l *labNFS) serve(client *normalnode.Client, c nfsfront.Config) (bool, erro
 	}
 	go func() { l.served <- server.Serve(listener) }()
 	return true, nil
+}
+
+// turns closes the export of m, whose node leads now. The loop then starts one that passes the calls on. The
+// clients connect again and keep their handles. Those whose change was under way are told IO.
+func (l *labNFS) turns(m *normalnode.LabMount) error {
+	l.mu.Lock()
+	closed, server, served := l.closed, l.server, l.served
+	l.mu.Unlock()
+	if closed {
+		return nil
+	}
+	m.Quit()
+	err := errors.Join(server.Close(), l.auth.Revoke(context.Background()))
+	end := <-served
+	served <- end // close may read it too
+	if err = errors.Join(err, end); err != nil {
+		return err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.closed {
+		l.server, l.mounted = nil, nil
+	}
+	l.endpoint = nil
+	l.facts.saw(labStarts)
+	return nil
 }
 
 // stopped returns the error of a front end that no longer listens. close reads

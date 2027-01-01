@@ -31,6 +31,18 @@ func (a *Authorizer) AdmitLabTakeover() error {
 	return nil
 }
 
+// AdmitLabPartner lets the clients of the partner write too, beside those of C, and lets the sequencer pass calls on to either
+// (ClientOptions.LabPartner). Only right after AdmitLabTakeover.
+func (a *Authorizer) AdmitLabPartner() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.goesOn || a.auth != nil || len(a.sessions) != 0 {
+		return fmt.Errorf("the partner serves clients only if that is said before any installation, beside a lab frontend that goes on")
+	}
+	a.partnerToo = true
+	return nil
+}
+
 // snapshot has already checked that both launches are admitted. The
 // third member is C, distinct from both A and A's memory partner.
 func frontendPair(a record.NormalAuthority, x, y record.Launch) bool {
@@ -38,20 +50,29 @@ func frontendPair(a record.NormalAuthority, x, y record.Launch) bool {
 		(x == a.Sequencer || y == a.Sequencer)
 }
 
-// clientsNode says whether the sender is the one node whose clients write under the authority: C, or behind a takeover, where the third
-// node is the lost one, the partner.
+// clientsNode says whether the sender is a node whose clients write under the authority: C, or behind a takeover, where the third
+// node is the lost one, the partner. With partnerToo the partner is one in both cases.
 func (v view) clientsNode() bool {
 	a := v.auth.authority
-	if v.goesOn && record.TakenOver(a) {
-		return v.sender == a.OwnerPartner && v.receiver == a.Sequencer
+	if (v.partnerToo || v.goesOn && record.TakenOver(a)) && v.sender == a.OwnerPartner && v.receiver == a.Sequencer {
+		return true
 	}
-	return frontendPair(a, v.sender, v.receiver)
+	return !(v.goesOn && record.TakenOver(a)) && frontendPair(a, v.sender, v.receiver)
 }
 
-// frontend: behind a takeover nobody passes calls on.
+// passesOn says whether the sequencer may pass the calls of its clients on between these two: to a node whose clients write.
+// Behind a takeover nobody does, but with partnerToo.
+func (v view) passesOn() bool {
+	a := v.auth.authority
+	if v.partnerToo && (v.sender == a.Sequencer && v.receiver == a.OwnerPartner || v.sender == a.OwnerPartner && v.receiver == a.Sequencer) {
+		return true
+	}
+	return !(v.goesOn && record.TakenOver(a)) && frontendPair(a, v.sender, v.receiver)
+}
+
 func (v view) frontend(f transport.Frame) error {
 	a := v.auth.authority
-	if v.goesOn && record.TakenOver(a) || !v.session.frontend || !v.session.ready || !frontendPair(a, v.sender, v.receiver) {
+	if !v.session.frontend || !v.session.ready || !v.passesOn() {
 		return fmt.Errorf("not the READY lab frontend session")
 	}
 	body, err := transport.DecodeFrontendFrame(f)
