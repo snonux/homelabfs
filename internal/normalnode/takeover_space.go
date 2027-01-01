@@ -18,7 +18,8 @@ import (
 
 const (
 	// spaceSteps is for what is small or has a fixed limit: the promise, the answers, the recovery (1 MiB at most), the manifest, the
-	// authority (1 MiB at most), the join records, the first frame, and what a file system takes beside each of them.
+	// authority (1 MiB at most), the join records, the first frame, and what a file system takes beside each of them. Also for the request to
+	// the fence broker and its answer, if they go to the same file system: some KiB, though a reader takes up to 4 MiB of each.
 	spaceSteps = 8 << 20
 	// spaceOfWork is how many bytes of a disk one byte of work is at the most (record.WorkOf, record.DiskOf): a frame counts there with
 	// 1 KiB beside its bytes, and here with 4. The frames that are not there yet can all be small.

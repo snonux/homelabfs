@@ -99,3 +99,30 @@ func TestAStoppedNodeTakesNoMoreThanItsReport(t *testing.T) {
 		t.Fatalf("B says it %d times", n)
 	}
 }
+
+// The room is taken before the write, so two connections never take the last of it both. Behind a refusal each frame is refused, also a smaller one.
+func TestTheRoomForLateCopies(t *testing.T) {
+	l, one, two := &lateCopies{most: 10}, record.Hash{1}, record.Hash{2}
+	is := func(hash record.Hash, work int64, fits, first bool) {
+		t.Helper()
+		if f, s := l.takes(hash, work); f != fits || s != first {
+			t.Fatalf("%d of %d: %t %t", work, l.took, f, s)
+		}
+	}
+	is(one, 6, true, false)
+	l.gives(two, 6) // another authority began meanwhile
+	is(one, 4, true, false)
+	l.gives(one, 4)
+	is(one, 4, true, false)
+	if l.isFull(one) {
+		t.Fatal("nothing was refused yet")
+	}
+	is(one, 1, false, true)
+	l.gives(one, 4)
+	is(one, 1, false, false)
+	if !l.isFull(one) || l.isFull(two) {
+		t.Fatal(l)
+	}
+	is(two, 10, true, false)
+	is(two, 1, false, true)
+}

@@ -8,62 +8,92 @@ package normalnode
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"sync"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
 var errLateFull = errors.New("normalnode: a takeover stopped this node, and it takes no more of the old authority's stream than a report has room for")
 
 // lateCopies counts what came behind the stop. A node that is started again installs that authority no more, so it has no receiver for it then.
+// It counts for the authority and not for an attempt: a later one may find less room here than its D5 left, and never more.
 type lateCopies struct {
 	mu        sync.Mutex
 	authority record.Hash
 	took      int64 // record.WorkOf of the frames
 	most      int64 // zero is record.ReportWorkUnderWay
-	full      bool  // it was reported
+	full      bool  // a frame was refused, so each one behind it is too
 }
 
 // isLate is whether stream is the one of the sequencer under a, and a step of a takeover stopped this node there.
 func (c *CatchUp) isLate(a record.NormalAuthority, hash record.Hash, stream record.OriginStream) bool {
-	return stream.Origin == a.Sequencer.Node && c.takeover != nil && c.takeover.answers != nil && errors.Is(c.takeover.answers.Held(hash), participant.ErrGatesStopped)
+	return stream.Origin == a.Sequencer.Node && c.isStopped(hash)
 }
 
-// room is whether work more fits.
-func (l *lateCopies) room(hash record.Hash, work int64) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.authority != hash || l.took+work <= cmp.Or(l.most, record.ReportWorkUnderWay)
+func (c *CatchUp) isStopped(hash record.Hash) bool {
+	return c.takeover != nil && c.takeover.answers != nil && errors.Is(c.takeover.answers.Held(hash), participant.ErrGatesStopped)
 }
 
-func (l *lateCopies) takes(hash record.Hash, work int64) {
+// ingestLate is Ingest of the receiver of r, but a late frame that does not fit any more is Blocked, and stays owed. What S2 brings does not
+// come here. The caller holds c.mu shared.
+func (c *CatchUp) ingestLate(ctx context.Context, r *catchUpRound, from record.UUID, frame []byte) (receiver.Reply, error) {
+	if r.late == nil || !c.isStopped(r.hash) { // every frame of a node without a takeover comes here
+		return r.receiver.Ingest(ctx, from, frame)
+	}
+	ref, err := record.NormalReference(frame)
+	if err != nil || !r.late(ref.Stream) {
+		return r.receiver.Ingest(ctx, from, frame) // it says what is wrong with the frame
+	}
+	if has := r.receiver.Status(ref.Stream).Through; ref.Sequence <= has {
+		return r.receiver.Ingest(ctx, from, frame)
+	}
+	work := record.WorkOf(frame)
+	fits, first := c.lateCopies.takes(r.hash, work)
+	if first {
+		c.o.Report("late frames refused", record.UUID{}, fmt.Errorf("%w: %d MiB", errLateFull, record.ReportWorkUnderWay>>20))
+	}
+	if !fits {
+		return receiver.Reply{Stream: ref.Stream, Action: receiver.Blocked}, nil
+	}
+	out, err := r.receiver.Ingest(ctx, from, frame)
+	if err == nil && out.Action != receiver.Appended { // behind an error some of it can be on the disk
+		c.lateCopies.gives(r.hash, work)
+	}
+	return out, err
+}
+
+// takes counts work, if it fits. It comes before the write, so that two connections do not both take the last room. first is true for the
+// first refusal under an authority.
+func (l *lateCopies) takes(hash record.Hash, work int64) (fits, first bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.authority != hash {
 		l.authority, l.took, l.full = hash, 0, false
 	}
+	if l.full || l.took+work > cmp.Or(l.most, record.ReportWorkUnderWay) {
+		first, l.full = !l.full, true
+		return false, first
+	}
 	l.took += work
+	return true, false
 }
 
-// refuses is true once for an authority.
-func (l *lateCopies) refuses() bool {
+// gives takes back what takes counted for a frame that was not written.
+func (l *lateCopies) gives(hash record.Hash, work int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	was := l.full
-	l.full = true
-	return !was
+	if l.authority == hash {
+		l.took -= work
+	}
 }
 
-// lateFull is for receiver.Config.Pinned: the frame stays owed. The receiver holds its lock, so this takes none of the node.
-func (c *CatchUp) lateFull(a record.NormalAuthority, hash record.Hash, stream record.OriginStream, size int) bool {
-	if !c.isLate(a, hash, stream) || c.lateCopies.room(hash, int64(size)+record.ReportFrameRoom) {
-		return false
-	}
-	if c.lateCopies.refuses() {
-		c.o.Report("late frames refused", record.UUID{}, fmt.Errorf("%w: %d MiB", errLateFull, record.ReportWorkUnderWay>>20))
-	}
-	return true
+func (l *lateCopies) isFull(hash record.Hash) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.authority == hash && l.full
 }
