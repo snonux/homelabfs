@@ -86,7 +86,11 @@ func TestWhatANewDiskDoesNotGet(t *testing.T) {
 		"an ordinary fill began": {func(w *world, in *Input) {
 			w.put("older", cluster.FillBegunName, []byte(`{"format":"homelabfs.disk-fill/1"}`))
 		}, "no new disk"},
-		"A answered a takeover": {func(w *world, in *Input) { w.answered("a", nodeA, w.hash) }, "may have answered it on the disk that is gone"},
+		"A answered a takeover":    {func(w *world, in *Input) { w.answered("a", nodeA, w.hash) }, "may have answered it on the disk that is gone"},
+		"a floor is here":          {func(w *world, in *Input) { w.put("older", "fence-floor-v1/x", nil) }, "no new disk"},
+		"an activation is here":    {func(w *world, in *Input) { w.put("older", "authority.activation", nil) }, "no new disk"},
+		"a book is here":           {func(w *world, in *Input) { w.put("older", "snapshot-records.log", nil) }, "no new disk"},
+		"only the journals remain": {func(w *world, in *Input) { w.has("older", stream(nodeC), w.frames(stream(nodeC), 1, 1)...) }, "keep them aside"},
 		"a certified frame is nowhere": {func(w *world, in *Input) {
 			choice := w.kind(record.NormalChoiceKind)
 			choice.Sequence = 9
@@ -106,5 +110,52 @@ func TestWhatANewDiskDoesNotGet(t *testing.T) {
 				t.Errorf("it wrote: %v", now)
 			}
 		})
+	}
+}
+
+// What the configuration names may be in the control directory before the node ran: certificates, or the configuration itself.
+func TestANewDiskMayHaveWhatTheConfigurationNames(t *testing.T) {
+	w := newWorld(t)
+	w.usual()
+	in := w.newDisk()
+	w.put("older", "etc/etcd.key", []byte("k"))
+	w.put("older", "config.json", []byte("c"))
+	in.Named = []string{"", filepath.Join(in.Control, "etc/etcd.key")}
+	if _, err := w.fill(in, nil); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "config.json") {
+		t.Fatal(err)
+	}
+	in.Named = append(in.Named, filepath.Join(in.Control, "config.json"))
+	if _, err := w.fill(in, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The command given again without --new-disk behind a stop is refused with the mark still there, or the disk is whole behind it.
+func TestANewDiskGoesOnWithoutTheFlag(t *testing.T) {
+	for stop := 1; ; stop++ {
+		w := newWorld(t)
+		w.usual()
+		w.join("a", nodeC, 23, 1)
+		in, n := w.newDisk(), 0
+		_, err := w.fill(in, func(string) error {
+			if n++; n >= stop {
+				return errStop
+			}
+			return nil
+		})
+		if err == nil {
+			return
+		}
+		plain := in
+		plain.NewDisk = false
+		if _, err := w.fill(plain, nil); err != nil {
+			if !errors.Is(cluster.CheckNotShut(in.Control), cluster.ErrFilling) {
+				t.Errorf("stop %d: refused, and the mark is gone: %v", stop, err)
+			}
+			if _, err := w.fill(in, nil); err != nil {
+				t.Errorf("stop %d, then with the flag: %v", stop, err)
+			}
+		}
+		w.whole(nil, map[byte]uint64{nodeA: 5, nodeB: 4, nodeC: 7})
 	}
 }

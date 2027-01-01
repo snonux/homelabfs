@@ -11,13 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/normalnode"
-	"git.buetow.org/homelabfs/internal/recovery/participant"
-	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
@@ -44,6 +43,7 @@ type Input struct {
 	// NewDisk: the disk of Node is gone, and Control is a new one, with its node.json and an empty normal-journal. It gets the files of the
 	// authority from the disk of A too.
 	NewDisk bool
+	Named   []string // what the configuration names; such a file or directory may be in Control before the node ever ran there
 	Limits  segment.OriginLimits
 }
 
@@ -199,6 +199,15 @@ func (h *Held) agree(ctx context.Context) error {
 	return h.goesOn(ctx, now)
 }
 
+// mayBeOnANewDisk: everything else may be a word that the node gave on this disk, such as a promise or a floor, so it is no new one.
+func (h *Held) mayBeOnANewDisk(base, name string) bool {
+	switch base {
+	case "node.json", journalName, ".zfs", cluster.FillBegunName + ".tmp": // the last one is of a fill that was stopped at its first write
+		return true
+	}
+	return slices.ContainsFunc(h.in.Named, func(named string) bool { return named == name || strings.HasPrefix(named, name+"/") })
+}
+
 // isNew refuses a disk on which this node ran: that one is filled as it is. Only an earlier fill of the new disk can have begun.
 func (h *Held) isNew() error {
 	if len(h.in.Own) > 0 {
@@ -209,9 +218,14 @@ func (h *Held) isNew() error {
 	} else if began {
 		return nil
 	}
-	for _, name := range []string{filepath.Base(h.in.Authority), "incarnations", participant.Directory, participant.JoinDirectory, promise.Directory, cluster.FillBegunName, cluster.FillDoneName} {
-		if here(filepath.Join(h.in.Control, name)) {
-			return refused("%s is there, so this is no new disk. If it is an older one of this node, give the command without --new-disk. If it is new and was started too early, make another one", filepath.Join(h.in.Control, name))
+	entries, err := os.ReadDir(h.in.Control)
+	if err != nil {
+		return refused("%s: %w", h.in.Control, err)
+	}
+	for _, e := range entries {
+		if name := filepath.Join(h.in.Control, e.Name()); !h.mayBeOnANewDisk(e.Name(), name) {
+			return refused("%s is there, so this is no new disk: that has its node.json and an empty %s, and what the configuration names. If it is an older one of this node, give the command without --new-disk. "+
+				"If it is new and was started too early, make another one", name, journalName)
 		}
 	}
 	at := filepath.Join(h.in.Control, journalName)
@@ -221,7 +235,8 @@ func (h *Held) isNew() error {
 	case err != nil:
 		return refused("%s: %w", at, err)
 	case len(names) > 0:
-		return refused("%s has something in it, so this is no new disk", at)
+		return refused("%s has something in it, so this is no new disk. If these are the journals of this node and only the rest of its disk is gone, "+
+			"keep them aside, unchanged, and put an empty directory or dataset there: the fill takes everything from A and B", at)
 	}
 	return nil
 }

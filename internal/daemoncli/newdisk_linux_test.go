@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/recovery/diskfill"
 	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
@@ -280,4 +281,61 @@ func TestTheFilesAloneAreNoDiskOfTheThirdNode(t *testing.T) {
 		})
 		t.Log(said)
 	})
+}
+
+// C loses its disk in the middle of an attempt of its own. Behind D2 nobody else answered it: the new disk names it by --supersede and goes on.
+// Behind D4 A and B have answered, and C may have: no new disk of C is filled under this authority, and nothing is written.
+func TestTheDiskIsLostInAnAttempt(t *testing.T) {
+	for _, step := range []string{"D2", "D4"} {
+		t.Run(step, func(t *testing.T) {
+			besideTheBarrier(t)
+			c := newColdLab(t)
+			l := c.sets()
+			l.makes(4, 1, 2)
+			l.p.await("the copies", func() bool { return l.p.behind(2, 0) == 0 && l.p.behind(2, 1) == 0 })
+			c.goesDown(2)
+			dead := c.risesUntil(2, 42, step)
+			c.leads(2)
+			attempt := ""
+			l.p.await("the start", func() bool {
+				r, _, err := l.give(2, "takeover-start", append(c.named(), "--stops-recorded")...)
+				attempt = r.Attempt
+				return err == nil
+			})
+			l.p.await("the end of the controller's log", dead.Load)
+			c.goesDown(2)
+			l.losesDisk(2)
+			if err := os.Mkdir(filepath.Join(l.configs[2].ControlDir, "normal-journal"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			b := l.diskOf(1)
+			out, err := l.fills(l.diskOf(0), b, "--new-disk", "--confirm")
+			if step == "D4" {
+				if !errors.Is(err, diskfill.ErrRefused) || !strings.Contains(err.Error(), "no new disk can say what") {
+					t.Fatalf("%v\n%s", err, out)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			c.rises(2, 43)
+			c.leads(2)
+			l.hasFloors(2, c.named())
+			l.p.await("the refusal that names the attempt", func() bool {
+				r, _, err := l.give(2, "takeover-start", append(c.named(), "--stops-recorded")...)
+				said := fmt.Sprintf("%v %+v", err, r.Refused)
+				return err != nil && strings.Contains(said, takeover.BlockAttempt) && strings.Contains(said, attempt)
+			})
+			var r admin.TakeoverReply
+			l.p.await("the next attempt", func() bool {
+				var err error
+				r, _, err = l.give(2, "takeover-start", append(c.named(), "--stops-recorded", "--supersede", attempt)...)
+				return err == nil
+			})
+			if got := c.goesThroughIt(r.Attempt); got.State != "FINISHED" {
+				t.Fatalf("%+v", got)
+			}
+		})
+	}
 }

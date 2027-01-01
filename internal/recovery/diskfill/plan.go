@@ -152,6 +152,9 @@ func (h *Held) later() error {
 		for _, a := range theirs {
 			switch {
 			case slices.Contains(mine, a):
+			case i < 2 && h.in.NewDisk:
+				return refused("%s knows a takeover %s under the authority of now. This node may have answered it on the disk that is gone, and no new disk can say what. "+
+					"So this node does not come back under this authority: see docs/spec/Takeover/24-a-new-disk.md, What it does not cover", d.name, a)
 			case i < 2:
 				return refused("%s knows a takeover %s that this disk does not know. This node may have answered it on the disk that is gone", d.name, a)
 			default:

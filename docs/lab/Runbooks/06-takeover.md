@@ -142,19 +142,22 @@ The disk of a node is gone for good, and the node comes back under its old ID on
 **On the lab only the datasets inside of the guest are made anew.** The guest, its virtual disk and its datasets on the host stay, as the broker knows them by name: another one is [a new store of the broker](../../spec/Takeover/21-a-node-that-comes-back.md#a-lost-floor-and-a-new-key-of-the-broker). Destroy nothing but the two datasets that the sheet names (`control_dir` and its `normal-journal`), on a disposable volume of this run, and only once the evidence of the row before is saved.
 `DIR` is `control_dir`, `NODE` the ID of the node, as it was. Before step 2 take a last snapshot of the old datasets off the guest, as evidence; it is never mounted as a `control_dir` again.
 
+**A, B and C are the roles at that moment, and they move with each takeover.** Before each *destroy*, `takeover-plan` at another node says who A and B are. A node that is one of them keeps its disk until a takeover without it is `FINISHED`. Begin on a volume that was never taken over.
+
 | Step | Do | Must show |
 |---|---|---|
-| 1 | A dies, and section 3 is done up to `FINISHED`. A's guest starts again with the grant, as there. **Its daemon does not start** | C has every confirmed write |
-| 2 | In A's guest: destroy both datasets and make them again with the same mount points, 0700, for the user of the daemon. `homelabfs node-init --control SOMEWHERE --node-id NODE`, and copy its `node.json` to `DIR`, with owner and mode | `DIR` has `node.json` and the empty `normal-journal`, nothing else |
-| 3 | At C: `homelabfs takeover-base --config FILE --volume UUID --new-disk` | 4 names, or 5 if this was not the first takeover of the volume. Copy all into `DIR` of A, same names, 0600, the user of the daemon |
-| 4 | Start A's daemon, without `--ordered-formation-dir` | `replication-lag` at B and C: nothing behind at A after a while. An error that names *predecessors* or *activation*: a file of step 3 is missing |
-| 5 | **At A: `homelabfs takeover-floors --config FILE --volume UUID`, while all three run,** without `--new-guests` | *each guest of the allowlist has a floor at this node* |
-| 6 | At A: `takeover-plan`, with B's node as the lost one | exit 0, no block. `NO_FLOOR` or `floor-lost`: step 5 was not done |
-| 7 | Steps 10 and 11 of section 2 for A's guest. Then section 3 once more, with B as the lost node and the command at A | A serves with every confirmed write, from the new disk |
-| 8 | *The third node C:* its daemon and its guest end, and the broker records that. Step 2 at C. Then pictures of B first and of A, `disk-fill ... --new-disk`, and again with `--confirm` ([how](../../design/Fill-an-older-disk.md#for-the-operator), step 3) | *Everything is there that these disks can show*. A certified frame is on none: make new pictures, of B first |
-| 9 | Start C. `takeover-floors` at C. If the volume was never taken over, `takeover-start --stops-recorded` at C; else it follows by itself | as in steps 5 and 6 |
+| 1 | *C, the third node.* Its daemon and its guest end, and the broker records that. A and B run on | `takeover-plan` at B: C is neither A nor B. No takeover was ever begun at C: else [stop](../../spec/Takeover/24-a-new-disk.md#what-it-does-not-cover) |
+| 2 | *New datasets,* in C's guest (started with the grant, its daemon not): destroy both and make them again with the same mount points, 0700, for the user of the daemon. `homelabfs node-init --control SOMEWHERE --node-id NODE`, and copy its `node.json` to `DIR`, with owner and mode | `DIR` has `node.json` and the empty `normal-journal`, nothing else |
+| 3 | Pictures of B first and then of A, `disk-fill ... --new-disk`, and again with `--confirm` ([how](../../design/Fill-an-older-disk.md#for-the-operator), step 3) | *Everything is there that these disks can show*. A certified frame is on none: make new pictures, of B first |
+| 4 | Start C's daemon, without `--ordered-formation-dir`. **At C: `homelabfs takeover-floors --config FILE --volume UUID`, while all three run,** without `--new-guests` | *each guest of the allowlist has a floor at this node* |
+| 5 | At C: `takeover-start --stops-recorded` | `FINISHED`. C is the sequencer now, B its partner, and the old A the third node |
+| 6 | At the third node: `takeover-plan`, with the sequencer as the lost one | exit 0, no block. `NO_FLOOR` or `floor-lost`: step 4 was not done at that node |
+| 7 | *The sequencer dies.* Section 3 with the command at the third node, up to `FINISHED`. Then the guest of the dead node starts with the grant, as there. **Its daemon does not start.** Step 2 for it | every confirmed write is at the new sequencer. `takeover-plan` there: the dead node is neither A nor B |
+| 8 | At the new sequencer: `homelabfs takeover-base --config FILE --volume UUID --new-disk` | 4 names, or 5 from the second takeover of the volume on, as here. Copy all into `DIR` of the node with the new disk, same names, 0600, the user of the daemon |
+| 9 | Start its daemon as in step 4. `takeover-floors` there, with all three up | `replication-lag` at the other two: nothing behind at this node after a while. An error that names *predecessors* or *activation*: a file of step 8 is missing |
+| 10 | Step 6 at this node. Then steps 7 to 9 once more: the sequencer dies, and this node takes over | it serves every confirmed write from its new disk, and the next node is back |
 
-Stop and report if a node that got a new disk says `disk-set-back` or `no-selected-slot`: it was the third node, and got the files of step 3 without the fill of step 8. Nothing was stopped. End its daemon, and begin again with step 2.
+Stop and report if a node that got a new disk says `disk-set-back` or `no-selected-slot`: it was the third node, and got the files of step 8 without the fill of step 3. Nothing was stopped. End its daemon, and begin again with step 2. From step 5 on C's disk is never given up for another new one under the same authority.
 
 ## Limits and stop rules
 
