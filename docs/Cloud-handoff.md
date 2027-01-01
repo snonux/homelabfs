@@ -99,6 +99,7 @@ tools/cloud/vm.sh ssh n0 'zpool list'
   on them. The etcd runs in the test, on this machine. Without KVM
   the first start of the four took 10 minutes on 4 CPUs and each test 2 to 3 minutes
   (2026-12-27).
+- `tools/cloud/canary.sh` runs the canary exercises of `hfs-lab` there ([page](Canary-exercises.md)).
 - `tools/cloud/takeover.sh` starts the same `n0` to `n2` under a fence host and proves a
   takeover: A dies under load, C goes on with B (`TestLabTakeoverThreeVMs`), and six more, also cold starts.
 - `tools/cloud/transactions.sh` starts them the same way and runs the transaction cases beside two mounts of `r0` (task u15).

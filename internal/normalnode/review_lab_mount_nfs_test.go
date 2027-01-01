@@ -260,11 +260,11 @@ func TestReviewLabMountConcurrentSyncsShareABarrier(t *testing.T) {
 		}
 		wg.Wait()
 		if x.mount.Failed() {
-			t.Fatalf("the run is over after %d changes: %d barriers were sent", x.mount.changes, c.syncs)
+			t.Fatalf("the run is over after %d changes: %d barriers were sent", x.mount.changes, c.syncs.Load())
 		}
 	}
-	if uint64(c.syncs) > x.mount.changes {
-		t.Fatalf("%d barriers for %d changes", c.syncs, x.mount.changes)
+	if uint64(c.syncs.Load()) > x.mount.changes {
+		t.Fatalf("%d barriers for %d changes", c.syncs.Load(), x.mount.changes)
 	}
 }
 

@@ -22,9 +22,6 @@ import (
 // ErrNoPlan: a plan of this rollback cannot be made. Nothing has changed anywhere.
 var ErrNoPlan = errors.New("rollback: no plan")
 
-// maxPredecessors is what one transaction in etcd takes, less the one entry of the lineage that names the files.
-const maxPredecessors = coord.MaxClosureMembers - 1
-
 // Registry is what a plan reads of etcd (coord.Client). It writes nothing.
 type Registry interface {
 	GetPolicy(context.Context) (coord.Snapshot, error)
@@ -303,8 +300,8 @@ func (p *planning) authorities() error {
 		p.epoch, p.ended = max(p.epoch, a.Volumes[0].Epoch), append(p.ended, a.RecoveryGeneration, a.Volumes[0].Generation)
 		p.name(h, a.Sequencer, a.OwnerPartner)
 	}
-	if len(p.hashes) > maxPredecessors {
-		return fmt.Errorf("%w: the directories have %d authorities, and one rollback ends at most %d", fsapi.Unsupported, len(p.hashes), maxPredecessors)
+	if len(p.hashes) > coord.MaxRolledBack {
+		return fmt.Errorf("%w: the directories have %d authorities, and one rollback ends at most %d", fsapi.Unsupported, len(p.hashes), coord.MaxRolledBack)
 	}
 	if !slices.ContainsFunc(p.hashes, func(h record.Hash) bool { return h == p.agreed.Active }) {
 		return fmt.Errorf("%w: etcd names authority %s, and no statement has it. A directory is missing", fsapi.Stale, p.active.Activation.Authority)

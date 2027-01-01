@@ -10,6 +10,9 @@ would let a repeated request act twice, a forgotten object ID could be given out
 ledger is bounded by a stop. With the key `all_origin_retirement` it takes 32,768 IDs and 32,768 objects
 (`logicalview.Limits.Ledger`); without it 128 of both, as before.
 
+With `all_origin_transactions` and `all_origin_nameless_end` the ledger has one entry for each launch of a node and not for each change
+([Transactions, part 23](../spec/Transactions/23-no-end-of-the-ledger.md)). What follows is about volumes without them.
+
 **A full ledger is the end of writing on the volume.** Every mutation is refused with `NoSpace` before
 anything is looked at, deletes too. Reads go on. Neither a restart nor another authority helps, and a
 larger number would be a change of the software. What stays is to copy the files to a new
