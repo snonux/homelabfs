@@ -158,6 +158,7 @@ type sharedClient struct {
 type sharedRound struct {
 	t       *testing.T
 	seed    uint64
+	name    string
 	dir     string
 	content bool // writes, sizes, modes and links of files that stay; else names that come, move and go
 	volume  fsapi.UUID
@@ -202,8 +203,8 @@ func (r *sharedRound) object(file uint64) (id fsapi.ObjectID) {
 	return id
 }
 
-// sets has the client make the folder and what is in it at first: the baseline of the history.
-func (r *sharedRound) sets(c *sharedClient) {
+// sets has the client make the folder, unless top is the one of the round before, and what is in it at first: the baseline of the history.
+func (r *sharedRound) sets(c *sharedClient, top *fsapi.ObjectID) {
 	r.t.Helper()
 	must := func(call sharedCall) sharedAnswer {
 		r.t.Helper()
@@ -213,14 +214,25 @@ func (r *sharedRound) sets(c *sharedClient) {
 				return a
 			}
 			if a.Code != "none" || time.Now().After(end) {
-				r.t.Fatalf("round %s, %s: %+v: %+v", r.dir, c.name, call, a)
+				r.t.Fatalf("round %s, %s: %+v: %+v", r.name, c.name, call, a)
 			}
 		}
 	}
-	top := r.object(must(sharedCall{Do: "mkdir", Name: r.dir, Mode: 0o755}).File)
-	generation := sim.UUID(r.seed, "shared "+r.dir)
+	if *top == (fsapi.ObjectID{}) {
+		*top = r.object(must(sharedCall{Do: "mkdir", Name: r.dir, Mode: 0o755}).File)
+	}
+	for _, name := range slices.Concat(sharedFiles, sharedFolders, sharedLinks) { // the round before left them
+		for a := c.does(sharedCall{Do: "lookup", Dir: r.dir, Name: name}); a.Code != "not_found"; a = c.does(sharedCall{Do: "lookup", Dir: r.dir, Name: name}) {
+			if a.Code == "ok" {
+				must(sharedCall{Do: map[string]string{"file": "unlink", "directory": "rmdir"}[a.Kind], Dir: r.dir, Name: name})
+			} else if a.Code != "none" {
+				r.t.Fatalf("round %s, %s: a look at %s: %+v", r.name, c.name, name, a)
+			}
+		}
+	}
+	generation := sim.UUID(r.seed, "shared "+r.name)
 	r.trace = sim.ConcurrentTrace{Version: 1, Seed: r.seed, Generation: generation, Members: []fsapi.UUID{r.volume},
-		Baseline: sim.ConcurrentView{Generation: generation, CutKnown: true, Names: []sim.ConcurrentName{{Path: r.path("."), Object: top}}}}
+		Baseline: sim.ConcurrentView{Generation: generation, CutKnown: true, Names: []sim.ConcurrentName{{Path: r.path("."), Object: *top}}}}
 	links := uint64(2)
 	for _, name := range append(slices.Clone(sharedFiles[:2]), sharedFolders[0]) {
 		object := sim.ConcurrentObject{Kind: fsapi.Regular, Mode: 0o644, Nlink: 1}
@@ -229,7 +241,7 @@ func (r *sharedRound) sets(c *sharedClient) {
 				continue
 			}
 			object.ID = r.object(must(sharedCall{Do: "mkdir", Dir: r.dir, Name: name, Mode: 0o755}).File)
-			object.Kind, object.Mode, object.Nlink, object.Parent = fsapi.Directory, 0o755, 2, top
+			object.Kind, object.Mode, object.Nlink, object.Parent = fsapi.Directory, 0o755, 2, *top
 			links++
 		} else {
 			object.ID = r.object(must(sharedCall{Do: "create", Dir: r.dir, Name: name, Mode: 0o644}).File)
@@ -240,7 +252,7 @@ func (r *sharedRound) sets(c *sharedClient) {
 		r.trace.Baseline.Names = append(r.trace.Baseline.Names, sim.ConcurrentName{Path: r.path(name), Object: object.ID})
 		r.trace.Baseline.Objects = append(r.trace.Baseline.Objects, object)
 	}
-	r.trace.Baseline.Objects = append(r.trace.Baseline.Objects, sim.ConcurrentObject{ID: top, Kind: fsapi.Directory, Mode: 0o755, Nlink: links, Parent: top})
+	r.trace.Baseline.Objects = append(r.trace.Baseline.Objects, sim.ConcurrentObject{ID: *top, Kind: fsapi.Directory, Mode: 0o755, Nlink: links, Parent: *top})
 }
 
 // picks is a random change.
@@ -322,13 +334,13 @@ func (r *sharedRound) gives(c *sharedClient, call sharedCall) bool {
 		reply.Status, reply.Code = "indeterminate", ""
 	case "exists", "not_found", "not_empty", "type":
 	default:
-		r.t.Errorf("round %s, %s: %+v: %+v", r.dir, c.name, call, a)
+		r.t.Errorf("round %s, %s: %+v: %+v", r.name, c.name, call, a)
 		return true
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	attempt := fmt.Sprintf("%s %d", c.name, len(r.trace.Calls))
-	r.trace.Calls = append(r.trace.Calls, sim.ConcurrentCall{Attempt: attempt, Identity: sim.ConcurrentIdentity{Principal: "client", Operation: sim.UUID(r.seed, r.dir+attempt)},
+	r.trace.Calls = append(r.trace.Calls, sim.ConcurrentCall{Attempt: attempt, Identity: sim.ConcurrentIdentity{Principal: "client", Operation: sim.UUID(r.seed, r.name+attempt)},
 		Origin: c.origin, Intent: intent, Invoked: invoked, Returned: returned, Reply: &reply})
 	return true
 }
@@ -365,7 +377,7 @@ func (r *sharedRound) looks(c *sharedClient, do, name string, behind bool) (a sh
 			}
 		}
 	default:
-		r.t.Errorf("round %s, %s: %s of %s: %+v", r.dir, c.name, do, name, a)
+		r.t.Errorf("round %s, %s: %s of %s: %+v", r.name, c.name, do, name, a)
 		return a
 	}
 	r.mu.Lock()
@@ -392,7 +404,7 @@ func (r *sharedRound) works(clients []*sharedClient) {
 						break
 					}
 					if patience -= time.Since(start) + 100*time.Millisecond; patience < 0 {
-						r.t.Errorf("round %s, %s: %+v was never done", r.dir, c.name, call)
+						r.t.Errorf("round %s, %s: %+v was never done", r.name, c.name, call)
 						return
 					}
 				}
@@ -429,7 +441,7 @@ func (r *sharedRound) judged(clients []*sharedClient, all *sharedStats) {
 			a = r.looks(c, "lookup", name, true)
 		}
 		if a.Code == "none" {
-			t.Errorf("round %s: %s does not say what %s is: %s", r.dir, c.name, name, a.Text)
+			t.Errorf("round %s: %s does not say what %s is: %s", r.name, c.name, name, a.Text)
 		}
 		if a.Code == "ok" && a.Kind == "file" {
 			r.looks(other, "read", name, true)
@@ -460,10 +472,10 @@ func (r *sharedRound) judged(clients []*sharedClient, all *sharedStats) {
 	all.rounds++
 	start := time.Now()
 	report := sim.CheckConcurrentHistory(t.Context(), r.trace, sim.ConcurrentLimits{States: 1_000_000})
-	t.Logf("round %s, seed %d: %d calls, %d in doubt, %d reads: %s after %d states, %v", r.dir, r.seed, len(r.trace.Calls), doubts, len(r.trace.Reads), report.Verdict, report.States, time.Since(start).Round(time.Millisecond))
+	t.Logf("round %s, seed %d: %d calls, %d in doubt, %d reads: %s after %d states, %v", r.name, r.seed, len(r.trace.Calls), doubts, len(r.trace.Reads), report.Verdict, report.States, time.Since(start).Round(time.Millisecond))
 	if report.Verdict != sim.ConcurrentPass {
 		r.tells()
-		t.Fatalf("round %s: %s: %s", r.dir, report.Verdict, report.Reason)
+		t.Fatalf("round %s: %s: %s", r.name, report.Verdict, report.Reason)
 	}
 	if doubts == 0 {
 		r.refutes(all)
@@ -658,21 +670,36 @@ func sharedAt(name string, m, n int, kernel bool, does func(sharedCall) sharedAn
 type sharedRun struct {
 	t      *testing.T
 	volume fsapi.UUID
-	gate   func()
 	all    *sharedStats
 	rounds int
+	// The folder of the rounds. The volume of a lab has room for 64 KiB and keeps some of it for each name that it ever had, so each round takes the
+	// names of the one before, unless a call of that one is in doubt and may still come.
+	dir string
+	top fsapi.ObjectID
 }
 
 func newSharedRun(t *testing.T, volume fsapi.UUID) *sharedRun {
-	return &sharedRun{t: t, volume: volume, gate: func() {}, all: &sharedStats{done: map[string]int{}, refused: map[string]int{}}}
+	return &sharedRun{t: t, volume: volume, all: &sharedStats{done: map[string]int{}, refused: map[string]int{}}}
 }
 
 func (s *sharedRun) next(clients []*sharedClient) *sharedRound {
 	n := s.rounds
 	s.rounds++
-	r := &sharedRound{t: s.t, seed: uint64(4000 + n), dir: "s" + itoa(n), content: n%2 == 1, volume: s.volume, gate: s.gate} //nolint:gosec // small
-	r.sets(clients[0])
+	if s.dir == "" {
+		s.dir, s.top = "s"+itoa(n), fsapi.ObjectID{}
+	}
+	r := &sharedRound{t: s.t, seed: uint64(4000 + n), name: itoa(n), dir: s.dir, content: n%2 == 1, volume: s.volume, gate: func() {}} //nolint:gosec // small
+	r.sets(clients[0], &s.top)
 	return r
+}
+
+func (s *sharedRun) judges(r *sharedRound, clients []*sharedClient) {
+	s.t.Helper()
+	before := s.all.doubts
+	r.judged(clients, s.all)
+	if s.all.doubts != before {
+		s.dir = ""
+	}
 }
 
 func (s *sharedRun) does(rounds int, clients []*sharedClient) {
@@ -683,7 +710,7 @@ func (s *sharedRun) does(rounds int, clients []*sharedClient) {
 		}
 		r := s.next(now)
 		r.works(now)
-		r.judged(now, s.all)
+		s.judges(r, now)
 	}
 }
 
@@ -713,7 +740,7 @@ func (s *sharedRun) across(clients []*sharedClient, stop bool, fault, ends func(
 		ends()
 	}()
 	<-done
-	r.judged(clients, s.all)
+	s.judges(r, clients)
 }
 
 // Three real daemons, and two clients each inside B and C on the same names at once. The kernels and the faults are in TestLabRowSharedNamesThreeVMs.

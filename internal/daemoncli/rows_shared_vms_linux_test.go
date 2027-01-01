@@ -125,7 +125,10 @@ func (x *takeoverVMs) sharedInside(m int) (clients []*sharedClient) {
 // B has no export, and no client goes inside a daemon with one, so no history has clients at all three nodes.
 func TestLabRowSharedNamesThreeVMs(t *testing.T) {
 	t.Run("inside", func(t *testing.T) {
-		x := newTakeoverVMs(t)
+		x := newTakeoverVMsWith(t, func(c *Config, listen string) {
+			withVMTakeover(c, listen)
+			c.AllOriginNamelessEnd = true
+		}, true)
 		x.ready()
 		b, c := x.sharedInside(1), x.sharedInside(2)
 		both := []*sharedClient{c[0], b[0], c[1], b[1]}
