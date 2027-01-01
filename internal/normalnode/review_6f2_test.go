@@ -23,7 +23,11 @@ import (
 
 // newDueWorld is a mix world in which A makes a start each time that its stream grew by a few frames.
 func newDueWorld(t *testing.T, seed uint64) *mix6f1 {
-	w := &mix6f1{cutWorld: newBelowWorld(t, seed, 10)}
+	return newDueWorldOver(newBelowWorld(t, seed, 10))
+}
+
+func newDueWorldOver(below *cutWorld) *mix6f1 {
+	w := &mix6f1{cutWorld: below}
 	edit := w.edit
 	w.edit = func(m int, s *startsConfig) {
 		edit(m, s)
@@ -475,9 +479,22 @@ func TestReview6f2RandomMix(t *testing.T) {
 	if s, err := strconv.ParseUint(os.Getenv("REVIEW6F2"), 10, 64); err == nil {
 		seeds = []uint64{s, s + 1, s + 2}
 	}
+	reviewRandomMix(t, seeds, newDueWorld)
+}
+
+// The same with both keys and room for a part of the answers only. Each write and each transaction gets its answer, whatever is lost meanwhile.
+func TestRandomMixWhileAnswersGo(t *testing.T) {
+	seeds := []uint64{1}
+	if s, err := strconv.ParseUint(os.Getenv("REVIEW6F2"), 10, 64); err == nil {
+		seeds = []uint64{s, s + 1, s + 2}
+	}
+	reviewRandomMix(t, seeds, func(t *testing.T, seed uint64) *mix6f1 { return newDueWorldOver(newNamedWorld(t, seed, 10, 60)) })
+}
+
+func reviewRandomMix(t *testing.T, seeds []uint64, world func(*testing.T, uint64) *mix6f1) {
 	for _, seed := range seeds {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
-			w := &mix6f2{mix6f1: newDueWorld(t, 7600+seed), r: rand.New(rand.NewPCG(seed, 62)), lasts: map[fsapi.SessionID]asked6f2{}, n: map[string]int{}}
+			w := &mix6f2{mix6f1: world(t, 7600+seed), r: rand.New(rand.NewPCG(seed, 62)), lasts: map[fsapi.SessionID]asked6f2{}, n: map[string]int{}}
 			forgot := uint64(0)
 			defer func() {
 				if t.Failed() && w.svc[roleA] != nil && w.svc[roleA].current() != nil {
@@ -545,6 +562,7 @@ func TestReview6f2RandomMix(t *testing.T) {
 				retired := w.forgotten()
 				forgot += retired
 				a, b, receipts, bytes := w.phases()
+				t.Logf("%d slots answered by all, %d answers kept of %+v", w.svc[roleA].current().starts.dropped, len(w.closure().published.serials), w.closure().view.Ledger())
 				t.Logf("life %d: both %v, head %d, retired %d; %d slots at A, %d at B, %d receipts, %d bytes; %v", life, both, w.head(), retired, a, b, receipts, bytes, w.n)
 				w.stop2()
 				w.cut(both)

@@ -316,9 +316,9 @@ type Retirement struct {
 }
 
 // Ledger is how full A's ledger of operation IDs and objects is, with
-// all_origin_retirement. Nothing leaves it: State is OK, WARNING(ledger) from 90 % on,
+// all_origin_retirement. Nothing leaves it but with both keys named below: State is OK, WARNING(ledger) from 90 % on,
 // and STOPPED(ledger-full) once every write is refused: for good, or, with all_origin_transactions beside
-// all_origin_nameless_end, until the next takeover or restart of the cluster. Without the key it is
+// all_origin_nameless_end, until each node has its answers (the fault WAITING(answers) names one that lacks them), or the next takeover or restart of the cluster. Without the key it is
 // there only as MISSING(all_origin_retirement): the store needs it, and A publishes no
 // checkpoint. MISSING(all_origin_nameless_end) and REFUSED(all_origin_nameless_end) say the
 // same of a store that was made with that key, or without it, and this node has the other

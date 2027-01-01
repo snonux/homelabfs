@@ -86,6 +86,7 @@ type network struct {
 	barriers []barrierMessage
 	dones    []barrierMessage
 	fail     bool
+	below    uint64 // PublishedBelow
 }
 
 func (n *network) record(m message) error {
@@ -119,6 +120,8 @@ func (n *network) PublishedAt(serial uint64) (record.SelectedRef, bool) {
 	}
 	return record.SelectedRef{}, false
 }
+
+func (n *network) PublishedBelow() uint64 { return n.below }
 
 func (n *network) last(t *testing.T, kind string) message {
 	t.Helper()

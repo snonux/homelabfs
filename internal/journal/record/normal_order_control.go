@@ -44,7 +44,9 @@ type OrderStart struct {
 type OrderStartProven struct {
 	Serial uint64 `wire:"min=1"`
 	Digest Hash
-	// Below is from B alone: its memory roles hold no slot before this one any more. Zero: they let none go.
+	// Below: the sender needs nothing of a slot before this one from A any more. Zero: it says nothing of that. From B: its memory
+	// roles hold none of them. Under an authority that names its objects (NormalAuthority.NamesObjects), from each node: its origin awaits
+	// no answer of one, and so A may drop its own (docs/spec/Transactions/23-no-end-of-the-ledger.md, item 5).
 	Below uint64
 	// Agreed is that of the question: the sender noted it too.
 	Agreed *Hash

@@ -17,15 +17,15 @@ import (
 	"git.buetow.org/homelabfs/internal/logicalview"
 )
 
-// answerBytes is what one published slot costs at most for as long as the closure lives: its
+// answerBytes is what one published slot costs at most for as long as its entry stays: its
 // entry in the answers table with its places in the two maps, and what the checkpoint
 // producer keeps of its claim (baseline.Decoded; measured, TestAnswerBytes).
 const answerBytes = 512
 
 // reserveAnswers counts the answers table against the budget before its first entry.
-// No entry is ever dropped, and the view takes at most as many changes and transactions as the ledger's limit, also
-// where its ledger has one entry for many (logicalview.ledger.entered), so that limit is the table's. Without the client path the table has bare cuts
-// and stays uncounted, as before.
+// The view takes no change or transaction while the table has as many entries as the ledger's limit, also where its ledger
+// has one entry for many (logicalview.ledger.entered), so that limit is the table's. Without the client path the table has
+// bare cuts and stays uncounted, as before.
 func (c *closure) reserveAnswers(a record.NormalAuthority) (err error) {
 	if !c.clients {
 		return nil
