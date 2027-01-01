@@ -107,7 +107,7 @@ case "$*" in
 'list -H -o health '*) echo ONLINE; exit ;;
 esac
 echo "$GUEST_N zpool $*" >> "$T/row-calls"
-case $1 in create) : > "$p"; mkdir -p "$T/g$GUEST_N/hfsrow" ;; export) [ ! -e "$T/busy-$GUEST_N" ] && rm "$p" ;; esac
+case $1 in create) : > "$p"; mkdir -p "$T/g$GUEST_N/hfsrow" ;; export) [ ! -e "$T/busy-$GUEST_N" ] && rm -r "$p" "$T/g$GUEST_N/hfsrow" ;; esac
 ''',
     'gnop': r'''#!/bin/sh
 p=$T/g$GUEST_N/rownop

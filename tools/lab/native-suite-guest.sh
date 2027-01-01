@@ -179,6 +179,7 @@ rows_facts() {
 	free=$(zfs get -Hp -o value available "$POOL" 2>&1) || true
 	if match "$free" '[0-9]{1,18}' && [ "$free" -ge $(((QUOTA + ROWS) * 1073741824)) ]; then ok "$free bytes free"; else bad "$free bytes free, want $((QUOTA + ROWS)) GiB"; fi
 	if there; then bad "a pool $ROW is there"; else ok "no pool $ROW"; fi
+	if [ -n "$(ls -A "$P/$ROW" 2>/dev/null)" ]; then bad "$P/$ROW holds files: no pool can be mounted there"; fi
 	if filed; then bad "a memory disk $UNIT is there"; else ok "no memory disk $UNIT"; fi
 	used=$(sockstat -4l -p 7640 | awk 'NR > 1')
 	if [ -z "$used" ]; then ok 'port 7640 is free'; else bad "port 7640: $used"; fi
