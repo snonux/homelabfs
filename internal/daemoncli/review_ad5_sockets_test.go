@@ -88,7 +88,8 @@ func TestReviewSocketsTheRefusalThatComesLate(t *testing.T) {
 	if err := start(); !strings.Contains(err.Error(), "existing admin socket path preserved") || present(journal) {
 		t.Errorf("the socket refuses late: %v", err)
 	}
-	if err := errors.Join(os.Remove(socket), os.WriteFile(filepath.Join(c.ControlDir, serveAdminAudit), nil, 0o644)); err != nil { //nolint:gosec // that is what is wrong with it
+	audit := filepath.Join(c.ControlDir, serveAdminAudit)
+	if err := errors.Join(os.Remove(socket), os.WriteFile(audit, nil, 0o600), os.Chmod(audit, 0o644)); err != nil { //nolint:gosec // that is what is wrong with it
 		t.Fatal(err)
 	}
 	if err := start(); !strings.Contains(err.Error(), "audit must be") || !present(journal) {
