@@ -82,26 +82,23 @@ func (s *OS) Open(ctx context.Context, name string, flag int, perm fs.FileMode) 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := s.checkPath(name, true); err != nil {
-		return nil, err
-	}
-	if err := validOpen(flag, perm); err != nil {
-		return nil, err
-	}
-	// Inspect before opening so a FIFO/device in an incorrectly populated root
-	// cannot block or be truncated. The root is private, not an untrusted tree.
-	if info, err := s.root.Stat(name); err == nil {
-		if !info.Mode().IsRegular() {
-			return nil, &fs.PathError{Op: "open", Path: name, Err: syscall.EINVAL}
+	var file *os.File
+	err := s.walk(name, true, func(dir *os.Root, base string, info fs.FileInfo) (err error) {
+		if err := validOpen(flag, perm); err != nil {
+			return err
 		}
-	} else if !os.IsNotExist(err) {
-		return nil, err
-	}
-	f, err := s.root.OpenFile(name, flag, perm)
+		// Inspected before opening so a FIFO/device in an incorrectly populated root
+		// cannot block or be truncated. The root is private, not an untrusted tree.
+		if info != nil && !info.Mode().IsRegular() {
+			return pathError("open", name, syscall.EINVAL)
+		}
+		file, err = dir.OpenFile(base, flag, perm)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	return &osFile{file: f}, nil
+	return &osFile{file: file}, nil
 }
 
 // Rename atomically replaces a file or directory name. Sync both modified
@@ -164,11 +161,11 @@ func (s *OS) SyncDir(ctx context.Context, name string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := s.checkPath(name, false); err != nil {
+	var f *os.File
+	if err := s.walk(name, false, func(dir *os.Root, base string, _ fs.FileInfo) (err error) {
+		f, err = dir.Open(base)
 		return err
-	}
-	f, err := s.root.Open(name)
-	if err != nil {
+	}); err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()

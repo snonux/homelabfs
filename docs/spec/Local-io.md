@@ -2,8 +2,8 @@
 
 > **What:** The local persistence seam internal/vfs and its simulated crash
 > model. **When:** Before changing internal/vfs or crash simulation.
-> **Sections:** Physical discovery and admission; Cost of the path walk (oc5:
-> why no directory handle is kept); Assumed storage contract;
+> **Sections:** Physical discovery and admission; Cost of the path walk (one walk
+> down, and why no directory handle is kept); Assumed storage contract;
 > Simulator recovery model; Prepared validation. This summary is not
 > normative; the text below decides.
 
@@ -85,12 +85,15 @@ descriptors remain independent.
 
 ## Cost of the path walk
 
-Task `oc5` (2026-12-23) measured the walk and decided: **no directory handle is
-kept**; the backend is unchanged.
+**No directory handle is kept** (task `oc5`, 2026-12-23), and a call goes **down once**
+(`OS.walk`, task `ad5`, 2027-01-01): each component is looked up in its parent, which was
+checked and is open. Of a name with 9 components, as a frame of a journal has, an open took 44 us
+before and takes 13 to 15. A takeover reads each frame of a journal in some 25 asks, and with that walk
+nearly all of its time went there, so the condition of the decision below was met.
 
-`checkPath` looks every component up from the root again. A name of d
-components costs d(d-1)/2 + (d-1) directory opens for `Stat` and d more for
-`Open`. One 4 KiB write plus its commit makes six path calls:
+*The measurements of `oc5`, before that.* Each component was looked up from the root again. A name of d
+components cost d(d-1)/2 + (d-1) directory opens for `Stat` and d more for
+`Open`. One 4 KiB write plus its commit made six path calls:
 
 | Call, components | Caller | Opens | Time |
 |---|---|---|---|
@@ -114,7 +117,8 @@ The same calls by other walks (`BenchmarkPathWalk`, us, journal / payload):
 
 | Walk | Open | Stat | Opens per write |
 |---|---|---|---|
-| `OS` today | 38 / 16 | 29 / 11 | 110 |
+| `OS` until 2027-01-01 | 38 / 16 | 29 / 11 | 110 |
+| `OS` since, measured 2027-01-01 | 13 / 7.6 | 11 / 6.3 | not counted |
 | one walk down, each component checked in its opened parent | 7.9 / 4.4 | 7.3 / 3.9 | 26 |
 | kept handles, every level's identity checked on each use | 3.5 / 2.3 | 2.7 / 1.6 | 2 |
 | kept parent handle, unchecked | 1.2 / 1.1 | 0.5 / 0.4 | 2 |
@@ -135,9 +139,9 @@ Why not a kept handle:
 The gain is in the repeated walk, not in the missing handle. An uncommitted
 trial with one walk made the direct write 1.14 -> 1.00 ms (12 runs each); over
 NFS 1.47 -> 1.43 ms, less than the spread between runs of the same binary.
-Default taken: not built, because the gain is small and the code is
-a link check. If ZFS shows a much larger share, build the single walk, never a
-kept handle, as its own reviewed task.
+Default taken then: not built, because the gain for a write is small and the code is
+a link check; with a much larger share the single walk, never a
+kept handle. `TestWalkNamesAndCloses` holds its errors and its descriptors.
 
 To measure another filesystem, build with `go test -c` (`GOOS=freebsd` for the
 lab) and point `TMPDIR` at a disposable directory on it. Each run takes

@@ -63,6 +63,9 @@ func (r *nodeReport) forgetsOther() {
 	if m.choice != nil && m.choice.promise.Transition != r.promise.Transition {
 		m.choice = nil
 	}
+	if m.disk != nil && m.disk.of.Transition != r.promise.Transition {
+		m.disk = nil
+	}
 	if m.parts.of != r.promise.Transition {
 		m.parts = transfers{of: r.promise.Transition}
 	}
@@ -70,5 +73,5 @@ func (r *nodeReport) forgetsOther() {
 
 // over drops what only the steps before V1 ask for, once this node answered V1: a report alone can be 64 MiB. What I5 and V1 left stays.
 func (m *reportMemory) over() {
-	m.choice, m.parts.out, m.parts.holds = nil, nil, nil
+	m.choice, m.parts.out, m.parts.holds, m.disk = nil, nil, nil, nil
 }

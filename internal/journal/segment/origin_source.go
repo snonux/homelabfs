@@ -59,6 +59,7 @@ type OriginSource struct {
 	openHash   hash.Hash
 	worked     bool            // see EndWork
 	progress   *originProgress // of a look that goes on later (OriginLooks), else nil
+	held       *heldFrames     // see OriginLooks.Hold; nil holds none
 	err        error
 }
 
@@ -105,7 +106,9 @@ func openVerifiedFrom(ctx context.Context, backend Backend, stream record.Origin
 	if err != nil {
 		return nil, err
 	}
-	s.progress = progress
+	if s.progress = progress; progress != nil {
+		s.held = progress.held
+	}
 	layout, err := s.discover(ctx)
 	if err != nil {
 		return nil, err
@@ -197,6 +200,7 @@ func (s *OriginSource) verify(ctx context.Context, last uint64, seals []originSe
 		}
 		s.openBytes += int64(len(data))
 		s.openHash.Write(data)
+		s.held.put(n, data)
 		s.next = n + 1
 		if inSealed && n == seals[len(s.sealed)].last {
 			if err := s.matchSeal(seals[len(s.sealed)]); err != nil {

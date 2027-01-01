@@ -15,10 +15,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Task oc5: what the path walk of OS.Open and OS.Stat costs, and what a
-// cheaper one would. OS looks every component up from the root again, so a
-// name of d components costs d(d-1)/2 + (d-1) directory opens for Stat and d
-// more opens for Open. The walkers below exist only in this test: they are the
+// Tasks oc5 and ad5: what the path walk of OS.Open and OS.Stat costs, and what a
+// cheaper one would. Until 2027-01-01 OS looked every component up from the root again, so a
+// name of d components cost d(d-1)/2 + (d-1) directory opens for Stat and d
+// more opens for Open. Now it goes down once. The walkers below exist only in this test: they are the
 // alternatives docs/spec/Local-io.md ("Cost of the path walk") compares.
 
 // walker opens or stats a regular file below a root directory.
@@ -238,6 +238,87 @@ func checkChanged(t *testing.T, kind, op string, err, want error) {
 		t.Errorf("unchecked kept handle %s: %v; it was expected to miss the change", op, err)
 	case kind != "kept-unchecked" && err == nil:
 		t.Errorf("%s %s reached the file of a directory its name no longer leads to", kind, op)
+	}
+}
+
+// An error names the path below the root, not below the directory that the walk stood in, and no call leaves a directory open.
+func TestWalkNamesAndCloses(t *testing.T) {
+	root, _ := walkers(t, "a/b/c/file")
+	ctx := t.Context()
+	s, err := NewOS(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	if err := errors.Join(os.Symlink("b", filepath.Join(root, "a/link")), unix.Mkfifo(filepath.Join(root, "a/b/fifo"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	open := func(flag int) func(string) error {
+		return func(name string) error {
+			f, err := s.Open(ctx, name, flag, 0o600)
+			if err == nil {
+				err = f.Close()
+			}
+			return err
+		}
+	}
+	stat := func(name string) error { _, err := s.Stat(ctx, name); return err }
+	openDir := func(name string) error {
+		d, err := s.OpenDir(ctx, name)
+		if err == nil {
+			err = d.Close()
+		}
+		return err
+	}
+	syncDir := func(name string) error { return s.SyncDir(ctx, name) }
+	next := func() int { // the lowest free descriptor
+		fd, err := unix.Open(root, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = unix.Close(fd)
+		return fd
+	}
+	before := next()
+	for _, c := range []struct {
+		what, name, at string
+		do             func(string) error
+		want           error
+	}{
+		{"open", "a/b/c/file", "", open(os.O_RDWR), nil},
+		{"create", "a/b/c/new", "", open(os.O_RDWR | os.O_CREATE | os.O_EXCL), nil},
+		{"create again", "a/b/c/new", "a/b/c/new", open(os.O_RDWR | os.O_CREATE | os.O_EXCL), fs.ErrExist},
+		{"open", "a/b/c/none", "a/b/c/none", open(os.O_RDONLY), fs.ErrNotExist},
+		{"open", "a/none/c/file", "a/none", open(os.O_RDWR | os.O_CREATE), fs.ErrNotExist},
+		{"open", "a/link/c/file", "a/link", open(os.O_RDONLY), syscall.ELOOP},
+		{"open", "a/b/c/file/x", "a/b/c/file", open(os.O_RDONLY), syscall.EINVAL},
+		{"open", "a/b/fifo", "a/b/fifo", open(os.O_RDONLY), syscall.EINVAL},
+		{"open", "a/b/c", "a/b/c", open(os.O_RDONLY), syscall.EINVAL},
+		{"stat", "a/b/c/file", "", stat, nil},
+		{"stat", ".", "", stat, nil},
+		{"stat", "a/b/c/none", "a/b/c/none", stat, fs.ErrNotExist},
+		{"stat", "a/link", "a/link", stat, syscall.ELOOP},
+		{"opendir", "a/b/c", "", openDir, nil},
+		{"opendir", ".", "", openDir, nil},
+		{"opendir", "a/b/c/file", "a/b/c/file", openDir, syscall.ENOTDIR},
+		{"syncdir", "a/b/c", "", syncDir, nil},
+		{"syncdir", ".", "", syncDir, nil},
+		{"syncdir", "a/b/c/file", "a/b/c/file", syncDir, syscall.ENOTDIR},
+	} {
+		err := c.do(c.name)
+		var at *fs.PathError
+		if !errors.Is(err, c.want) || c.want != nil && (!errors.As(err, &at) || at.Path != c.at) {
+			t.Errorf("%s %s: %v, want %v at %q", c.what, c.name, err, c.want, c.at)
+		}
+		if after := next(); after != before {
+			t.Fatalf("%s %s leaves something open: descriptor %d, before %d", c.what, c.name, after, before)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := stat("a/b"); !errors.Is(err, fs.ErrClosed) {
+		t.Errorf("behind Close: %v", err)
 	}
 }
 
