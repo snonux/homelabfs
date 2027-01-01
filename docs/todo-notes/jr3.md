@@ -22,3 +22,9 @@ task database until 2026-12-27, oldest first. An older note can be outdated by a
 - **2026-12-14** see C3 in [common notes](common.md)
 - **2026-12-17** see C5 in [common notes](common.md)
 - **2026-12-23** see C1 in [common notes](common.md)
+- **2027-01-01** One history of all clients (audit, D5), in VMs: `SharedNames` and `SharedMounts` of `tools/cloud/rows.sh` ([what each shows](../lab/Native-suite.md#8-rows-in-vms)). Two to five clients change the same few names and files at once, with cut wires and a loss of A in the middle of their calls, and `sim.CheckConcurrentHistory` looks for one legal order of each history.
+  - The times of a call are taken in the test, before it is given and behind its answer, so no clocks of two machines are compared. A call without an answer may have been done or not, also later.
+  - Without VMs: `TestClientsShareNames`, `TestMountsShareNames`, `TestThreeMountsShareNames` (half a minute each).
+  - The oracle has a new field, `ObjectUnknown`: a kernel does not say which file it renamed or removed.
+  - To see that the oracle would find a fault, each history without a call in doubt is also given to it with its last look at a name made wrong. It refuses 4 to 8 of 11 or 12. In the others another order explains even that, or there are too many orders to try.
+  - Left: A has no calls of its own (by design), so its mount shows only what B or C does for it. Transactions are not in these histories.
