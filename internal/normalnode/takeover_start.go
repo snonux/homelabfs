@@ -141,7 +141,9 @@ type takeoverStart struct {
 	known record.Hash
 
 	filled    map[string][]record.UUID // cluster.FilledAttempts at the start, which no daemon changes
+	unserved  map[string]bool          // cluster.FilledUnserved, the same
 	filledErr error
+	opened    record.Hash // under this authority opensOwn has done its work; Node.installMu guards it
 
 	streams map[record.Hash][]record.TransitionPromise // what streamPromises read, by the authority
 	unread  unreadStreams                              // the last look of it that could not read all
@@ -203,6 +205,9 @@ func (n *Node) startTakeover(ctx context.Context, controlDir string, clusterID r
 		t.fenceSpace = spaceOf(o.Fence.Dir)
 	}
 	t.filled, t.filledErr = cluster.FilledAttempts(controlDir)
+	if t.filledErr == nil {
+		t.unserved, t.filledErr = cluster.FilledUnserved(controlDir)
+	}
 	t.successors, t.noSuccessor = NewSuccessorFiles(authorityFile, n.lifetime.Identity().Node)
 	if t.pause <= 0 {
 		t.pause = startupPause

@@ -73,6 +73,7 @@ type Held struct {
 	authority record.NormalAuthority
 	hash      record.Hash
 	successor bool               // of a takeover
+	unserved  bool               // the node is the partner of an authority that has to prove that it never served (never.go)
 	stopped   []*cluster.Stopped // of Node, and of its other disks
 	lock      io.Closer
 	disks     []disk           // the first is Input.Control
@@ -114,7 +115,11 @@ func Hold(ctx context.Context, in Input) (_ *Held, retErr error) {
 	if a.Cluster != in.Cluster || !slices.Contains(a.Admitted, in.Node) {
 		return nil, refused("the authority %x is not of this node's cluster, or does not admit it", h.hash)
 	}
-	if in.Node == a.Sequencer.Node || in.Node == a.OwnerPartner.Node {
+	third := a.OwnerPartner.Node
+	if h.unserved = in.NewDisk && h.successor && len(a.Admitted) == 3 && in.Node == a.OwnerPartner.Node; h.unserved {
+		third = thirdOf(a)
+	}
+	if !h.unserved && (in.Node == a.Sequencer.Node || in.Node == a.OwnerPartner.Node) {
 		return nil, refused("this node is A or B of the volume now: the sequencer is node %s and its partner node %s. Only the disk of the third node can be filled: "+
 			"what that lacks was certified by A, and A's own journal says so. A takeover without this node makes it the third one, and then it needs no fill. "+
 			"Read the steps in docs/design/Fill-an-older-disk.md before that takeover: a disk from before the last one needs the files of takeover-base and a start with them first. Do not restart A meanwhile", a.Sequencer.Node, a.OwnerPartner.Node)
@@ -122,7 +127,7 @@ func Hold(ctx context.Context, in Input) (_ *Held, retErr error) {
 	if err := h.open(ctx, ownName(0), in.Control, in.Node); err != nil {
 		return nil, err
 	}
-	for _, s := range []disk{{name: nameA, dir: in.A, node: a.Sequencer.Node}, {name: nameB, dir: in.B, node: a.OwnerPartner.Node}} {
+	for _, s := range []disk{{name: nameA, dir: in.A, node: a.Sequencer.Node}, {name: nameB, dir: in.B, node: third}} {
 		if err := cluster.CheckPicture(s.dir, s.node); err != nil {
 			return nil, refused("%s has to be that of node %s now: %w", s.name, s.node, err)
 		}

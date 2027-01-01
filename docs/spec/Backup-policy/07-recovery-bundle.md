@@ -12,8 +12,8 @@ standing rule (fail closed, smallest scope); the owner may override.*
 
 | What is left | Way |
 |---|---|
-| The hosts and at least two of the volume's directories, and its content is wrong | [Rollback](../../design/Rollback-in-the-daemon.md#the-commands-in-order) to the set: the volume serves again |
-| No host, or no directory of the volume | `snapshot files`, below: the files in a plain directory. No daemon takes that for a replica. Copy them into a new volume through its mount |
+| The hosts, a directory of each launch that the active authority names (sequencer and partner), and its content is wrong | [Rollback](../../design/Rollback-in-the-daemon.md#the-commands-in-order) to the set: the volume serves again |
+| No host, or no directory of the volume, or the one of the sequencer or the partner is gone and no takeover without that node is possible ([when](../Takeover/24-a-new-disk.md#what-it-does-not-cover)) | `snapshot files`, below: the files in a plain directory. No daemon takes that for a replica. Copy them into a new volume through its mount |
 
 A rollback needs a statement of each old directory that nothing serves from it any more. When all of them are gone nobody can give that, and a volume with
 the old name would have no proof. So there is no way from a set alone to the same volume.

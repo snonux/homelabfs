@@ -181,8 +181,8 @@ Two control bodies on the takeover session, also for `S5` to `V1`, **built** 202
 
 | Ask (kind 54) wants | The node | Answer (kind 55) |
 | --- | --- | --- |
-| 1 its report (`S1`) | seals, or reads what it sealed | the frames |
-| 2 keep this report (`S2`) | writes it into its own journal | where each frame is kept |
+| 1 its report (`S1`) | seals or reads it | the frames |
+| 2 keep this report (`S2`, last) | writes it into its own journal | where each frame is kept |
 | 3 what it has of others | reads its journals, copies and checkpoint | their last frames, how much there is of each journal, and how much it reads |
 | 4 frames of a journal behind a frame | reads up to 4 MiB, or one frame | the frames |
 | 5 store these frames | puts them into its copy, up to the reserve of its disk | nothing |
