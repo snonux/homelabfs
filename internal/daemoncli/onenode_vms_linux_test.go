@@ -300,7 +300,7 @@ func (p *vmHarness) does(m powercycle.Manifest, end string, do func(*powercycle.
 func (p *vmHarness) writes(v int, name string) {
 	p.t.Helper()
 	x := p.all[v]
-	x.on(3, nil, "cd "+x.dir+" && rm -f stop && mkdir c/"+name+" && echo "+name+" >where && : >rounds && { ROUND_PAUSE="+itoa(5*len(p.all)-3)+" setsid nohup python3 rounds.py "+x.dir+"/c/"+name+" "+x.dir+"/stop >rounds 2>&1 </dev/null & }")
+	x.on(3, nil, "cd "+x.dir+" && rm -f stop && mkdir c/"+name+" && echo "+name+" >where && : >rounds && { ROUND_PAUSE=10 setsid nohup python3 rounds.py "+x.dir+"/c/"+name+" "+x.dir+"/stop >rounds 2>&1 </dev/null & }")
 	x.moreRounds(3)
 }
 
