@@ -145,15 +145,15 @@ func (c *closure) below(start *origintxn.Start, images []storage.Snapshot) (*bel
 	} else if !same {
 		return nil, contradiction("the files after slot %d are not those of start %x", k.Slot.Serial, start.Digest[:4])
 	}
-	named := map[record.UUID]bool{}
+	named := record.NewOperations(c.view.NamesObjects())
 	for _, i := range start.Checkpoint.Mixed.Identities {
-		named[i.Operation] = true
+		named.Add(i.Operation)
 	}
 	b := &belowStart{place: place, digest: start.Digest}
 	for _, claim := range claims {
 		l := leavingClaim{claim: claim, answer: c.published.complete(claim.Stage.Slot.Serial)}
 		switch {
-		case !claim.Evidence.NoEffect && !named[claim.Stage.Claim]: // a start leaves out what was declined (origintxn.Recovered.used)
+		case !claim.Evidence.NoEffect && !named.Has(claim.Stage.Claim): // a start leaves out what was declined (origintxn.Recovered.used)
 			return nil, contradiction("start %x does not name the operation of slot %d", start.Digest[:4], l.slot())
 		case l.answer == nil:
 			return nil, kept("slot %d has no whole answer", l.slot())

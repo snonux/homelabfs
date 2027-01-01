@@ -38,7 +38,7 @@ type txnBelow struct {
 	floors   map[fsapi.SessionID][]uint64 // of each of them, with zero for none
 	affinity TxnAffinity
 	results  map[NormalRef]RequestID // the answers that no floor covers yet, by their frame in P
-	used     map[UUID]bool           // the operations of the transactions that committed, and of the writes that took effect
+	used     *Operations             // the operations that the start names
 }
 
 func belowStart(start MixedClosureCheckpoint, a NormalAuthority) (*txnBelow, error) {
@@ -54,7 +54,7 @@ func belowStart(start MixedClosureCheckpoint, a NormalAuthority) (*txnBelow, err
 		return nil, failure("normal graph behind a start without its table of operations")
 	}
 	b := &txnBelow{cut: m.Place, through: map[OriginStream]uint64{}, opened: map[NormalRef]TxnSession{}, floors: map[fsapi.SessionID][]uint64{},
-		affinity: TxnAffinity{Closure: start.Manifest.Closure, ManifestVersion: 1}, results: map[NormalRef]RequestID{}, used: map[UUID]bool{}}
+		affinity: TxnAffinity{Closure: start.Manifest.Closure, ManifestVersion: 1}, results: map[NormalRef]RequestID{}, used: NewOperations(a.NamesObjects())}
 	if len(m.Affinity) > 0 { // one operation for each member volume, the start has it whole or not at all
 		for _, v := range a.Volumes {
 			b.affinity.Members = append(b.affinity.Members, v.Volume)
@@ -88,7 +88,7 @@ func belowStart(start MixedClosureCheckpoint, a NormalAuthority) (*txnBelow, err
 		}
 	}
 	for _, x := range m.Identities {
-		b.used[x.Operation] = true
+		b.used.Add(x.Operation)
 	}
 	return b, nil
 }
@@ -101,7 +101,7 @@ func (b *txnBelow) fresh(graph map[NormalRef]NormalRecord) error {
 		return nil
 	}
 	for _, r := range graph {
-		if _, ok := grantOf(r); ok && b.used[r.Operation] {
+		if _, ok := grantOf(r); ok && b.used.Has(r.Operation) {
 			return failure("normal operation of below the start allocated another grant")
 		}
 	}
