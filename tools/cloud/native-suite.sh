@@ -94,8 +94,10 @@ start_guest() {
 	done
 	say 'the three guests run'
 }
+row_room() { :; } # df of this machine says it
 quiet() {
 	local n rc=0
+	row_end
 	for n in 0 1 2; do
 		in_guest "$n" 300 undo >"$E/undo-$n.txt" 2>&1 || { rc=1; say "NOTE n$n: the undo failed: $(tail -n 1 "$E/undo-$n.txt")"; }
 	done

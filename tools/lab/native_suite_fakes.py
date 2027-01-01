@@ -117,9 +117,12 @@ case $1 in create) : > "$p" ;; destroy) rm "$p" ;; esac
 ''',
     'mdconfig': r'''#!/bin/sh
 p=$T/g$GUEST_N/rowmd
-[ "$1" != -l ] || exec test -e "$p"
+case $* in
+'-l -v '*) [ -e "$p" ] && echo "md77 vnode 4096M $(cat "$p")"; exit ;;
+-l*) exec test -e "$p" ;;
+esac
 echo "$GUEST_N mdconfig $*" >> "$T/row-calls"
-case $1 in -a) : > "$p" ;; -d) rm "$p" ;; esac
+case $1 in -a) echo "$5" > "$p" ;; -d) rm "$p" ;; esac
 ''',
     'kldload': '#!/bin/sh\n', 'kldstat': '#!/bin/sh\nexit 1\n', 'mount': '#!/bin/sh\n',
     'ipfw': '#!/bin/sh\nexit 9\n', 'jot': '#!/bin/sh\n', 'nc': '#!/bin/sh\n', 'pwait': '#!/bin/sh\n', 'umount': '#!/bin/sh\n',

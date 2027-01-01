@@ -17,7 +17,9 @@
 #   rows-on RUN PART       a pool of the part's own, hfsrow, on a file in the run's
 #                          dataset, over a layer (gnop) that can fail or delay it
 #   rows-off RUN           mend that layer, end what runs from that pool, take the
-#                          pool and the layer away; repeatable. The file stays
+#                          pool and the layer away; repeatable. The file stays. It
+#                          touches them only if rows-on of this run made them
+#   rows-gone RUN          read-only: nothing of them is left, so the guest can shut down
 #   undo RUN               rows-off; end what the run started, take its routes and the
 #                          second address away; repeatable. Nothing if RUN was
 #                          never set up here: they are another run's then
@@ -36,10 +38,10 @@ P=
 NET=172.31.253
 PORTS='32379 32380 32443 32444'
 QUOTA=2 # GiB for the whole run
-ROWS=4  # GiB more with parts row-*, and the size of the pool of each; they are sparse
+ROWS=4  # GiB more for each part row-*: the size of its pool, in a sparse file that stays
 ROW=hfsrow
 UNIT=77 # of the memory disk under that pool
-RULES='100 200' # of ipfw, in internal/daemoncli/rows_vms_linux_test.go
+RULES='7641 7642' # of ipfw, in internal/daemoncli/rows_vms_linux_test.go
 BAD=0
 
 refuse() {
@@ -152,6 +154,26 @@ within() {
 	done
 }
 none_of_rows() { [ -z "$(of_rows)" ]; }
+# ours: the memory disk is one of this run's files.
+ours() { mdconfig -l -v -u "$UNIT" 2>/dev/null | grep -qF "$ROOT/rows/"; }
+# bounded SECONDS COMMAND: give up on it then, even if it hangs in the kernel, where no
+# signal ends it and timeout(1) would wait with it.
+bounded() {
+	max=$1
+	shift
+	rm -f "$ROOT/rows/status"
+	{
+		status=0
+		"$@" || status=$?
+		echo "$status" >"$ROOT/rows/status"
+	} >"$ROOT/rows/said" 2>&1 &
+	within "$max" test -s "$ROOT/rows/status" || {
+		echo "no end within $max s: $*"
+		return 1
+	}
+	cat "$ROOT/rows/said"
+	return "$(cat "$ROOT/rows/status")"
+}
 
 rows_facts() {
 	free=$(zfs get -Hp -o value available "$POOL" 2>&1) || true
@@ -162,16 +184,18 @@ rows_facts() {
 	if [ -z "$used" ]; then ok 'port 7640 is free'; else bad "port 7640: $used"; fi
 	if kldstat -q -m ipfw && [ "$(ipfw list | wc -l)" -gt 1 ]; then bad 'ipfw has rules'; else ok 'ipfw has no rule of its own'; fi
 	missing=
-	for c in gnop jot kldload mdconfig mount nc pwait truncate umount; do command -v "$c" >/dev/null || missing="$missing $c"; done
+	for c in fsync gnop jot kldload mdconfig mount nc pwait timeout truncate umount; do command -v "$c" >/dev/null || missing="$missing $c"; done
 	if [ -z "$missing" ]; then ok 'commands'; else bad "commands missing:$missing"; fi
 }
 
 rows_on() {
 	! there && ! filed || refuse "a pool $ROW or a memory disk $UNIT is there: rows-off first"
 	[ ! -e "$ROOT/rows/$1.img" ] || refuse "$1 ran already"
-	zfs set quota="$((QUOTA + ROWS))G" "$SET"
 	mkdir -p "$ROOT/rows" "$ROOT/parts/$1"
 	truncate -s "${ROWS}G" "$ROOT/rows/$1.img"
+	# The files of earlier parts stay, so each of them has its room too.
+	zfs set quota="$((QUOTA + ROWS * $(find "$ROOT/rows" -name '*.img' | wc -l)))G" "$SET"
+	echo "$1" >"$ROOT/rows/on"
 	kldload -n geom_nop
 	mdconfig -a -t vnode -f "$ROOT/rows/$1.img" -u "$UNIT"
 	gnop create "md$UNIT"
@@ -183,21 +207,42 @@ rows_on() {
 # rows_off: first the disk, since a process that waits for a broken one cannot end, and
 # a guest with a pool that stands still does not shut down.
 rows_off() {
+	if [ ! -e "$ROOT/rows/on" ]; then
+		ok "guest $N: no part row-* of this run is on"
+		return 0
+	fi
+	if { filed || there; } && ! ours; then
+		bad "the memory disk $UNIT or the pool $ROW is not this run's: nothing is touched"
+		return 0
+	fi
 	if layered; then gnop configure -r 0 -w 0 -q 0 -x 0 "md$UNIT.nop" || bad 'the layer under the pool is not mended'; fi
 	if there; then
-		timeout 60 zpool clear "$ROW" || bad "$ROW does not go on"
+		# An export of a pool that still stands still would hang, and every zpool behind it.
+		if ! bounded 60 zpool clear "$ROW"; then
+			bad "$ROW does not go on"
+			return 0
+		fi
 		for p in $(of_rows); do kill -TERM "$p" 2>/dev/null || true; done
 		within 30 none_of_rows || for p in $(of_rows); do kill -KILL "$p" 2>/dev/null || true; done
 		within 30 none_of_rows || bad "these still run from $ROW: $(of_rows | tr '\n' ' ')"
 		for at in $(mount -p | awk -v at="$P/$ROW/" 'index($2, at) == 1 && $3 != "zfs" {print $2}' | sort -r); do
-			umount "$at" || umount -f "$at" || bad "$at stays mounted"
+			bounded 20 umount "$at" || bounded 20 umount -f "$at" || bad "$at stays mounted"
 		done
-		within 30 timeout 60 zpool export "$ROW" || timeout 60 zpool export -f "$ROW" || bad "$ROW is not exported"
+		bounded 40 within 30 zpool export "$ROW" || bounded 40 zpool export -f "$ROW" || bad "$ROW is not exported"
 	fi
 	if kldstat -q -m ipfw; then for r in $RULES; do ipfw -q delete "$r" 2>/dev/null || true; done; fi
 	! layered || gnop destroy "md$UNIT.nop" || bad 'the layer stays'
 	! filed || mdconfig -d -u "$UNIT" || bad "the memory disk $UNIT stays"
-	[ "$BAD" = 1 ] || ok "guest $N: no pool $ROW"
+	if [ "$BAD" = 0 ]; then
+		rm "$ROOT/rows/on"
+		ok "guest $N: no pool $ROW"
+	fi
+}
+rows_gone() {
+	if [ -e "$ROOT/rows/on" ]; then bad "rows-off did not end well"; fi
+	if there; then bad "the pool $ROW is there"; fi
+	if layered || filed; then bad "its disk md$UNIT is there"; fi
+	[ "$BAD" = 1 ] || ok "guest $N: nothing of a part row-* is left"
 }
 
 undo() {
@@ -205,10 +250,10 @@ undo() {
 		ok "guest $N: this run was never set up here"
 		return 0
 	fi
+	rows_off # first: a guest with that pool may not shut down
 	for n in 0 1 2; do
 		if [ "$n" != "$N" ]; then heal "$n"; fi
 	done
-	if [ -d "$ROOT/rows" ]; then rows_off; fi
 	if [ -x "$ROOT/bin/hfs-native" ] && [ -e "$ROOT/conf/self" ]; then
 		"$ROOT/bin/hfs-native" end-all -root "$ROOT" || BAD=1
 	fi
@@ -232,7 +277,7 @@ main() {
 	ROOT=$P/ns-${run#native-suite-}
 	shift 2
 	case "$action $#" in
-	'facts 0' | 'setup 0' | 'undo 0' | 'rows-facts 0' | 'rows-off 0' | 'cut 1' | 'heal 1') ;;
+	'facts 0' | 'setup 0' | 'undo 0' | 'rows-facts 0' | 'rows-off 0' | 'rows-gone 0' | 'cut 1' | 'heal 1') ;;
 	'enable 2') match "$1 $2" '[0-9a-f]{64} [0-9a-f]{64}' || refuse 'sha256' ;;
 	'rows-on 1') match "$1" 'row-[a-z-]{1,16}' || refuse 'part' ;;
 	'keep 1') match "$1" '[a-z-]{1,20}' || refuse 'part' ;;

@@ -66,11 +66,18 @@ func (v *labVMs) brings(e *etcdMembers) {
 	for m := range v.configs {
 		v.on(m, nil, "mkdir -p -m 700 "+v.logsIn)
 		c := v.vm(v.t.Context(), append([]string{"tunnel", v.names[m]}, ports...)...)
-		c.Stdout, c.Stderr = os.Stderr, os.Stderr
+		said := &syncBuffer{}
+		c.Stdout, c.Stderr = said, said
 		if err := c.Start(); err != nil {
 			v.t.Fatal(err)
 		}
-		v.t.Cleanup(func() { _ = c.Process.Kill(); _ = c.Wait() })
+		v.t.Cleanup(func() {
+			_ = c.Process.Kill()
+			_ = c.Wait()
+			if text := said.String(); text != "" {
+				v.t.Logf("the tunnel of %s: %s", v.names[m], text)
+			}
+		})
 		v.on(m, nil, "for i in $(jot 60); do nc -z -w 2 127.0.0.1 "+ports[0]+" && exit 0; sleep 1; done; exit 1")
 	}
 }

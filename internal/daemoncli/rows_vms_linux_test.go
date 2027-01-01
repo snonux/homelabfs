@@ -230,15 +230,15 @@ func (x *takeoverVMs) copied(of, at int) (bytes int) {
 
 // The firewall of a VM takes one of its two ways out: the private wire to the other nodes, or etcd. ssh stays.
 const (
-	wireOff = 100
-	etcdOff = 200
+	wireOff = 7641 // also the numbers of the rules: nothing else on a guest uses them, and native-suite-guest.sh takes them away
+	etcdOff = 7642
 )
 
 func (x *takeoverVMs) cuts(m, way int) {
 	x.t.Helper()
 	var rules []string
-	for other := range x.configs { // by address, as the ssh of the lab comes over the same wire
-		if other != m {
+	for other := range x.addresses { // by address, as the ssh of the lab comes over the same wire
+		if other != m && x.addresses[other] != "" {
 			rules = append(rules, "deny ip from any to "+x.addresses[other], "deny ip from "+x.addresses[other]+" to any")
 		}
 	}

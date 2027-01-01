@@ -257,6 +257,9 @@ func (x *takeoverVMs) states(m int) {
 // stateAll is states at each VM, while all daemons run.
 func (x *takeoverVMs) stateAll() {
 	x.t.Helper()
+	if standing() {
+		return // no broker asks there, and a statement refuses an etcd that seems to be in the guest, as the one of a tunnel does
+	}
 	var all sync.WaitGroup
 	for m := range x.configs {
 		all.Go(func() { x.states(m) })

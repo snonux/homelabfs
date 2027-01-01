@@ -39,7 +39,7 @@ FRAMES=${HFS_NATIVE_FRAMES:-600} # one seeded journal; "many" are five times as 
 ROW_MAX=${HFS_NATIVE_ROW:-2700}  # one part row-*
 ROWS=(row-etcd-and-links row-slow-replica row-full-disk row-broken-disk row-slow-pair)
 CASES=(routes etcd sessions delivery catch-up partition kill pause)
-ROWDIR='' ROW_SESSION='' GBIN='' NTOOL='' GTOOL='' TOOL='' ROOT='' UP=0 OUTCOME='' BY='' INC_A='' INC_B='' BROKEN='' SOME=''
+ROWDIR='' ROW_SESSION='' GBIN='' NTOOL='' GTOOL='' TOOL='' ROOT='' UP=0 OUTCOME='' BY='' INC_A='' INC_B='' BROKEN='' SOME='' DIRTY=''
 
 fence_usage() {
 	sed -n '5,11p' "${BASH_SOURCE[0]}" >&2
@@ -107,13 +107,24 @@ fence_close() {
 	say '(This driver put no key and no helper on f3.)'
 }
 
+# row_test PART: the name of its test.
+row_test() { echo "TestLab$(sed -E 's/(^|-)(.)/\U\2/g' <<<"$1")ThreeVMs"; }
+# rows_right: the programs of the parts row-*, and what this workstation needs for them: GNU sed's \U is one.
+rows_right() {
+	local c want
+	[ -f "$ROWDIR/rows.test" ] && is_freebsd "$ROWDIR/daemon-with-client" || die '--rows needs rows.test for this workstation and daemon-with-client for FreeBSD'
+	for c in setsid pgrep pkill; do type -P "$c" >/dev/null || die "this workstation has no $c"; done
+	want=$(for c in "${ROWS[@]}"; do row_test "$c"; done | sort)
+	# Beside the sources: the list starts no test.
+	[ "$("$ROWDIR/rows.test" -test.list '^TestLabRow' 2>/dev/null | grep -Fx -- "$want" | sort)" = "$want" ] || die "$ROWDIR/rows.test has not the tests of the parts row-*: is it from go test -c ./internal/daemoncli, for this workstation?"
+}
 is_freebsd() { [[ $(head -c 8 "$1" | od -An -tu1) =~ ^\ *127\ +69\ +76\ +70\ +2\ +1\ +1\ +9$ ]]; }
 fence_plan() {
 	local c
 	for c in ssh python3 sha256sum flock timeout tail sync tar; do type -P "$c" >/dev/null || die "this workstation has no $c"; done
 	[ -f "$BIN" ] && [ -f "$GBIN" ] && [ -f "$NTOOL" ] && [ -f "$GTOOL" ] || die 'plan needs --bin, --guest-bin (homelabfs) and --tool, --guest-tool (hfs-native), for this workstation and for FreeBSD'
 	is_freebsd "$GBIN" && is_freebsd "$GTOOL" || die '--guest-bin and --guest-tool must be FreeBSD binaries'
-	[ -z "$ROWDIR" ] || { [ -f "$ROWDIR/rows.test" ] && is_freebsd "$ROWDIR/daemon-with-client"; } || die '--rows needs rows.test for this workstation and daemon-with-client for FreeBSD'
+	[ -z "$ROWDIR" ] || rows_right
 	[ "$("$NTOOL" parts | paste -sd ' ')" = "${CASES[*]}" ] || die 'hfs-native and this driver do not have the same parts'
 	[ ! -e "$E/plan.sha256sums" ] || die "$E is used: a run number and its folder are never reused"
 	mkdir -p "$E"
@@ -195,14 +206,28 @@ start_guest() {
 	again "$GUEST_WAIT" all_ssh || { say "STOP: not every guest gives ssh after $GUEST_WAIT s"; return 1; }
 	say 'the three guests run'
 }
-# guests_quiet: what the run did in the guests is taken back. All of it, routes
-# and the second addresses too, ends with the guest anyway.
+# had_rows: a part row-* of this run began, so a guest may have the pool hfsrow.
+had_rows() { compgen -G "$E/parts/row-*" >/dev/null; }
+# guest_quiet N: 0 if guest N may be told to shut down. Routes, processes and the second
+# address end with it; the pool of a part row-* must be gone before.
+guest_quiet() {
+	local n=$1
+	[ "$(vm_state_of "$E/guests.txt" "hfs-test$n")" != Stopped ] || return 0
+	in_guest "$n" 300 undo >"$E/finish/undo-$n.txt" 2>&1 && return 0
+	if had_rows; then
+		in_guest "$n" 60 rows-gone >"$E/finish/rows-gone-$n.txt" 2>&1 || { say "NOTE guest $n: the undo inside it failed: $(reason "$E/finish/undo-$n.txt")"; return 1; }
+	fi
+	say "NOTE guest $n: the undo inside it failed: $(reason "$E/finish/undo-$n.txt"). Its stop ends what is left"
+}
+# guests_quiet: what the run did in the guests is taken back.
 guests_quiet() {
-	local n
+	local n rc=0
 	row_end
 	for n in 0 1 2; do
-		in_guest "$n" 300 undo >"$E/finish/undo-$n.txt" 2>&1 || say "NOTE guest $n: the undo inside it failed: $(tail -n 1 "$E/finish/undo-$n.txt"). Its stop ends all of it"
+		again "$([ "$rc" = 0 ] && echo "$RETRY" || echo 0)" guest_quiet "$n" || { rc=1; say "STOP: guest $n may still have the pool hfsrow, and with it it may never shut down"; }
 	done
+	[ "$rc" = 0 ] || say 'STOP: no guest is told to shut down, Rocky stays down. Runbook 02, "A pool that does not go", then finish --apply again'
+	return "$rc"
 }
 # stop_guest replaces fence-window.sh's: ACPI only, and only guests of this run.
 stop_guest() {
@@ -218,7 +243,7 @@ stop_guest() {
 		return 0
 	fi
 	journaled guest-started || { say 'STOP: a guest runs, but this run started none: left alone'; return 1; }
-	guests_quiet
+	guests_quiet || return 1
 	for round in 1 2; do
 		"$LAB/vms.sh" --approved-action stop-lab || say 'vms.sh stop-lab: failed, or not stopped in its bounded wait'
 		if guests_gone 10; then return 0; fi
@@ -255,6 +280,8 @@ guests_up() {
 
 # --- steps of a part ------------------------------------------------------------------
 
+# reason FILE...: the first line that says what was wrong, else the last one.
+reason() { { grep -hm 1 -E '^(BAD|REFUSED)' "$@" || tail -qn 1 "$@"; } 2>/dev/null | head -n 1 | cut -c 1-600; }
 # answer RC WHAT: what a failed step means for the part. No answer is what ssh
 # and timeout say; everything else came from the guest and is a fault.
 answer() {
@@ -263,7 +290,7 @@ answer() {
 	124 | 137 | 255) OUTCOME=no-answer ;;
 	*) OUTCOME=failed ;;
 	esac
-	BY="$2: $(tail -n 1 "$D/steps.log" | cut -c 1-600)"
+	BY="$2: $(reason "$D/last.err" "$D/last.out")"
 	say "$OUTCOME: $BY"
 	return 1
 }
@@ -395,6 +422,8 @@ row_way() { echo "$LAB/native-suite-way.sh"; }
 row_end() {
 	local s=${ROW_SESSION:-$(cat "$E/row-session" 2>/dev/null)} i p ours
 	[[ $s =~ ^[1-9][0-9]*$ ]] || return 0
+	# A signal can come before the child has its own session.
+	if jobs -pr | grep -qx "$s"; then kill -TERM "$s" 2>/dev/null; fi
 	# By its environment: the number could be another session's by now.
 	for i in 1 2 3 4 5 6 7 8 9 10 KILL; do
 		ours=0
@@ -405,9 +434,18 @@ row_end() {
 	ROW_SESSION=''
 	rm -f "$E/row-session"
 }
+# row_room: f3 has room for one more part. Its three files do not shrink f3's again.
+row_room() {
+	local rc=0
+	echo "== $(stamp) f3: room" >>"$D/steps.log"
+	f3_tool native-suite-host.sh room >"$D/last.out" 2>"$D/last.err" || rc=$?
+	cat "$D/last.out" "$D/last.err" >>"$D/steps.log"
+	answer "$rc" 'f3, room for one more part'
+}
 part_row() {
 	local test n rc=0
-	test=TestLab$(sed -E 's/(^|-)(.)/\U\2/g' <<<"$C")ThreeVMs
+	test=$(row_test "$C")
+	[ "$APPLY" = 0 ] || row_room || return 1
 	for n in 0 1 2; do act_in "$n" 120 rows-facts && act_in "$n" 120 rows-on "$C" || return 1; done
 	if [ "$APPLY" = 0 ]; then
 		say "+ this machine: $test on the three guests, at most $ROW_MAX s; then each guest: rows-off"
@@ -426,6 +464,8 @@ part_row() {
 	echo "$ROW_SESSION" >"$E/row-session"
 	wait "$ROW_SESSION" || rc=$?
 	row_end
+	# It goes into a public repository, as the log of this driver does.
+	sed -i "s#$HOME/#$TILDE#g" "$D/test.log"
 	[ "$rc" != 0 ] || return 0
 	OUTCOME=failed BY="$test ended with $rc: $(grep -m 1 -E '^ +[a-z_]+\.go:[0-9]+: |^panic: ' "$D/test.log" | cut -c 1-400)"
 	all_ssh || OUTCOME=no-answer
@@ -436,13 +476,14 @@ part_row() {
 # disks and fetch the record. What a failed part left stays, in its own folder of
 # the guest and in a snapshot. A lost answer here is only a missing record.
 after_part() {
-	local n p
+	local n p was=$OUTCOME by=$BY
 	case $C in
 	row-*)
 		for n in 0 1 2; do
-			act_in "$n" 300 rows-off || say "NOTE guest $n: the pool of the part is not gone; the guest may not shut down with it"
+			act_in "$n" 300 rows-off || DIRTY="$DIRTY $n"
 			fetch "$n" "$C" || say "NOTE guest $n: no record of part $C"
 		done 2>>"$D/after.log"
+		OUTCOME=$was BY=$by # what the test showed, whatever the clean-up said
 		return 0
 		;;
 	esac
@@ -503,12 +544,14 @@ run_case() {
 	say "$(cat "$D/verdict.txt")"
 	if [ "$rc" = 0 ] && [ "$OUTCOME" = complete ]; then
 		mark "$C" passed
+		[ -z "$DIRTY" ] || { say "STOP: no further part: the pool of $C is not proven gone in guest$DIRTY"; return 1; }
 		return 0
 	fi
 	mark "$C" failed
 	BROKEN="$BROKEN $C"
 	# Each part has its own daemon state, so the next one can still tell
 	# something, but not without etcd, without sessions or without an answer.
+	[ -z "$DIRTY" ] || { say "STOP: no further part: the pool of $C is not proven gone in guest$DIRTY"; return 1; }
 	case $C$OUTCOME in etcd* | sessions* | *no-answer) say "STOP: no further part after $C"; return 1 ;; esac
 }
 
