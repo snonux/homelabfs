@@ -417,8 +417,8 @@ the controller's keys, so their certificate is of a user with both roles, as for
 - **`BeginRollback` (`L2`)** compares the policy, the grant, the activation and the reservation with the revisions of the plan, and that all
   it creates is absent. It writes the hold, the loss, the reservation, `transitions/<transition>` (trigger 6, and as its controller no launch
   that ever runs, so no node takes a step for it), the configuration, the serial and the generations. It refuses a generation that etcd or the plan knows (`ErrGenerationUsed`), an
-  epoch not above all of etcd, an active authority that the plan does not end, and another registry revision than the policy's. It also refuses more than 31 predecessors, as the lineage
-  of `L7` has one entry more and at most 32, and more than 48 ended generations or 32 superseded names, which keeps both transactions within etcd's 128 operations.
+  epoch not above all of etcd, an active authority that the plan does not end, and another registry revision than the policy's. It also refuses more than 767 predecessors, as the lineage
+  of `L7` has one entry more and at most 768 (a takeover's has 32; a build from before 2027-01-02 reads no more than that of either), and more than 48 ended generations or 32 superseded names, which keeps both transactions within etcd's 128 operations.
 - **It takes a reservation** only of the attempt that made the active authority, of the rollback whose hold it supersedes, or of a takeover of this one volume that `Supersedes` names; any other is `ErrRediscover`.
   Of a named takeover it compares `transitions/<attempt>` and the reservation, and its history counts as known. If that takeover still runs, its `Activate` fails behind `L2` by the hold, the policy's revision and the reservation;
   if it activated first, `L2` is an `ErrConflict`.

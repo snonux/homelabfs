@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 )
@@ -27,8 +28,11 @@ const (
 	maxFences, fencesOfOne = 4096, 64
 )
 
-// Each of those authorities and the first one have a place in the store of join records, which I3 writes to.
-var _ [participant.MaxJoinAuthorities - maxSuccessorsEver - 1]struct{}
+// Each of those authorities and the first one have a place in the store of join records, which I3 writes to, and a rollback can end them all.
+var (
+	_ [participant.MaxJoinAuthorities - maxSuccessorsEver - 1]struct{}
+	_ [coord.MaxRolledBack - maxSuccessorsEver - 1]struct{}
+)
 
 // clearPause is from a try that failed to the next one.
 const clearPause = time.Minute
@@ -107,13 +111,6 @@ func (s *SuccessorFiles) fences(now *presentAuthority) int {
 		return 0
 	}
 	return len(a.FenceLineage)
-}
-
-// authorities is how many this disk has, with the installed one.
-func (s *SuccessorFiles) authorities() int {
-	n := 1
-	_ = s.each(successorInfix, 2*len(record.Hash{}), func(os.DirEntry) error { n++; return nil }) // only for a word in the plan
-	return n
 }
 
 // hashOfName is the hash at the end of the name of an authority or a base.

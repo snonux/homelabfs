@@ -28,7 +28,7 @@ for one answer and stop behind its first. More takeovers for a volume make that 
 
 1, 3 and 6: the line takes 256 and not 1,024, so the join records have room for twice as many authorities, which the build checks; `Room` refuses at the end
 of the line and near that of the fences, with a text of its own (`ErrNoMoreTakeovers`). 2: part 21, the notes of `or3` and the plan
-(`WHETHER_A_ROLLBACK_IS_POSSIBLE`) say it; the cure of the rollback is open. 4: a failed sync of the removal sets nothing. 5: at most 512 authorities are read,
+(`WHETHER_A_ROLLBACK_IS_POSSIBLE`) said it; since the evening of 2027-01-01 a rollback ends up to 767 authorities, and that line of the plan is gone. 4: a failed sync of the removal sets nothing. 5: at most 512 authorities are read,
 0.35 s with 1,000 fences each. The older one: the plan and `D1` want room for all answers of one attempt.
 
 ## Can a base go that somebody needs

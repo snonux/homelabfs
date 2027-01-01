@@ -100,20 +100,31 @@ func TestReviewOverTheFencesFit(t *testing.T) {
 	}
 }
 
-// A rollback ends every authority that the directories have, and takes 31. They all stay, so behind that no set can be restored any more, and the plan
-// of a takeover says so before (the cure of the rollback itself is open).
+// A rollback ends every authority that the directories have, and they all stay. So whatever a disk takes, a rollback has to take too: also behind the
+// last takeover, and with what ended attempts left (rollback: TestARollbackBehindAllTakeovers).
 func TestReviewOverARollbackStaysPossible(t *testing.T) {
 	b := newBeside(t)
-	b.life(20, nil)
-	stored := 1
+	now := b.life(20, nil)
+	for i := 0; i < maxSuccessorsEver-30 || b.process().room() == nil; i++ { // the look reads every file
+		if i > maxSuccessorsEver {
+			t.Fatal("the disk takes one more behind every bound")
+		}
+		ended := now // of an attempt that came as far as I3
+		ended.Volumes = slices.Clone(ended.Volumes)
+		ended.Volumes[0].Epoch--
+		ended.FenceLineage = []record.Hash{{0xee, byte(i), byte(i >> 8)}}
+		raw, err := record.EncodeNormalAuthority(ended)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeRaw(t, b.process().path(ptHash(t, ended)), string(raw), 0o600)
+	}
+	stored := 1 // the first one
 	if err := b.process().each(successorInfix, 2*len(record.Hash{}), func(os.DirEntry) error { stored++; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	said := func(n int) bool {
-		return slices.Contains(planNames(planFacts{disk: planDisk{authorities: n}, known: true}.notKnown()), UnknownRollback)
-	}
-	if got := b.process().authorities(); got != stored || stored <= coord.MaxClosureMembers-1 || !said(got) || said(2) {
-		t.Errorf("%d authorities are there, %d are counted, a rollback ends at most %d, and the plan says nothing of it", stored, got, coord.MaxClosureMembers-1)
+	if stored <= record.MaxSeenLineage || stored > coord.MaxRolledBack {
+		t.Errorf("a disk has room for %d authorities, and a rollback ends at most %d", stored, coord.MaxRolledBack)
 	}
 }
 
