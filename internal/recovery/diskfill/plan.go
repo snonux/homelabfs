@@ -60,6 +60,8 @@ type Plan struct {
 	Bytes uint64
 	// Unseen are the last certified frames of the partner that none of these disks has. If the partner runs, it has them.
 	Unseen []record.NormalRef
+	// Files are those of the authority that a new disk gets.
+	Files []string
 	// Begun: an earlier fill of this disk did not end.
 	Begun bool
 	// A and B are the nodes of the volume as it is now.
@@ -70,12 +72,17 @@ type Plan struct {
 
 // Empty is whether the disk has everything.
 func (p Plan) Empty() bool {
-	return !p.Begun && len(p.Joins) == 0 && len(p.Launches) == 0 && !slices.ContainsFunc(p.Journals, func(j Journal) bool { return j.Ends > j.Has })
+	return !p.Begun && len(p.Files) == 0 && len(p.Joins) == 0 && len(p.Launches) == 0 && !slices.ContainsFunc(p.Journals, func(j Journal) bool { return j.Ends > j.Has })
 }
 
 // Plan reads all the disks whole and changes nothing. Its error says why the disk cannot be filled from them.
 func (h *Held) Plan(ctx context.Context) (p Plan, err error) {
 	p.Successor = h.successor
+	for _, name := range h.brings {
+		if !here(filepath.Join(h.in.Control, filepath.Base(name))) {
+			p.Files = append(p.Files, filepath.Base(name))
+		}
+	}
 	p.A, p.B = h.authority.Sequencer.Node, h.authority.OwnerPartner.Node
 	if _, err := os.Lstat(filepath.Join(h.in.Control, cluster.FillBegunName)); err == nil {
 		p.Begun = true
@@ -145,6 +152,9 @@ func (h *Held) later() error {
 		for _, a := range theirs {
 			switch {
 			case slices.Contains(mine, a):
+			case i < 2 && h.in.NewDisk:
+				return refused("%s knows a takeover %s under the authority of now. This node may have answered it on the disk that is gone, and no new disk can say what. "+
+					"So this node does not come back under this authority: see docs/spec/Takeover/24-a-new-disk.md, What it does not cover", d.name, a)
 			case i < 2:
 				return refused("%s knows a takeover %s that this disk does not know. This node may have answered it on the disk that is gone", d.name, a)
 			default:

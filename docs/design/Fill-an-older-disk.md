@@ -2,6 +2,7 @@
 
 > **What:** how a node whose disk was set back (a snapshot, a clone, the restore of one replica) gets its later frames again before it starts,
 > by the offline command `disk-fill`. **When:** before you use it, and before work on step 4 of `S01`, `BlockSetBack` or `internal/recovery/diskfill`.
+> **Is the disk gone,** and the node gets a new, empty one: `--new-disk`, [Takeover part 24](../spec/Takeover/24-a-new-disk.md). The rule is the one below.
 > **Sections:** The problem; For the operator; The rule; Which authority; The disk of the partner or of the sequencer; The three disks of a mistake; The pictures; A run; What it refuses; What it leaves; Tests; Open. The text decides.
 
 Task `cb5`, 2026-12-31. **Built, off by default:** nobody but the operator calls it, and it needs `all_origin_takeover`. *Decided under the owner's
@@ -56,7 +57,7 @@ installed authority if there is none. Each node keeps it before it serves, so no
 
 - the disks of A and B both have to show exactly that one, and every disk has to be of its line. A picture from before a takeover is refused;
 - C's disk has to have that authority or the one right before it, and its files. An older one gets them from `takeover-base` first. **A disk from before more than one takeover is refused,** as a node only follows the authority
-  right behind its own ([limit](../spec/Takeover/21-a-node-that-comes-back.md)): take a later snapshot of C;
+  right behind its own ([limit](../spec/Takeover/21-a-node-that-comes-back.md)): take a later snapshot of C, or [a new disk](../spec/Takeover/24-a-new-disk.md);
 - only the journals under that authority are filled and compared. The ones before it are in the base.
 
 **The disk of the partner cannot be filled,** nor that of the sequencer. Behind a first takeover those are the two nodes that were left, and the third node is the old A. They come back [another way](#the-disk-of-the-partner-or-of-the-sequencer).
@@ -71,7 +72,7 @@ Each start on it, also one by mistake, is over with the old authority. Here **X*
 3. Look at the older disk. Both datasets have to be of one moment, from a snapshot and not from a copy of a disk in use. If it has `normal-journal/replica-lost-v3`, take another one: **nothing clears that trace, and a node with it is never one of the two nodes of a takeover again.**
    A start on a disk of which only the journal was set back writes it too.
 4. **Which authority has the disk?** It has to be the one of now, as a node only follows the authority right behind its own. **If the disk is from before the last takeover,** bring it the two files of `takeover-base` now, start X, and wait until `replication-lag` there says `SAME` as `authority` under
-   `etcd`: it keeps the authority only when it runs. Then stop it again, and look for the trace of step 3 once more. (`disk-fill` without `--confirm`, given before those files are there, says if the disk is from before the last takeover, and changes nothing.) *Behind step 5 it is too late for that:* etcd names the new authority alone, and X could never come back on this disk. One from before two takeovers cannot be used.
+   `etcd`: it keeps the authority only when it runs. Then stop it again, and look for the trace of step 3 once more. (`disk-fill` without `--confirm`, given before those files are there, says if the disk is from before the last takeover, and changes nothing.) *Behind step 5 it is too late for that:* etcd names the new authority alone, and X could never come back on this disk. One from before two takeovers cannot be used: take [a new disk](../spec/Takeover/24-a-new-disk.md).
 5. The takeover without X. Where the broker has a stop of each earlier start of X's guest, add `--stops-recorded`.
    - *X is the partner B:* at A, [`takeover-start --owner-stays`](../spec/Takeover/23-a-new-partner.md#for-the-operator).
      If it is refused by `frame N … is not in A's memory`, its advice needs B's *last* disk. A and C go on; there is no way to a new partner then.
@@ -124,6 +125,7 @@ Each with nothing written:
 
 - a disk of another cluster or node, or of an authority that does not fit ([above](#which-authority));
 - a directory given twice, one whose `normal-journal` is empty (not mounted, or not in the picture), an `--own` disk under a daemon, a disk that was shut, or one that is half filled;
+- with `--new-disk`: a directory that is not new, or another disk by `--own`;
 - two disks with different bytes for one frame, a hole, damage, first frames that were released, an end that was set aside, the trace of a loss (`replica-lost-v3`);
 - half a frame at the end of a copy that no other disk has whole, or that begins another frame than the whole one. **At the end of a journal of its own it stays where it is** if nobody has more: it was never written whole, and
   [a takeover leaves it out](../spec/Takeover/13-building-the-messages.md#an-end-that-was-never-written). But if A or B has the beginning of that frame as well, C once had all of it, and the disk is refused;

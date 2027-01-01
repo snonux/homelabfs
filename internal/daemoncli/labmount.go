@@ -124,7 +124,7 @@ const (
 	// labNoWrite is for a stop between the authority and the first time that the export of C opened, which makes the root. This node
 	// cannot know whether another one has more.
 	labNoWrite = ". If the refusal of takeover-start names no-selected-slot, the volume was never opened as far as that node knows, and no takeover will be possible: if no client ever wrote, " +
-		"begin a new run with a new control_dir on every node, and keep the old ones"
+		"begin a new run with a new control_dir on every node, and keep the old ones. If this node alone got a new disk, keep the other two as they are: this one needs disk-fill --new-disk"
 )
 
 // saysWhy tells the operator of a node that ran before what to do. Nobody else will: the clients of a hard mount only hang.

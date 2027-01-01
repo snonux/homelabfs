@@ -32,7 +32,7 @@ const (
 )
 
 // TakeoverRequest is what the operator names. Attempt is only for an end; LostNode, Authority, Supersede,
-// OnB, Cold, Recorded and OwnerStays are only for a start, NodeGone for that and, with one node, for the floors, Etcd (its ID, 16 hexadecimal digits) and Revision only for an accept, NewGuests only for the floors. ExpectedNode has to be the node that is asked.
+// OnB, Cold, Recorded and OwnerStays are only for a start, NodeGone for that and, with one node, for the floors, Etcd (its ID, 16 hexadecimal digits) and Revision only for an accept, NewGuests only for the floors, NewDisk only for the base. ExpectedNode has to be the node that is asked.
 type TakeoverRequest struct {
 	Version      int      `json:"version"`
 	Operation    string   `json:"operation"`
@@ -50,6 +50,7 @@ type TakeoverRequest struct {
 	NewGuests    bool     `json:"new_guests,omitempty"`
 	Recorded     bool     `json:"stops_recorded,omitempty"`
 	OwnerStays   bool     `json:"owner_stays,omitempty"`
+	NewDisk      bool     `json:"new_disk,omitempty"`
 }
 
 // TakeoverReply is what became of a command. With Refused nothing was written and nobody was asked for a step. A start that
@@ -78,6 +79,7 @@ type TakeoverAudit struct {
 	NewGuests  bool     `json:"new_guests,omitempty"`
 	Recorded   bool     `json:"stops_recorded,omitempty"`
 	OwnerStays bool     `json:"owner_stays,omitempty"`
+	NewDisk    bool     `json:"new_disk,omitempty"`
 }
 
 // TakeoverHook carries a command out. It calls audit with "requested" before it does anything, which it leaves if that
@@ -159,6 +161,7 @@ func decodeTakeover(raw []byte) (r TakeoverRequest, err error) {
 			return r, errors.New("takeover-floors with more than one node that is gone")
 		}
 	case OpTakeoverBase:
+		exact = append(exact, "new_disk")
 	default:
 		exact, need = append(exact, "attempt"), append(need, r.Attempt)
 	}
@@ -173,7 +176,7 @@ func decodeTakeover(raw []byte) (r TakeoverRequest, err error) {
 
 func (s *Server) auditTakeover(ctx context.Context, p Peer, r TakeoverRequest, outcome string) error {
 	return s.config.Audit(ctx, Event{Time: time.Now().UTC(), Peer: p, NodeID: s.config.NodeID, VolumeID: s.config.VolumeID, Generation: s.config.Generation, Operation: r.Operation, Outcome: outcome, ExpectedNode: r.ExpectedNode,
-		Takeover: &TakeoverAudit{Volume: r.Volume, Attempt: r.Attempt, LostNode: r.LostNode, Authority: r.Authority, Supersede: r.Supersede, NodeGone: r.NodeGone, OnB: r.OnB, Cold: r.Cold, Etcd: r.Etcd, Revision: r.Revision, NewGuests: r.NewGuests, Recorded: r.Recorded, OwnerStays: r.OwnerStays}})
+		Takeover: &TakeoverAudit{Volume: r.Volume, Attempt: r.Attempt, LostNode: r.LostNode, Authority: r.Authority, Supersede: r.Supersede, NodeGone: r.NodeGone, OnB: r.OnB, Cold: r.Cold, Etcd: r.Etcd, Revision: r.Revision, NewGuests: r.NewGuests, Recorded: r.Recorded, OwnerStays: r.OwnerStays, NewDisk: r.NewDisk}})
 }
 
 // ErrTakeoverUnknown: the command was sent, and no answer came. It may have done all that it was to do.

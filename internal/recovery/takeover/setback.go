@@ -14,9 +14,12 @@ import (
 
 const needsOwnDisk = "a person: keep every disk that this node ran on, and remove nothing there. A takeover would stop with the volume closed: a write that a client was told of can be missing on this disk, " +
 	"and the disk that the node had before lacks the start on this one, so to put that one back does not help any more. As long as nothing is stopped, the other nodes go on without it, or only read if it was cut within a write. " +
-	"If it is neither the sequencer nor its partner, stop it, fill the disk that it ran on last by disk-fill, with each other one as --own (docs/design/Fill-an-older-disk.md), and give takeover-start again. " +
+	"If it is neither the sequencer nor its partner, stop it, fill the disk that it ran on last by disk-fill, with each other one as --own (docs/design/Fill-an-older-disk.md), and give takeover-start again. If that disk is gone for good, a new one takes its place (docs/spec/Takeover/24-a-new-disk.md). " +
 	"The sequencer and its partner cannot be filled. A takeover without that node makes it the third one, and then it comes back on its older disk without a fill. Read the steps there before that takeover: " +
 	"a disk from before the last takeover needs the files of takeover-base and a start with them first, and afterwards it is too late. Do not restart the sequencer meanwhile"
+
+const needsSlot = "a person: a volume that was never written has no takeover. If it was written and this node got a new, empty disk, that one is not filled: stop this node, " +
+	"make another new disk, and give disk-fill --new-disk before its first start (docs/spec/Takeover/24-a-new-disk.md)"
 
 // setBack refuses a node of which others know more than its own disk has: a frame of a journal of its own, a write that A certified, or a
 // start. A node writes each of them to its disk before another one hears of it, so what counts is the order of the looks: that at the other

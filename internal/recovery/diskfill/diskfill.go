@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -39,7 +40,11 @@ type Input struct {
 	Node, Cluster record.UUID
 	A, B          string   // pictures of the disks of A and B from after the stop of Node
 	Own           []string // other disks of Node itself
-	Limits        segment.OriginLimits
+	// NewDisk: the disk of Node is gone, and Control is a new one, with its node.json and an empty normal-journal. It gets the files of the
+	// authority from the disk of A too.
+	NewDisk bool
+	Named   []string // what the configuration names; such a file or directory may be in Control before the node ever ran there
+	Limits  segment.OriginLimits
 }
 
 // disk is one control directory. The first one is that of the node, and only its journals and records are ever written.
@@ -70,6 +75,7 @@ type Held struct {
 	lock      io.Closer
 	disks     []disk           // the first is Input.Control
 	floors    map[floor]uint64 // see earlier
+	brings    []string         // the files that a new disk gets from A's, by their paths there
 
 	step func(string) error // of a test: it runs behind each write
 }
@@ -89,6 +95,11 @@ func Hold(ctx context.Context, in Input) (_ *Held, retErr error) {
 	own := append([]string{in.Control}, in.Own...)
 	for i, dir := range own {
 		if err := h.hold(ownName(i), dir); err != nil {
+			return nil, err
+		}
+	}
+	if in.NewDisk {
+		if err := h.isNew(); err != nil {
 			return nil, err
 		}
 	}
@@ -146,12 +157,17 @@ func (h *Held) agree(ctx context.Context) error {
 	}
 	all := []one{{name: nameA, dir: h.in.A}, {name: nameB, dir: h.in.B}}
 	for i, dir := range append([]string{h.in.Control}, h.in.Own...) {
-		all = append(all, one{name: ownName(i), dir: dir})
+		if i > 0 || !h.in.NewDisk || here(h.in.Authority) {
+			all = append(all, one{name: ownName(i), dir: dir})
+		}
 	}
 	var now normalnode.AuthorityOnDisk
 	var says string
 	for i := range all {
 		x, err := normalnode.LookAtAuthority(filepath.Join(all[i].dir, base), h.in.Node)
+		if errors.Is(err, os.ErrNotExist) && all[i].dir == h.in.Control {
+			return refused("%s: %w. If the last disk of this node is gone and you gave it a new, empty one, say so by --new-disk", all[i].name, err)
+		}
 		if err != nil {
 			return refused("%s: %w", all[i].name, err)
 		}
@@ -168,14 +184,72 @@ func (h *Held) agree(ctx context.Context) error {
 				d.name, d.x.Hash[:6], says, now.Hash[:6])
 		}
 	}
+	h.authority, h.hash, h.successor = now.Authority, now.Hash, len(now.Before) > 0
+	if h.in.NewDisk {
+		files, _, err := normalnode.FilesForANewDisk(ctx, filepath.Join(h.in.A, base), h.in.Node)
+		if err == nil { // A's disk has all that this one gets, so what holds for it there will hold here
+			err = normalnode.CanGoOnWith(ctx, filepath.Join(h.in.A, base), h.in.Node, now)
+		}
+		if err != nil {
+			return refused("%s does not have what a new disk needs: %w", nameA, err)
+		}
+		h.brings = files
+		return nil
+	}
+	return h.goesOn(ctx, now)
+}
+
+// mayBeOnANewDisk: everything else may be a word that the node gave on this disk, such as a promise or a floor, so it is no new one.
+func (h *Held) mayBeOnANewDisk(base, name string) bool {
+	switch base {
+	case "node.json", journalName, ".zfs", cluster.FillBegunName + ".tmp": // the last one is of a fill that was stopped at its first write
+		return true
+	}
+	return slices.ContainsFunc(h.in.Named, func(named string) bool { return named == name || strings.HasPrefix(named, name+"/") })
+}
+
+// isNew refuses a disk on which this node ran: that one is filled as it is. Only an earlier fill of the new disk can have begun.
+func (h *Held) isNew() error {
+	if len(h.in.Own) > 0 {
+		return refused("a new disk takes no other disk of this node by --own. If one is left, put that in the place of the last one and fill it, without --new-disk")
+	}
+	if began, err := h.beganNew(); err != nil {
+		return refused("%s of an earlier fill: %w", cluster.FillBegunName, err)
+	} else if began {
+		return nil
+	}
+	entries, err := os.ReadDir(h.in.Control)
+	if err != nil {
+		return refused("%s: %w", h.in.Control, err)
+	}
+	for _, e := range entries {
+		if name := filepath.Join(h.in.Control, e.Name()); !h.mayBeOnANewDisk(e.Name(), name) {
+			return refused("%s is there, so this is no new disk: that has its node.json and an empty %s, and what the configuration names. If it is an older one of this node, give the command without --new-disk. "+
+				"If it is new and was started too early, make another one", name, journalName)
+		}
+	}
+	at := filepath.Join(h.in.Control, journalName)
+	switch names, err := os.ReadDir(at); {
+	case errors.Is(err, os.ErrNotExist):
+		return refused("%s is not there. Make it, empty, for the user of the daemon alone (0700), or mount its dataset", at)
+	case err != nil:
+		return refused("%s: %w", at, err)
+	case len(names) > 0:
+		return refused("%s has something in it, so this is no new disk. If these are the journals of this node and only the rest of its disk is gone, "+
+			"keep them aside, unchanged, and put an empty directory or dataset there: the fill takes everything from A and B", at)
+	}
+	return nil
+}
+
+// goesOn: the disk that is filled has to have the files with which it can go on under now.
+func (h *Held) goesOn(ctx context.Context, now normalnode.AuthorityOnDisk) error {
 	switch err := normalnode.CanGoOnWith(ctx, h.in.Authority, h.in.Node, now); {
 	case errors.Is(err, normalnode.ErrTwoBehind):
-		return refused("take a later disk or snapshot of this node, from under the authority before the present one or under that itself: %w", err)
+		return refused("take a later disk or snapshot of this node, from under the authority before the present one or under that itself, or give it a new disk (--new-disk): %w", err)
 	case err != nil:
 		return refused("a takeover came since, and this disk does not have what it needs to go on behind it. Give takeover-base at a node that serves, put the two files that it "+
 			"names beside %s, and give this command again: %w", h.in.Authority, err)
 	}
-	h.authority, h.hash, h.successor = now.Authority, now.Hash, len(now.Before) > 0
 	return nil
 }
 
@@ -208,7 +282,7 @@ func (h *Held) open(ctx context.Context, name, dir string, node record.UUID) (er
 	}
 	if names, err := os.ReadDir(at); err != nil {
 		return refused("%s: %w", name, err)
-	} else if len(names) == 0 {
+	} else if len(names) == 0 && (len(h.disks) > 1 || !h.in.NewDisk) {
 		return refused("%s: %s is empty. Is its dataset mounted, and does the picture have it?", name, at)
 	}
 	if len(h.disks) == 1 {

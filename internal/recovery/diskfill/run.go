@@ -15,6 +15,7 @@ import (
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -33,6 +34,7 @@ type mark struct {
 	Journals  []markJournal `json:"journals"`
 	Launches  []string      `json:"launches,omitempty"`
 	Silent    []string      `json:"launches_without_a_frame,omitempty"`
+	NewDisk   bool          `json:"new_disk,omitempty"`
 }
 
 type markJournal struct {
@@ -44,7 +46,7 @@ type markJournal struct {
 }
 
 func (h *Held) mark(p Plan) ([]byte, error) {
-	m := mark{Format: markFormat, Authority: hex.EncodeToString(h.hash[:])}
+	m := mark{Format: markFormat, Authority: hex.EncodeToString(h.hash[:]), NewDisk: h.in.NewDisk}
 	for _, d := range h.disks {
 		m.Disks = append(m.Disks, d.dir)
 	}
@@ -65,6 +67,19 @@ func (h *Held) mark(p Plan) ([]byte, error) {
 type floor struct{ origin, journal string }
 
 func floorOf(s record.OriginStream) floor { return floor{s.Origin.String(), s.Journal.String()} }
+
+// beganNew says whether the fill that did not end here was one of a new disk.
+func (h *Held) beganNew() (bool, error) {
+	raw, err := os.ReadFile(filepath.Join(h.in.Control, cluster.FillBegunName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	var m mark
+	if err == nil {
+		err = json.Unmarshal(raw, &m)
+	}
+	return m.NewDisk, err
+}
 
 // earlier says how far each journal of A and B goes by the marks of the fills before. One that did not end can have been the only one that knew of a
 // frame, and the disks of now can be older than those of then. The journals of this node need no such floor: with A's journal all the certificates of
@@ -117,6 +132,9 @@ func (h *Held) Run(ctx context.Context, p Plan) error {
 	if err := h.step("begun"); err != nil {
 		return err
 	}
+	if err := h.bring(ctx); err != nil {
+		return err
+	}
 	if err := h.records(ctx, p); err != nil {
 		return err
 	}
@@ -139,6 +157,40 @@ func (h *Held) Run(ctx context.Context, p Plan) error {
 		return err
 	}
 	return errors.Join(control.Unlink(ctx, cluster.FillBegunName), control.SyncDir(ctx, "."))
+}
+
+// bring gives a new disk the files of the authority. Behind a stop in the middle the next run has the mark, and brings them again.
+func (h *Held) bring(ctx context.Context) error {
+	for _, from := range h.brings {
+		raw, err := os.ReadFile(from)
+		name := filepath.Base(from)
+		if err == nil {
+			err = vfs.PublishFile(ctx, h.disks[0].control, name+".tmp", name, raw, nil)
+		}
+		if err == nil {
+			err = h.step("authority")
+		}
+		if err != nil {
+			return fmt.Errorf("%s from %s: %w", name, nameA, err)
+		}
+	}
+	if !h.in.NewDisk {
+		return nil
+	}
+	if err := cluster.BindNewDisk(ctx, h.disks[0].control, h.in.Cluster, h.in.Node); err != nil {
+		return err
+	}
+	if err := h.step("bound"); err != nil {
+		return err
+	}
+	mine, err := normalnode.LookAtAuthority(h.in.Authority, h.in.Node)
+	if err != nil {
+		return err
+	}
+	if mine.Hash != h.hash {
+		return fmt.Errorf("this disk shows the authority %x now and not %x", mine.Hash[:6], h.hash[:6])
+	}
+	return h.goesOn(ctx, mine)
 }
 
 // records brings the starts first: a report asks for the frames of those that the disk knows.

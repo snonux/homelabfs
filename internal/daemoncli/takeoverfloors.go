@@ -79,7 +79,7 @@ func (f *takeoverFence) useNode(node *normalnode.Node, r normalnode.TakeoverRout
 	if f == nil {
 		return
 	}
-	f.base = node.SaveBase
+	f.base, f.newDisk = node.SaveBase, node.NewDiskFiles
 	f.settle = node.TakeoverSettleFloors(r)
 	f.lacks = func(ctx context.Context) (out []string, err error) {
 		allow, err := codec.DecodeAllowlist(f.node.Allowlist)
