@@ -54,6 +54,7 @@ func (s *state) checkDisks() {
 	for _, n := range s.in.Admitted {
 		d, read := s.disks[n]
 		switch {
+		case !read && s.withoutCopy(n): // its disk could only deny an end that the origin's own disk lost, too
 		case !read && s.replaced(n):
 			// What else its disk said is unknown. Of a lost sequencer, or of a lost partner beside a sequencer that lives, it could only
 			// deny an end that the origin's own disk lost.
@@ -139,7 +140,7 @@ func (s *state) checkStatement(st Statement) {
 // absent reports whether the missing choice of g is proven: its origin sealed the
 // lifetime, its disk is whole and without a mark, and no admitted disk is missing but that of a
 // lost sequencer. Of such a one's own grant the word of its partner proves it (mayBeOpen), and of a lost partner's that of the
-// sequencer (neverSelected).
+// sequencer (neverSelected). Of a node without a copy the disks of those with one prove it (no_copy.go).
 func (s *state) absent(g Grant) bool {
 	if s.ofLost(g.Origin) {
 		return s.absence && s.closures[g.Origin].equivalent && s.mayBeOpen(g)
@@ -149,5 +150,8 @@ func (s *state) absent(g Grant) bool {
 		return s.absence && (c.direct || c.equivalent) && s.neverSelected(g)
 	}
 	d, read := s.disks[g.Origin.Node]
+	if !read && s.ofNoCopy(g.Origin) {
+		return s.absence && s.closures[g.Origin].noCopy && s.neverSelected(g)
+	}
 	return s.closures[g.Origin].direct && s.absence && read && d.Unread == "" && d.Mark == ""
 }

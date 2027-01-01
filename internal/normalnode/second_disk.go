@@ -16,16 +16,21 @@ package normalnode
 // answers nothing does not hold up the delivery to the other (spareDialPatience).
 //
 // It needs the mesh: with CatchUpOptions.Returns only A knows the node, and the origin waits for
-// nobody. No takeover is possible there either.
+// nobody. A takeover rests on the rule (selection.FrontierNoCopy) and sees nowhere that it was left
+// out, so with the keys of one such a node does not serve there (errNoSecondDisk).
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
+
+// errNoSecondDisk: nothing here would have a choice of this node wait for a second disk.
+var errNoSecondDisk = fmt.Errorf("%w: this node keeps no copy of the volume, and it can be taken over: it serves only with the sessions of every node (all_origin_retention)", ErrNotReady)
 
 // spareDialPatience is how long such a node's delivery pass waits for a dial.
 const spareDialPatience = 50 * time.Millisecond

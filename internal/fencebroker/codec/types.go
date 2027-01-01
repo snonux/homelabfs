@@ -40,8 +40,12 @@ const (
 // 31562d83-ba9a-477d-9c71-404bc8fa4b76.
 var Mechanism = record.UUID{0x31, 0x56, 0x2d, 0x83, 0xba, 0x9a, 0x47, 0x7d, 0x9c, 0x71, 0x40, 0x4b, 0xc8, 0xfa, 0x4b, 0x76}
 
-// EnrolledNames are the only target names an allowlist may enrol.
+// EnrolledNames are the guests of the lab host. Its launch guard and its helper know no other one.
 var EnrolledNames = []string{"hfs-test0", "hfs-test1", "hfs-test2"}
+
+// AllowedNames are the only target names that an allowlist may enrol. The last one is the guest of a fourth node (docs/design/Fourth-node.md), which
+// the lab host does not have.
+var AllowedNames = []string{"hfs-test0", "hfs-test1", "hfs-test2", "hfs-test3"}
 
 var signContext = []byte("HFS native-vm-stop-v1 attestation\x00")
 

@@ -40,7 +40,7 @@ func newServeProof(t *testing.T) *proof {
 		l.set(m, withReplicaInspect)
 	}
 	l.up(released())
-	for m := range p.lives {
+	for m := range p.serves {
 		p.lives[m] = append(p.lives[m], launchOf(p.serves[m]))
 	}
 	g, a := l.first(p.revision)
@@ -355,8 +355,11 @@ func (x *activated) kept() {
 		}
 		return -1
 	}
-	for _, m := range []int{1, 2} {
+	for m := 1; m < len(p.serves); m++ {
 		least := newest(m, func(c *proofCall) bool { return c.done })
+		if m == 3 && least < 0 { // D had no client
+			continue
+		}
 		got := p.reads(2, "of"+itoa(m))
 		if last := newest(m, func(c *proofCall) bool { return c.data == got }); last < 0 || last < least {
 			x.t.Errorf("the file of daemon %d has %q, and write %d was acknowledged", m, got, least)
