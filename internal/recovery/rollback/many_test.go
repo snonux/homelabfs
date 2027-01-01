@@ -3,6 +3,7 @@ package rollback
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -54,7 +55,7 @@ func TestTheMostAuthoritiesOfARollback(t *testing.T) {
 
 	w = newWorld(t)
 	w.old[2].statement.Authorities = append(s.Authorities, bytesOf(t, w.takenOver(3)))
-	if _, err := MakePlan(t.Context(), w.etcd, w.input(id(60))); !errors.Is(err, fsapi.Unsupported) || !strings.Contains(err.Error(), "768 authorities") {
+	if _, err := MakePlan(t.Context(), w.etcd, w.input(id(60))); !errors.Is(err, fsapi.Unsupported) || !strings.Contains(err.Error(), fmt.Sprintf("%d authorities", coord.MaxRolledBack+1)) {
 		t.Errorf("one more: %v", err)
 	}
 }

@@ -123,8 +123,8 @@ func TestReviewOverARollbackStaysPossible(t *testing.T) {
 	if err := b.process().each(successorInfix, 2*len(record.Hash{}), func(os.DirEntry) error { stored++; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if stored <= record.MaxSeenLineage || stored > coord.MaxRolledBack {
-		t.Errorf("a disk has room for %d authorities, and a rollback ends at most %d", stored, coord.MaxRolledBack)
+	if stored <= record.MaxSeenLineage || 3*(stored-1)+1 > coord.MaxRolledBack {
+		t.Errorf("each of three disks has room for %d authorities, and a rollback ends at most %d", stored, coord.MaxRolledBack)
 	}
 }
 

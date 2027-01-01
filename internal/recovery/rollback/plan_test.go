@@ -2,6 +2,7 @@ package rollback
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -103,11 +104,11 @@ func TestWhatNoPlanIsMadeOf(t *testing.T) {
 		"a new daemon in an old directory": {func(_ *world, in *PlanInput) { in.New.Launches[2].Incarnation = id(33) }, "in an old directory", fsapi.Stale},
 		"no epoch is left":                 {func(_ *world, in *PlanInput) { in.Statements[2].Epoch = math.MaxUint64; restated(in) }, "used up", fsapi.Unsupported},
 		"too many authorities": {func(w *world, in *PlanInput) {
-			for e := uint64(2); e < 40; e++ {
+			for e := uint64(2); e < coord.MaxRolledBack+2; e++ {
 				in.Statements[2].Authorities = append(in.Statements[2].Authorities, bytesOf(w.t, w.takenOver(e)))
 			}
 			restated(in)
-		}, "at most 31", fsapi.Unsupported},
+		}, fmt.Sprintf("at most %d", coord.MaxRolledBack), fsapi.Unsupported},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)

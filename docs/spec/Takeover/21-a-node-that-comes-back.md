@@ -55,8 +55,9 @@ Until 2027-01-02 nothing ever went, and with 16 authorities beside the installed
 - **What ends it at last,** each refused by the plan and `D1`, before anything is stopped: the line of authorities in the kept activation takes 256 (64 before, and the
   65th takeover would have failed behind `I4`; a build from before 2027-01-02 cannot read more than 64), the answer store takes 4,096 answers, 4 for each
   attempt, and an authority 4,096 fences. The line comes first, unless attempts fail often. The join records take 1,024 authorities, which the other bounds stay below.
-- **A rollback ends them all.** It names every authority that the directories have, those of ended attempts too, and takes 767 (31 in a build from before
-  2027-01-02, which was too few behind about 30 takeovers). One disk has at most 513, and the build refuses bounds that do not fit.
+- **A rollback ends them all.** It names every authority that the directories have, those of ended attempts too, and takes 1,599 of all disks together (31 in
+  a build from before 2027-01-02, too few behind about 30 takeovers). Three disks have at most 1,537, and the build refuses bounds that do not fit. Only an order of
+  more than 256 MiB is refused, which takes thousands of fences in each of them.
 
 *Why by the epoch, and not by the activation in etcd:* the disk alone shows it, also while etcd is away, and it stays right for an etcd that was set back, as
 the kept activation refuses that one. Tests: `TestManyTakeoversLeaveRoom` (70 takeovers), `TestARollbackBehindAllTakeovers` (256), `TestTheDaemonsClearWhatAnEndedAttemptLeft`.

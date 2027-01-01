@@ -28,10 +28,11 @@ const (
 	maxFences, fencesOfOne = 4096, 64
 )
 
-// Each of those authorities and the first one have a place in the store of join records, which I3 writes to, and a rollback can end them all.
+// Each of those authorities and the first one have a place in the store of join records, which I3 writes to, and a rollback can end
+// them all, also if the three disks of the volume have only the first one in common.
 var (
 	_ [participant.MaxJoinAuthorities - maxSuccessorsEver - 1]struct{}
-	_ [coord.MaxRolledBack - maxSuccessorsEver - 1]struct{}
+	_ [coord.MaxRolledBack - 3*maxSuccessorsEver - 1]struct{}
 )
 
 // clearPause is from a try that failed to the next one.

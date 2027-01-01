@@ -19,10 +19,10 @@ const (
 	// MaxClosureMembers keeps reserve and activate within etcd's default 128
 	// operations per transaction branch.
 	MaxClosureMembers  = 32
-	maxAttemptBytes    = 64 << 10
+	maxAttemptBytes    = 128 << 10
 	maxClosureKeyBytes = 8 << 10
-	// maxActivationBytes is more, as that of a rollback names every authority which it ended.
-	maxActivationBytes = 64 << 10
+	// An activation of a rollback names every authority which it ended, as its attempt does.
+	maxActivationBytes = 128 << 10
 )
 
 var (

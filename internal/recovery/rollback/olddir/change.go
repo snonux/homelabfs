@@ -210,8 +210,9 @@ func (h *Held) Retire(ctx context.Context, o rollback.Order) (rollback.Answer, e
 		if err := h.keep(ctx, f); err != nil {
 			return rollback.Answer{}, err
 		}
+		stores := h.promises()
 		for _, a := range missing {
-			store, err := h.promises(ctx, a.RecoveryGeneration)
+			store, err := stores(ctx, a.RecoveryGeneration)
 			if err == nil {
 				err = store.Retire(ctx, a, f.raw)
 			}
@@ -238,8 +239,20 @@ func (h *Held) Retire(ctx context.Context, o rollback.Order) (rollback.Answer, e
 	return answer(o, by, sha([]byte(strings.Join(slices.Compact(lines), ""))))
 }
 
-func (h *Held) promises(ctx context.Context, generation record.UUID) (*promise.Store, error) {
-	return promise.Open(ctx, h.control, promise.Config{Cluster: h.d.Cluster, Generation: generation})
+// promises opens the store of each generation once, as an opening reads and syncs all of it, and there can be hundreds of predecessors. Whoever wants
+// to see what is on the disk now takes a new one.
+func (h *Held) promises() func(context.Context, record.UUID) (*promise.Store, error) {
+	open := map[record.UUID]*promise.Store{}
+	return func(ctx context.Context, generation record.UUID) (*promise.Store, error) {
+		if s := open[generation]; s != nil {
+			return s, nil
+		}
+		s, err := promise.Open(ctx, h.control, promise.Config{Cluster: h.d.Cluster, Generation: generation})
+		if err == nil {
+			open[generation] = s
+		}
+		return s, err
+	}
 }
 
 // losing takes the kind 19 of the order, and the authorities that it ends.
@@ -294,8 +307,9 @@ func (h *Held) receipts(ctx context.Context, o rollback.Order, f lossFrame, pred
 		}
 		accepted[k.hash] = id
 	}
+	stores := h.promises()
 	for _, a := range predecessors {
-		store, err := h.promises(ctx, a.RecoveryGeneration)
+		store, err := stores(ctx, a.RecoveryGeneration)
 		if err != nil {
 			return nil, nil, err
 		}

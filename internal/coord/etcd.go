@@ -123,7 +123,7 @@ func dialEtcd(ctx context.Context, config EtcdConfig, refused *refusals) (*clien
 	if err != nil {
 		return nil, err
 	}
-	settings := clientv3.Config{Context: ctx, Endpoints: config.Endpoints, TLS: transport, DialTimeout: config.DialTimeout, MaxCallRecvMsgSize: 2 * maxValueBytes, MaxCallSendMsgSize: maxValueBytes + 65536}
+	settings := clientv3.Config{Context: ctx, Endpoints: config.Endpoints, TLS: transport, DialTimeout: config.DialTimeout, MaxCallRecvMsgSize: 2 * maxValueBytes, MaxCallSendMsgSize: maxRequestBytes}
 	if config.Quiet {
 		hosts := map[string]bool{}
 		for _, endpoint := range config.Endpoints {

@@ -26,10 +26,10 @@ const MaxEndedGenerations = 48
 // maxLineage is the most authorities that a stored attempt or activation names. They are no operations of the transaction, so only the size of the
 // value bounds them: 67 bytes each. A takeover names one of each member, up to MaxClosureMembers. A build from before 2027-01-02 reads 32, and
 // refuses an activation with more, so it starts no node behind such a rollback.
-const maxLineage = 768
+const maxLineage = 1600
 
-// MaxRolledBack is how many authorities one rollback can end: it leaves one place in the lineage of the new one for what that begins with. One disk
-// has up to 513 (normalnode.maxSuccessorsEver and the first one), and the disks of a volume have nearly all of them in common.
+// MaxRolledBack is how many authorities one rollback can end: it leaves one place in the lineage of the new one for what that begins with. The
+// three disks of a volume have up to 1,537 together: 512 each beside the first one (normalnode.maxSuccessorsEver), if they have no other in common.
 const MaxRolledBack = maxLineage - 1
 
 var (

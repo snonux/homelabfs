@@ -14,6 +14,10 @@ import (
 
 const maxValueBytes = 1 << 20
 
+// maxRequestBytes is for the largest transaction, the commit of a rollback: the policy, and two activations with up to maxLineage hashes. etcd itself
+// takes 1.5 MiB.
+const maxRequestBytes = maxValueBytes + 256<<10
+
 // Close releases client connections. Simulation clients have nothing to close.
 func (c *Client) Close() error {
 	if c.close != nil {

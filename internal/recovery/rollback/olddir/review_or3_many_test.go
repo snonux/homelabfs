@@ -15,11 +15,11 @@ import (
 	"git.buetow.org/homelabfs/internal/vfs"
 )
 
-// An old directory is shut and retired behind a rollback that ends the most authorities, and it only measures how long that takes. Each predecessor
-// opens the whole promise store anew, three times.
+// An old directory is shut and retired behind a rollback that ends the most authorities, and it only measures how long that takes. Each look opens the
+// promise store of a generation once; once it was for each predecessor, and 767 of them took 38 s.
 func TestReviewManyRetiresAll(t *testing.T) {
 	d := small(t)
-	const most, promises = 100, 64 // 767 and 512 took 38 s for the first retirement, on a RAM disk
+	const most, promises = 767, 64
 	old, first, hash := authority(t, 3)
 	raws, hashes := [][]byte{first}, []record.Hash{hash}
 	for i := 1; i < most; i++ {
