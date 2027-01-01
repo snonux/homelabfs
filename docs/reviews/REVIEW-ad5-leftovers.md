@@ -146,3 +146,5 @@ generation once. 13: corrected, and the design says that the three new daemons n
 - **767 predecessors** with 64 promises are retired in 0.14 s. The bounds and the texts agree with each other.
 
 Ran: `TestReviewMany*` in the three packages and three older tests of `olddir`. Not checked: as above.
+
+**Cured by the author:** 14, a reply takes 8 MiB.
