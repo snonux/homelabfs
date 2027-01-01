@@ -144,6 +144,7 @@ class Rows(Driver):
         self.assertIn('HFS_ROWS_LOGS=/ns-20270102-r1/parts/row-full-disk', env)
         self.assertIn('HFS_M1_VMS=hfs-test0 hfs-test1 hfs-test2', env)
         self.assertIn('--- PASS: TestLabRowFullDiskThreeVMs', self.read('e/parts/row-full-disk/test.log'))
+        self.assertIn('    from ~/somewhere', self.read('e/parts/row-full-disk/test.log'))
         self.assertIn('"outcome": "complete"', self.read('e/parts/row-full-disk/part.json'))
         # Nothing is done to the guest's own pool, and the broken disk is mended before the pool is asked for anything.
         calls = [c[2:] for c in self.read('row-calls').splitlines() if c[0] == '0']
@@ -190,12 +191,48 @@ class Rows(Driver):
         self.everything_is_back()
         self.no_pool_is_left()
 
+    def test_no_guest_with_a_pool_is_told_to_shut_down(self):
+        self.ready()
+        fakes.write(self.t / 'busy-1', '')
+        self.env['HFS_FENCE_RETRY'] = '1'
+        out = self.window('row-full-disk,row-slow-pair', 1)
+        self.assertEqual(self.parts_begun(out), ['row-full-disk'])
+        self.assertIn('STOP: no further part: the pool of row-full-disk is not proven gone in guest 1', out)
+        self.assertIn('"outcome": "complete"', self.read('e/parts/row-full-disk/part.json'))  # the test's own end
+        self.assertIn('STOP: guest 1 may still have the pool hfsrow', out)
+        self.assertIn('BAD hfsrow is not exported', out)
+        self.assertNotIn('stop-lab', out)
+        self.assertEqual([bool(self.pid('hfs-test%d' % n)) for n in range(3)] + [self.pid('rocky')], [True] * 3 + [''])
+        (self.t / 'busy-1').unlink()
+        self.ok(self.drive('finish', '--apply'))
+        self.everything_is_back()
+        self.no_pool_is_left()
+
+    def test_what_is_not_the_runs_stays(self):
+        self.ready()
+        for f, text in (('rowpool', ''), ('rownop', ''), ('rowmd', '/somebody/else.img')):
+            fakes.write(self.t / 'g1' / f, text)
+        out = self.window('row-full-disk', 1)
+        self.assertIn('failed: guest 1, rows-facts: BAD a pool hfsrow is there', out)
+        self.assertEqual([c for c in self.read('row-calls').splitlines() if c[0] == '1'], [])
+        self.assertTrue((self.t / 'g1/rowpool').exists())
+
+    def test_f3_has_room_for_each_part(self):
+        self.ready()
+        fakes.write(self.t / 'f3-free', str(19 << 30))
+        out = self.window('row-full-disk', 1)
+        self.assertIn('failed: f3, room for one more part: BAD %d bytes free, want 20 GiB' % (19 << 30), out)
+        self.assertEqual(self.read('row-calls'), '')
+        self.everything_is_back()
+
     def test_rows_run_only_by_name_and_with_their_plan(self):
         self.to_window()
         self.assertIn('need a plan with --rows', self.ok(self.drive('window', '--parts', 'row-full-disk'), 2))
         self.ok(self.drive('window', '--parts', 'row-full-disk,kill'), 2)
         self.assertEqual(self.parts_begun(self.ok(self.drive('window'), 3)), PARTS)
         self.ok(self.plan('--rows', str(self.t), run='native-suite-20270102-r2', evidence='e2'), 2)
+        fakes.write(self.t / 'rows/rows.test', '#!/bin/sh\necho TestLabRowFullDiskThreeVMs\n')
+        self.assertIn('has not the tests', self.ok(self.plan('--rows', str(self.t / 'rows'), run='native-suite-20270102-r3', evidence='e3'), 2))
 
     def test_a_dry_run_of_a_row_changes_nothing(self):
         self.ready()
@@ -250,7 +287,11 @@ class Guest(fakes.Lab):
         for _ in range(2):
             self.ok(self.guest(1, 'rows-off', fakes.RUN))
         self.ok(self.guest(1, 'rows-on', fakes.RUN, 'row-full-disk'), 2)  # its disk stays for the review
+        self.assertEqual(self.ok(self.guest(1, 'rows-gone', fakes.RUN)).count('BAD'), 0)
         self.ok(self.guest(1, 'rows-on', fakes.RUN, 'row-slow-pair'))
+        self.assertIn('BAD', self.ok(self.guest(1, 'rows-gone', fakes.RUN), 1))
+        # The files of both parts stay, and each has its room.
+        self.assertIn('zfs set quota=10G', self.read('row-calls') + self.read('guest-calls'))
 
     def test_refusals(self):
         for args in (('cut', self.RUN, '0'), ('cut', self.RUN, '3'), ('cut', self.RUN), ('facts', 'nfs7-20270102-r1'), ('destroy', self.RUN),

@@ -229,7 +229,10 @@ rows_off() {
 		for at in $(mount -p | awk -v at="$P/$ROW/" 'index($2, at) == 1 && $3 != "zfs" {print $2}' | sort -r); do
 			bounded 20 umount "$at" || bounded 20 umount -f "$at" || bad "$at stays mounted"
 		done
-		bounded 40 within 30 zpool export "$ROW" || bounded 40 zpool export -f "$ROW" || bad "$ROW is not exported"
+		if ! bounded 40 within 30 zpool export "$ROW" && ! bounded 40 zpool export -f "$ROW"; then
+			bad "$ROW is not exported"
+			return 0
+		fi
 	fi
 	if kldstat -q -m ipfw; then for r in $RULES; do ipfw -q delete "$r" 2>/dev/null || true; done; fi
 	! layered || gnop destroy "md$UNIT.nop" || bad 'the layer stays'

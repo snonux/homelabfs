@@ -448,10 +448,12 @@ could_start() {
 }
 
 # stated_no_target: the last facts of this run was told that there is no target.
-stated_no_target() { [ -f "$E/no-target.txt" ] && [[ $(tail -n 1 "$E/no-target.txt") == *' stated '* ]]; }
+stated_no_target() { [ -f "$E/no-target.txt" ] && [[ $(tail -n 1 "$E/no-target.txt") =~ ^[^[:space:]]+Z\ stated\  ]]; }
 # state_target: keep what this facts was told. facts is refused once the window
 # began, so finish goes by the statement under which Rocky was stopped.
 state_target() {
+	# A line that was cut off must not swallow the next one (mark does the same).
+	if [ -f "$E/no-target.txt" ] && [ -n "$(tail -c 1 "$E/no-target.txt" | tr '\0' '?')" ]; then echo >>"$E/no-target.txt" || return 1; fi
 	if [ -n "$NOTARGET" ]; then
 		printf '%s stated %s\n' "$(stamp)" "$NOTARGET" >>"$E/no-target.txt" || return 1
 		say "STATED: zrepl has no target ($NOTARGET). Nothing of f3 is copied elsewhere: what is lost in this window is lost"
@@ -470,6 +472,8 @@ fence_facts() {
 	local was=$APPLY
 	D=$E/facts FAILS=0 APPLY=0 AF=() STEP=facts/dry
 	mkdir -p "$D"
+	# What an earlier facts said is over with this one, even if it does not get to its end.
+	mark facts started
 	state_target || need 'the statement about the replication target is kept (no-target.txt)' false
 	need 'every fact on f3 (facts/f3-facts.txt)' f3_says facts "$D/f3-facts.txt"
 	need 'doas lets the helper be uploaded (tee)' upload_right
@@ -477,10 +481,10 @@ fence_facts() {
 	need 'VM states: Rocky runs, every other VM is Stopped' others_stopped "$D/f3.txt"
 	need 'f3 swap 0' swap_zero "$D/f3.txt"
 	need 'VNC rescue console' console_ok "$D/f3.txt"
-	if stated_no_target; then
-		need 'replication has no target, as stated, and no other error' repl_well "$D/f3.txt"
+	if [ -n "$NOTARGET" ]; then
+		need 'replication has no target, as stated, and no other error' repl_done "$D/f3.txt" no-target
 	else
-		need 'replication done, no error' repl_well "$D/f3.txt"
+		need 'replication done, no error' repl_done "$D/f3.txt"
 	fi
 	need 'no NFS7 pin' no_pin
 	rocky_look >"$D/rocky.txt" 2>&1

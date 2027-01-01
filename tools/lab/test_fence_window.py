@@ -651,6 +651,11 @@ class Window(Lab):
         self.assertIn('belongs to facts', self.ok(self.drive('finish', '--no-target', 'x', '--apply'), 2))
         self.assertIn('FAIL replication done, no error', self.ok(self.drive('facts'), 1))
         self.assertRegex(self.read('e/no-target.txt'), r'Z withdrawn$')
+        # A line that a full disk cut off does not outlive the next facts.
+        write(self.t / 'e/no-target.txt', '2027-01-01T00:00:00Z stated the oth')
+        self.assertIn('FAIL replication done, no error', self.ok(self.drive('facts'), 1))
+        self.assertRegex(self.read('e/no-target.txt'), r'stated the oth\n\S+Z withdrawn$')
+        self.assertRegex(self.read('e/state'), r'facts started\n\d+ facts failed$')
 
     def test_finish_goes_by_what_facts_was_told(self):
         self.owed(down=False)

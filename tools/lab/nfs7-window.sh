@@ -485,7 +485,7 @@ repl_idle() {
 	while :; do
 		out=$("${F3[@]}" 'doas -n zrepl status --mode dump' </dev/null 2>&1) || out="zrepl status failed"
 		busy=$(sed -E '/^[[:space:]]*Problem:/d; s/planning-error//g' <<<"$out")
-		if ! grep -Eqi 'replicating|planning|status failed' <<<"$busy"; then
+		if ! grep -Eqi 'replicating|planning|fan-out-filesystems|stepping|status failed' <<<"$busy"; then
 			! grep -q 'planning-error' <<<"$out" ||
 				say "NOTE the replication has NO TARGET (zrepl: planning-error): no transfer runs, so this step does not wait for one. The copies on the other host get old: a person looks at the target"
 			return 0
@@ -891,6 +891,8 @@ def known_block(lines):
         del out[status[0]]
     return out
 AWAY = re.compile(r"no route to host|host is down|connection refused|network is unreachable|no such host|i/o timeout|operation timed out|connection timed out|context deadline exceeded", re.I)
+NEVER = re.compile(r"^\s+\S+\s+ERROR: replication cursor bookmark does not exist \(one successful replication is required before pruning works\)\s*$")
+BUSY = re.compile(r"replicating|planning|fan-out-filesystems|stepping", re.I)
 def no_target(lines):
     """What speaks against "the target does not answer, and all else is well"."""
     parts, cur, out = {}, None, []
@@ -922,12 +924,17 @@ def no_target(lines):
     st = [l.split(":", 1)[1].strip() for l in rep if re.match(r"^\s+Status:", l)]
     if st != ["planning-error"]:
         out.append("Replication: status %s, not planning-error" % (", ".join(st) or "missing"))
-    known = re.compile(r"^\s+(Status: planning-error|Connectivity: .*|Attempt #\d+\. Previous attempts failed with the following statuses:|#\d+: (planning|fan-out)-error \(failed at [^()]*\) \(ran [^()]*\))\s*$")
+    known = re.compile(r"^\s+(Status: planning-error|Connectivity: .*|Attempt #\d+\. Previous attempts failed with the following statuses:|#\d+: (planning|filesystem)-error \(failed at [^()]*\) \(ran [^()]*\))\s*$")
     out += ["Replication: " + l.strip() for l in rep if not known.match(l) and re.search(r"err|fail|replicating|planning", l, re.I)]
     far = parts.get("Pruning Receiver", [])
     if any(re.match(r"^\s+Status: PlanErr\s*$", l) for l in far):
         far = [l for l in reason("Pruning Receiver", "Error") if not re.match(r"^\s+Status: PlanErr\s*$", l)]
-    for name, ls in (("Pruning Receiver", far), ("Pruning Sender", parts.get("Pruning Sender", [])), ("Snapshotting", parts.get("Snapshotting", []))):
+    # A dataset made since the target went was never sent, and zrepl does not prune it before.
+    here = parts.get("Pruning Sender", [])
+    rest = [l for l in here if not NEVER.match(l)]
+    if len(rest) != len(here):
+        rest = [l for l in rest if not re.match(r"^\s+Status: ExecErr\s*$", l)]
+    for name, ls in (("Pruning Receiver", far), ("Pruning Sender", rest), ("Snapshotting", parts.get("Snapshotting", []))):
         out += ["%s: %s" % (name, l.strip()) for l in ls if BAD.search(l)]
     return out
 def push_bad(lines):
@@ -940,6 +947,9 @@ push = jobs.get(PUSH)
 stated = sys.argv[1:] == ["no-target"]
 if push is None and stated and jobs:
     print("repl: NOTE job %s is not there; a person stated that it has no target" % PUSH)
+    # Under another name it may have a target again, and then the statement is wrong.
+    for job, lines in jobs.items():
+        bad += ["%s: %s, and no job %s is there" % (job, l.strip(), PUSH) for l in lines if re.match(r"^\s*Type: (push|pull)\s*$", l) or BUSY.search(l)]
 elif push is None:
     bad.append("job %s missing" % PUSH)
 elif stated and push_bad(push):

@@ -41,6 +41,7 @@ import test_nfs7_window as W
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 RUN = W.RUN
+RESULTS = REPO / 'docs/lab/results'
 EVIDENCE = REPO / 'docs/lab/results/20261218-nfs7/W0-preflight/zrepl-full-0737.txt'
 LAN_MAC = fx.LAN_MAC
 NIC_MAC = fx.NIC_MAC
@@ -130,9 +131,43 @@ class Replication(unittest.TestCase):
         self.assertIn('rc=1', self.done(text).stdout)
 
     def test_the_statement_takes_a_job_that_was_removed(self):
-        text = fx.FAULTS['zrepl: no push job'](self.real)
+        text = re.sub(r'(?ms)^Job: f3_to_f2_freebsd$.*?(?=^Job: )', '', self.real)
+        self.assertNotEqual(text, self.real)
         self.assertIn('rc=0', self.stated(text))
         self.assertIn('rc=1', self.stated('== zrepl\n== end\n'))  # zrepl said nothing at all
+
+    def test_a_job_under_another_name_may_have_a_target(self):
+        text = self.real.replace('Job: f3_to_f2_freebsd\n', 'Job: f3_to_somewhere\n')
+        self.assertNotEqual(text, self.real)
+        self.assertIn('f3_to_somewhere: Type: push, and no job', self.stated(text))
+        text = re.sub(r'(?ms)^Job: f3_to_f2_freebsd$.*?(?=^Job: )', '', self.real)
+        for line in ('   Status: fan-out-filesystems\n', '     * zroot/bhyve/rocky STEPPING (step 1/2, 1 GiB/2 GiB)\n'):
+            self.assertIn('rc=1', self.stated(text.replace('Type: snap\n', 'Type: snap\n' + line, 1)), line)
+
+    def test_what_f3_really_said_without_a_target(self):
+        """Two dumps of December: f2 was off, in the wait between two tries and after zrepl had given up."""
+        for run in ('20261218-nfs7', '20261218-nfs7-r2'):
+            text = (RESULTS / run / 'W0-preflight/f3.txt').read_text()
+            with self.subTest(run):
+                self.assertIn('planning-error', text)
+                self.assertIn('rc=0', self.stated(text))
+                self.assertIn('rc=1', self.done(text).stdout)
+
+    def test_the_statement_takes_a_dataset_that_was_never_sent(self):
+        never = ('   Status: ExecErr\n   zroot/new ERROR: replication cursor bookmark does not exist '
+                 '(one successful replication is required before pruning works)\n')
+        text = self.away().replace('Pruning Sender:\n', 'Pruning Sender:\n' + never, 1)
+        self.assertIn('rc=0', self.stated(text))
+        self.assertIn('rc=1', self.done(text).stdout)
+        self.assertIn('rc=1', self.stated(text.replace(never, never + '   zroot/b ERROR: dataset is busy\n')))
+        self.assertIn('rc=1', self.stated(text.replace(never, '   Status: ExecErr\n')))
+
+    def test_a_transfer_is_busy(self):
+        """zrepl 0.6 has neither "replicating" nor "planning" in a transfer that runs."""
+        for line, busy in (('   Status: fan-out-filesystems', True), ('     * zroot/a STEPPING (step 1/2)', True), ('   Status: done', False), ('   Status: planning-error', False)):
+            (self.b.t / 'dump').write_text('Job: a\n%s\n' % line)
+            out = self.b.run('f() { cat "$T/dump"; }; F3=(f); REPL_WAIT=0; repl_idle; echo rc=$?').stdout
+            self.assertIn('rc=%d' % busy, out, line)
 
     def test_the_statement_changes_nothing_while_the_target_is_there(self):
         self.assertIn('rc=0', self.stated(self.real))
