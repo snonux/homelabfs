@@ -58,9 +58,6 @@ func parseAuthorityFirst(args []string, stderr io.Writer) (firstArgs, error) {
 	}
 	nodes := names[:3:3]
 	if fourth != "" {
-		if *ordered {
-			return firstArgs{}, errFourthOrdered
-		}
 		nodes = append(nodes, fourth)
 	}
 	return firstArgs{nodes: nodes, identities: *identities, ordered: *ordered, dst: names[3]}, firstOutput(names[3])

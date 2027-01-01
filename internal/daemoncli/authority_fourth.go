@@ -7,8 +7,6 @@ import "errors"
 
 const fourthUsage = "private daemon config (or identity file) of a fourth node, which takes writes and keeps no copy of the volume; the static registry has four nodes then, and the cluster has no takeover, no mount and no later start of a node"
 
-var errFourthOrdered = errors.New("four nodes have no ordered formation yet, and so no restart and no takeover: leave out --ordered, or the fourth node (docs/design/Fourth-node.md)")
-
 // checkFourthKeys is for each of the four nodes, beside checkFirstKeys.
 func checkFourthKeys(c Config) error {
 	for _, k := range []struct {
