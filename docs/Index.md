@@ -154,6 +154,7 @@
 - [docs/lab/Guest-gate-run.md](lab/Guest-gate-run.md) (M): NFS guest gate run sheet (b55, tb5): preconditions, steps and times, undo, state after every fault, rehearsal (r9 passed).
 - [docs/Lab-readiness.md](Lab-readiness.md) (S): Plan-bound boot and restoration readiness.
 - [docs/Lab-runner.md](Lab-runner.md) (M): Plan-bound lab runner (hfs-lab).
+- [docs/Canary-exercises.md](Canary-exercises.md) (S): Deploy, fence, power-cycle, restore and remove a disposable volume (hfs-lab canary-run).
 - [docs/Power-cycle-harness.md](Power-cycle-harness.md) (S): Power a disposable cluster off and on in order (hfs-lab power-off, power-on).
 - [docs/FreeBSD-test-lab.md](FreeBSD-test-lab.md) (S): Disposable three-VM FreeBSD lab, memory admission and cleanup.
 - [docs/Prepared-lab-preflight.md](Prepared-lab-preflight.md) (M): Prepared lab admission driver.

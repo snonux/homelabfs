@@ -120,10 +120,7 @@ func (b *builder) cut() string {
 	check := ""
 	for _, text := range b.Etcd.Endpoints {
 		at := netip.MustParseAddrPort(strings.TrimPrefix(text, "https://"))
-		host, port, _ := strings.Cut(strings.TrimPrefix(text, "https://"), "]:")
-		if port == "" {
-			host, port, _ = strings.Cut(host, ":")
-		}
+		port := itoa(int(at.Port()))
 		rule("tcp from any to " + at.Addr().String() + " dst-port " + port)
 		check += "! nc -z -w 2 " + at.Addr().String() + " " + port + " || exit 1; "
 	}

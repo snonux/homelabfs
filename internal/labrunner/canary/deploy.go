@@ -121,7 +121,7 @@ func (b *builder) deploys() error {
 	for i, n := range b.Nodes {
 		b.looks(i, n, formation)
 	}
-	b.add(Step{Name: "look-client", At: b.Client.Name, Does: "the client can mount and has nothing of this run", Script: "[ \"$(id -u)\" = 0 ]; [ \"$(uname -s)\" = Linux ]; command -v mount.nfs python3 mountpoint >/dev/null; " +
+	b.add(Step{Name: "look-client", At: b.Client.Name, Does: "the client can mount and has nothing of this run", Script: "[ \"$(id -u)\" = 0 ]; [ \"$(uname -s)\" = Linux ]; for p in mount.nfs python3 mountpoint setsid; do command -v $p >/dev/null || { echo \"it has no $p\" >&2; exit 1; }; done; " +
 		"[ ! -e " + b.Client.Dir + " ]"})
 	for i, n := range b.Nodes {
 		at := letter(i)

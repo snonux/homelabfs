@@ -242,7 +242,7 @@ func (r *Runner) ofAttempt(out []byte) (admin.TakeoverController, error) {
 		return c, err
 	}
 	if want := r.value("attempt"); c.Attempt != want {
-		return c, fmt.Errorf("C speaks of the attempt %q, and this one is %s", c.Attempt, want)
+		return c, fmt.Errorf("node C speaks of the attempt %q, and this one is %s", c.Attempt, want)
 	}
 	if c.Over && c.State != "FINISHED" {
 		return c, fails("the takeover ended as %s: %s", c.State, c.Detail)
@@ -300,7 +300,7 @@ func copied(r *Runner, out []byte) (map[string]string, error) {
 			continue
 		}
 		if n++; e.State != "CURRENT" || e.FramesBehind != 0 {
-			return nil, fmt.Errorf("A is %d frames behind in the journal %s: %s %v", e.FramesBehind, e.StreamJournal, e.State, e.Causes)
+			return nil, fmt.Errorf("node A is %d frames behind in the journal %s: %s %v", e.FramesBehind, e.StreamJournal, e.State, e.Causes)
 		}
 	}
 	if n == 0 || lag.Omitted != 0 {
@@ -388,7 +388,7 @@ func forgotten(_ *Runner, out []byte) (map[string]string, error) {
 		return nil, err
 	}
 	if st.Pinned || st.ReleasePending {
-		return nil, fmt.Errorf("A still keeps the set: %+v", st)
+		return nil, fmt.Errorf("node A still keeps the set: %+v", st)
 	}
 	return nil, nil
 }

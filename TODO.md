@@ -262,8 +262,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/ov3.md) · needs `cw3`, `lv3`, `mv3`, `nv3`
 
-- State: Not started.
-- Next: After the four tasks it needs. It also needed `lz3`, now in a [later version](#6-a-later-version): the scripts leave out moving the preferred owner.
+- State: Built, off by default: `hfs-lab canary-*`, [its page](docs/Canary-exercises.md). Each exercise is a plan that a person reads and whose hash the call needs. STATE-OF-TESTS
+- Next: Nothing in VMs. The run on real hosts is `pv3`. Not in it: the preferred owner (`lz3`, a [later version](#6-a-later-version)), a cut of a host's power, Kubernetes (its own tool)
 
 ## 4. Runs in Paul's lab
 
@@ -315,7 +315,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/pv3.md) · needs `ov3`, `sr3`, `zk5`
 
-- State: Not started.
+- State: Not started. Its tool is there (`ov3`), and [runbook 09](docs/lab/Runbooks/09-canary-exercises.md).
 - Next: Last of all runs. It also needed `lz3`, now in a [later version](#6-a-later-version): this canary keeps its preferred owner.
 
 ## 5. Closing
