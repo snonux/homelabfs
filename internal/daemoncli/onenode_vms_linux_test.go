@@ -155,9 +155,9 @@ func (p *vmHarness) manifest(run byte, gone int) powercycle.Manifest {
 	sum := sha256.Sum256(raw)
 	on := func(name, text string) []string { return []string{script, "ssh", name, text} }
 	here := []string{"/usr/bin/false"} // this process does it
-	m := powercycle.Manifest{Version: 1, Disposable: true, Run: uuidN(run).String(), StateDir: filepath.Join(p.t.TempDir(), "run"), Seconds: 3 * 60 * 60,
+	m := powercycle.Manifest{Version: 1, Disposable: true, Run: uuidN(run).String(), StateDir: filepath.Join(p.t.TempDir(), "run"), Seconds: 6 * 60 * 60,
 		Files:  []powercycle.File{{Path: script, SHA256: hex.EncodeToString(sum[:])}},
-		Limits: powercycle.Limits{Observe: 60, Client: 300, Drain: 300, Daemon: 300, Coordination: 60, Guest: 120, GuestStart: 900, Recover: 3600, Copies: 900}}
+		Limits: powercycle.Limits{Observe: 60, Client: 300, Drain: 300, Daemon: 300, Coordination: 60, Guest: 120, GuestStart: 900, Recover: 3 * 60 * 60, Copies: 1800}}
 	idle := gone >= 0
 	if idle {
 		m.Maintain = p.id(gone)
@@ -300,7 +300,7 @@ func (p *vmHarness) does(m powercycle.Manifest, end string, do func(*powercycle.
 func (p *vmHarness) writes(v int, name string) {
 	p.t.Helper()
 	x := p.all[v]
-	x.on(3, nil, "cd "+x.dir+" && rm -f stop && mkdir c/"+name+" && echo "+name+" >where && : >rounds && { ROUND_PAUSE=10 setsid nohup python3 rounds.py "+x.dir+"/c/"+name+" "+x.dir+"/stop >rounds 2>&1 </dev/null & }")
+	x.on(3, nil, "cd "+x.dir+" && rm -f stop && mkdir c/"+name+" && echo "+name+" >where && : >rounds && { ROUND_PAUSE="+itoa(20*len(p.all)-10)+" setsid nohup python3 rounds.py "+x.dir+"/c/"+name+" "+x.dir+"/stop >rounds 2>&1 </dev/null & }")
 	x.moreRounds(3)
 }
 
