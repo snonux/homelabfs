@@ -23,7 +23,7 @@ The commands that run the broker and let a stopped guest start again, and what [
 ## 1. What can be done today
 
 On a machine with KVM, not on a lab host: `tools/cloud/takeover.sh`, as in [runbook 02, stage 1](02-three-nodes.md#stage-1-the-suites-with-kvm). It gives real times, which section 3 needs: how long the pair is stopped, how long each step takes.
-Without KVM one takeover takes about 20 minutes. Write the times with KVM to `docs/todo-notes/ad5.md`.
+Without KVM one takeover takes about 20 minutes. Write the times with KVM to `docs/todo-notes/ad5.md`, also of one run with `HFS_TAKEOVER_WRITES=600`: a takeover takes longer with more writes, and `tools/cloud/takeover_times.py LOG` says where.
 
 ## 2. The order from nothing to a first takeover
 
