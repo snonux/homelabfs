@@ -251,7 +251,8 @@ Rules of the slice (C1 to C5 of its review, `REVIEW-tg5-orphans.md`):
   acknowledged writes to a nameless file. It is a flag of the view, fixed when the authority begins on an empty volume, and carried in the
   baseline **and** in the view's recovery form. What was written with one setting is refused under the other, never read as if it did not matter.
 - **C2, not with transactions.** Their recovery replays outside the view, without the rule: after three cross-volume renames the service did not come back.
-  A view with the flag refuses transactions by name. To be solved before both are allowed together.
+  A view with the flag refuses transactions by name. *Solved 2027-01-01:* under an authority that says both, each replay goes by the rule
+  ([Transactions, part 22](../spec/Transactions/22-removed-files.md)).
 - **C3, the mark is the rule's, not the receipt floor's.** Every baseline of a view with the flag is version **4**, floor 0 included; older software refuses it as unknown.
   No frame changes and the image has no new field, so nothing else shows it: until a removed name comes back, software without the rule would go on
   with another digest and say nothing. `logicalview.New` takes no such files as a fresh start.
