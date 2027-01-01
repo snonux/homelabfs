@@ -3,6 +3,7 @@ package fsservice
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -95,18 +96,36 @@ func TestNamelessTransactionRandomCrashSchedules(t *testing.T) {
 // expectation about it needs the one about its directory, whose revision only grows.
 func TestNamelessExpectationNeedsTheDirectory(t *testing.T) {
 	f := openTx(t, endsNames, nil)
-	one1 := uint64(1)
-	out := wait(t, f.Execute(f.request(1, fsapi.Rename, one("d/f"), two("t/existing"), txconformance.User, func(s *fsapi.TransactionSpec) {
-		s.Replacement, s.DestinationName = fsapi.Replace, fsapi.ExpectedRevision{Set: true, Value: one1}
-	})))
-	if out.State != fsapi.Rejected || out.Code != fsapi.UnsupportedOperation {
-		t.Fatalf("%+v", out)
+	first := fsapi.ExpectedRevision{Set: true, Value: 1}
+	for name, c := range map[string]struct {
+		number uint64
+		expect func(*fsapi.TransactionSpec)
+	}{
+		"the source alone":      {1, func(s *fsapi.TransactionSpec) { s.SourceName, s.DestinationParent = first, first }},
+		"the destination alone": {2, func(s *fsapi.TransactionSpec) { s.DestinationName, s.SourceParent = first, first }},
+	} {
+		out := wait(t, f.Execute(f.request(c.number, fsapi.Rename, one("d/f"), two("t/existing"), txconformance.User, func(s *fsapi.TransactionSpec) {
+			s.Replacement = fsapi.Replace
+			c.expect(s)
+		})))
+		if out.State != fsapi.Rejected || out.Code != fsapi.UnsupportedOperation {
+			t.Fatalf("%s: %+v", name, out)
+		}
 	}
-	out = wait(t, f.Execute(f.request(2, fsapi.Rename, one("d/f"), two("t/existing"), txconformance.User, func(s *fsapi.TransactionSpec) {
-		s.Replacement, s.DestinationName, s.DestinationParent = fsapi.Replace, fsapi.ExpectedRevision{Set: true, Value: one1}, fsapi.ExpectedRevision{Set: true, Value: one1}
+	out := wait(t, f.Execute(f.request(3, fsapi.Rename, one("d/f"), two("t/existing"), txconformance.User, func(s *fsapi.TransactionSpec) {
+		s.Replacement, s.SourceName, s.SourceParent, s.DestinationName, s.DestinationParent = fsapi.Replace, first, first, first, first
 	})))
 	if out.State != fsapi.Committed {
 		t.Fatalf("%+v", out)
+	}
+}
+
+// A replay asks it too, not only the view that took the write: an object that is not named by its operation is no history of this rule.
+func TestNamelessReplayWantsTheNamesOfObjects(t *testing.T) {
+	made := storage.Operation{ID: uid(80), Objects: []storage.ObjectChange{{After: storage.Object{Descriptor: storage.Descriptor{Object: fsapi.ObjectID{Home: uid(1), Allocation: uid(81)}}, Attr: fsapi.Attr{Object: fsapi.ObjectID{Home: uid(1), Allocation: uid(81)}}}}}}
+	h := &TransactionHistory{ends: true, used: map[fsapi.UUID]bool{}}
+	if err := h.project(t.Context(), TransactionRecovery{}, made); !errors.Is(err, fsapi.Stale) || !strings.Contains(err.Error(), "ID of its operation") {
+		t.Fatal(err)
 	}
 }
 
