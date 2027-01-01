@@ -212,7 +212,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/o15.md)
 
 - State: Built 2026-12-29, off by default: `all_origin_security_log` ([events](docs/Security.md#security-events-em22)), `all_origin_admin_recovery_dir` with `homelabfs recovery` ([entrance](docs/Security.md#the-recovery-administrators-entrance)), and the [security suite](docs/lab/Security-suite.md) on three VMs with a real WireGuard mesh.
-- Next: The real mesh of f3s, with its filter rules, by [runbook 05](docs/lab/Runbooks/05-mesh.md). **Found 2026-12-31:** on a host whose rules keep state the `block` rules alone stop nothing; the runbook has the lines that do. The security suite has no part for it yet.
+- Next: The real mesh of f3s, with its filter rules, by [runbook 05](docs/lab/Runbooks/05-mesh.md). **Found 2026-12-31:** on a host whose rules keep state the `block` rules alone stop nothing; the runbook has the lines that do, and since 2027-01-01 the parts `stateful` and `stateful-six` of the security suite show them on three VMs.
 
 ### pr3: Harden replication and admin access, SEC01 to SEC10
 

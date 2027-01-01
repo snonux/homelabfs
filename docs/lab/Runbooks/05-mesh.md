@@ -15,7 +15,7 @@ Why the rules are needed is in [Security suite](../Security-suite.md#what-the-ho
 
 **Nothing of this has run on a real host.** The block rules held on three FreeBSD VMs on 2026-12-29. On 2026-12-31 the steps 3 to 6 and the way back were tried on one FreeBSD 15.1 VM.
 That found a gap in the older texts: **on a host whose pf rules keep state, as f3's do, the block rules alone do not stop an open connection.** Its state lets the packets
-out by any card, before any rule is read. Step 3 has the line that closes it, and the [end](#what-was-tried-in-a-vm) has what was seen.
+out by any card, before any rule is read. Step 3 has the lines that close it. On 2027-01-01 they held on three VMs with a real tunnel and real daemons, in both forms of step 3; the [end](#what-was-tried-in-a-vm) has what was seen.
 
 ## What it shows
 
@@ -43,7 +43,7 @@ out by any card, before any rule is read. Step 3 has the line that closes it, an
 ## 1. The suite in VMs, on the same commit
 
 ```sh
-tools/cloud/security-suite.sh          # about 60 minutes without KVM; exit 0, all 8 parts HELD
+tools/cloud/security-suite.sh          # about 100 minutes without KVM; exit 0, all 10 parts HELD
 ```
 
 Another exit code is explained in [runbook 02](02-three-nodes.md#stage-1-the-suites-with-kvm). Do not go on to a host then.
@@ -155,7 +155,8 @@ An error of `pfctl -f` loads nothing: the old rules stay. Repair the file and be
 
 All good: `touch /root/pf-keep`. The way back then ends by itself and changes nothing. Anything bad or unclear: let it run out, or load the old rules at once with `pfctl -f /root/pf.conf.before`.
 
-A connection that was open **before** the load keeps its old state and is not bound to `wg0`. So the daemons of HomelabFS start after the load, or start again behind it. Do not kill the states of other programs for it.
+A connection that was open **before** the load keeps its old state and is not bound to `wg0`. So the daemons of HomelabFS start after the load, or start again behind it, while the tunnel is whole.
+If it was not, the system itself can still send the end of a connection that a daemon had: seen once, 3 packets without data, two minutes after the daemon had ended. Do not kill the states of other programs for it.
 
 ## 6. Keep
 
@@ -219,4 +220,15 @@ connection; then the route to the peer moved to the second card. Counted for 8 s
 | The same with `set state-policy if-bound` for the whole host instead | 0 | none after the move |
 
 With `wg0` down and only a default route it was the same: 8 packets left by the uplink with the third set, none with the fourth. A connection from before the load went on in clear under the fourth set too.
-The timed way back brought a login back that a rule `block drop all` had cut, after its 40 seconds, and did nothing once `/root/pf-keep` was there. Over IPv6 the third and the fourth set gave the same, 15 and 0. The suite has no part with rules that keep state: **not built**.
+The timed way back brought a login back that a rule `block drop all` had cut, after its 40 seconds, and did nothing once `/root/pf-keep` was there. Over IPv6 the third and the fourth set gave the same, 15 and 0.
+
+**On 2027-01-01 on three VMs** with a real WireGuard mesh, real daemons and f3's manner of rules, by the parts `stateful` and `stateful-six` of the
+[security suite](../Security-suite.md#the-parts) (run `20270101-r5`, commit `ea26baa2`). Packets in clear at n1, IPv4 / IPv6:
+
+| Rules | Routes moved under load | `wg0` of n1 destroyed |
+|---|---|---|
+| The block lines alone (the control) | 237 / 350 with data | 126 / 62, of them 26 / 25 with data |
+| With the two `pass` lines | 0 / 0 | 0 / 0 |
+| Without them, the host's own `wg0` rules bound, and a copy `on wg0` of `pass out quick all` | 0 / 0 | 0 / 0 |
+
+In the second and third set the block rules had stopped 35 to 147 packets each time, the sessions came back with the tunnel, and every open connection was bound to `wg0`. The timed way back was not part of it.

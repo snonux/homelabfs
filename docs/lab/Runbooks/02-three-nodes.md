@@ -66,7 +66,7 @@ Then in this order. The minutes are those of an emulated machine; with KVM nobod
 | 1 | `tools/cloud/three-nodes.sh` | any; it makes and starts them | at most 165 min | last line `PASS, log FILE`, exit 0 |
 | 2 | `tools/cloud/native-suite.sh` | any | 45 to 55 min | exit 0, each of the 8 parts `HELD`; it ends with `evidence: DIR` |
 | 3 | `tools/cloud/mixed-versions.sh` | any | 22 min | exit 0, the parts `etcd` and `upgrade` `HELD` |
-| 4 | `tools/cloud/security-suite.sh` | any | 60 min | exit 0, each of the 8 parts `HELD`. A line `FINDING` is no fault |
+| 4 | `tools/cloud/security-suite.sh` | any | 100 min | exit 0, each of the 10 parts `HELD`. A line `FINDING` is no fault |
 | 5 | `for v in n0 n1 n2 r0; do tools/cloud/vm.sh stop $v; done` | | 2 min | `NAME is off` four times |
 | 6 | `tools/cloud/takeover.sh` | **n0 to n2 off** | 17 tests, about 20 min each | last line `PASS, log FILE`, exit 0 |
 | 7 | `tools/cloud/transactions.sh` | **n0 to n2 off** | 50 min (47 measured, emulated) | last line `PASS, log FILE`, exit 0 |
@@ -83,7 +83,7 @@ ROWS="EtcdAndLinks LostHistory PartnerDies SlowReplica ResyncInterrupted Lagging
   do step 5 again. The log is in `/tmp`, so copy it. Each test leaves its folder `/hfsdata0/m1-TIME` on every VM.
 - **Exit codes of steps 2 to 4:** 1 a part failed; 4 a part was inconclusive or did not run; 2 refused, nothing was done; 3 all held, but the undo failed; 130 interrupted.
   Look into `verdict.txt` in the evidence folder: `~/hfs-vms/native-suite/RUN` or `~/hfs-vms/security-suite/RUN`. The keys are beside it in `RUN.private` and never leave the machine.
-  One part again: `--parts routes,etcd,kill`; the security suite has the parts `mesh outsiders tunnel-loss routes-moved interface-key locked-key replay family-six`.
+  One part again: `--parts routes,etcd,kill`; the security suite has the parts `mesh outsiders tunnel-loss routes-moved stateful stateful-six interface-key locked-key replay family-six`.
 - **The limits of time** in the tests were set for emulation. A test that passes there and fails with KVM has found a race, which is the point of this stage: report it, change no limit.
 - `TestLabMountTwoGuestsThreeVMs` is in no script. It needs a fifth VM; the header of `three-nodes.sh` has the commands.
 
