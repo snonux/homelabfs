@@ -119,8 +119,10 @@ func (x *takeoverVMs) sharedInside(m int) (clients []*sharedClient) {
 // in the middle of them: each call without an answer counted once or not at all, for all clients alike. Behind the takeover B has the order and takes
 // no more calls of a client inside it. A comes back, and its clients and those of C are at the same names.
 //
-// "mounts": the volume mounted at A and at C by the kernel of r0, with the same cut of the wire. Then A loses its power under two programs in the mount at
-// C, which get no error.
+// "mounts": the volume mounted at A and at C by the kernel of r0. A passes the calls of its mount to the NFS server at C (normalnode.LabRelay), so this is
+// two mounts of one server, and "inside" is where two nodes give calls of their own. The wire of B is cut and mended under both mounts. That of C
+// only when the mount at A is gone: with it the export of A ends for good and gives errors, by design. Then A loses its power. The two programs in the
+// mount at C get no error from either.
 //
 // B has no export, and no client goes inside a daemon with one, so no history has clients at all three nodes.
 func TestLabRowSharedNamesThreeVMs(t *testing.T) {
@@ -134,7 +136,7 @@ func TestLabRowSharedNamesThreeVMs(t *testing.T) {
 		both := []*sharedClient{c[0], b[0], c[1], b[1]}
 		run := newSharedRun(t, x.volume)
 		run.does(8, both)
-		x.cutsUnder(run, both)
+		x.cutsUnder(2, run, both)
 		run.does(2, both)
 		x.diesUnder(run, both)
 		run.does(4, c)
@@ -161,12 +163,15 @@ func TestLabRowSharedNamesThreeVMs(t *testing.T) {
 		both := []*sharedClient{in(2, 0, c), in(0, 0, a), in(2, 1, c), in(0, 1, a)}
 		run := newSharedRun(t, x.volume)
 		run.does(8, both)
-		x.cutsUnder(run, both)
+		x.cutsUnder(1, run, both)
 		run.does(2, both)
 		run.all.said(t, both)
 		x.on(3, nil, "umount "+a) // no program of A has a file open
-		x.diesUnder(run, []*sharedClient{both[0], both[2]})
-		run.does(2, []*sharedClient{both[0], both[2]})
+		atC := []*sharedClient{both[0], both[2]}
+		x.cutsUnder(2, run, atC)
+		run.does(2, atC)
+		x.diesUnder(run, atC)
+		run.does(2, atC)
 		if run.all.doubts != 0 {
 			t.Errorf("%d calls in a hard mount were in doubt", run.all.doubts)
 		}
@@ -186,14 +191,14 @@ func (v *labVMs) startsClient() {
 	v.on(3, nil, "command -v mount.nfs >/dev/null || dnf -y -q install nfs-utils")
 }
 
-// cutsUnder takes the wire from C for a while, in the middle of a round.
-func (x *takeoverVMs) cutsUnder(run *sharedRun, clients []*sharedClient) {
+// cutsUnder takes the wire from node m for a while, in the middle of a round.
+func (x *takeoverVMs) cutsUnder(m int, run *sharedRun, clients []*sharedClient) {
 	x.t.Helper()
-	x.t.Log("the wire of C is cut")
-	run.across(clients, false, func() { x.cuts(2, wireOff) }, func() {
+	x.t.Log("the wire of " + x.names[m] + " is cut")
+	run.across(clients, false, func() { x.cuts(m, wireOff) }, func() {
 		time.Sleep(20 * time.Second)
-		x.heals(2, wireOff)
-		x.t.Log("the wire of C is mended")
+		x.heals(m, wireOff)
+		x.t.Log("the wire of " + x.names[m] + " is mended")
 	})
 }
 
