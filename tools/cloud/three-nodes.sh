@@ -4,6 +4,7 @@
 # client r0: what is missing is made, what is off is started, then TestLabNFSThreeVMs,
 # TestLabMountThreeVMs, TestLabMountGoesOnThreeVMs (the same with retirement, 400 changes
 # and more), TestLabMountCachedThreeVMs (two clients with the mount options of a guest),
+# TestLabMountBehaviorThreeVMs (the checks of cmd/hfs-behavior through each mount),
 # TestLabInspectThreeVMs (the smoke adapter asks the replicas),
 # TestLabSmokeThreeVMs (the smoke adapter makes, checks, keeps and stops such a volume),
 # TestLabWholeThreeVMs (a whole smoke run by the real runner, up to the removal; needs root, for
@@ -53,6 +54,6 @@ $VM ssh r0 'command -v mount.nfs >/dev/null || dnf -y -q install nfs-utils'
 
 # A skip would look green, so the log must have the PASS of all tests.
 log=$(mktemp "${TMPDIR:-/tmp}/three-nodes.XXXX")
-HFS_M1_VMS=$VMS go test -count=1 -timeout 165m -v -run '^Test(LabNFS|LabMount|LabMountGoesOn|LabMountCached|LabInspect|LabSmoke|LabWhole|LabRestart|LabRestartUnderLoad|LabRestartGoesOn|Snapshot)ThreeVMs$' "$@" ./internal/daemoncli 2>&1 7>&- | tee "$log"
-[ "$(grep -oE '^--- PASS: Test(LabNFS|LabMount|LabMountGoesOn|LabMountCached|LabInspect|LabSmoke|LabWhole|LabRestart|LabRestartUnderLoad|LabRestartGoesOn|Snapshot)ThreeVMs' "$log" | sort -u | wc -l)" = 11 ] || { echo "NOT GREEN, log $log"; exit 1; }
+HFS_M1_VMS=$VMS go test -count=1 -timeout 165m -v -run '^Test(LabNFS|LabMount|LabMountGoesOn|LabMountCached|LabMountBehavior|LabInspect|LabSmoke|LabWhole|LabRestart|LabRestartUnderLoad|LabRestartGoesOn|Snapshot)ThreeVMs$' "$@" ./internal/daemoncli 2>&1 7>&- | tee "$log"
+[ "$(grep -oE '^--- PASS: Test(LabNFS|LabMount|LabMountGoesOn|LabMountCached|LabMountBehavior|LabInspect|LabSmoke|LabWhole|LabRestart|LabRestartUnderLoad|LabRestartGoesOn|Snapshot)ThreeVMs' "$log" | sort -u | wc -l)" = 12 ] || { echo "NOT GREEN, log $log"; exit 1; }
 echo "PASS, log $log"

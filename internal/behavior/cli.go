@@ -27,6 +27,7 @@ func CLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	session := flags.String("session", "", "expected HomelabFS connection session UUID")
 	jsonPath := flags.String("json", "behavior.json", "JSON report outside tested filesystem (new file)")
 	xmlPath := flags.String("junit", "behavior.xml", "JUnit report outside tested filesystem (new file)")
+	slower := flags.Int("slower", 1, "multiplies the time limits of a command and of the run, 1 to 60: for an emulated machine or a remote mount")
 	helper := flags.Bool("helper", false, "private idle fixed-credential helper entry point")
 	version := flags.Bool("version", false, "print version")
 	if err := flags.Parse(args); err != nil {
@@ -42,6 +43,10 @@ func CLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		return 0
+	}
+	if *slower < 1 || *slower > 60 {
+		_, _ = fmt.Fprintln(stderr, "-slower is 1 to 60")
+		return 2
 	}
 	if *path == "" {
 		_, _ = fmt.Fprintln(stderr, "-path must name a disposable target; no mounts or lab operations are created")
@@ -68,7 +73,7 @@ func CLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 2
 	}
-	report, err := executeReports(ctx, absolute, *profile, identity, *jsonPath, *xmlPath)
+	report, err := executeReports(ctx, absolute, *profile, identity, *jsonPath, *xmlPath, time.Duration(*slower))
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 2
@@ -80,15 +85,15 @@ func CLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func execute(parent context.Context, path, profile, identity string) (Report, error) {
+func execute(parent context.Context, path, profile, identity string, slower time.Duration) (Report, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return Report{}, err
 	}
-	ctx, cancel := context.WithTimeout(parent, 45*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 45*time.Second*slower)
 	defer cancel()
 	spawn := ExecutableSpawner(executable, "-helper")
-	config := Config{Path: path, Profile: profile, Identity: identity, RootSkip: "root-only synthetic users/groups/sticky case skipped: run as root to enable"}
+	config := Config{Path: path, Timeout: 5 * time.Second * slower, Profile: profile, Identity: identity, RootSkip: "root-only synthetic users/groups/sticky case skipped: run as root to enable"}
 	for range 3 {
 		client, err := Start(ctx, spawn, nil)
 		if err != nil {
@@ -118,7 +123,7 @@ func cleanup(c Config) error {
 	return errors.Join(errs...)
 }
 
-func executeReports(ctx context.Context, path, profile, identity, jsonPath, xmlPath string) (report Report, err error) {
+func executeReports(ctx context.Context, path, profile, identity, jsonPath, xmlPath string, slower time.Duration) (report Report, err error) {
 	for _, output := range []string{jsonPath, xmlPath} {
 		if err := outsideTarget(path, output); err != nil {
 			return Report{}, err
@@ -134,7 +139,7 @@ func executeReports(ctx context.Context, path, profile, identity, jsonPath, xmlP
 		return Report{}, err
 	}
 	defer func() { err = errors.Join(err, xmlFile.Close()) }()
-	report, err = execute(ctx, path, profile, identity)
+	report, err = execute(ctx, path, profile, identity, slower)
 	if err != nil {
 		return report, err
 	}

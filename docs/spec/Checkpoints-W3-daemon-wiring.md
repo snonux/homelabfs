@@ -415,9 +415,10 @@ It is less than half of the smallest [limit](#the-archive-and-its-limit), so A s
 - *This node's own writes, if the disk answers late.* The floor believes each answer. On a file system that counts new blocks only
   seconds later, some 75 writes of 16 KiB pass it, and the slot stays open with nobody else on the disk
   (`TestReviewShowsAnOldAnswerPassesTheFloor`, an answer 5 s old). ZFS does not do that near its limit, see below.
-- A disk that fails or hangs. A question that hangs holds the origin, or A's stream, as a hanging append does. At B or C the
-  other nodes go on; at A reads stop everywhere too. No slot stays open. **A stop of that daemon waits for the disk as well**, and
-  **its status socket may not answer**, so the reason may not be seen there.
+- A disk that fails or hangs. What a write needs from it before it has a slot holds the origin or A's stream as a hanging append. At B or C the
+  other nodes go on, at A reads stop everywhere too. **If a write has or gets its slot then, all writes wait** until the disk is back, as if a node
+  died with one open. Nothing false is confirmed (`TestLabRowBrokenDiskThreeVMs`).
+  **A stop of that daemon waits for the disk as well**, and **its status socket may not answer**.
 
 **How late ZFS answers**, measured on FreeBSD 15.1 with synced appends of 4, 32 and 130 KiB, one and two writers, and `df` after each:
 

@@ -269,24 +269,24 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 ### br3: Replication with fixed owners
 
-**lab** · [notes](docs/todo-notes/br3.md) · needs `8r3`
+**lab** · [notes](docs/todo-notes/br3.md)
 
-- State: Not started.
-- Next: After `8r3`. Rehearse on three VMs.
+- State: Each case has a test that passed in VMs ([run sheet](docs/lab/Native-suite.md#8-rows-in-vms)): owners on three nodes, stops, cut links, a full, broken or slow disk, a damaged journal, and file operations through the mounts.
+- Next: The lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md), whose window driver has no clients and no disk faults yet.
 
 ### jr3: Protocol and recovery suites
 
 **lab** · [notes](docs/todo-notes/jr3.md) · needs `205`, `br3`
 
-- State: Not started.
-- Next: After `br3` and `205`.
+- State: Each row of R and F has a test in VMs ([run sheet](docs/lab/Native-suite.md#8-rows-in-vms)), and `tools/cloud/takeover_times.py` gives the time of each part. They ran one by one, on several commits.
+- Next: All of them on one commit (`tools/cloud/rows.sh` and `takeover.sh`), and the times from that. Then the lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md).
 
 ### aw3: Transactions
 
 **lab** · [notes](docs/todo-notes/aw3.md) · needs `jr3`
 
-- State: Not started.
-- Next: After `jr3`. It also needed `9w3`, now in a [later version](#6-a-later-version): this run then covers transactions within one volume only, and `r15` and `u15` have to be done first.
+- State: The suite of `u15` beside two mounts, and a takeover in the middle of a transaction (`TestLabTakeoverTransactionsCutThreeVMs`), passed in VMs.
+- Next: Once more in the run of `jr3`, then the lab. It also needed `9w3`, now in a [later version](#6-a-later-version): this covers transactions within one volume only.
 
 ### cb5: Snapshot barrier S01 and S02
 

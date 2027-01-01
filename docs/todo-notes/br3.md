@@ -20,3 +20,12 @@ task database until 2026-12-27, oldest first. An older note can be outdated by a
 - **2026-12-14** see C3 in [common notes](common.md)
 - **2026-12-17** see C5 in [common notes](common.md)
 - **2026-12-23** see C1 in [common notes](common.md)
+- **2027-01-01** Done in VMs only (Paul, 2026-12-31). It no longer waits for `8r3`: what is left there is for trimmed journals, and trimming is off. Decisions, each the safest default:
+  - *The tests stay apart,* one for each fault, with the volume of `205`. Three volumes with three owners are in `ThreeVolumes`. A fault of the disk is a matter of the node, not of the number of its volumes.
+  - *The disk fails in two ways:* room that is taken by a reservation of another dataset, and errors from a `gnop` layer under the pool. The pool has `failmode=wait`, the default.
+  - *A disk that goes under a write with a slot stops the writes of all nodes until it is back.* So does a write that begins later: the node asks A for the slot before its own disk has to answer. That is as for a node that dies with a write open, so the product is not changed. The [spec](../spec/Checkpoints-W3-daemon-wiring.md) had said that no slot stays open.
+  - *A pool that stands still answers `statfs` from memory,* so the floor for writes does not hold such a node back.
+  - *Half a frame at the end of C's journal* is refused (`WAITING(discovery)`, "was cut off at frame") if another disk or C's own has a word of that frame. Else it counts as never written, and a takeover begins. Seen once with a frame that nobody else had, no part of a write.
+  - *P03, locks between two nodes,* is not there: the mounts have `nolock`, so the locks are those of one client.
+  - *New: `disk-fill --starts DIR`.* A node that was started on a damaged disk, and then goes back to a snapshot, lacks starts that other disks know. Nodes formed with `--ordered` keep the starts as a chain, so they could not come back. Now the damaged disk gives its starts, and what the node promised. It refuses if the older disk lacks such a promise ([design](../design/Fill-an-older-disk.md)).
+  - *Open, not needed for safety:* a node whose disk hangs could ask for no slot, so that the others go on. It would have to look at a sync of its own before each claim.

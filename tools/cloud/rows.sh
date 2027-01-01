@@ -15,6 +15,8 @@
 #   AllRestart TakeoverRace                            30 and 13 minutes, with a whole takeover each
 #   ThreeVolumes                                       62 minutes, with a whole takeover; 3 GB of memory for each VM
 #                                                      (HFS_ROWS_FULL_SPEED=1: its clients write without a pause)
+#   FullDisk BrokenDisk SlowPair                       22, 20 and 28 minutes, the disk of each node in turn
+#   DamagedJournal                                     50 minutes, with a whole takeover
 # As for takeover.sh the VMs must be off before and are off afterwards; what is missing is made. etcd
 # runs on this machine. Each test leaves its folder /hfsdata0/m1-TIME on every VM.
 #
@@ -24,7 +26,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 readonly VM=tools/cloud/vm.sh
 export MEM=${MEM:-2048} TB=${TB:-256}
-readonly ALL="EtcdAndLinks LostHistory PartnerDies SlowReplica ResyncInterrupted LaggingSuccessor PausedOwner OldOwnerReturns PartnerStops PartnerRestarts NewPartner NewPartnerTransactions NewDisk NewDiskInATakeover AllRestart TakeoverRace ThreeVolumes"
+readonly ALL="EtcdAndLinks LostHistory PartnerDies SlowReplica ResyncInterrupted LaggingSuccessor PausedOwner OldOwnerReturns PartnerStops PartnerRestarts NewPartner NewPartnerTransactions NewDisk NewDiskInATakeover AllRestart TakeoverRace ThreeVolumes FullDisk BrokenDisk SlowPair DamagedJournal"
 [ $# -gt 0 ] || read -ra all <<<"$ALL"
 [ $# -gt 0 ] || set -- "${all[@]}"
 [ -z "$(printf '%s\n' "$@" | sort | uniq -d)" ] || { echo "a name is there twice"; exit 2; }
@@ -52,6 +54,6 @@ fi
 
 log=$(mktemp "${TMPDIR:-/tmp}/rows.XXXX")
 names=$(IFS='|'; echo "$*")
-HFS_M1_VMS="n0 n1 n2 r0" go test -count=1 -timeout 480m -v -run "^TestLabRow($names)ThreeVMs\$" ./internal/daemoncli 2>&1 7>&- | tee "$log"
+HFS_M1_VMS="n0 n1 n2 r0" go test -count=1 -timeout 660m -v -run "^TestLabRow($names)ThreeVMs\$" ./internal/daemoncli 2>&1 7>&- | tee "$log"
 [ "$(grep -cE "^--- PASS: TestLabRow($names)ThreeVMs" "$log")" = $# ] || { echo "NOT GREEN, log $log"; exit 1; }
 echo "PASS, log $log"
