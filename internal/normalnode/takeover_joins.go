@@ -28,6 +28,8 @@ import (
 type FenceOptions struct {
 	Allowlist []byte
 	Guest     codec.Target
+	// Dir has the requests to the broker and the approvals. Empty: nobody asks how much is free there.
+	Dir string
 }
 
 // ErrNoJoin refuses an install: this launch has no right under an authority before its join record is at this node and at

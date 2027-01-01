@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 
@@ -90,6 +91,9 @@ func ReadGuest(path string, node record.UUID) (codec.Target, error) {
 	}
 	if !st.Mode().IsRegular() || st.Mode().Perm()&0o022 != 0 {
 		return codec.Target{}, fmt.Errorf("%w: %s has to be a file that nobody but its owner can write", ErrGuestFile, path)
+	}
+	if sys, ok := st.Sys().(*syscall.Stat_t); !ok || sys.Uid != 0 && int(sys.Uid) != os.Geteuid() { // an owner can write to it again at any time
+		return codec.Target{}, fmt.Errorf("%w: %s has to be root's, or of the user that this daemon runs as", ErrGuestFile, path)
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxGuestFile+1))
 	if err != nil {

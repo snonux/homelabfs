@@ -92,6 +92,8 @@ type CatchUp struct {
 	views     viewRuns                   // rebuilds of the view at one slot (replica_view.go)
 	starts    atomic.Pointer[startRound] // that of round, for the carrier (run_starts.go)
 
+	lateCopies lateCopies // behind the stop of a takeover (takeover_late_copies.go)
+
 	// mu guards round, lost, wasUnknown, begun and beginning. An ingest holds it shared, so the end of a round waits
 	// for the frame in flight. Only the service's goroutine sets round.
 	mu    sync.RWMutex
@@ -140,6 +142,8 @@ type catchUpRound struct {
 	// checkpoints read. For everything else they are among the unknown ones.
 	torn     []delivery.Held
 	receiver *receiver.Receiver // nil on a node outside R(v)
+	// appended hears of each frame that a copy took from its origin or a forwarder.
+	appended func(stream record.OriginStream, frame []byte)
 	// returning: node A told a returning node its floor, and the return is not complete.
 	returning func() bool
 	delivery  *asyncDelivery
@@ -461,6 +465,15 @@ func (c *CatchUp) openEarlier(ctx context.Context, a record.NormalAuthority, r *
 // creator still has them. Until then nobody reads from it (adminCopies).
 func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r *catchUpRound) error {
 	r.returning = func() bool { return c.repl.excluded.Load() != nil }
+	hash, err := record.NormalAuthorityHash(a)
+	if err != nil {
+		return err
+	}
+	r.appended = func(s record.OriginStream, frame []byte) {
+		if c.isLate(a, hash, s) {
+			c.lateCopies.takes(hash, record.WorkOf(frame))
+		}
+	}
 	cuts, unread := c.cutsAtOpen(ctx, a)
 	if err := ctx.Err(); err != nil { // a stop is no doubt about the disk
 		return err
@@ -493,9 +506,11 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		Room: func(size int, frame receiver.CopyFrame) bool {
 			return c.roles.room.with(c.hold()).sparesCopy(context.Background(), size, frame)
 		},
-		Opens:  c.follows && onlyCopiesUnder(a, c.self.Node),
-		Mends:  c.roles.Resync,
-		Pinned: c.repl.pinFull}) // refuses nothing without runs (run_partner_pin.go)
+		Opens: c.follows && onlyCopiesUnder(a, c.self.Node),
+		Mends: c.roles.Resync,
+		Pinned: func(s record.OriginStream, src *segment.OriginSource, size int) bool { // refuses nothing without runs (run_partner_pin.go) and without a takeover
+			return c.repl.pinFull(s, src, size) || c.lateFull(a, hash, s, size)
+		}})
 	if err != nil {
 		return err
 	}
@@ -666,7 +681,11 @@ func (c *CatchUp) ingest(ctx context.Context, from record.UUID, frame []byte) (r
 	if c.round == nil || c.round.receiver == nil {
 		return receiver.Reply{}, fmt.Errorf("%w: no receiver runs", ErrNotReady)
 	}
-	return c.round.receiver.Ingest(ctx, from, frame)
+	out, err := c.round.receiver.Ingest(ctx, from, frame)
+	if err == nil && out.Action == receiver.Appended && c.round.appended != nil {
+		c.round.appended(out.Stream, frame)
+	}
+	return out, err
 }
 
 // DeliveryObservation returns the last finished delivery pass of the current
