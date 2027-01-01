@@ -31,9 +31,15 @@ type fenceWorld struct {
 	port  uint16
 	hosts map[byte]*heldNode
 	stop  map[byte]func()
+	nodes []byte // those after 4 keep no copy
 }
 
 func newFenceWorld(t *testing.T) *fenceWorld {
+	t.Helper()
+	return newFenceWorldOf(t, 2, 3, 4)
+}
+
+func newFenceWorldOf(t *testing.T, nodes ...byte) *fenceWorld {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.2:0") // the nodes have one port, as in a cluster
 	if err != nil {
@@ -43,7 +49,11 @@ func newFenceWorld(t *testing.T) *fenceWorld {
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return &fenceWorld{t: t, rig: exclusiontest.New(t, id(1), id(2), id(3), id(4)), port: port, hosts: map[byte]*heldNode{}, stop: map[byte]func(){}}
+	var ids []record.UUID
+	for _, m := range nodes {
+		ids = append(ids, id(m))
+	}
+	return &fenceWorld{t: t, nodes: nodes, rig: exclusiontest.New(t, id(1), ids...), port: port, hosts: map[byte]*heldNode{}, stop: map[byte]func(){}}
 }
 
 // host is the disk and the configuration of node m.
@@ -56,8 +66,15 @@ func (w *fenceWorld) host(m byte) *heldNode {
 	if err := os.WriteFile(filepath.Join(h.cfg.ControlDir, "node.json"), fmt.Appendf(nil, `{"format_version":1,"node_id":%q}`, id(m).String()), 0o600); err != nil {
 		w.t.Fatal(err)
 	}
+	for _, n := range w.nodes[3:] {
+		h.auth.Admitted = append(slices.Clone(h.auth.Admitted), id(n))
+		raw, err := record.EncodeNormalAuthority(h.auth)
+		if err = errors.Join(err, os.WriteFile(h.cfg.Replication.AuthorityFile, raw, 0o600)); err != nil {
+			w.t.Fatal(err)
+		}
+	}
 	c := cluster.Config{Cluster: id(1), Revision: 1}
-	for _, n := range []byte{2, 3, 4} {
+	for _, n := range w.nodes {
 		c.Nodes = append(c.Nodes, cluster.Node{ID: id(n), Admission: cluster.Admitted, Addresses: []netip.Addr{netip.AddrFrom4([4]byte{127, 0, 0, n})}})
 	}
 	h.cfg.Node, h.cfg.Loader = id(m), loader{c}

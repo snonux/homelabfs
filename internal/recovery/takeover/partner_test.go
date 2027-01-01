@@ -101,6 +101,24 @@ func TestANewPartnerBesideTransactions(t *testing.T) {
 	}
 }
 
+// The third node can be given up by an A that stays, but not with a fourth node admitted, and that one neither. B can, with both.
+func TestWhoIsGivenUpBesideAFourthNode(t *testing.T) {
+	a := record.NormalAuthority{Sequencer: launch(nodeA, lifeA), OwnerPartner: launch(nodeB, lifeB), Admitted: []record.UUID{id(nodeA), id(nodeB), id(nodeC)}}
+	four := a
+	four.Admitted = append(slices.Clone(a.Admitted), id(9))
+	for _, c := range []struct {
+		a    record.NormalAuthority
+		lost byte
+		want []string
+	}{{a, nodeB, nil}, {a, nodeC, nil}, {a, 9, []string{BlockLostNotB}}, {four, nodeB, nil}, {four, nodeC, []string{BlockLostNotB}}, {four, 9, []string{BlockLostNotB}}} {
+		var l lines
+		l.ownerStays(Command{LostNode: id(c.lost), OwnerStays: true}, c.a, a.Sequencer)
+		if got := names(&Refused{Lines: l}); !slices.Equal(got, c.want) {
+			t.Errorf("node %d of %d: %v, want %v", c.lost, len(c.a.Admitted), got, c.want)
+		}
+	}
+}
+
 // S4 of such an attempt takes no word about the clients of a sequencer, and what is not proven yet can pass.
 func TestEquivalentsBesideAnOwnerThatStays(t *testing.T) {
 	s := withoutB(t)

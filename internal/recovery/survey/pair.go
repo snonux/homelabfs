@@ -182,27 +182,36 @@ type Basis struct {
 }
 
 // GaveUpBeside is the node without which the attempt goes on beside a sequencer of a that lives, false if it is the sequencer that is given up
-// or nobody. Check holds that against the reports.
+// or nobody. One without a copy does not count: it is given up in every attempt. Check holds that against the reports.
 func (b Basis) GaveUpBeside(a record.NormalAuthority) (record.UUID, bool) {
-	if len(b.GivenUp) == 0 || b.GivenUp[0].Node == a.Sequencer.Node {
+	none := NoCopy(a)
+	i := slices.IndexFunc(b.GivenUp, func(l record.Launch) bool { return !slices.Contains(none, l.Node) })
+	if i < 0 || b.GivenUp[i].Node == a.Sequencer.Node {
 		return record.UUID{}, false
 	}
-	return b.GivenUp[0].Node, true
+	return b.GivenUp[i].Node, true
 }
 
-// proof is what stands for the launches that are given up: those of a node beside a sequencer that lives, or of the sequencer.
-func (b Basis) proof(a record.NormalAuthority) selection.FrontierBasis {
+// proof is what stands for the launch l that is given up: one of a node beside a sequencer that lives, of a node without a copy, or of the sequencer.
+func (b Basis) proof(a record.NormalAuthority, l record.Launch) selection.FrontierBasis {
+	if slices.Contains(NoCopy(a), l.Node) {
+		return selection.FrontierNoCopy
+	}
 	if _, beside := b.GaveUpBeside(a); beside {
 		return selection.FrontierLostPartner
 	}
 	return selection.FrontierLostSequencer
 }
 
-// BasisOf is that of proven. Another proof than that of LostSequencer or of LostPartner is not in it, and no node can decide by it.
+// BasisOf is that of proven. Another proof than those of LostSequencer and of LostPartner is not in it, and no node can decide by it.
 func BasisOf(proven []selection.Equivalent) (out Basis) {
 	for _, e := range proven {
-		if e.Proof == selection.FrontierLostSequencer || e.Proof == selection.FrontierLostPartner {
-			out.GivenUp, out.Own = append(out.GivenUp, e.Missing), e.Own
+		switch e.Proof {
+		case selection.FrontierLostSequencer, selection.FrontierLostPartner:
+			out.Own = e.Own
+			fallthrough
+		case selection.FrontierNoCopy:
+			out.GivenUp = append(out.GivenUp, e.Missing)
 		}
 	}
 	slices.SortFunc(out.GivenUp, func(x, y record.Launch) int { return compareID(x.Incarnation, y.Incarnation) })
@@ -228,7 +237,11 @@ func (b Both) Attempt(a record.NormalAuthority, p record.TransitionPromise) Atte
 		}
 	}
 	for _, l := range b.Basis.GivenUp {
-		out.Equivalents = append(out.Equivalents, selection.Equivalent{Missing: l, Proof: b.Basis.proof(a), Own: b.Basis.Own})
+		e := selection.Equivalent{Missing: l, Proof: b.Basis.proof(a, l)}
+		if e.Proof != selection.FrontierNoCopy {
+			e.Own = b.Basis.Own
+		}
+		out.Equivalents = append(out.Equivalents, e)
 	}
 	return out
 }
@@ -243,7 +256,7 @@ func (b Both) Check(a record.NormalAuthority, p record.TransitionPromise) error 
 		said = append(said, r.Records...)
 	}
 	attempt := b.Attempt(a, p)
-	if b.Basis.proof(a) == selection.FrontierLostPartner {
+	if _, beside := b.Basis.GaveUpBeside(a); beside {
 		err := attempt.lostPartner(said)
 		if b.Basis.Own != selection.OwnUnknown {
 			err = errors.Join(err, fmt.Errorf("%w: a word about clients of a sequencer that is not lost", ErrNotProven))

@@ -183,8 +183,8 @@ func (l *lines) shape(cmd Command, f Facts, self record.Launch) (other record.UU
 	}
 	if v := a.Volumes[0]; v.Volume != cmd.Volume {
 		l.add(BlockVolume, name, "volume %s is named, but the authority has %s", cmd.Volume, v.Volume)
-	} else if len(a.Admitted) != 3 || !slices.Equal(v.Replicas, a.Admitted) {
-		l.add(BlockCopies, "none: the first version knows three nodes, each with a copy", "%d nodes are admitted, and the volume has %d copies", len(a.Admitted), len(v.Replicas))
+	} else if err := KnowsCopies(a); err != nil {
+		l.add(BlockCopies, NeedsCopies, "%v", err)
 	}
 	switch {
 	case cmd.OwnerStays:
@@ -197,8 +197,8 @@ func (l *lines) shape(cmd Command, f Facts, self record.Launch) (other record.UU
 			l.add(BlockOnA, "give it on one of the other two nodes; if another node is the lost one and this one is well, say so (--owner-stays)", "this node is A, the one that a takeover replaces")
 		}
 	}
-	if !slices.Contains(a.Admitted, self.Node) {
-		l.add(BlockNotInS, "give it on a node of the authority", "this node is not one of the admitted nodes")
+	if !slices.Contains(a.Volumes[0].Replicas, self.Node) {
+		l.add(BlockNotInS, "give it on a node of the authority that keeps a copy of the volume", "this node is not one of the nodes with a copy")
 	}
 	if f.By != self {
 		l.add(BlockOwnLaunch, "a person: this is a fault in the daemon. "+RestartCost, "the facts of this node are of launch %s, and it runs as %s", f.By.Incarnation, self.Incarnation)
@@ -206,7 +206,7 @@ func (l *lines) shape(cmd Command, f Facts, self record.Launch) (other record.UU
 	if len(*l) > 0 {
 		return other, false
 	}
-	rest := slices.DeleteFunc(slices.Clone(a.Admitted), func(n record.UUID) bool { return n == cmd.LostNode || n == self.Node })
+	rest := slices.DeleteFunc(slices.Clone(a.Volumes[0].Replicas), func(n record.UUID) bool { return n == cmd.LostNode || n == self.Node })
 	return rest[0], true
 }
 

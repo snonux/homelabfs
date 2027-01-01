@@ -112,7 +112,7 @@ func Compose(run record.UUID, allowlist, clusterFile []byte, statements ...[]byt
 		v.Guests = append(v.Guests, s.Guest)
 	}
 	slices.SortStableFunc(v.Guests, func(a, b Guest) int {
-		return slices.Index(codec.EnrolledNames, a.Name) - slices.Index(codec.EnrolledNames, b.Name)
+		return slices.Index(codec.AllowedNames, a.Name) - slices.Index(codec.AllowedNames, b.Name)
 	})
 	raw, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {

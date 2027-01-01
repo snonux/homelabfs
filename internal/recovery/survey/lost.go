@@ -25,6 +25,10 @@ var (
 func LostSequencer(a Attempt, missing []record.Launch, said []record.OriginCloseReport) ([]selection.Equivalent, error) {
 	var out []selection.Equivalent
 	for _, l := range missing {
+		if a.noCopy(l.Node) {
+			out = append(out, selection.Equivalent{Missing: l, Proof: selection.FrontierNoCopy})
+			continue
+		}
 		if l.Node != a.Authority.Sequencer.Node {
 			return nil, fmt.Errorf("%w: launch %s of another node has no report either", ErrNotProven, l.Incarnation)
 		}
@@ -39,7 +43,9 @@ func LostSequencer(a Attempt, missing []record.Launch, said []record.OriginClose
 		return nil, ErrOwnWrites
 	}
 	for i := range out {
-		out[i].Own = own
+		if out[i].Proof == selection.FrontierLostSequencer {
+			out[i].Own = own
+		}
 	}
 	return out, nil
 }
@@ -80,7 +86,7 @@ func (a Attempt) lost(said []record.OriginCloseReport) (selection.OwnWrites, err
 		own = selection.OwnKept // also if there is nothing in it, and whatever became of the launch that wrote it
 	}
 	for _, n := range a.Authority.Admitted {
-		if n != gone.Node && !whole[n] {
+		if n != gone.Node && !whole[n] && !a.noCopy(n) {
 			return 0, fmt.Errorf("%w: node %s has no report", ErrNotProven, n)
 		}
 	}

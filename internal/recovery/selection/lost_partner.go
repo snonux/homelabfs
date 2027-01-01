@@ -24,7 +24,7 @@ func (s *state) checkLostPartner() {
 		s.block(ReasonContradiction, 0, record.Launch{Node: lost}, "the disk of the lost partner is in the survey")
 	}
 	for _, n := range s.in.Admitted {
-		if _, read := s.disks[n]; !read && n != lost {
+		if _, read := s.disks[n]; !read && n != lost && !s.ofNoCopy(record.Launch{Node: n}) {
 			s.block(ReasonMissingReport, 0, record.Launch{Node: n}, "no sealed disk, and that of the owner partner is lost")
 		}
 	}

@@ -77,6 +77,7 @@ From then on C **only keeps copies**, as every node that came back does: it serv
 ## What it does not cover
 
 - It does not begin by itself, and A does not give C up after a time: a person decides that the volume goes on with two copies.
+- A [fourth node](../../design/Fourth-node.md). With one admitted the command refuses to give C up (`LOST_NODE_NOT_B`): C's disk can have the only second copy of a write of that node. B can be given up.
 - The key `all_origin_replica_resync` stays refused beside a takeover. It is for volumes with checkpoints, where nothing trims; and behind this part no volume needs it to go on.
 - Nothing here helps if A is lost too.
 

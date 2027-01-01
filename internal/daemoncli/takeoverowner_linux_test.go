@@ -124,7 +124,16 @@ func TestAnOwnerThatStaysGetsANewPartner(t *testing.T) {
 // every frame of the pair.
 func (l *wholeLab) comesBackTo(m int, hash record.Hash) {
 	l.t.Helper()
-	r, _, err := l.give(0, "takeover-base", "--volume", l.configs[0].VolumeID)
+	l.comesBackFrom(0, m, hash)
+	for _, of := range []int{0, 3 - m} {
+		l.p.await("the copy of daemon "+itoa(of)+" at "+itoa(m), func() bool { return l.p.behind(of, m) == 0 })
+	}
+}
+
+// comesBackFrom is comesBackTo with the base of node from, up to the successor at node m.
+func (l *wholeLab) comesBackFrom(from, m int, hash record.Hash) {
+	l.t.Helper()
+	r, _, err := l.give(from, "takeover-base", "--volume", l.configs[from].VolumeID)
 	if err != nil || len(r.Files) != 2 {
 		l.t.Fatalf("%+v, %v", r, err)
 	}
@@ -151,9 +160,6 @@ func (l *wholeLab) startsUnder(m int, hash record.Hash) {
 		_, has, ok := l.serves[m].node.Replication().InstalledAuthority()
 		return ok && has == hash
 	})
-	for _, of := range []int{0, 3 - m} {
-		l.p.await("the copy of daemon "+itoa(of)+" at "+itoa(m), func() bool { return l.p.behind(of, m) == 0 })
-	}
 }
 
 // A stays the owner three times: when B is lost, when C is, which is its partner by then, and when C is lost once more as the third node. Then A is lost too, and an

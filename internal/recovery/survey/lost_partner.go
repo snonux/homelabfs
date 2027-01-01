@@ -16,7 +16,11 @@ import (
 func LostPartner(a Attempt, missing []record.Launch, said []record.OriginCloseReport) ([]selection.Equivalent, error) {
 	a.Equivalents = nil
 	for _, l := range missing {
-		a.Equivalents = append(a.Equivalents, selection.Equivalent{Missing: l, Proof: selection.FrontierLostPartner})
+		proof := selection.FrontierLostPartner
+		if a.noCopy(l.Node) {
+			proof = selection.FrontierNoCopy
+		}
+		a.Equivalents = append(a.Equivalents, selection.Equivalent{Missing: l, Proof: proof})
 	}
 	if err := a.lostPartner(said); err != nil {
 		return nil, err
@@ -43,8 +47,13 @@ func (a Attempt) lostPartner(said []record.OriginCloseReport) error {
 		return fmt.Errorf("%w: no launch of a node beside the sequencer is given up", ErrNotProven)
 	}
 	given := gone != partner.Node // the authority names no launch of another node
+	// A fourth node without a copy can stay away too, but only beside the loss of B. The disk of the third node can have the only second copy of a
+	// choice of it, and nobody has shown that A brings all of these.
+	spares := func(n record.UUID) bool { return gone == partner.Node && a.noCopy(n) }
 	for _, e := range a.Equivalents {
 		switch {
+		case e.Proof == selection.FrontierNoCopy && spares(e.Missing.Node) && slices.Contains(a.Excluded, e.Missing):
+			continue
 		case e.Missing.Node != gone || e.Proof != selection.FrontierLostPartner:
 			return fmt.Errorf("%w: launch %s of another node has no report either", ErrNotProven, e.Missing.Incarnation)
 		case !slices.Contains(a.Excluded, e.Missing):
@@ -72,7 +81,7 @@ func (a Attempt) lostPartner(said []record.OriginCloseReport) error {
 		lives = lives || r.Origin == sequencer && r.Reporter == sequencer
 	}
 	for _, n := range a.Authority.Admitted {
-		if n != gone && !whole[n] {
+		if n != gone && !whole[n] && !spares(n) {
 			return fmt.Errorf("%w: node %s has no report", ErrNotProven, n)
 		}
 	}

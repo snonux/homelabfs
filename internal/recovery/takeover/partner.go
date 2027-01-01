@@ -28,7 +28,11 @@ func Third(a record.NormalAuthority) (record.UUID, bool) {
 
 // ownerStays is what the command and the authority alone say against an attempt in which A stays.
 func (l *lines) ownerStays(cmd Command, a record.NormalAuthority, self record.Launch) {
-	if third, ok := Third(a); cmd.LostNode != a.OwnerPartner.Node && (!ok || cmd.LostNode != third) {
+	switch third, ok := Third(a); {
+	case cmd.LostNode == a.OwnerPartner.Node || ok && cmd.LostNode == third:
+	case !ok:
+		l.add(BlockLostNotB, "make a plan, and name exactly what is to end", "node %s is named, and the owner is to stay: with %d nodes admitted that gives up its partner B alone, %s", cmd.LostNode, len(a.Admitted), a.OwnerPartner.Node)
+	default:
 		l.add(BlockLostNotB, "make a plan, and name exactly what is to end", "node %s is named, and the owner is to stay: that gives up its partner B, %s, or the third node, %s", cmd.LostNode, a.OwnerPartner.Node, third)
 	}
 	switch {
