@@ -113,70 +113,66 @@ func (x *takeoverVMs) sharedInside(m int) (clients []*sharedClient) {
 }
 
 // Clients at two nodes change the same few names and files at once, and sim.CheckConcurrentHistory judges each history of all of them (task jr3, finding
-// D5 of the October audit).
-//
-// "inside": two clients inside each of the daemons of B and C. The wire of C is cut in the middle of their calls and mended, and then A loses its power
-// in the middle of them: each call without an answer counted once or not at all, for all clients alike. Behind the takeover B has the order and takes
-// no more calls of a client inside it. A comes back, and its clients and those of C are at the same names.
-//
-// "mounts": the volume mounted at A and at C by the kernel of r0. A passes the calls of its mount to the NFS server at C (normalnode.LabRelay), so this is
-// two mounts of one server, and "inside" is where two nodes give calls of their own. The wire of B is cut and mended under both mounts. That of C
-// only when the mount at A is gone: with it the export of A ends for good and gives errors, by design. Then A loses its power. The two programs in the
-// mount at C get no error from either.
+// D5 of the October audit). Here two clients are inside each of the daemons of B and C. The wire of C is cut in the middle of their calls and mended, and
+// then A loses its power in the middle of them: each call without an answer counted once or not at all, for all clients alike. Behind the takeover B has the
+// order and takes no more calls of a client inside it. A comes back, and its clients and those of C are at the same names.
 //
 // B has no export, and no client goes inside a daemon with one, so no history has clients at all three nodes.
 func TestLabRowSharedNamesThreeVMs(t *testing.T) {
-	t.Run("inside", func(t *testing.T) {
-		x := newTakeoverVMsWith(t, func(c *Config, listen string) {
-			withVMTakeover(c, listen)
-			c.AllOriginNamelessEnd = true
-		}, true)
-		x.ready()
-		b, c := x.sharedInside(1), x.sharedInside(2)
-		both := []*sharedClient{c[0], b[0], c[1], b[1]}
-		run := newSharedRun(t, x.volume)
-		run.does(8, both)
-		x.cutsUnder(2, run, both)
-		run.does(2, both)
-		x.diesUnder(run, both)
-		run.does(4, c)
-		x.comesBack(0)
-		a := x.sharedInside(0)
-		run.does(8, []*sharedClient{c[0], a[0], c[1], a[1]})
-		run.all.said(t, append(both, a...))
-	})
-	t.Run("mounts", func(t *testing.T) {
-		x := newTakeoverVMsWith(t, func(c *Config, listen string) {
-			withVMTakeover(c, listen)
-			withLabMount(c, listen)
-			c.AllOriginNFSLabTakeover, c.AllOriginNamelessEnd = true, true
-		}, false)
-		x.startsClient()
-		x.opened()
-		x.on(3, nil, "mkdir -p -m 700 "+x.dir)
-		a, c, _ := x.mountFormed(labMountOptions)
-		x.newGuests()
-		x.put(3, "shared.py", strings.NewReader(sharedMount))
-		in := func(m, n int, mount string) *sharedClient {
-			return sharedAt("mount", m, n, true, x.sharedLine(3, "exec python3 "+x.dir+"/shared.py "+mount))
-		}
-		both := []*sharedClient{in(2, 0, c), in(0, 0, a), in(2, 1, c), in(0, 1, a)}
-		run := newSharedRun(t, x.volume)
-		run.does(8, both)
-		x.cutsUnder(1, run, both)
-		run.does(2, both)
-		run.all.said(t, both)
-		x.on(3, nil, "umount "+a) // no program of A has a file open
-		atC := []*sharedClient{both[0], both[2]}
-		x.cutsUnder(2, run, atC)
-		run.does(2, atC)
-		x.diesUnder(run, atC)
-		run.does(2, atC)
-		if run.all.doubts != 0 {
-			t.Errorf("%d calls in a hard mount were in doubt", run.all.doubts)
-		}
-		x.on(3, nil, "umount "+c)
-	})
+	x := newTakeoverVMsWith(t, func(c *Config, listen string) {
+		withVMTakeover(c, listen)
+		c.AllOriginNamelessEnd = true
+	}, true)
+	x.ready()
+	b, c := x.sharedInside(1), x.sharedInside(2)
+	both := []*sharedClient{c[0], b[0], c[1], b[1]}
+	run := newSharedRun(t, x.volume)
+	run.does(8, both)
+	x.cutsUnder(2, run, both)
+	run.does(2, both)
+	x.diesUnder(run, both)
+	run.does(4, c)
+	x.comesBack(0)
+	a := x.sharedInside(0)
+	run.does(8, []*sharedClient{c[0], a[0], c[1], a[1]})
+	run.all.said(t, append(both, a...))
+}
+
+// The same with programs in the mounts at A and at C, made by the kernel of r0. A passes the calls of its mount to the NFS server at C
+// (normalnode.LabRelay), so these are two mounts of one server, and it is TestLabRowSharedNamesThreeVMs where two nodes give calls of their own. The wire of
+// B is cut and mended under both mounts. That of C only when the mount at A is gone: with it the export of A ends for good and gives errors, by design. Then
+// A loses its power. The two programs in the mount at C get no error from either.
+func TestLabRowSharedMountsThreeVMs(t *testing.T) {
+	x := newTakeoverVMsWith(t, func(c *Config, listen string) {
+		withVMTakeover(c, listen)
+		withLabMount(c, listen)
+		c.AllOriginNFSLabTakeover, c.AllOriginNamelessEnd = true, true
+	}, false)
+	x.startsClient()
+	x.opened()
+	x.on(3, nil, "mkdir -p -m 700 "+x.dir)
+	a, c, _ := x.mountFormed(labMountOptions)
+	x.newGuests()
+	x.put(3, "shared.py", strings.NewReader(sharedMount))
+	in := func(m, n int, mount string) *sharedClient {
+		return sharedAt("mount", m, n, true, x.sharedLine(3, "exec python3 "+x.dir+"/shared.py "+mount))
+	}
+	both := []*sharedClient{in(2, 0, c), in(0, 0, a), in(2, 1, c), in(0, 1, a)}
+	run := newSharedRun(t, x.volume)
+	run.does(8, both)
+	x.cutsUnder(1, run, both)
+	run.does(2, both)
+	run.all.said(t, both)
+	x.on(3, nil, "umount "+a) // no program of A has a file open
+	atC := []*sharedClient{both[0], both[2]}
+	x.cutsUnder(2, run, atC)
+	run.does(2, atC)
+	x.diesUnder(run, atC)
+	run.does(2, atC)
+	if run.all.doubts != 0 {
+		t.Errorf("%d calls in a hard mount were in doubt", run.all.doubts)
+	}
+	x.on(3, nil, "umount "+c)
 }
 
 // startsClient starts the Linux VM, and stops it at the end.

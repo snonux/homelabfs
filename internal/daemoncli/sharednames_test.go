@@ -747,7 +747,7 @@ func (s *sharedRun) across(clients []*sharedClient, stop bool, fault, ends func(
 	s.judges(r, clients)
 }
 
-// Three real daemons, and two clients each inside B and C on the same names at once. The kernels and the faults are in TestLabRowSharedNamesThreeVMs.
+// Three real daemons, and two clients each inside B and C on the same names at once. The kernels and the faults are in TestLabRowSharedNamesThreeVMs and its neighbour.
 func TestClientsShareNames(t *testing.T) {
 	s := newClientCluster(t)
 	for m := range s.configs {
