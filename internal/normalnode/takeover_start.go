@@ -143,6 +143,7 @@ type takeoverStart struct {
 	filled    map[string][]record.UUID // cluster.FilledAttempts at the start, which no daemon changes
 	unserved  map[string]bool          // cluster.FilledUnserved, the same
 	filledErr error
+	opened    record.Hash // under this authority opensOwn has done its work; Node.installMu guards it
 
 	streams map[record.Hash][]record.TransitionPromise // what streamPromises read, by the authority
 	unread  unreadStreams                              // the last look of it that could not read all

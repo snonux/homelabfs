@@ -100,22 +100,31 @@ func (n *Node) follows(ctx context.Context, etcd ActivationReader, c AuthorityCh
 			return fmt.Errorf("%w: volume %v: state %d", ErrPromiseStartup, v.Volume, st)
 		}
 	}
+	// Before the promise is asked, as that can be one of a takeover in which the disk was lost: then this node is never installed here.
+	if t.opens(a, c.Hash, n.repl.local.Node) {
+		if err := n.opensOwn(ctx, a); err != nil {
+			return fmt.Errorf("normalnode: the first frame on a new disk: %w", err)
+		}
+		t.opened = c.Hash
+	}
 	// The promise of a later attempt closed it. A try that cannot end well is none, as each one throws away the look at this disk that runs, and then a
 	// takeover never gets one. A node that answered does not come here (refuseStoppedGates), but one on a new disk has the promise alone (disk-fill).
 	if err := n.promises.Shut(a); err != nil {
 		return err
 	}
-	if t.neverServed(a) {
-		if err := n.opensUnserved(ctx, a); err != nil {
-			return fmt.Errorf("normalnode: the first frame of the partner on a new disk: %w", err)
-		}
-	}
 	return n.repl.installOwn(ctx, a)
 }
 
-// opensUnserved gives this node a frame of its own under a, as the launch that a names had before the commit: the next takeover wants to name one (C2),
-// and the promise too. A launch on this disk that wrote one before is enough. Its join record is there.
-func (n *Node) opensUnserved(ctx context.Context, a record.NormalAuthority) error {
+// opens says whether this start has to give this node a frame of its own under a by itself. disk-fill brings all that the others have of it, and that
+// can be nothing: of the partner of an authority that never served, whose launch wrote one before the commit, and of the third node if the disk was lost
+// in a takeover before anybody had a copy. No round of the catch-up begins for either of the two (else Config.Opens does it).
+func (t *takeoverStart) opens(a record.NormalAuthority, hash record.Hash, self record.UUID) bool {
+	return t.opened != hash && (t.neverServed(a) || onlyCopiesUnder(a, self) && len(t.filled[hex.EncodeToString(hash[:])]) > 0)
+}
+
+// opensOwn writes that frame, if no launch on this disk has one: the next takeover wants to name one (C2), and the promise too. The join record of this
+// launch is there. The frame says nothing, and gives no right.
+func (n *Node) opensOwn(ctx context.Context, a record.NormalAuthority) error {
 	if n.repl.roles == nil || n.journal == nil {
 		return nil
 	}
@@ -123,9 +132,6 @@ func (n *Node) opensUnserved(ctx context.Context, a record.NormalAuthority) erro
 	shared, ok := roles.Journals.(interface{ Shared() *SharedJournals })
 	if !ok {
 		return errors.New("the journals of this node are not shared with its catch-up")
-	}
-	if c := n.catchUp.Load(); c != nil {
-		defer c.begins()()
 	}
 	had, err := EarlierStreams(ctx, n.journal, a, self.Node, roles.Journal)
 	if err != nil {
@@ -138,6 +144,9 @@ func (n *Node) opensUnserved(ctx context.Context, a record.NormalAuthority) erro
 		case src != nil && src.Next() > 1:
 			return nil
 		}
+	}
+	if c := n.catchUp.Load(); c != nil {
+		defer c.begins()() // no look at this disk goes on beside it
 	}
 	return shared.Shared().begin(ctx, originStream(a, self.Node, roles.Journal), self)
 }

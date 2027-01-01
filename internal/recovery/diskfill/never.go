@@ -53,6 +53,7 @@ func (w *walk) prepared() error {
 			return nil
 		}
 	}
-	return refused("%s does not show that launch %s is over, which the authority of now names for it: the volume may have served since that picture. Start the sequencer's guest and daemon again, "+
-		"wait until it follows the authority, and take a new picture", nameA, s.Incarnation)
+	return refused("%s shows no work, and not that launch %s is over, which the authority of now names for it: the volume may have served since that picture. First make a new picture of the sequencer as it is, and give this "+
+		"again. If it says then that the volume served, take it over at the sequencer (takeover-start --owner-stays), and do not start that again. Only if it says this once more: start the sequencer's guest and daemon "+
+		"again, wait until it follows the authority, and take one more picture", nameA, s.Incarnation)
 }

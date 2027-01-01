@@ -169,24 +169,38 @@ C led a takeover, and its disk is gone for good before `FINISHED`. Nobody serves
 | 2 | If A's guest is off (the takeover had it stopped, or A was the dead node): start it with the grant, as in section 3, and then its daemon, with its own disk | A's daemon answers `replication-lag`. That nobody serves is right |
 | 3 | Step 2 of the table above: new datasets for C | `DIR` has `node.json` and the empty `normal-journal` |
 | 4 | Pictures of B first and then of A, both from behind step 1. `disk-fill ... --new-disk` | *The takeover ID was under way*, for each one that A or B answered: write the IDs down. None: the takeover came no further than `D2` |
-| | It says that this node is *A or B of the volume now*, or `takeover-plan` at B names the lost C as the partner: the takeover came to its commit. Go on with the table below. It says *came to its I2* or *is no report*, or names a frame of this node's journal that is nowhere: once more with new pictures, of B first. The same again: **stop and report.** No command opens this volume again; what is left is a [restore of a snapshot set](../../spec/Backup-policy/07-recovery-bundle.md) | nothing was written |
+| | `takeover-plan` at B names the lost C as the partner, or `disk-fill` says *has to be that of node …* or *from before a takeover*, or step 6 is refused by `SUCCESSOR_ACTIVE`: the takeover came to its commit. Go on with the table below. It says *came to its I2* or *is no report*, or names a frame of this node's journal that is nowhere: once more with new pictures, of B first. The same again: **stop and report.** No command opens this volume again. What is left are the files of a set that was packed and sealed before, in a new volume ([how](#the-volume-stays-closed)) | nothing was written |
 | 5 | The same with `--confirm`, then start C's daemon and give `takeover-floors` there, as in step 4 above | *each guest of the allowlist has a floor at this node* |
 | 6 | At C: the `takeover-start` of section 3 with `--stops-recorded`. It is refused with `ATTEMPT_LIVE` and the ID of the attempt that has the volume: again with `--supersede` and **that ID alone**, also if step 4 printed more (another one is refused by `NAMED_ATTEMPT_NOT_LIVE`) | a new attempt. It asks for approvals of its own: **never use those of the lost one.** A's guest runs again, so it asks for its stop |
 | 7 | Wait for `FINISHED` | every confirmed write is at C. Go on with step 6 of the table above for A, but A keeps its disk: [`takeover-base`](../../spec/Takeover/21-a-node-that-comes-back.md#the-return) without `--new-disk` |
 
 ### The disk of C is lost behind the commit
 
-The takeover came to `I4`, `I5` or `V1`, and C's disk is gone. B is the sequencer now, C its partner and A the third node ([why](../../spec/Takeover/24-a-new-disk.md#behind-the-commit)). **Did B serve?** If a client was served since, or B's status says that it serves, do not touch B: section 5 at B (`--owner-stays`), and then C is the third node. Else:
+The takeover came to `I4`, `I5` or `V1`, and C's disk is gone. B is the sequencer now, C its partner and A the third node ([why](../../spec/Takeover/24-a-new-disk.md#behind-the-commit)). **B is not started again before step 5 allows it:** if a client was served, B's running launch is the only way on. With transactions: section 5 at B (`--owner-stays`), and no fill.
 
 | Step | Do | Must show |
 |---|---|---|
-| 1 | C's guest ends, and the broker records that. A's guest starts with the grant and then its daemon, on its own disk as it is | A's daemon runs, and serves nobody. It goes first: it has the word of B's launches that B waits for |
-| 2 | B's guest ends, recorded, and starts again with the grant; then its daemon | `replication-lag` at B: it is under the new authority. It serves nobody |
-| 3 | At B: `homelabfs takeover-base --config FILE --volume UUID`. Copy both files to A, beside its authority file, and start A's daemon again | A is under the new authority too |
-| 4 | Step 2 of the first table: new datasets for C | `DIR` has `node.json` and the empty `normal-journal` |
-| 5 | Pictures of A first and then of B, both from behind step 3. At C `disk-fill --config FILE --a PICTURE-OF-B --b PICTURE-OF-A --new-disk` | *Nobody was ever served under this authority*. *Shows that the volume served*: **stop and report**, B ran and ended behind a write. *May have served since that picture*: step 2 was not done, or the picture is from before it |
-| 6 | The same with `--confirm`, then start C's guest and daemon, and `takeover-floors` there with all three up | *each guest of the allowlist has a floor at this node* |
-| 7 | At C: `takeover-start --cold` with B as the lost node, as in section 3 | `FINISHED`, and every confirmed write is at C. `SUCCESSOR_ACTIVE`: C was filled under the old authority; begin again with step 1, with new datasets for C |
+| 1 | C's guest ends, and the broker records that. A's guest starts with the grant and then its daemon, on its own disk as it is | A's daemon runs, and serves nobody. It has the word of B's launches that B waits for |
+| 2 | `replication-lag` at B. *B is still under the old authority:* nobody was served, go to step 6. *Under the new one:* `homelabfs takeover-base --config FILE --volume UUID` at B, both files to A beside its authority file, and A's daemon again | A is under the new authority too |
+| 3 | C's guest starts with the grant, its daemon not. Step 2 of the first table: new datasets for C | `DIR` has `node.json` and the empty `normal-journal` |
+| 4 | Pictures of A first and then of B. At C `disk-fill --config FILE --a PICTURE-OF-B --b PICTURE-OF-A --new-disk`, without `--confirm` | a refusal, and nothing written |
+| 5 | It says *shows that the volume served*: section 5 at B (`takeover-start --owner-stays`), then C comes back as the third node, steps 6 to 9 of the first table. **The rest of this table is not for you** | It says *may have served since that picture*: go on. Anything else: stop and report |
+| 6 | B's guest ends, recorded, and starts again with the grant; then its daemon. If step 2 was left out: its `takeover-base` now, and A | A and B are under the new authority. Both serve nobody |
+| 7 | If step 3 was left out, do it now. New pictures of A and then of B, both from behind step 6. `disk-fill` as in step 4 | *Nobody was ever served under this authority* |
+| 8 | The same with `--confirm`, then start C's daemon, and `takeover-floors` there with all three up | *each guest of the allowlist has a floor at this node* |
+| 9 | At C: `takeover-start --cold` with B as the lost node, as in section 3 | `FINISHED`, and every confirmed write is at C. `SUCCESSOR_ACTIVE`: C was filled under the old authority; begin again with step 6, with new datasets for C |
+
+### The volume stays closed
+
+B served, C's disk is gone, and B's launch ended before `--owner-stays` was given. Each command refuses, also the rollback. Only files come back, and only from a set that was packed and sealed **before** the loss. So on a run that may end like this, do step 1 right after each capture.
+
+| Step | Do | Must show |
+|---|---|---|
+| 1 | *Before any loss:* `homelabfs snapshot pack` at all three nodes, with `--papers` at the sequencer, and `homelabfs snapshot seal` ([how](../../spec/Backup-policy/06-pack-and-seal.md#use)). Keep the sealed set off the nodes | a sealed set of three parts |
+| 2 | End the daemons of A and B for good. Keep their disks | nobody serves |
+| 3 | `homelabfs snapshot files --set-dir SET --signer HEX --out OUT` ([how](../../spec/Backup-policy/07-recovery-bundle.md)) | the files of the set, and `files.jsonl` |
+| 4 | A new volume by section 2, with a new cluster, volume and node IDs and new control directories. Its broker needs a new store if it ever stopped one of these guests | it serves, and is empty |
+| 5 | Mount it, copy the files in, compare with `files.jsonl`, then move the clients | what was written behind the set is lost. Report it |
 
 ## Limits and stop rules
 
