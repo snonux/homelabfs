@@ -2,7 +2,7 @@
 
 > **Summary (not normative; the text below decides).** What: the independent review of "A volume can be taken over more than 16 times, and
 > old bases go". When: before work on `successor_over.go`, on the files beside the authority file, or on any bound that counts takeovers.
-> Sections: Findings, Cured by the author, Can a base go that somebody needs, The epoch rule, Other questions, What ran, Not checked, Second look.
+> Sections: Findings, Cured by the author, Can a base go that somebody needs, The epoch rule, Other questions, What ran, Not checked, Second look, The rollback behind many takeovers.
 
 Review of 2027-01-02 of a2d99ef87 and 49f654e34, on aff7ecd94. Report and tests only, no product code changed. The tests are in
 `internal/normalnode/review_ad5_over_test.go`. Four were red and hold what should be; the fifth only measures.
@@ -96,3 +96,35 @@ Ran: the new test (red), and `TestReviewOver*` of `internal/normalnode` (green).
 
 **Cured by the author:** 7, `Store.TakesAttempt`: room for the 4 answers of an attempt is asked only while this node answered none against the authority
 and stopped for none; from then on only a full store blocks. 8: part 21 is corrected.
+
+## The rollback behind many takeovers
+
+Review of 1f5c57505 on 093f80e8c, the cure of finding 2. **PASS with one condition: finding 9 before this goes to `main`.** 767 authorities go through each
+step that I followed, and a takeover still takes no more than 32. Tests: `TestReviewMany*` in `internal/coord`, `internal/recovery/rollback` and its
+`olddir`, in files `review_or3_many_test.go`. Three are red and hold what should be, two are green.
+
+| # | Severity | Finding | Due | Cure |
+| --- | --- | --- | --- | --- |
+| 9 | **Medium** (far from the lab's sizes) | **`L2` goes through and `L7` never does, beside a policy of more than about 1,009,000 bytes.** The etcd client sends at most 1 MiB + 64 KiB (`MaxCallSendMsgSize` in `etcd.go`). `L7` now sends the policy and two values of 51 KB, `L2` only one. With 2,781 volumes in the policy and 767 predecessors `L7` had 1,140,382 bytes of 1,114,112. It says `ErrUnavailable`, "call it again", each time. The old disks are shut by then. The hold refuses a smaller policy, and a rollback that supersedes this one meets the same. Before this change the values were 8 KiB at most, and everything fitted. `TestReviewManyCommitFitsWhereTheBeginningDid`, a real etcd: red | **before `main`** | Let the client send 1 MiB + 256 KiB, which is still below the 1.5 MiB of etcd |
+| 10 | Low | **Three disks can have more than 767, and now nobody says so before.** The build compares one disk (513). A plan takes the union of all. An attempt that ended between its two stores leaves its authority on one disk only. With 256 in common and 256 of its own on each disk there are 1,025, and the plan refuses, with no way out. That needs hundreds of attempts that ended at just that point; where both nodes of the pair stored, it is nearly impossible. So the old warning is no loss as it was. But "**a rollback ends them all**" in part 21 promises more than the code. `TestReviewManyThreeDisksWithinTheirBounds`: red | the text with this change; the rest when such a volume is in sight | Say in part 21 and at `MaxRolledBack` that 767 is for all disks together and one disk can have 513. Warn in the plan of a takeover only from some 400 on |
+| 11 | Low | **An order can be too large before there are 767.** It has every predecessor whole, in base64 twice, and takes 64 MiB. A restored authority begins with up to 768 fences, and each takeover of it keeps them. Behind 512 more with 6 fences each (3,840, and 4,032 are allowed) an order has 67,571,470 bytes. With 4 each the plan went through. It is refused in the plan, so nothing is shut, but that volume has no way back. `TestReviewManySecondRollbackFitsAnOrder`: red | with 10 | Raise `maxPaper` to the 256 MiB that a node takes for the same record (`maxStartBytes`) |
+| 12 | Low | **`rollback-retire` opens the whole promise store three times for each predecessor.** With 767 of them and 512 promises the first call took 38 s and a repeat 12 s, on a RAM disk. Each opening also syncs its directories, so a slow disk takes longer. It has no time limit, and a stop in between is safe | no hurry | Open the store once for each recovery generation |
+| 13 | Low, text | `docs/spec/Coordination.md` still says "a reservation or activation value at most 8 KiB" and, of the values of a rollback, "at most 8 KiB". The activation and `committed` can have 64 KiB | with 9 | Correct both, and the sum |
+
+## What I followed for it
+
+- **Sizes in etcd.** 767 hashes are 51 KB in the attempt, the activation and `committed`, each below its 64 KiB, also with 32 superseded names. The record of the loss
+  in etcd names no predecessor. They add no compare and no write, so the 128 operations stay as they were. A reply takes 2 MiB, which is enough for `L7`'s read.
+- **The record of the loss** (kind 19) takes 4,096 predecessors, and a frame 8 MiB. The plan makes it once before `L2`. The retirement keeps only its hash.
+- **The start** reads and checks the record once for each launch, and holds only the hashes afterwards.
+- **The next takeover** has one predecessor, the restored authority. The line in the kept activation begins anew with it, and so does the count of files on the new disks.
+- **A second rollback** names what the new directories have, and begins with the fences of those alone. They do not add up from one rollback to the next.
+- **An ordinary takeover:** `Reserve`, and the reader of its stored attempt, still refuse 33 (`TestReviewManyATakeoverHasNoMoreThanBefore`, green). The reader of an activation
+  cannot tell who wrote it and takes up to 768 from both. Only `Activate` writes one of a takeover, from an attempt of at most 32.
+- **The first authority** is registered with 32 as before. A restored one never goes that way.
+- **An older build** refuses such an activation as invalid: it starts nothing and gives no right. An older daemon among the three new ones is seen only behind `L7`,
+  where it waits until it is upgraded. The design says that no node may go back; it should also say that all three need the new build before `L2`.
+- **The two bounds that the build compares** are right for one disk, see finding 10.
+
+Ran: the tests above, one at a time. **Not checked:** real daemons and VMs, a race run, FreeBSD at run time, the time of a start with a record of tens of MiB,
+and the author's tests, which I did not repeat.
