@@ -107,22 +107,23 @@ func (m *LabMount) over(ctx context.Context, cred fsapi.Cred, q fsapi.Command) f
 	r := m.once(ctx, cred, q, &d)
 	if d.operation.Valid() {
 		defer m.client.open.Add(-1)
-		return m.settled(cred, q, &d)
+		return m.settled(ctx, cred, q, &d)
 	}
 	// A refusal that met the change of the authority may be about that alone. It had no effect either way.
-	if after, ok := m.client.repl.installedHash(); r.Code != fsapi.OK && r.Code != fsapi.IO && (!ok || after != before) {
+	// So may one of a node that leads now: it takes no client, but its export passes their calls on soon.
+	if after, ok := m.client.repl.installedHash(); r.Code != fsapi.OK && r.Code != fsapi.IO && (!ok || after != before || m.Leads()) {
 		return failed(fsapi.Unavailable)
 	}
 	return r
 }
 
 // settled waits until the change of d is known.
-func (m *LabMount) settled(cred fsapi.Cred, q fsapi.Command, d *doubt) fsapi.Result {
+func (m *LabMount) settled(ctx context.Context, cred fsapi.Cred, q fsapi.Command, d *doubt) fsapi.Result {
 	for {
 		if r, known := m.becameOf(cred, q, d); known {
 			return r
 		}
-		if !m.pauses() {
+		if m.leaves(ctx) || !m.pauses() {
 			return failed(fsapi.IO)
 		}
 	}
@@ -240,9 +241,10 @@ func (m *LabMount) syncs(ctx context.Context, cred fsapi.Cred, q fsapi.Command) 
 		case r.Code == fsapi.OK, same && (r.Code == fsapi.NotFound || r.Code == fsapi.Stale || r.Code == fsapi.Invalid):
 			return r
 		case d.lost:
+			m.Lost() // also if nobody waits for the answer
 			return failed(fsapi.IO)
 		}
-		if !m.pauses() {
+		if m.leaves(ctx) || !m.pauses() {
 			return failed(fsapi.IO)
 		}
 	}

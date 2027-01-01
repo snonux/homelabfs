@@ -220,7 +220,9 @@ func (l *LabRelay) rebind() bool {
 	}
 	var next *carrierLink
 	if l.client.partner {
-		next, err = l.anyone(a, l.link)
+		if next, err = l.anyone(a, l.link); err != nil && l.client.carrier.lab.live(l.link) {
+			next, err = l.anyone(a, nil) // its node said that it does not serve, and it may since: nobody else is there
+		}
 	} else if next, err = l.client.carrier.lab.toC(a); err == nil && next.header.Receiver == l.link.header.Receiver {
 		return false
 	}

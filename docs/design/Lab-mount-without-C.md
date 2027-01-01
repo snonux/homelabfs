@@ -23,7 +23,7 @@ writes of its own. B already is a possible origin: it can write since the distri
 - C or B, whichever said first that it serves; C if both do. Each says so to A on every new session. A then stays with that node until
   that session ends or the node says that it serves no more. C takes them back only after that.
 - A's log says `the calls of this node's clients go to another node`, with the node, and each time that it changes. If none of the two takes calls it says
-  so once, `status` says `BLOCKED`, and the clients wait (`NFS3ERR_JUKEBOX`).
+  so once, `status` says `BLOCKED`, and A closes the connection of each client that asks. A hard mount connects again and waits.
 - Behind a takeover the sequencer has one partner, and only that one.
 - B serves its first client once C has given the root its mode.
 
@@ -32,8 +32,8 @@ writes of its own. B already is a possible origin: it can write since the distri
 | The call | What its client sees |
 | --- | --- |
 | It changes nothing (GETATTR, LOOKUP, ACCESS, READLINK, READ, READDIR, READDIRPLUS, FSSTAT, FSINFO, PATHCONF, COMMIT) | The other node answers it |
-| A change, and A has had no request for it from that node | The other node does it. The first one begins none for a call whose session has ended |
-| A change that A was asked for | `NFS3ERR_IO`: in doubt. It is not repeated. It was done whole or not at all |
+| A change, and A has had no request at all from that node since | The other node does it. The first one begins none for a call whose session has ended |
+| Any other change, also if that request was one of the node's own clients | `NFS3ERR_IO`: in doubt. It is not repeated. It was done whole or not at all |
 
 So at most one call for each loss of a node gets an error at A. The clients of B see none. A change in doubt never takes effect behind a later one:
 either it holds the one slot that A gives at a time, and then nothing else is granted before it ends, or its request goes with the session.
@@ -46,8 +46,9 @@ write holds the slot most of its time. Then:
 
 - C has only lost its network: all go on by themselves once it is back.
 - A daemon that is **stopped** ends its write first, so the others go on at once.
-- C has lost its power: the clients at A and B wait, without an error, until an operator gives the volume a
-  [new partner set](../spec/Takeover/23-a-new-partner.md).
+- C has lost its power: writers at A and B wait until an operator ends that slot by a takeover ([a new partner](../spec/Takeover/23-a-new-partner.md)). Reads go on, at A
+  each behind the writers' tries of up to 5 s. One call of a client at A can get `NFS3ERR_IO` after 30 s: the one whose change was done and whose sync met the held
+  slot. B then leaves that call, as nobody waits for its answer.
 
 The same holds for B. `WAITING(slot-holder)` in A's log names the node.
 
@@ -67,5 +68,5 @@ restart of any NFS server.
 ## Tests
 
 With real daemons: `TestClientsGoOnWithoutTheNodeOfTheirCalls` (B or C stops), `TestCStopsWithinWrites`, `TestCIsCutOffWithinWrites`,
-`TestTheMountAtBGoesOnWhenBLeads`, `TestClientsGoOnBesideTransactions`. In the simulator: `lab_mount_partner_test.go` in
-`internal/normalnode`. With a Linux client in VMs, and a power cut of C: `TestLabMountWithoutCThreeVMs`.
+`TestTheMountAtBGoesOnWhenBLeads`, `TestClientsGoOnBesideTransactions`, and those of the independent review, `TestReviewPartner*`, here and in the simulator. In the simulator: `lab_mount_partner_test.go` in
+`internal/normalnode`. With a Linux client in VMs, and a power cut of C: `TestLabMountWithoutCThreeVMs`, passed 2027-01-01: the clients at A and B had their next round of file work 29 s behind it, without an error.

@@ -173,14 +173,47 @@ func (c *Client) sessionNow() (record.UUID, bool) {
 	return h.Session, err == nil
 }
 
-// relayedOn is the key of the session on which A passed a call on, in the context of that call.
+// relayedOn is the key of a *relayedCall, in the context of a call that A passed on.
 type relayedOn struct{}
+
+type relayedCall struct {
+	session fsapi.UUID // on which A passed it on
+	left    atomic.Bool
+}
+
+// relayed is the session on which A passed on the call of ctx, if it did.
+func relayed(ctx context.Context) (session fsapi.UUID, ok bool) {
+	if call, _ := ctx.Value(relayedOn{}).(*relayedCall); call != nil {
+		return call.session, true
+	}
+	return session, false
+}
+
+// leaves says, with LabPartner, that nobody waits for the answer of the call of ctx any more: A passed it on on a session that has ended, and told
+// its client IO. One worker runs all that A passes on (labRoute.serve), so such a call must not wait for a slot or an outcome that may come only
+// with a takeover. The next ones, on a new session, would wait behind it.
+func (m *LabMount) leaves(ctx context.Context) bool {
+	call, _ := ctx.Value(relayedOn{}).(*relayedCall)
+	if call == nil || !m.client.partner {
+		return false
+	}
+	if !call.left.Load() && !m.client.repl.auth.Ready(call.session) {
+		call.left.Store(true)
+	}
+	return call.left.Load()
+}
+
+// left says that a wait of the call of ctx ended by leaves.
+func left(ctx context.Context) bool {
+	call, _ := ctx.Value(relayedOn{}).(*relayedCall)
+	return call != nil && call.left.Load()
+}
 
 // answer runs a call that A passed on, on that session. Once it has ended, A's client was told IO. It may have written the same
 // file again since, through another node, so the call begins no change any more (Client.sendOnce).
 func (m *LabMount) answer(session fsapi.UUID, record []byte) []byte {
 	if server := m.server.Load(); server != nil {
-		return (*server)(context.WithValue(context.WithoutCancel(m.client.ctx), relayedOn{}, session), record)
+		return (*server)(context.WithValue(context.WithoutCancel(m.client.ctx), relayedOn{}, &relayedCall{session: session}), record)
 	}
 	return nil // not listening yet: A's client connects again
 }
@@ -407,13 +440,13 @@ const (
 // change runs one mutation. With retirement one that A refused for now is asked again for a
 // while: Unavailable says that it had no effect, and a refused request leaves nothing behind.
 func (m *LabMount) change(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fsapi.Result {
-	only, passed := ctx.Value(relayedOn{}).(fsapi.UUID)
+	only, passed := relayed(ctx)
 	for end := time.Now().Add(mountRoomWait); ; {
 		r := m.changeOnce(ctx, cred, q)
 		if passed && !m.client.repl.auth.Ready(only) {
 			return r // no other try can begin it
 		}
-		if r.Code != fsapi.Unavailable || !m.client.forgets || m.Failed() || !time.Now().Before(end) {
+		if r.Code != fsapi.Unavailable || !m.client.forgets || m.Failed() || m.ended() || !time.Now().Before(end) {
 			return r
 		}
 		select {
@@ -444,7 +477,11 @@ func (m *LabMount) changeOnce(ctx context.Context, cred fsapi.Cred, q fsapi.Comm
 	case fsapi.OK:
 		m.changes++
 	case fsapi.IO: // it may have taken effect
-		m.end()
+		if left(ctx) {
+			m.changes++ // so the next sync covers it
+		} else {
+			m.end()
+		}
 	}
 	return r
 }
@@ -459,7 +496,16 @@ func (m *LabMount) sync(ctx context.Context, cred fsapi.Cred, q fsapi.Command) f
 	if err := checkSync(q); err != nil {
 		return failed(err)
 	}
-	m.barrier.Lock()
+	for !m.barrier.TryLock() {
+		if m.leaves(ctx) {
+			return failed(fsapi.IO)
+		}
+		if _, passed := relayed(ctx); !passed || !m.client.partner {
+			m.barrier.Lock()
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
 	defer m.barrier.Unlock()
 	m.mu.Lock()
 	seen := m.changes
@@ -478,7 +524,9 @@ func (m *LabMount) sync(ctx context.Context, cred fsapi.Cred, q fsapi.Command) f
 	case fsapi.NotFound, fsapi.Stale, fsapi.Invalid:
 		return r // about the object: no barrier was sent
 	default:
-		m.Lost()
+		if !left(ctx) {
+			m.Lost()
+		}
 		return failed(fsapi.IO)
 	}
 	m.mu.Lock()
@@ -497,7 +545,7 @@ func (m *LabMount) run(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fs
 // once is one command of the client path. An admitted one is never left.
 func (m *LabMount) once(ctx context.Context, cred fsapi.Cred, q fsapi.Command, d *doubt) fsapi.Result {
 	r := fsapi.NewRequest(cred)
-	only, _ := ctx.Value(relayedOn{}).(fsapi.UUID)
+	only, _ := relayed(ctx)
 	if err := m.client.admit(ctx, r, q, clientJob{clientCall: clientCall{doubt: d, only: only}}); err != nil {
 		return failed(err)
 	}

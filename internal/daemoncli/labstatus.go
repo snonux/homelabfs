@@ -133,8 +133,8 @@ func (l *labNFS) observation(ctx context.Context) (admin.NFS, error) {
 }
 
 // volume is the volume as status shows it. There is none before the authority is installed:
-// authority-first takes only a node that has none. B has a copy and serves nobody, so it
-// shows none either.
+// authority-first takes only a node that has none. B has a copy, and serves nobody
+// without all_origin_nfs_lab_partner, so it shows none either then.
 func (l *labNFS) volume(client *normalnode.Client) (admin.VolumeStatus, bool) {
 	at, err := client.LabPosition()
 	state := labState(l.facts.state.Load())

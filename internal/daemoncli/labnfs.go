@@ -418,7 +418,7 @@ func (l *labNFS) turns(ctx context.Context, m *normalnode.LabMount) error {
 	m.Quit()
 	err := errors.Join(server.Close(), l.auth.Revoke(ctx))
 	end := <-served
-	served <- end // close reads it too
+	served <- end // close may wait for it too
 	if err = errors.Join(err, end); err != nil {
 		return err
 	}
@@ -452,7 +452,7 @@ func (l *labNFS) close() error {
 	}
 	l.mu.Lock()
 	l.closed = true
-	server, mount := l.server, l.mounted
+	server, served, mount := l.server, l.served, l.mounted
 	l.mu.Unlock()
 	if server == nil {
 		return nil
@@ -464,7 +464,10 @@ func (l *labNFS) close() error {
 			defer time.AfterFunc(labStopWait, mount.Quit).Stop()
 		}
 	}
-	err := errors.Join(server.Close(), l.auth.Revoke(context.Background()), <-l.served)
+	err := errors.Join(server.Close(), l.auth.Revoke(context.Background()))
+	end := <-served
+	served <- end // turns may wait for it too
+	err = errors.Join(err, end)
 	if err != nil {
 		return fmt.Errorf("lab NFS export: %w", err)
 	}
