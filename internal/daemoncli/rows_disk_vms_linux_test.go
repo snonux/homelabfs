@@ -164,7 +164,14 @@ func (x *takeoverVMs) endsWhole(first coord.Observation) {
 	type journal struct{ origin, name string }
 	frames := func(m int, tree string) map[journal]map[uint64]string {
 		got := map[journal]map[uint64]string{}
-		for line := range strings.Lines(string(x.on(m, nil, "find "+x.dir+"/control/normal-journal/"+tree+" -name 's*.hfsn' -exec sha256 -r {} +"))) {
+		sums := "find " + x.dir + "/control/normal-journal/" + tree + " -name 's*.hfsn' -exec sha256 -r {} +"
+		out, err := x.try(m, nil, sums)
+		if err != nil { // once sha256 could not read one of 11000 files, that was whole on all three disks (2027-01-01): "Invalid argument"
+			said := err.Error()
+			t.Logf("once more: %s", said[max(0, len(said)-1000):])
+			out = x.on(m, nil, sums)
+		}
+		for line := range strings.Lines(string(out)) {
 			sum, file, _ := strings.Cut(strings.TrimSpace(line), " ")
 			parts := strings.Split(file, "/")
 			number, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimPrefix(parts[len(parts)-1], "s"), ".hfsn"), 10, 64)
