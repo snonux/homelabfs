@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -83,4 +84,36 @@ func OrdersLaunches(ctx context.Context, disk vfs.Discovery) (bool, error) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// FilledAttempts are the takeovers that the marks of disk-fill in the control directory dir name, by the hash in hex of the authority that they
+// were against. Another node answered them, and this one may have done so on a disk that is gone.
+func FilledAttempts(dir string) (map[string][]fsapi.UUID, error) {
+	out := map[string][]fsapi.UUID{}
+	for _, name := range []string{FillBegunName, FillDoneName} {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		var m struct {
+			Authority string   `json:"authority"`
+			Attempts  []string `json:"attempts"`
+		}
+		if err == nil {
+			err = json.Unmarshal(raw, &m)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		for _, text := range m.Attempts {
+			id, err := fsapi.ParseUUID(text)
+			if err != nil {
+				return nil, fmt.Errorf("%s: attempt %q: %w", name, text, err)
+			}
+			if !slices.Contains(out[m.Authority], id) {
+				out[m.Authority] = append(out[m.Authority], id)
+			}
+		}
+	}
+	return out, nil
 }

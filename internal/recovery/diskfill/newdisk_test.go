@@ -86,7 +86,6 @@ func TestWhatANewDiskDoesNotGet(t *testing.T) {
 		"an ordinary fill began": {func(w *world, in *Input) {
 			w.put("older", cluster.FillBegunName, []byte(`{"format":"homelabfs.disk-fill/1"}`))
 		}, "no new disk"},
-		"A answered a takeover":    {func(w *world, in *Input) { w.answered("a", nodeA, w.hash) }, "may have answered it on the disk that is gone"},
 		"a floor is here":          {func(w *world, in *Input) { w.put("older", "fence-floor-v1/x", nil) }, "no new disk"},
 		"an activation is here":    {func(w *world, in *Input) { w.put("older", "authority.activation", nil) }, "no new disk"},
 		"a book is here":           {func(w *world, in *Input) { w.put("older", "snapshot-records.log", nil) }, "no new disk"},

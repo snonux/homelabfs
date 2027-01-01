@@ -99,15 +99,17 @@ func runDiskFill(ctx context.Context, args []string, output, stderr io.Writer) (
 		return fmt.Errorf("the fill did not end, and this node does not start on this disk until it did. Give the same command again: %w", err)
 	}
 	next, keep := "Start replication, and bring this node back by takeover-start --stops-recorded.", "Keep the other disks of this node, and never start it on one of them again."
-	if p.Successor {
-		next = "Start replication. This node follows the other two then, without a takeover."
+	const began = " But if a takeover that this node led was under way, nobody serves, and it takes takeover-start --stops-recorded here to go on."
+	follows := p.Successor && len(p.Attempts) == 0 && p.Promise == "" // else the other two are stopped
+	if follows {
+		next = "Start replication. This node follows the other two then, without a takeover." + began
 	}
 	if v.newDisk {
 		next = "Start replication. Once all three nodes run, give takeover-floors here: without it this node can be of no takeover. Then bring this node back by takeover-start --stops-recorded. " +
-			"If that says ATTEMPT_LIVE, an attempt of the disk that is gone is still open: name it by --supersede. From then on never give up this disk too."
+			"If that says ATTEMPT_LIVE, an attempt of the disk that is gone is still open: name that one by --supersede, and no other."
 		keep = "If the old disk turns up again, never start this node on it."
-		if p.Successor {
-			next = "Start replication. This node follows the other two then, without a takeover. Once all three nodes run, give takeover-floors here: without it this node can be of no takeover."
+		if follows {
+			next = "Start replication. This node follows the other two then, without a takeover. Once all three nodes run, give takeover-floors here: without it this node can be of no takeover." + began
 		}
 	}
 	_, err = fmt.Fprintf(output, "Everything is there that these disks can show. %s\n%s\n", next, keep)
@@ -126,6 +128,12 @@ func printDiskFill(output io.Writer, p diskfill.Plan, self fsapi.UUID) (err erro
 	}
 	for _, name := range p.Files {
 		say("The new disk gets %s from the disk of A.", name)
+	}
+	for _, id := range p.Attempts {
+		say("The takeover %s was under way, and this node may have answered it on the disk that is gone. It cannot go on. The next takeover-start here gives up the last one: it names that by ATTEMPT_LIVE, and then wants it by --supersede.", id)
+	}
+	if p.Promise != "" {
+		say("This disk gets the promise that the others gave for it, %s.", p.Promise)
 	}
 	for _, j := range p.Journals {
 		what := "its copy of the journal " + j.Stream.Journal.String() + " of node " + j.Stream.Origin.String()

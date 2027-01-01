@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/admin"
@@ -283,44 +284,59 @@ func TestTheFilesAloneAreNoDiskOfTheThirdNode(t *testing.T) {
 	})
 }
 
-// C loses its disk in the middle of an attempt of its own. Behind D2 nobody else answered it: the new disk names it by --supersede and goes on.
-// Behind D4 A and B have answered, and C may have: no new disk of C is filled under this authority, and nothing is written.
+// C loses its disk in the middle of an attempt of its own, behind each kind of step that A or B keep something of: nothing (D2), an answer, the promise,
+// C's report, its recovery. The new disk names the attempt by --supersede and goes on, also when that one is lost as well. From I2 on etcd may have
+// the authority of the attempt already: no new disk of C is filled then, and nothing is written.
 func TestTheDiskIsLostInAnAttempt(t *testing.T) {
-	for _, step := range []string{"D2", "D4"} {
-		t.Run(step, func(t *testing.T) {
+	for _, steps := range [][]string{{"D2"}, {"D4"}, {"C1"}, {"C3", "S2"}, {"S5", "M3"}, {"M4"}, {"I1", "C2"}, {"I2"}, {"I4"}} {
+		t.Run(strings.Join(steps, " and "), func(t *testing.T) {
 			besideTheBarrier(t)
 			c := newColdLab(t)
 			l := c.sets()
+			l.want["of1"], l.want["of2"] = true, true
 			l.makes(4, 1, 2)
 			l.p.await("the copies", func() bool { return l.p.behind(2, 0) == 0 && l.p.behind(2, 1) == 0 })
 			c.goesDown(2)
-			dead := c.risesUntil(2, 42, step)
-			c.leads(2)
-			attempt := ""
-			l.p.await("the start", func() bool {
-				r, _, err := l.give(2, "takeover-start", append(c.named(), "--stops-recorded")...)
-				attempt = r.Attempt
-				return err == nil
-			})
-			l.p.await("the end of the controller's log", dead.Load)
-			c.goesDown(2)
-			l.losesDisk(2)
-			if err := os.Mkdir(filepath.Join(l.configs[2].ControlDir, "normal-journal"), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			b := l.diskOf(1)
-			out, err := l.fills(l.diskOf(0), b, "--new-disk", "--confirm")
-			if step == "D4" {
-				if !errors.Is(err, diskfill.ErrRefused) || !strings.Contains(err.Error(), "no new disk can say what") {
+			attempt, start := "", byte(42)
+			for _, step := range steps {
+				dead := c.risesUntil(2, start, step)
+				start++
+				c.leads(2)
+				next, stopped := l.lostIn(c, attempt, dead)
+				c.goesDown(2)
+				if stopped {
+					c.stopOne(0)
+				}
+				l.losesDisk(2)
+				if err := os.Mkdir(filepath.Join(l.configs[2].ControlDir, "normal-journal"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				b := l.diskOf(1)
+				out, err := l.fills(l.diskOf(0), b, "--new-disk", "--confirm")
+				if step == "I2" || step == "I4" {
+					if !errors.Is(err, diskfill.ErrRefused) || !strings.Contains(err.Error(), "came to its I2") {
+						t.Fatalf("%v\n%s", err, out)
+					}
+					if left, err := os.ReadDir(l.configs[2].ControlDir); err != nil || len(left) != 2 {
+						t.Fatalf("the refused fill left %v, %v", left, err)
+					}
+					return
+				}
+				if err != nil {
 					t.Fatalf("%v\n%s", err, out)
 				}
-				return
+				if step != "D2" && !strings.Contains(out, "The takeover "+next+" was under way") {
+					t.Errorf("the fill does not name the attempt %s:\n%s", next, out)
+				}
+				if attempt = next; stopped {
+					c.rises(0, start+100) // takeover-floors asks all three
+				}
+				if step != steps[len(steps)-1] {
+					continue
+				}
+				c.rises(2, start)
+				c.leads(2)
 			}
-			if err != nil {
-				t.Fatalf("%v\n%s", err, out)
-			}
-			c.rises(2, 43)
-			c.leads(2)
 			l.hasFloors(2, c.named())
 			l.p.await("the refusal that names the attempt", func() bool {
 				r, _, err := l.give(2, "takeover-start", append(c.named(), "--stops-recorded")...)
@@ -336,6 +352,39 @@ func TestTheDiskIsLostInAnAttempt(t *testing.T) {
 			if got := c.goesThroughIt(r.Attempt); got.State != "FINISHED" {
 				t.Fatalf("%+v", got)
 			}
+			l.follows(1)
+			c.pairServes()
+			l.makes(2, 2)
+			l.takes(0xb7)
 		})
 	}
+}
+
+// lostIn begins an attempt at C, behind the one that is lost already if there is one, and waits until dead says that its controller is. It approves
+// what that asks for, and says whether A was stopped.
+func (l *wholeLab) lostIn(c *coldLab, lost string, dead *atomic.Bool) (attempt string, stopped bool) {
+	l.t.Helper()
+	named := append(c.named(), "--stops-recorded")
+	if lost != "" {
+		named = append(named, "--supersede", lost)
+		l.p.await("the floors", func() bool {
+			_, _, err := l.give(2, "takeover-floors", "--volume", l.configs[2].VolumeID)
+			return err == nil
+		})
+	}
+	l.p.await("the start", func() bool {
+		r, _, err := l.give(2, "takeover-start", named...)
+		attempt = r.Attempt
+		return err == nil
+	})
+	done := map[int]bool{}
+	l.p.await("the end of the controller's log", func() bool {
+		if x := c.controller(2); x.Approval != nil && !done[int(x.Approval.Number)] {
+			done[int(x.Approval.Number)] = true
+			stopped = stopped || x.Approval.Stop
+			c.approves(x.Approval, attempt)
+		}
+		return dead.Load()
+	})
+	return attempt, stopped
 }

@@ -137,7 +137,7 @@ Stop and report if A or C ends between steps 3 and 5: [what is left then](../../
 
 ## 6. A node on a new disk
 
-The disk of a node is gone for good, and the node comes back under its old ID on a new, empty one ([Takeover part 24](../../spec/Takeover/24-a-new-disk.md)). Sections 1 and 2 hold, with the same blocks. In VMs: `tools/cloud/rows.sh NewDisk`.
+The disk of a node is gone for good, and the node comes back under its old ID on a new, empty one ([Takeover part 24](../../spec/Takeover/24-a-new-disk.md)). Sections 1 and 2 hold, with the same blocks. In VMs: `tools/cloud/rows.sh NewDisk NewDiskInATakeover`.
 
 **On the lab only the datasets inside of the guest are made anew.** The guest, its virtual disk and its datasets on the host stay, as the broker knows them by name: another one is [a new store of the broker](../../spec/Takeover/21-a-node-that-comes-back.md#a-lost-floor-and-a-new-key-of-the-broker). Destroy nothing but the two datasets that the sheet names (`control_dir` and its `normal-journal`), on a disposable volume of this run, and only once the evidence of the row before is saved.
 `DIR` is `control_dir`, `NODE` the ID of the node, as it was. Before step 2 take a last snapshot of the old datasets off the guest, as evidence; it is never mounted as a `control_dir` again.
@@ -146,7 +146,7 @@ The disk of a node is gone for good, and the node comes back under its old ID on
 
 | Step | Do | Must show |
 |---|---|---|
-| 1 | *C, the third node.* Its daemon and its guest end, and the broker records that. A and B run on | `takeover-plan` at B: C is neither A nor B. No takeover was ever begun at C: else [stop](../../spec/Takeover/24-a-new-disk.md#what-it-does-not-cover) |
+| 1 | *C, the third node.* Its daemon and its guest end, and the broker records that. A and B run on | `takeover-plan` at B: C is neither A nor B. No takeover is under way: else go by [the table below](#the-disk-of-c-is-lost-within-a-takeover) |
 | 2 | *New datasets,* in C's guest (started with the grant, its daemon not): destroy both and make them again with the same mount points, 0700, for the user of the daemon. `homelabfs node-init --control SOMEWHERE --node-id NODE`, and copy its `node.json` to `DIR`, with owner and mode | `DIR` has `node.json` and the empty `normal-journal`, nothing else |
 | 3 | Pictures of B first and then of A, `disk-fill ... --new-disk`, and again with `--confirm` ([how](../../design/Fill-an-older-disk.md#for-the-operator), step 3) | *Everything is there that these disks can show*. A certified frame is on none: make new pictures, of B first |
 | 4 | Start C's daemon, without `--ordered-formation-dir`. **At C: `homelabfs takeover-floors --config FILE --volume UUID`, while all three run,** without `--new-guests` | *each guest of the allowlist has a floor at this node* |
@@ -157,7 +157,22 @@ The disk of a node is gone for good, and the node comes back under its old ID on
 | 9 | There: `takeover-plan`, with the sequencer of now as the lost one | exit 0, no block. `NO_FLOOR` or `floor-lost`: step 8 was not done to its end |
 | 10 | Steps 10 and 11 of section 2 for its guest. Then steps 5 to 9 once more: the sequencer of now dies, here B, and the node that has just come back gives the command | it has every confirmed write, on its new disk, and the next node is back |
 
-Stop and report if a node that got a new disk says `disk-set-back` or `no-selected-slot`: it was the third node, and got the files of step 7 without the fill of step 3. Nothing was stopped. End its daemon, and begin again with step 2. Once a takeover was begun at C, its disk is not given up for another new one before that takeover is `FINISHED`.
+Stop and report if a node that got a new disk says `disk-set-back` or `no-selected-slot`: it was the third node, and got the files of step 7 without the fill of step 3. Nothing was stopped. End its daemon, and begin again with step 2. If C's disk is lost again before the takeover of step 5 is `FINISHED`, the next table is the way on.
+
+### The disk of C is lost within a takeover
+
+C led a takeover, and its disk is gone for good before `FINISHED`. Nobody serves then, and that takeover cannot go on. **First save** the last status of C, if somebody has it, and the three logs: the ID of the attempt and its last step are in them.
+
+| Step | Do | Must show |
+|---|---|---|
+| 1 | C's guest ends, and the broker records that. B's guest and daemon run on: do not touch them | `vm list`: C is off, B runs |
+| 2 | If A's guest is off (the takeover had it stopped, or A was the dead node): start it with the grant, as in section 3, and then its daemon, with its own disk | A's daemon answers `replication-lag`. That nobody serves is right |
+| 3 | Step 2 of the table above: new datasets for C | `DIR` has `node.json` and the empty `normal-journal` |
+| 4 | Pictures of B first and then of A, both from behind step 1. `disk-fill ... --new-disk` | *The takeover ID was under way*, for each one that A or B answered: write the IDs down. None: the takeover came no further than `D2` |
+| | It says *came to its I2*, *only a part of the report*, or *frame N of this node's journal … Behind it is the report*: once more with new pictures, of B first. The same again: **stop and report.** No command opens this volume again; what is left is a [restore of a snapshot set](../../spec/Backup-policy/07-recovery-bundle.md) | nothing was written |
+| 5 | The same with `--confirm`, then start C's daemon and give `takeover-floors` there, as in step 4 above | *each guest of the allowlist has a floor at this node* |
+| 6 | At C: the `takeover-start` of section 3 with `--stops-recorded`. It is refused with `ATTEMPT_LIVE` and the ID of the attempt that has the volume: again with `--supersede` and **that ID alone**, also if step 4 printed more (another one is refused by `NAMED_ATTEMPT_NOT_LIVE`) | a new attempt. It asks for approvals of its own: **never use those of the lost one.** A's guest runs again, so it asks for its stop |
+| 7 | Wait for `FINISHED` | every confirmed write is at C. Go on with step 6 of the table above for A, but A keeps its disk: [`takeover-base`](../../spec/Takeover/21-a-node-that-comes-back.md#the-return) without `--new-disk` |
 
 ## Limits and stop rules
 
