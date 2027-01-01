@@ -82,9 +82,10 @@ At the end, on the last commit:
 3. D3: trim and resync beside a takeover, the space of removed files with transactions, a lost disk. Others changed these on the day of this pass.
 4. D5: one history from three machines.
 5. The gates that the [notes](../todo-notes/mz3.md) name: build, vet, race, format, linters, both systems. The audit's own race run was not complete. Since then whole race runs exist ([Handoff state](../Handoff-state.md)), the last one on `44136171c`.
-6. The umask: `internal/normalnode` and `internal/daemoncli` were only searched for such tests, and the files found in `daemoncli` ran. `powercut` and `storagecrash` did not run.
+6. The umask: `internal/normalnode` and `internal/daemoncli` were only searched for such tests, and the files found in `daemoncli` ran. `powercut` and `storagecrash` did not run, `fsservice` and `replication/sequencer` not to their end.
 
 ## What ran
 
-Without `-race`, with umask 077: all packages of `internal/` but `normalnode`, `daemoncli`, `powercut` and `storagecrash`; the only failures were the tests above, repaired since. With both umasks: `internal/cluster` and the repaired tests. Besides: the named tests of `labrunner` and `normalnode`, `test_smoke_probe.py` and
+Without `-race`, with umask 077: all packages of `internal/` but `normalnode`, `daemoncli`, `powercut` and `storagecrash`. The only failed tests were those above, repaired since.
+**`fsservice` and `replication/sequencer` did not get to their end:** the run was cut off after 23 and 19 minutes, side by side on 4 CPUs, with no failed test and none that hung in `fsservice`; `sequencer` printed nothing. A search finds no test in them that needs a wide mode. With both umasks: `internal/cluster` and the repaired tests. Besides: the named tests of `labrunner` and `normalnode`, `test_smoke_probe.py` and
 `test_preserve_fixtures.py`. The rows in VMs were not run again; their results are in the [run sheet](../lab/Native-suite.md#8-rows-in-vms).
