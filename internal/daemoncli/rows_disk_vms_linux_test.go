@@ -250,8 +250,10 @@ func (x *takeoverVMs) pool(m int, state string) {
 // disk hangs.
 func (x *takeoverVMs) breaks(m int) {
 	x.t.Helper()
-	x.on(m, nil, "gnop configure -e 5 -r 100 -w 100 "+rowNop)
-	x.on(m, nil, "touch /"+rowPool()+"/broken >/dev/null 2>&1 </dev/null & true") // something to write, if the node has nothing
+	x.on(m, nil, "mkdir -p /"+rowPool()+"/broken && gnop configure -e 5 -r 100 -w 100 "+rowNop)
+	// Something to write, if the node has nothing. In a folder of its own: the call hangs with its folder locked, and behind the top of the pool
+	// all others would wait, also those to the clients' folders in memory.
+	x.on(m, nil, "touch /"+rowPool()+"/broken/$$ >/dev/null 2>&1 </dev/null & true")
 	x.pool(m, "SUSPENDED")
 	x.t.Logf("the disk of %s fails, and its pool stands still", x.names[m])
 }
