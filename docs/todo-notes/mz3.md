@@ -16,3 +16,4 @@ task database until 2026-12-27, oldest first. An older note can be outdated by a
 - **2026-12-14** see C3 in [common notes](common.md)
 - **2026-12-17** see C7 in [common notes](common.md)
 - **2026-12-23** see C1 in [common notes](common.md)
+- **2027-01-01** First pass over all findings on `7cfdb707b`: [result](../reviews/REVIEW-mz3-first-pass.md). The task stays open. New for `TODO.md`: a client's write at A itself (`9d5`, slice 3) and one history from VMs for the oracle (`jr3`). Eight more tests that depended on the umask are repaired. The audit tag (`nz3`) was not touched.

@@ -60,7 +60,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 - State: Started, large parts on `main`, off by default. Three daemons pass a restart, a rejoin with data and reads and writes in tests with real connections. With `all_origin_nfs_lab` three normal programs on one Linux machine serve the M1 test client in both directions, also after B stopped; three FreeBSD VMs do the same, so [the M1 plan](docs/design/Core-client-io.md#m1-for-one-disposable-volume) is done.
   A stock Linux kernel mounts the volume in VMs, and node C comes back with its data after a power cut under load, again and again, and ends the change that it had open, at whatever step ([Lab mount](docs/design/Lab-mount.md)). With retirement beside the mount the volume goes on after 63 or 255 changes, [for some thousands](docs/design/Lab-mount.md#a-volume-that-goes-on), also [with that return](docs/design/Lab-mount.md#on-a-volume-that-goes-on).
-- Next: a return of A or B, which needs `ad5`. Two guests [mount the volume](docs/design/Lab-mount.md#two-guests), each from its own address.
+- Next: a return of A or B, which needs `ad5`. Also open, from the audit (D1): **A takes no write of its own clients** (slice 3 of [the client path](docs/design/Core-client-io.md#remaining-slices)); the mount at A hands each call to C, so without C nobody writes at A. And B has no mount. Two guests [mount the volume](docs/design/Lab-mount.md#two-guests), each from its own address.
 
 ### hb5: Resync: a node that fell behind starts from a snapshot and catches up
 
@@ -279,7 +279,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/jr3.md) · needs `205`, `br3`
 
 - State: Each row of R and F has a test in VMs ([run sheet](docs/lab/Native-suite.md#8-rows-in-vms)), and `tools/cloud/takeover_times.py` gives the time of each part. They ran one by one, on several commits.
-- Next: All of them on one commit (`tools/cloud/rows.sh` and `takeover.sh`), and the times from that. Then the lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md).
+- Next: All of them on one commit (`tools/cloud/rows.sh` and `takeover.sh`), and the times from that. With it one history of clients at B and C that change the same names, given to `sim.CheckConcurrentHistory` (audit, D5): the rows judge each client alone. Then the lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md).
 
 ### aw3: Transactions
 
@@ -324,8 +324,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/mz3.md) · needs `lz3`, which is in a [later version](#6-a-later-version)
 
-- State: Not started.
-- Next: D7 (moving the preferred owner) stays open until `lz3`, and so do the parts of D3 (emergency mode) and D4 (`8w3`) that are in the later version. So this task cannot close in this one; the other findings can be checked. Go through [the review](docs/reviews/20261030-multiwriter-review.md) finding by finding against the final code.
+- State: [First pass](docs/reviews/REVIEW-mz3-first-pass.md) on `7cfdb707b` (2027-01-01): B1 to B5 repaired; D2, D5 and D6 closed within named limits; D1, D3 and D4 in part; D7 open.
+- Next: It cannot close in this version: D7 waits for `lz3`, parts of D3 (emergency mode) and D4 (`8w3`) are in the later one too. At the end look again at what [the pass lists](docs/reviews/REVIEW-mz3-first-pass.md#what-to-look-at-again), on the final code.
 
 ### nz3: Set the audit marker after `mz3`
 
