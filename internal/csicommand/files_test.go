@@ -210,6 +210,7 @@ func TestStateDirectory(t *testing.T) {
 	_, _, err := prepareState(dir)
 	wantError(t, err, "no such file") // a lost directory is never made again
 	must(t, os.Mkdir(dir, 0o755))
+	must(t, os.Chmod(dir, 0o755)) // whatever the umask
 	_, _, err = prepareState(dir)
 	wantError(t, err, "0700")
 	must(t, os.Chmod(dir, 0o700))

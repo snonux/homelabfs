@@ -97,7 +97,7 @@ func callAs(t *testing.T, uid, gid uint32, path, frame string) (reply, failure s
 	if _, err := os.Stat(exe); err != nil {
 		self, err := os.ReadFile("/proc/self/exe")
 		if err == nil {
-			err = os.WriteFile(exe, self, 0o755)
+			err = errors.Join(os.WriteFile(exe, self, 0o755), os.Chmod(exe, 0o755)) // whatever the umask
 		}
 		if err != nil {
 			t.Fatal(err)
