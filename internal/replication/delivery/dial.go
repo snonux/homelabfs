@@ -64,7 +64,7 @@ func (s *Sender) startDial(ctx context.Context, r record.Launch) *lateDial {
 	go func() {
 		d.peer, d.err = s.cfg.Dial(ctx, r)
 		close(d.done)
-		if s.cfg.Dialed != nil {
+		if s.cfg.Dialed != nil && d.err == nil { // a failed one waits for the next pass, or the two would chase each other
 			s.cfg.Dialed()
 		}
 	}()

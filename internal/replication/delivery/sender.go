@@ -82,7 +82,7 @@ type SenderConfig struct {
 	// goes on behind the pass, and a later pass takes its session: so a replica that answers
 	// nothing does not hold up the others. Zero, the default, waits as long as the pass may last.
 	DialPatience time.Duration
-	// Dialed, which goes with it, hears of each dial that ended behind its pass. It must not wait.
+	// Dialed, which goes with it, hears of each dial that brought a session, maybe behind its pass. It must not wait.
 	Dialed func()
 }
 
