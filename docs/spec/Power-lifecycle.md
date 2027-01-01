@@ -21,7 +21,8 @@ adds no VM/power permission or lab/test approval.
 
 > **2026-12-31, `mv3`:** a full shutdown and cold start in order is built as a harness outside of the daemon,
 > tried in VMs, never on a real host: [what it does and where it differs from this text](../Power-cycle-harness.md).
-> Rolling maintenance and the runner's recovery of an interrupted takeover are not built.
+> Since 2027-01-01 it also takes [one node out and brings it back](../One-node-away.md) while the others serve, in VMs too.
+> The runner's recovery of an interrupted takeover is not built.
 
 Status: design contract for `hv3`, 2026-10-28. Evidence from real hosts
 remains pending (`mv3`). This document authorizes no

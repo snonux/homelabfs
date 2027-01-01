@@ -28,6 +28,7 @@ type look struct {
 	passes uint64
 	tails  []Tail
 	holds  []string
+	owed   map[Tail]uint64 // where each of them ends here, by the tail without its Through
 }
 
 // readStatus takes the raw answer of the admin socket.
@@ -52,6 +53,29 @@ func lookAt(lag admin.ReplicationLag, node string, others []string) look {
 	if !lag.Converged || lag.LastPassCut {
 		hold("not all of its frames are at both other nodes")
 	}
+	l.holds = append(l.holds, sick(lag)...)
+	at := map[string]bool{}
+	for _, e := range lag.Entries {
+		if e.State != "CURRENT" || e.FramesBehind != 0 || e.Through != e.OwedTail || e.FirstHole != 0 {
+			hold("%s lacks frames of journal %s", e.ReplicaNode, e.StreamJournal)
+		}
+		if e.StreamOrigin == node {
+			at[e.ReplicaNode] = true
+		}
+		l.tails = append(l.tails, Tail{Origin: e.StreamOrigin, Journal: e.StreamJournal, At: e.ReplicaNode, Through: e.Through})
+	}
+	for _, other := range others {
+		if !at[other] {
+			hold("it names nothing that %s has of it", other)
+		}
+	}
+	slices.SortFunc(l.tails, compareTails)
+	return l
+}
+
+// sick is what a status says against a node that serves with both others, whatever goes on meanwhile.
+func sick(lag admin.ReplicationLag) (holds []string) {
+	hold := func(format string, a ...any) { holds = append(holds, fmt.Sprintf(format, a...)) }
 	if len(lag.Disconnected)+lag.DisconnectedOmitted != 0 {
 		hold("it has no session with %v and %d more", lag.Disconnected, lag.DisconnectedOmitted)
 	}
@@ -86,23 +110,7 @@ func lookAt(lag admin.ReplicationLag, node string, others []string) look {
 	case t.Controller != nil && t.Controller.Attempt != "" && !t.Controller.Over:
 		hold("attempt %s of a takeover is not over", t.Controller.Attempt)
 	}
-	at := map[string]bool{}
-	for _, e := range lag.Entries {
-		if e.State != "CURRENT" || e.FramesBehind != 0 || e.Through != e.OwedTail || e.FirstHole != 0 {
-			hold("%s lacks frames of journal %s", e.ReplicaNode, e.StreamJournal)
-		}
-		if e.StreamOrigin == node {
-			at[e.ReplicaNode] = true
-		}
-		l.tails = append(l.tails, Tail{Origin: e.StreamOrigin, Journal: e.StreamJournal, At: e.ReplicaNode, Through: e.Through})
-	}
-	for _, other := range others {
-		if !at[other] {
-			hold("it names nothing that %s has of it", other)
-		}
-	}
-	slices.SortFunc(l.tails, compareTails)
-	return l
+	return holds
 }
 
 func compareTails(a, b Tail) int {

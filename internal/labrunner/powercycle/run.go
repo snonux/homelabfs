@@ -44,7 +44,8 @@ type Runner struct {
 	Again []string
 
 	*store
-	end time.Time
+	*Part // of the volume that is at work (each)
+	end   time.Time
 	// changed is the first file that was found to be another one than the reviewed. Nothing that it was to say is known.
 	changed error
 }
@@ -57,11 +58,13 @@ type Report struct {
 	Why      string   `json:"why,omitempty"`
 	Drained  bool     `json:"drained"` // every write was on all three disks, and nothing went on behind that
 	Unclean  []string `json:"unclean,omitempty"`
-	Up       []string `json:"up"`
-	Down     []string `json:"down"`
-	Unknown  []string `json:"unknown"`
-	Verified []string `json:"verified,omitempty"`
-	Notes    []string `json:"notes,omitempty"`
+	// Roles are who has which role of each volume now, if one node is maintained. The manifest for the next node needs them.
+	Roles    map[string]map[string]string `json:"roles,omitempty"`
+	Up       []string                     `json:"up"`
+	Down     []string                     `json:"down"`
+	Unknown  []string                     `json:"unknown"`
+	Verified []string                     `json:"verified,omitempty"`
+	Notes    []string                     `json:"notes,omitempty"`
 }
 
 type seen struct {
@@ -94,6 +97,7 @@ func (r *Runner) begin(create bool) error {
 	if r.Remaining > 0 && now.Add(r.Remaining).Before(r.end) {
 		r.end = now.Add(r.Remaining)
 	}
+	r.Part = nil
 	s, err := openStore(r.Manifest, now, create)
 	if err != nil {
 		return err
@@ -302,8 +306,23 @@ func (r *Runner) against(looks map[string]look) (out []string) {
 // report is how the call ended, with a last look at every target.
 func (r *Runner) report(ctx context.Context, last Phase, err error) (Report, error) {
 	behind := !slices.Contains([]Phase{Planned, Quiescing, Draining}, r.Phase)
-	rep := Report{Run: r.Run, Phase: r.Phase, Drained: behind && r.Cut != nil && len(r.Unclean) == 0, Unclean: r.Unclean,
-		Up: []string{}, Down: []string{}, Unknown: []string{}, Verified: r.Verified, Notes: r.Notes}
+	var unclean []string
+	roles := map[string]map[string]string{}
+	for _, m := range r.Manifest.views() {
+		part := r.Parts[m.Volume]
+		behind = behind && part.Cut != nil && len(part.Unclean) == 0
+		for _, text := range part.Unclean {
+			if !slices.Contains(unclean, text) {
+				unclean = append(unclean, text)
+			}
+		}
+		if r.Manifest.Maintain != "" && r.Phase != Planned {
+			s, p, t := roleNow(m, r.Phase)
+			roles[m.Volume] = map[string]string{Sequencer: s.Name, Partner: p.Name, Third: t.Name}
+		}
+	}
+	rep := Report{Run: r.Run, Phase: r.Phase, Drained: behind, Unclean: unclean,
+		Roles: roles, Up: []string{}, Down: []string{}, Unknown: []string{}, Verified: r.Verified, Notes: r.Notes}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*seconds(r.Manifest.Limits.Observe)) // for all of them: what did not answer by then is unknown
 	defer cancel()
 	for _, t := range r.Manifest.Targets {

@@ -58,16 +58,12 @@ type State struct {
 	Steps    []Done    `json:"steps"`
 	// Ran is what each daemon and guest was at the beginning: its launch or process, which must not come again.
 	Ran map[string]string `json:"ran,omitempty"`
-	// Cut is there once the drain was complete. Unclean says why the stop is no clean one all the same.
-	Cut     *Cut     `json:"cut,omitempty"`
-	Unclean []string `json:"unclean,omitempty"`
 	// Now is the launch of each guest behind the power-off.
 	Now map[string]string `json:"now,omitempty"`
-	// Before is the attempt that the leader knew at the beginning, and Attempt the one of the cold start.
-	Before   string   `json:"before,omitempty"`
-	Attempt  string   `json:"attempt,omitempty"`
-	Verified []string `json:"verified,omitempty"`
-	Notes    []string `json:"notes,omitempty"`
+	// Parts are the volumes, by their IDs.
+	Parts    map[string]*Part `json:"volumes"`
+	Verified []string         `json:"verified,omitempty"`
+	Notes    []string         `json:"notes,omitempty"`
 	// Done is there once the last look of STOPPED or SERVING has passed.
 	Done bool `json:"done,omitempty"`
 }
@@ -103,10 +99,15 @@ func openStore(m Manifest, now time.Time, create bool) (*store, error) {
 	err = labrunner.ReadJSON(s.path, &s.State)
 	switch {
 	case errors.Is(err, os.ErrNotExist) && create:
-		s.State = State{Version: 1, Manifest: hash, Run: m.Run, Phase: Planned, Since: now, Ran: map[string]string{}, Now: map[string]string{}}
+		s.State = State{Version: 1, Manifest: hash, Run: m.Run, Phase: Planned, Since: now, Ran: map[string]string{}, Now: map[string]string{}, Parts: map[string]*Part{}}
+		for _, id := range m.volumes() {
+			s.Parts[id] = &Part{}
+		}
 		err = s.save()
 	case err == nil && (s.Version != 1 || s.Manifest != hash || s.Run != m.Run):
 		err = fmt.Errorf("%w: %s", ErrOther, s.path)
+	case err == nil && slices.ContainsFunc(m.volumes(), func(id string) bool { return s.Parts[id] == nil }):
+		err = fmt.Errorf("%s does not have every volume", s.path)
 	}
 	if err != nil {
 		return nil, errors.Join(err, lock.Close())

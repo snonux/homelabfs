@@ -22,6 +22,9 @@ func loaded(lag admin.ReplicationLag) string {
 // On starts the coordination, then the guests and the two daemons that make the pair, has the leader take the volume over (a cold start), brings the third node
 // back, and opens the clients last. No client is opened before the volume serves.
 func (r *Runner) On(ctx context.Context) (Report, error) {
+	if r.Manifest.Maintain != "" {
+		return Report{}, errOne
+	}
 	if err := r.begin(false); err != nil {
 		return Report{}, err
 	}
@@ -33,28 +36,8 @@ func (r *Runner) On(ctx context.Context) (Report, error) {
 			return r.report(ctx, Serving, err)
 		}
 	}
-	type step struct {
-		phase Phase
-		do    func(context.Context) error
-	}
-	steps := []step{{CoordStarting, r.startsCoordination}, {PairStarting, r.startsPair}, {Recovering, r.recovers}, {Returning, r.returns}, {Opening, r.opens},
-		{Serving, r.allUp}}
-	at := slices.IndexFunc(steps, func(s step) bool { return s.phase == r.Phase })
-	if at < 0 {
-		return r.report(ctx, Serving, fmt.Errorf("%w: %s; end the power-off first", errPhase, r.Phase))
-	}
-	for _, s := range steps[at:] {
-		if err := ctx.Err(); err != nil {
-			return r.report(ctx, Serving, fmt.Errorf("%w: %w", ErrWaiting, err))
-		}
-		if err := r.phase(s.phase); err != nil {
-			return r.report(ctx, Serving, err)
-		}
-		if err := s.do(ctx); err != nil {
-			return r.report(ctx, Serving, err)
-		}
-	}
-	return r.report(ctx, Serving, r.ends())
+	return r.walk(ctx, Serving, "end the power-off first", []step{{CoordStarting, r.startsCoordination}, {PairStarting, r.each((*Runner).startsPair)}, {Recovering, r.recovers},
+		{Returning, r.each((*Runner).returns)}, {Opening, r.each((*Runner).opens)}, {Serving, r.allUp}})
 }
 
 func (r *Runner) startsCoordination(ctx context.Context) error {
@@ -113,13 +96,12 @@ func (r *Runner) startsPair(ctx context.Context) error {
 
 // pairLives says whether the two nodes of the takeover run in the launches that this start gave them. What ended there does not come back by itself.
 func (r *Runner) pairLives(ctx context.Context) error {
-	for _, role := range []string{Partner, Leader} {
-		d := r.Manifest.daemon(role)
+	for _, d := range r.Manifest.pair() {
 		g := r.Manifest.guest(d.Node)
 		s := r.observe(ctx, g)
 		switch {
 		case s.known && !s.up:
-			return fmt.Errorf("%w: %s went down in the takeover", ErrOperator, g.Name)
+			return fmt.Errorf("%w: %s went down meanwhile", ErrOperator, g.Name)
 		case s.known && r.Now[g.Name] == "": // a person started it, and said so
 			if err := r.runs(g, s.id); err != nil {
 				return err
@@ -128,7 +110,7 @@ func (r *Runner) pairLives(ctx context.Context) error {
 			return fmt.Errorf("%w: %s runs in launch %s, and was started in %s", ErrOperator, g.Name, s.id, r.Now[g.Name])
 		}
 		if s := r.observe(ctx, d); s.known && !s.up {
-			return fmt.Errorf("%w: %s went down in the takeover", ErrOperator, d.Name)
+			return fmt.Errorf("%w: %s went down meanwhile", ErrOperator, d.Name)
 		}
 	}
 	return nil
@@ -157,16 +139,32 @@ func (r *Runner) hasItsPart(ctx context.Context, t Target) error {
 		return fmt.Errorf("%w: the disk of %s is older than the power-off: %v", ErrOperator, t.Name, short)
 	}
 	if unseen != 0 {
+		if r.Manifest.Maintain != "" {
+			r.note(fmt.Sprintf("%s does not name %d of its journals, so nobody compared where they end now", t.Name, unseen))
+			return r.save()
+		}
 		r.note(fmt.Sprintf("%s does not name %d of its journals before the takeover; only the takeover looks at them", t.Name, unseen))
 		return r.save()
 	}
 	return nil
 }
 
-// recovers gives the one command of the cold start, once, and follows the attempt. The approvals are for a person, and are only named here.
+// recovers has every volume taken over. The attempts begin one behind the other and then go on beside each other, so that the clients of all wait for
+// one stop of the same guest.
 func (r *Runner) recovers(ctx context.Context) error {
-	leader, sequencer := r.Manifest.daemon(Leader), r.Manifest.daemon(Sequencer)
+	if err := r.each((*Runner).takes)(ctx); err != nil {
+		return err
+	}
+	return r.each((*Runner).follows)(ctx)
+}
+
+// takes gives the one command of the takeover, once.
+func (r *Runner) takes(ctx context.Context) error {
+	leader, sequencer := r.Manifest.leads(), r.Manifest.gone()
 	lost := r.Manifest.guest(sequencer.Node)
+	if sequencer.Role == Third {
+		return nil
+	}
 	if c, err := r.controller(ctx, leader); err == nil && r.ours(c) && c.Over && c.State == "FINISHED" {
 		return r.finished(c)
 	}
@@ -184,8 +182,15 @@ func (r *Runner) recovers(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := r.begins(ctx, leader); err != nil {
-		return err
+	return r.begins(ctx, leader)
+}
+
+// follows follows the attempt to its end. The approvals are for a person, and are only named here.
+func (r *Runner) follows(ctx context.Context) error {
+	leader, sequencer := r.Manifest.leads(), r.Manifest.gone()
+	lost := r.Manifest.guest(sequencer.Node)
+	if sequencer.Role == Third {
+		return nil
 	}
 	said, last := "", "no status"
 	var end error
@@ -293,14 +298,21 @@ func (r *Runner) begins(ctx context.Context, leader Target) error {
 	return r.save()
 }
 
-// returns brings the node of the former sequencer back, whose guest the broker stopped: its start command needs the grant of a person first. The node
-// keeps copies from now on, and waits until it has all of them.
+// returns brings the node of the former sequencer back, and waits until it has all copies.
 func (r *Runner) returns(ctx context.Context) error {
-	t := r.Manifest.daemon(Sequencer)
+	if err := r.joins(ctx, r.Manifest.gone()); err != nil {
+		return err
+	}
+	return r.copies(ctx)
+}
+
+// joins starts the node of a daemon that a takeover replaced, whose guest the broker stopped: its start command needs the grant of a person first. The
+// node keeps copies from now on. One that no takeover replaced has the files that it needs.
+func (r *Runner) joins(ctx context.Context, t Target) error {
 	if err := r.boots(ctx, t); err != nil {
 		return err
 	}
-	if s := r.observe(ctx, t); !s.known || !s.up {
+	if s := r.observe(ctx, t); (!s.known || !s.up) && len(t.Commands[Join]) != 0 {
 		if err := r.room(r.Manifest.Limits.Daemon, "to bring the files to "+t.Name); err != nil {
 			return err
 		}
@@ -310,10 +322,13 @@ func (r *Runner) returns(ctx context.Context) error {
 			return fmt.Errorf("%w: %s has no files of the new authority: %w", ErrWaiting, t.Name, err)
 		}
 	}
-	if _, err := r.brings(ctx, t, Start, r.Manifest.Limits.Daemon); err != nil {
-		return err
-	}
-	pair := []Target{r.Manifest.daemon(Partner), r.Manifest.daemon(Leader)}
+	_, err := r.brings(ctx, t, Start, r.Manifest.Limits.Daemon)
+	return err
+}
+
+// copies waits until all that the pair has is on all three disks.
+func (r *Runner) copies(ctx context.Context) error {
+	pair := r.Manifest.pair()
 	var held []string
 	var dead error
 	done, err := r.until(ctx, r.left(r.Manifest.Limits.Copies), func() bool {
@@ -345,7 +360,12 @@ func (r *Runner) opens(ctx context.Context) error {
 		}
 		return fmt.Errorf("%w: the volume does not serve: %v", ErrWaiting, held)
 	}
-	for _, t := range r.Manifest.of(Client) {
+	return r.lets(ctx, r.Manifest.of(Client))
+}
+
+// lets opens these clients, and has each one look for what was confirmed to it.
+func (r *Runner) lets(ctx context.Context, clients []Target) error {
+	for _, t := range clients {
 		if _, err := r.brings(ctx, t, Start, r.Manifest.Limits.Client); err != nil {
 			return err
 		}
@@ -378,8 +398,10 @@ func (r *Runner) allUp(ctx context.Context) error {
 			return fmt.Errorf("%w: %s is %s", ErrOperator, t.Name, s)
 		}
 	}
-	if held := r.against(r.looks(ctx, []Target{r.Manifest.daemon(Leader)})); len(held) != 0 {
-		return fmt.Errorf("%w: %v", ErrWaiting, held)
-	}
-	return nil
+	return r.each(func(v *Runner, ctx context.Context) error {
+		if held := v.against(v.looks(ctx, []Target{v.Manifest.daemon(Leader)})); len(held) != 0 {
+			return fmt.Errorf("%w: %v", ErrWaiting, held)
+		}
+		return nil
+	})(ctx)
 }

@@ -22,7 +22,7 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	run := labrunner.CLI
-	if len(os.Args) > 1 && strings.HasPrefix(os.Args[1], "power-") {
+	if len(os.Args) > 1 && (strings.HasPrefix(os.Args[1], "power-") || strings.HasPrefix(os.Args[1], "node-")) {
 		run = powercycle.CLI
 	}
 	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil {

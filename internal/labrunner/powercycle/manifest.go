@@ -29,11 +29,13 @@ const (
 	Daemon       Kind = "daemon"
 )
 
-// The roles of the three daemons under the authority that is in force at the power-off. The leader is the one that takes over at the cold start.
+// The roles of the three daemons under the authority that is in force at the beginning. The leader is the one that takes over at the cold start
+// behind a power-off. If one node is maintained, the same node is the third: it has no role, or is the one that gets the role that is given away.
 const (
 	Sequencer = "sequencer"
 	Partner   = "partner"
 	Leader    = "leader"
+	Third     = "third"
 )
 
 // The operations. Observe prints "down", or "up" with the identity of what runs.
@@ -43,17 +45,18 @@ const (
 	Start    = "start"
 	Verify   = "verify"   // a client compares what it finds with what was confirmed to it
 	Status   = "status"   // a daemon's answer to replication-lag, as it is
-	Takeover = "takeover" // takeover-start --cold at the leader, as it is
-	Join     = "join"     // brings the sequencer's node the files of takeover-base
-	Plan     = "plan"     // takeover-plan at the leader, with the names that takeover has, as it is
+	Takeover = "takeover" // takeover-start, as it is: --cold at the leader, or --stops-recorded (and --owner-stays) for one node
+	Join     = "join"     // brings the node that the takeover replaced the files of takeover-base
+	Plan     = "plan"     // takeover-plan at the same node, with the names that takeover has, as it is
 )
 
 // Target is one thing that the harness may touch, with every command that it may give there. A command is run without a shell.
 type Target struct {
 	Name     string              `json:"name"`
 	Kind     Kind                `json:"kind"`
-	Node     string              `json:"node,omitempty"` // of a daemon and of its guest
-	Role     string              `json:"role,omitempty"` // of a daemon
+	Node     string              `json:"node,omitempty"`   // of a daemon and of its guest; of a client, if one node is maintained: where it is mounted now
+	Role     string              `json:"role,omitempty"`   // of a daemon
+	Volume   string              `json:"volume,omitempty"` // of a daemon and of a client, if the manifest has more than one
 	Commands map[string][]string `json:"commands"`
 }
 
@@ -70,7 +73,8 @@ type Limits struct {
 	Copies       int `json:"copies"`
 }
 
-// Manifest is what a person reviewed for one power-off and the start behind it. Its hash is in the state from the first step on.
+// Manifest is what a person reviewed for one power-off and the start behind it, or for the maintenance of one node. Its hash is in the state from
+// the first step on.
 type Manifest struct {
 	Version    int    `json:"version"`
 	Disposable bool   `json:"disposable"`
@@ -82,6 +86,14 @@ type Manifest struct {
 	// Files are the programs and scripts on this machine that the commands run, but for those of the system. Each is compared before it runs.
 	Files   []File   `json:"files,omitempty"`
 	Targets []Target `json:"targets"`
+	// Also are more volumes with daemons of their own in the same three guests. A guest ends only once it has no daemon of any of them any more.
+	Also []string `json:"also,omitempty"`
+	// Maintain is the one node that goes away and comes back, while the two others serve. Without it the manifest is for a power-off.
+	Maintain string `json:"maintain,omitempty"`
+	// WritesStop says that the users know that a volume with transactions can take no writes while a node is away.
+	WritesStop bool `json:"writes_stop,omitempty"`
+
+	idle bool // of a view: the node that goes has no role in any volume, so nobody has to prove its end
 }
 
 // File is one file of this machine that a person reviewed.
@@ -155,21 +167,22 @@ func (m Manifest) Validate() error {
 	if len(m.Targets) > maxTargets {
 		bad("%d targets are more than %d", len(m.Targets), maxTargets)
 	}
-	errs = append(errs, m.checkTargets()...)
+	errs = append(errs, m.checkVolumes()...)
+	for i, v := range m.views() {
+		errs = append(errs, v.checkTargets(i == 0)...)
+		errs = append(errs, v.checkClients()...)
+	}
 	errs = append(errs, m.checkFiles()...)
 	return errors.Join(errs...)
 }
 
-func (m Manifest) checkTargets() (errs []error) {
-	names, guests, daemons, roles := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
+// checkTargets is for the view of one volume. What the volumes share is only checked with the first.
+func (m Manifest) checkTargets(first bool) (errs []error) {
+	guests, daemons, roles := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	kinds := map[Kind]int{}
 	for _, t := range m.Targets {
-		if names[t.Name] {
-			errs = append(errs, fmt.Errorf("two targets have the name %q", t.Name))
-		}
-		names[t.Name] = true
 		kinds[t.Kind]++
-		if err := t.check(); err != nil {
+		if err := m.checkTarget(t); err != nil && (first || t.Kind == Daemon || t.Kind == Client) {
 			errs = append(errs, fmt.Errorf("target %q: %w", t.Name, err))
 		}
 		switch t.Kind {
@@ -180,8 +193,15 @@ func (m Manifest) checkTargets() (errs []error) {
 		case Client, Coordination:
 		}
 	}
-	if kinds[Daemon] != 3 || len(daemons) != 3 || !roles[Sequencer] || !roles[Partner] || !roles[Leader] {
-		errs = append(errs, errors.New("the daemons are not one sequencer, one partner and one leader on three nodes"))
+	third := Leader
+	if m.Maintain != "" {
+		third = Third
+	}
+	if kinds[Daemon] != 3 || len(daemons) != 3 || !roles[Sequencer] || !roles[Partner] || !roles[third] {
+		errs = append(errs, fmt.Errorf("the daemons are not one sequencer, one partner and one %s on three nodes", third))
+	}
+	if m.Maintain != "" && !daemons[m.Maintain] {
+		errs = append(errs, fmt.Errorf("maintain: %q is not the node of a daemon", m.Maintain))
 	}
 	if kinds[Guest] != 3 || !maps.Equal(guests, daemons) {
 		errs = append(errs, errors.New("the guests are not those of the three nodes"))
@@ -222,16 +242,17 @@ func (m Manifest) checkFiles() (errs []error) {
 	return errs
 }
 
-func (t Target) check() error {
-	var errs []error
-	if !nameRule.MatchString(t.Name) || reserved.MatchString(t.Name) {
-		errs = append(errs, errors.New("this name is not allowed"))
-	}
+// has is what t must have, and what it may have. If one node is maintained, a target has only the operations that are used: nothing that stays up
+// has a command that stops it.
+func (m Manifest) has(t Target) (must, may []string, err error) {
 	ops, ok := operations[t.Kind]
 	if !ok {
-		return errors.Join(append(errs, fmt.Errorf("unknown kind %q", t.Kind))...)
+		return nil, nil, fmt.Errorf("unknown kind %q", t.Kind)
 	}
-	must := slices.Clone(ops.must)
+	if m.Maintain != "" {
+		return m.hasForOne(t)
+	}
+	must = slices.Clone(ops.must)
 	switch {
 	case t.Kind == Daemon && t.Role == Leader:
 		must = append(must, Takeover, Plan)
@@ -239,9 +260,27 @@ func (t Target) check() error {
 		must = append(must, Join)
 	case t.Kind == Daemon && t.Role == Partner:
 	case t.Kind == Daemon || t.Role != "":
-		errs = append(errs, fmt.Errorf("role %q", t.Role))
+		return must, ops.may, fmt.Errorf("role %q", t.Role)
 	}
-	if t.Kind == Daemon || t.Kind == Guest {
+	if t.Kind != Daemon { // that one has what its role says
+		may = ops.may
+	}
+	return must, may, nil
+}
+
+func (m Manifest) checkTarget(t Target) error {
+	var errs []error
+	if !nameRule.MatchString(t.Name) || reserved.MatchString(t.Name) {
+		errs = append(errs, errors.New("this name is not allowed"))
+	}
+	must, may, err := m.has(t)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	if must == nil {
+		return errors.Join(errs...)
+	}
+	if t.Kind == Daemon || t.Kind == Guest || t.Kind == Client && m.Maintain != "" {
 		if err := isUUID(t.Node); err != nil {
 			errs = append(errs, fmt.Errorf("node: %w", err))
 		}
@@ -254,7 +293,7 @@ func (t Target) check() error {
 		}
 	}
 	for op, argv := range t.Commands {
-		if !slices.Contains(must, op) && (!slices.Contains(ops.may, op) || t.Kind == Daemon) {
+		if !slices.Contains(must, op) && !slices.Contains(may, op) {
 			errs = append(errs, fmt.Errorf("a %s has no operation %q here", t.Kind, op))
 		}
 		if err := checkCommand(argv); err != nil {

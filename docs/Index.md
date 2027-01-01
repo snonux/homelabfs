@@ -139,7 +139,7 @@
 - [docs/lab/Old-workspaces-pair.md](lab/Old-workspaces-pair.md) (M): Run sheet: remove_old_workspaces on a local VM pair with ZFS (fl5, D6; r4 passed).
 - [docs/lab/Restart-pair.md](lab/Restart-pair.md) (M): Run sheet: one restart after a kill (mc5), VM pair (r2 and K2 PASS).
 - [docs/lab/Native-suite.md](lab/Native-suite.md) (M): Native suite on three nodes (205): parts, faults, verdicts, how to run it.
-- [docs/lab/Runbooks.md](lab/Runbooks.md) (S): **Tests on real hosts**: which, in what order, by which runbook, what blocks each. [8 parts](lab/Runbooks/), S to M.
+- [docs/lab/Runbooks.md](lab/Runbooks.md) (S): **Tests on real hosts**: which, in what order, by which runbook, what blocks each. [9 parts](lab/Runbooks/), S to M.
 - [docs/lab/Security-suite.md](lab/Security-suite.md) (S): SEC01, 03, 09, 10 on three VMs with WireGuard and encrypted ZFS; what the hosts must filter.
 - [docs/lab/Fence-exercise-sheet.md](lab/Fence-exercise-sheet.md) (M): Run sheet of the fence exercise (7b5, passed): steps, STOP rules, rollback, f3-only facts, store test on ZFS.
 - [docs/lab/Power-cut-starts.md](lab/Power-cut-starts.md) (S): Power cuts at a start, stop and removal (6m5), in a VM.
@@ -155,6 +155,7 @@
 - [docs/Lab-readiness.md](Lab-readiness.md) (S): Plan-bound boot and restoration readiness.
 - [docs/Lab-runner.md](Lab-runner.md) (M): Plan-bound lab runner (hfs-lab).
 - [docs/Power-cycle-harness.md](Power-cycle-harness.md) (S): Power a disposable cluster off and on in order (hfs-lab power-off, power-on).
+- [docs/One-node-away.md](One-node-away.md) (S): Maintain one node while the others serve (hfs-lab node-down, node-up).
 - [docs/FreeBSD-test-lab.md](FreeBSD-test-lab.md) (S): Disposable three-VM FreeBSD lab, memory admission and cleanup.
 - [docs/Prepared-lab-preflight.md](Prepared-lab-preflight.md) (M): Prepared lab admission driver.
 - [docs/Live-smoke-runner.md](Live-smoke-runner.md) (M): Stage 2 live smoke runner (hfs-smoke-driver).

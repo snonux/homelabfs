@@ -128,7 +128,11 @@ func (p *vmPower) Run(ctx context.Context, t powercycle.Target, op string) (out 
 			if err := json.Unmarshal(out, &r); err != nil {
 				return out, err
 			}
-			p.person.Go(func() { p.approvesAll(r.Attempt) })
+			p.person.Go(func() {
+				if stops := p.approvesAll(r.Attempt); stops != 1 {
+					p.t.Errorf("%d stops were approved", stops)
+				}
+			})
 		}
 		return out, err
 	}
@@ -154,13 +158,13 @@ func (p *vmPower) newFiles(m int) error {
 	return nil
 }
 
-// approvesAll is the carrier between the leader and the fence broker, and the person who approves what the attempt asks for. The one stop is that
-// of the guest of the former sequencer, in the launch that the harness gave it a moment ago.
-func (p *vmPower) approvesAll(attempt string) {
+// approvesAll is the carrier between the leader and the fence broker, and the person who approves what the attempt asks for. It counts the stops. The
+// one that there is to be is that of the guest of the former sequencer, in the launch that the harness gave it a moment ago.
+func (p *vmPower) approvesAll(attempt string) (stops int) {
 	ctx, cancel := context.WithCancel(p.t.Context())
 	defer cancel()
 	p.person.Go(func() { p.carries(ctx, p.at, p.fence()) })
-	did, stops := map[string]bool{}, 0
+	did := map[string]bool{}
 	p.comesTo(attempt, "the end", func(c *admin.TakeoverController) bool {
 		if a := c.Approval; a != nil && !did[a.File] {
 			did[a.File] = true
@@ -171,9 +175,7 @@ func (p *vmPower) approvesAll(attempt string) {
 		}
 		return c.Over
 	})
-	if stops != 1 {
-		p.t.Errorf("%d stops were approved", stops)
-	}
+	return stops
 }
 
 // A Linux client writes through a mount, and the whole cluster is powered off and on again in order by the harness of hfs-lab: the client ends

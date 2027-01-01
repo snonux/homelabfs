@@ -65,7 +65,7 @@ FreeBSD/amd64 daemon binaries under `bin/`. Build the controllers separately wit
 `go build -o bin/hfs-lab ./cmd/hfs-lab` and
 `go build -o bin/hfs-smoke-driver ./cmd/hfs-smoke-driver` (the driver's adapter,
 `./cmd/hfs-smoke-adapter`, has its SSH transport and the reads of preflight and L01 so far); see the
-[lab runner](Lab-runner.md), its [power-off and start in order](Power-cycle-harness.md) and [Stage 2 smoke runner](Live-smoke-runner.md)
+[lab runner](Lab-runner.md), its [power-off and start in order](Power-cycle-harness.md), [one node away](One-node-away.md) and [Stage 2 smoke runner](Live-smoke-runner.md)
 for their implemented boundaries and missing drivers/adapters. `mage behaviorBuild`
 builds the fourth binary, `hfs-behavior`, for Linux/amd64 and FreeBSD/amd64 under
 `bin/`; see the [portable behavior runner](Portable-behavior.md) for its
