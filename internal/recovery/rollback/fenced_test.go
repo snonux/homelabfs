@@ -14,6 +14,11 @@ import (
 
 // takes is a whole takeover of what is active, up to its activation. Each node that is told keeps it.
 func (w *world) takes(attempt byte, before record.NormalAuthority, a, b record.Launch, told ...int) record.NormalAuthority {
+	w.t.Helper()
+	return w.takesBy(id(attempt), []record.Hash{{attempt}}, before, a, b, told...)
+}
+
+func (w *world) takesBy(attempt record.UUID, fences []record.Hash, before record.NormalAuthority, a, b record.Launch, told ...int) record.NormalAuthority {
 	t := w.t
 	t.Helper()
 	controller := must[*coord.MemoryClient](t)(w.memory.Connect(coord.Controller))
@@ -24,19 +29,19 @@ func (w *world) takes(attempt byte, before record.NormalAuthority, a, b record.L
 	if x, err := w.etcd.GetReservation(t.Context(), id(5)); err == nil {
 		earlier = []record.UUID{x.Reservation.Attempt}
 	}
-	r := must[coord.AttemptRecord](t)(controller.Reserve(t.Context(), coord.ReserveRequest{Attempt: id(attempt), Controller: coord.Launch(b), Trigger: coord.TriggerSequencer,
+	r := must[coord.AttemptRecord](t)(controller.Reserve(t.Context(), coord.ReserveRequest{Attempt: attempt, Controller: coord.Launch(b), Trigger: coord.TriggerSequencer,
 		Members: []coord.MemberRevision{{Volume: id(5), Revision: grant.Revision}}, Predecessors: []string{hexOf(hashOf(t, before))}, PolicyRevision: policy.Revision, Supersedes: earlier}))
 	h := r.Attempt.Reserved[0].History
 	next := before
 	next.Volumes = slices.Clone(next.Volumes)
 	next.Volumes[0].Epoch, next.Volumes[0].Configuration, next.Sequencer, next.OwnerPartner = h.Epoch, h.Configuration, a, b
-	next.FenceLineage = sorted(append(slices.Clone(before.FenceLineage), record.Hash{attempt}))
-	must[coord.ActivatedClosure](t)(controller.Activate(t.Context(), coord.ActivateRequest{Attempt: id(attempt), Authority: hexOf(hashOf(t, next)), Manifest: hexOf(record.Hash{0xb1}), Sequencer: coord.Launch(a), Partner: coord.Launch(b),
+	next.FenceLineage = sorted(append(slices.Clone(before.FenceLineage), fences...))
+	must[coord.ActivatedClosure](t)(controller.Activate(t.Context(), coord.ActivateRequest{Attempt: attempt, Authority: hexOf(hashOf(t, next)), Manifest: hexOf(record.Hash{0xb1}), Sequencer: coord.Launch(a), Partner: coord.Launch(b),
 		Activations: []coord.MemberRevision{{Volume: id(5), Revision: was.Revision}}}))
 	now := must[coord.ActivationRecord](t)(w.etcd.GetActivation(t.Context(), id(5)))
 	for _, i := range told {
 		s := &w.old[i].statement
-		x := record.SeenActivation{Attempt: id(attempt), Authority: hashOf(t, next), Manifest: record.Hash{0xb1}, Revision: uint64(now.Revision), Sequencer: a, Partner: b, Lineage: []record.Hash{hashOf(t, before)}} //nolint:gosec // above 0
+		x := record.SeenActivation{Attempt: attempt, Authority: hashOf(t, next), Manifest: record.Hash{0xb1}, Revision: uint64(now.Revision), Sequencer: a, Partner: b, Lineage: []record.Hash{hashOf(t, before)}} //nolint:gosec // above 0
 		if s.Kept != nil {
 			x.Lineage = append(x.Lineage, s.Kept.Lineage...)
 		}

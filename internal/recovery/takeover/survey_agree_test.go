@@ -100,7 +100,7 @@ func TestAReportInACopyIsNoConflict(t *testing.T) {
 	s := d.atC()
 	a := s.start(d.command())
 	if got := s.stops(a); got == atI4 || strings.HasPrefix(got, "QUARANTINED") {
-		t.Fatal(got, a.detail) // the frame differs from B's own one, which S5 finds in this fake
+		t.Fatal(got, a.detail) // the frame differs from B's own one, which I2 finds in this fake
 	}
 }
 

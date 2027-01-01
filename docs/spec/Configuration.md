@@ -189,23 +189,23 @@ are further keys allowed only with `all_origin:true` and read only by
   ([limits](Checkpoints-W3-daemon-wiring.md#limits)).
 - `all_origin_client_io` (bool, needs `all_origin_retention`, beside
   `all_origin_snapshot_holder` only with one of its producers): the client path through the distributed core
-  ([design](../design/Core-client-io.md)). Only the lab exports call it. Set it on every node or on none, all of this version.
+  ([design](../design/Core-client-io.md)). Only the lab exports call it. On every node or on none, all of this version.
   A grants the first write once every node of the authority said that its disk holds no earlier data
   (A's log names one without the key), and then serves the others without B. It refuses writes
   behind a node that has held the slot for 5 s (`WAITING(slot-holder)` in its log).
   **After a restart of A or of all three nodes the data is kept, but not served until
   `ad5`.** A new authority over a volume that was written, or whose journals cannot be
-  read, is refused by the daemon and by `authority-install`; for disposable data the only
+  read, is refused by the daemon and by `authority-install`; the only
   way on is a new, empty `control_dir` on each node
   ([6a](../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)). For disposable data only; an authority takes at most 63 mutations, more with `all_origin_retirement` or `all_origin_nfs_lab_large`.
-  **Use fills a volume (64 KiB) for good:** removed files keep space. After 29 saves of a 1 KiB file by rename, or 65 files made and removed: `NO_SPACE`; cure: a new volume or `all_origin_nameless_end`. `all_origin_nfs_lab` with `all_origin_nfs_lab_listen` (address:port) and `all_origin_nfs_lab_client` (address), loopback or private, on all nodes or none: [M1 export](../design/Core-client-io.md#m1-for-one-disposable-volume) for a test client; with `all_origin_nfs_lab_mount` for a [kernel client](../design/Lab-mount.md) (`all_origin_nfs_lab_second_client`: [another](../design/Lab-mount.md#two-guests)); `all_origin_nfs_lab_restart`: [C comes back](../design/Lab-mount.md#node-c-comes-back); `_takeover`: [over a takeover](../design/Lab-mount.md#over-a-takeover); `_large`: [512 KiB](../design/Lab-mount.md#a-larger-volume). A node that ran needs restart; checkpoints with [mount and retirement](../design/Lab-mount.md#a-volume-that-goes-on). Excludes readiness (but with these two), emergency, accept-loss, trim; without the mount snapshots too.
+  **Use fills a volume (64 KiB) for good:** removed files keep space. 29 saves of 1 KiB by rename, or 65 files made and removed: `NO_SPACE`; cure: a new volume or `all_origin_nameless_end`. `all_origin_nfs_lab` with `all_origin_nfs_lab_listen` (address:port) and `all_origin_nfs_lab_client` (address), loopback or private, on all or none: [M1 export](../design/Core-client-io.md#m1-for-one-disposable-volume) for a test client; `all_origin_nfs_lab_mount`: a [kernel client](../design/Lab-mount.md) (`all_origin_nfs_lab_second_client`: [another](../design/Lab-mount.md#two-guests)); `all_origin_nfs_lab_restart`: [C comes back](../design/Lab-mount.md#node-c-comes-back); `_takeover`: [over a takeover](../design/Lab-mount.md#over-a-takeover); `_partner`: [B serves too](../design/Lab-mount-without-C.md); `_large`: [512 KiB](../design/Lab-mount.md#a-larger-volume). A node that ran needs restart; checkpoints with [mount and retirement](../design/Lab-mount.md#a-volume-that-goes-on). Excludes readiness (but with these two), emergency, accept-loss, trim; without the mount snapshots too.
 - `all_origin_checkpoints` (bool, needs `all_origin_client_io`): while this node is A it
   publishes a checkpoint of the volume after every 16 mutations, looked for once a minute, in
   `closure-v3/` of the journal directory
   ([6b](../design/Core-client-io.md#the-checkpoint-producer-beside-the-clients-6b)).
-  **Nothing deletes them yet**, and a restart does not use them. It writes only while more than a [limit](Checkpoints-W3-daemon-wiring.md#the-archive-and-its-limit)
+  **Nothing deletes them yet**, and a restart does not use them. It writes only while over a [limit](Checkpoints-W3-daemon-wiring.md#the-archive-and-its-limit)
   of the journals' disk is free. A failure is in the log as `checkpoint producer`; clients do not
-  notice it, unless `all_origin_retirement` is on ([full disk](#what-a-full-disk-does)). Each node may have it on or off.
+  notice it without `all_origin_retirement` ([full disk](#what-a-full-disk-does)). Each node may have it on or off.
 - `all_origin_retirement` (bool, needs `all_origin_checkpoints`): while this node is A its
   memory role forgets a finished mutation once it is published and A's own copy on disk has
   the origin's frames ([6c2](../design/Core-client-release.md)), and its view the claims that a checkpoint on
@@ -219,8 +219,8 @@ are further keys allowed only with `all_origin:true` and read only by
   Checkpoints get another format ([6c4](../design/Core-client-retirement.md#checkpoint-and-restore)): each writes the new mutations only.
   Without the key A then publishes nothing over them; the log names the key, and `ledger` says `MISSING(all_origin_retirement)`.
   A restarted A, which refuses its authority, says both too. While A runs it writes damaged files of its newest checkpoint again (`a damaged file is written again` in the log); after a restart it cannot.
-- `all_origin_nameless_end` (bool, needs `all_origin_retirement`; [tg5](../design/Core-client-receipts.md#the-space-of-an-object-without-a-name-tg5)): in A's view a file ends with its last name, and a removed name leaves no trace, so ordinary use no longer fills a volume; the ledger still does, after about 10,900 saves by rename.
-  **A program in another guest that has the file open gets `STALE`, also for bytes that it saved with `fsync`.** Set it on every node or on none, before the volume's first write: it is fixed for that volume, and a checkpoint of the other setting is refused: the log of A, also of a restarted one, names the key, and `ledger` says `MISSING(all_origin_nameless_end)`, or `REFUSED(...)` if the key is set and was not. Before the first checkpoint only an authority that [says the setting](Takeover/19-the-successor.md#the-setting-in-the-authority) notices a change: A is not installed then. Older software refuses the checkpoints (version 4).
+- `all_origin_nameless_end` (bool, needs `all_origin_retirement` or [transactions](Transactions/22-removed-files.md); [tg5](../design/Core-client-receipts.md#the-space-of-an-object-without-a-name-tg5)): in A's view a file ends with its last name, and a removed name leaves no trace, so only the ledger fills a volume, after about 10,900 saves by rename.
+  **A program in another guest that has the file open gets `STALE`, also for bytes that it saved with `fsync`.** Set it on every node or none, before the volume's first write: it is fixed then, and a checkpoint of the other setting is refused: A's log, also of a restarted A, names the key, and `ledger` says `MISSING(all_origin_nameless_end)`, or `REFUSED(...)` if the key is set and was not. Before the first checkpoint only an authority that [says the setting](Takeover/19-the-successor.md#the-setting-in-the-authority) notices a change: A is not installed then. Older software refuses the checkpoints (version 4).
 - `all_origin_replica_inspect` (bool, needs `all_origin_client_io`): the admin socket tells its digest ([what it excludes](../design/Lab-mount.md#inspect-a-replica)).
 - `all_origin_replica_resync` (bool, needs `all_origin_retirement`): lets A [send a replica a checkpoint](Checkpoints.md#ask-a-replica-to-resync).
 - `all_origin_transactions` (bool, needs `all_origin_client_io`): [transactions](Transactions/17-the-key.md), on every node or none, **for good**; for a volume that may be lost.

@@ -54,6 +54,13 @@ func TestTheFileWithTheLaunchOfTheGuest(t *testing.T) {
 	}
 	put(golden, 0o622)
 	refused("others can write it")
+	if os.Geteuid() == 0 { // nobody else can give a file away
+		put(golden, 0o400)
+		if err := os.Chown(path, 65534, -1); err != nil {
+			t.Fatal(err)
+		}
+		refused("it is somebody else's")
+	}
 	put(golden, 0o400)
 	link := path + ".link"
 	if err := errors.Join(os.Rename(path, path+".real"), os.Symlink(path+".real", link), os.Rename(link, path)); err != nil {

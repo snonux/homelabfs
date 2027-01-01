@@ -26,9 +26,8 @@ func (x *choosing) counted(name string, i int, frames float64, ask func() error)
 	return out
 }
 
-// One ask reads each frame three times: to verify the journal, for the facts of the look, and for the survey. It decodes it at each of
-// these, and for two seals: its own report over its disk, and both reports over what the two nodes share. A fragment, one frame of eight here,
-// counts twice, as its grant is decoded too.
+// Each ask reads each frame once, and decodes none whose bytes are still those of the ask before (reportKept). To choose, a node looks at the
+// grants once more, and builds the view.
 func TestHowOftenAStepReadsAFrame(t *testing.T) {
 	w := newLastWorld(t, 971)
 	w.whole = true
@@ -50,14 +49,16 @@ func TestHowOftenAStepReadsAFrame(t *testing.T) {
 			frames[i] += float64(len(j.Frames))
 		}
 	}
-	// To choose, a node looks at the grants once more, and builds the view.
-	decodes := map[string]float64{"L1 and L2": 7.5, "M3": 7.5, "M4": 7.5}
+	decodes := map[string]float64{"L1 and L2": 2, "M3": 2, "M4": 2}
 	each := func(name string, ask func(i int) error) {
 		t.Helper()
 		for i := range 2 {
 			did := x.counted(name, i, frames[i], func() error { return ask(i) })
-			if most := decodes[name]; did.reads > 3.1 || did.decodes > cmp.Or(most, 5.8) {
+			if did.reads > 1.2 || did.decodes > cmp.Or(decodes[name], 0.1) {
 				t.Errorf("%s at node %d reads a frame %.1f times and decodes it %.1f times", name, i, did.reads, did.decodes)
+			}
+			if did.reads < 1 {
+				t.Errorf("%s at node %d reads %.2f of the frames, and it has to read all", name, i, did.reads)
 			}
 		}
 	}

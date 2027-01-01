@@ -2,7 +2,6 @@ package normalnode
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
 	"errors"
 	"slices"
@@ -111,7 +110,8 @@ func (k *keeping) reportOf(role int) *nodeReport {
 	n.catchUp.Store(&CatchUp{self: self, repl: still, journals: k.journalsOf(role)})
 	r := &nodeReport{authority: k.old, promise: k.promise, self: self, current: repl.roles.cfg.Journal, lifetimes: slices.Clone(k.launches[role]), lostRAM: true,
 		journals: k.journalsOf(role), seals: reportSeals{control, k.promise.Transition},
-		look: func(ctx context.Context) planDisk { return n.planDisk(ctx, k.old, k.promise.PredecessorAuthority) }, now: time.Now}
+		now: time.Now}
+	r.look = r.looksAt(n, k.promise.PredecessorAuthority)
 	if self == k.b { // as newReport asks it of the launch that lived
 		_, ram, err := partnerLedger{streamLedger{k.journals(), k.old, self.Node, repl.roles.cfg.Journal}, &repl.roles.partners}.Preserve(k.t.Context())
 		if err != nil {

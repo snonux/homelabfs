@@ -518,8 +518,8 @@ func TestWhoShowsACut(t *testing.T) {
 			"client_ledger.go Replication.Ledger: view.Ledger",
 			"client_ledger.go closure.reserveAnswers: view.Ledger",
 			"closure.go roleState.resetFor: published.wrote",
-			"lab_relay.go Client.LabRelay: cl.view", // for the used bytes in nfs-status, a number without a cut
-			"lab_relay.go Client.LabRelay: view.Store",
+			"lab_relay.go LabRelay.sees: cl.view", // for the used bytes in nfs-status, a number without a cut
+			"lab_relay.go LabRelay.sees: view.Store",
 			"lab_status.go LabRelay.UsedBytes: view.Load",
 			"lab_status.go LabRelay.UsedBytes: view.UsedBytes",
 			"slot_holder.go Replication.AnswersFault: published.unfinished",

@@ -104,8 +104,8 @@ func checkW1Keys(c Config, statusOnly bool) error {
 		return fmt.Errorf("all_origin_checkpoints requires all_origin_client_io")
 	case c.AllOriginRetirement && !c.AllOriginCheckpoints:
 		return fmt.Errorf("all_origin_retirement requires all_origin_checkpoints")
-	case c.AllOriginNamelessEnd && !c.AllOriginRetirement:
-		return fmt.Errorf("all_origin_nameless_end requires all_origin_retirement")
+	case c.AllOriginNamelessEnd && !c.AllOriginRetirement && !c.AllOriginTransactions: // either brings the permanent ledger
+		return fmt.Errorf("all_origin_nameless_end requires all_origin_retirement or all_origin_transactions")
 	case c.AllOriginPromiseGeneration != "" && !c.AllOriginPromises:
 		return fmt.Errorf("all_origin_promise_generation requires all_origin_promises")
 	case etcd && !c.AllOriginPromises:
@@ -233,6 +233,7 @@ func serveReplication(c Config, roles *normalnode.RoleConfig, grants promise.Gra
 			r.Client.Barriers, r.Client.ReplyTimeout, r.Client.LabMount = true, labReplyTimeout, c.AllOriginNFSLabMount
 			// Beside transactions the volume outlives a lost session with C, so C has to come back to it, with its mount.
 			r.Client.LabRestart, r.Client.LabTakeover = c.AllOriginNFSLabRestart, c.AllOriginNFSLabTakeover || c.AllOriginTransactions
+			r.Client.LabPartner = c.AllOriginNFSLabPartner
 			r.Client.LabNFS, r.Client.Numbered = !c.AllOriginNFSLabMount, !c.AllOriginNFSLabMount
 		}
 	}

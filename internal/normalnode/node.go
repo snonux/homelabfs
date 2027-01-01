@@ -198,8 +198,9 @@ func Start(ctx context.Context, cfg Config) (*Node, error) {
 
 func (cfg Config) startLifetime(ctx context.Context, id fsapi.UUID) (*cluster.Lifetime, error) {
 	if cfg.Transport.VersionGate || cfg.Inventory != nil {
-		if !cfg.Transport.VersionGate || cfg.Inventory == nil || cfg.OrderLaunches || cfg.ReplicaOnlyBoot.Valid() || cfg.Transport.Takeover || cfg.Emergency != nil {
-			return nil, errors.New("version gate requires inventory and an ordinary lifetime without takeover")
+		// An endpoint with takeover sessions has no gate of its own (transport.New): its greeting compares the whole capability anyway.
+		if cfg.Transport.VersionGate == cfg.Transport.Takeover || cfg.Inventory == nil || cfg.OrderLaunches || cfg.ReplicaOnlyBoot.Valid() || cfg.Emergency != nil {
+			return nil, errors.New("version gate requires inventory and an ordinary lifetime, and has no gate of the sessions beside takeovers")
 		}
 		return cluster.StartChecked(ctx, cfg.ControlDir, id, cfg.Node, func() error { return cfg.Inventory(id) })
 	}

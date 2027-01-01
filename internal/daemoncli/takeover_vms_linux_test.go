@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -57,6 +58,9 @@ type takeoverVMs struct {
 	memory         string                           // that Go may use in a daemon, "" for its own choice
 	runs           byte                             // of the broker, so far
 	again          [3]int                           // how often the daemon was started again
+	built          func()                           // called once the programs are built, or nil
+	plain          bool                             // the daemon is homelabfs itself and not this test binary
+	restartFlags   string                           // of a daemon that is started again
 	earlier        [3]string                        // what the launches of the daemon before the present one said: the writes of their clients count for good
 	said           syncBuffer                       // by the fence host
 	sees           func(step string, confirmed int) // each look at the attempt: its step, and what x.at had confirmed before
@@ -95,7 +99,15 @@ func (x *takeoverVMs) launchesAll(clients bool) {
 	t := x.t
 	var all sync.WaitGroup
 	if x.fences == nil {
-		all.Go(func() { x.build(); x.buildDaemon() }) // while the VMs start
+		all.Go(func() { // while the VMs start
+			x.build()
+			if !x.plain {
+				x.buildDaemon()
+			}
+			if x.built != nil {
+				x.built()
+			}
+		})
 		x.starts3()
 		all.Wait()
 	}
@@ -105,8 +117,12 @@ func (x *takeoverVMs) launchesAll(clients bool) {
 	for m := range x.configs {
 		all.Go(func() {
 			x.prepare(m)
+			x.on(m, nil, "mkdir -m 700 "+x.client(m))
+			if x.plain {
+				return
+			}
 			x.putFile(m, "daemon-with-client", filepath.Join(x.bin, "daemon-with-client"))
-			x.on(m, nil, "chmod 700 "+x.dir+"/daemon-with-client && mkdir -m 700 "+x.client(m))
+			x.on(m, nil, "chmod 700 "+x.dir+"/daemon-with-client")
 		})
 	}
 	all.Wait()
@@ -172,6 +188,10 @@ func (x *takeoverVMs) forms(a record.NormalAuthority) {
 
 func (x *takeoverVMs) launches(m int, client bool) {
 	x.t.Helper()
+	if x.plain {
+		x.launch(m)
+		return
+	}
 	x.daemon = x.as() + "env " + vmDaemon + "=1 "
 	if x.memory != "" {
 		x.daemon += memoryLimitName + "=" + x.memory + " "
@@ -226,7 +246,7 @@ func (x *takeoverVMs) states(m int) {
 	for _, other := range x.beside {
 		args += " --config " + other.dir + "/config.json"
 	}
-	if err := x.found.Say(x.homelabfs(m, args), x.clusterJSON(x.address)); err != nil {
+	if err := x.found.Say(x.on(m, nil, x.program()+args), x.clusterJSON(x.address)); err != nil {
 		x.t.Errorf("what %s says of itself: %v", x.names[m], err)
 	}
 }
@@ -476,7 +496,7 @@ func TestLabTakeoverTwiceThreeVMs(t *testing.T) {
 	x.until("a plan of A without a block", x.unblocked)
 	t.Log("B loses its power")
 	x.gone[1] = true
-	x.notices(func() { x.host("cut", 1) })
+	x.host("cut", 1) // A is the third node now, which is never READY, so its log does not say when it noticed
 	x.takesOver(nil)
 }
 
@@ -585,7 +605,7 @@ func (x *takeoverVMs) brokerStops(m int) {
 // the socket that the dead one left.
 func (x *takeoverVMs) relaunches(m int) {
 	x.t.Helper()
-	x.flags = "" // the first launch alone forms
+	x.flags = x.restartFlags // the first launch alone forms
 	x.earlier[m] += x.logs[m].String() + "\n"
 	x.again[m]++
 	x.on(m, nil, "mkdir -m 700 "+x.client(m))
@@ -655,6 +675,17 @@ func (x *takeoverVMs) ready() {
 	x.opened()
 	x.goesOn(1, 2*vmFiles)
 	x.goesOn(2, 2*vmFiles)
+	if most := os.Getenv("HFS_TAKEOVER_WRITES"); most != "" { // that many in all before the loss, to see how the length of a takeover grows
+		want, err := strconv.Atoi(most)
+		if err != nil {
+			x.t.Fatal(err)
+		}
+		all := func() int { return len(x.writes(1, "done")) + len(x.writes(2, "done")) }
+		for all() < want {
+			x.goesOn(1, vmFiles)
+		}
+		x.t.Logf("%d writes are confirmed", all())
+	}
 	x.holdsAll()
 	x.newGuests()
 	x.t.Log("C holds what both clients wrote, and nothing blocks a takeover")
@@ -698,7 +729,7 @@ func (x *takeoverVMs) cutOff(m int) {
 }
 
 // notices does what makes x.lost unreachable, and logs how long x.at took to see it: until its daemon said that it is not READY. Only a person or a
-// program begins a takeover, so that is all there is of a detection.
+// program begins a takeover, so that is all there is of a detection. Behind a takeover the third node is never READY, so it cannot be x.at then.
 func (x *takeoverVMs) notices(loss func()) {
 	x.t.Helper()
 	const ready, not = `"msg":"replication READY changed","ready":true`, `"msg":"replication READY changed","ready":false`

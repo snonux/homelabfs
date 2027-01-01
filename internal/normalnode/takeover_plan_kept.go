@@ -60,6 +60,9 @@ type planKept struct {
 	streams     map[record.OriginStream]*keptStream
 	now         func() time.Time // nil is time.Now
 	span        uint64           // zero is keptSpan
+	// most is how many bytes of frames the looks keep beside the facts: those of work that the report of this node reads (reportKept).
+	// Zero, as for every plan, keeps none. took is what they have.
+	most, took int64
 }
 
 // keptStream has spans of frames, the last ones first. No two have a frame in common.
@@ -68,6 +71,10 @@ type keptStream struct {
 	own   bool   // planStream.own: only then the words are among the facts
 	span  uint64 // planKept.span
 	spans []keptFacts
+	// frames are those of work that were kept beside the facts (planKept.most). Only what a span covers counts (frame).
+	frames map[uint64][]byte
+	// sums are for the frames that were read and are not kept with their bytes.
+	sums map[uint64]record.Hash
 }
 
 type keptFacts struct {
@@ -185,13 +192,13 @@ func (f *frameFacts) chosen(c record.NormalRef) {
 // begins drops what an earlier authority or install left, and what is too old.
 func (k *planKept) begins(authority record.Hash, installs uint64) {
 	if k.streams == nil || k.authority != authority || k.installs != installs {
-		*k = planKept{authority: authority, installs: installs, streams: map[record.OriginStream]*keptStream{}, now: k.now, span: k.span}
+		*k = planKept{authority: authority, installs: installs, streams: map[record.OriginStream]*keptStream{}, now: k.now, span: k.span, most: k.most}
 	}
-	k.looks.Age, k.looks.Now = keptFor, k.clock
+	k.looks.Age, k.looks.Now, k.looks.Hold = keptFor, k.clock, k.most
 	for stream, s := range k.streams {
 		s.forgetOld(k.clock())
 		if len(s.spans) == 0 {
-			delete(k.streams, stream)
+			k.drops(stream)
 		}
 	}
 }
@@ -213,20 +220,70 @@ func (k *planKept) clock() time.Time {
 // unopened is for a look at a node that is still. What was verified before somebody could write says nothing.
 func (k *planKept) unopened(now stillness) *segment.OriginLooks {
 	if k.still != now {
-		k.still, k.looks = now, segment.OriginLooks{Age: keptFor, Now: k.clock}
+		k.still, k.looks = now, segment.OriginLooks{Age: keptFor, Now: k.clock, Hold: k.most}
 	}
 	return &k.looks
 }
+
+func (k *keptStream) isOf(src *segment.OriginSource) bool { return k.src == weak.Make(src) }
 
 // of is what is kept of s, nothing if its source is another one.
 func (k *planKept) of(s *planStream) *keptStream {
 	src := weak.Make(s.src)
 	had := k.streams[s.stream]
 	if had == nil || had.src != src || had.own != s.own {
+		k.drops(s.stream)
 		had = &keptStream{src: src, own: s.own, span: cmp.Or(k.span, keptSpan)}
 		k.streams[s.stream] = had
 	}
 	return had
+}
+
+// drops forgets all of a stream.
+func (k *planKept) drops(stream record.OriginStream) {
+	if had := k.streams[stream]; had != nil {
+		for _, raw := range had.frames {
+			k.took -= int64(len(raw))
+		}
+		delete(k.streams, stream)
+	}
+}
+
+// keeps takes the bytes of a frame of work that a look read, as long as there is room, and of any other one the sum.
+func (k *planKept) keeps(s *keptStream, ref record.NormalRef, raw []byte) {
+	n := ref.Sequence
+	if s.sums == nil {
+		s.sums = map[uint64]record.Hash{}
+	}
+	s.sums[n] = ref.SHA256
+	if segment.RecoveryKind(ref.Kind) {
+		return
+	}
+	if more := int64(len(raw)) - int64(len(s.frames[n])); k.took+more <= k.most {
+		if s.frames == nil {
+			s.frames = map[uint64][]byte{}
+		}
+		s.frames[n], k.took = raw, k.took+more
+		delete(s.sums, n)
+	} else if had := s.frames[n]; had != nil { // another frame is there now
+		k.took -= int64(len(had))
+		delete(s.frames, n)
+	}
+}
+
+// frame is a frame that is kept with its bytes and still counts, nil for any other one.
+func (k *keptStream) frame(n uint64) []byte {
+	if k == nil {
+		return nil
+	}
+	raw := k.frames[n]
+	if raw == nil {
+		return nil
+	}
+	if f, _ := k.at(n); f == nil {
+		return nil
+	}
+	return raw
 }
 
 func (k *keptStream) forgetOld(now time.Time) {

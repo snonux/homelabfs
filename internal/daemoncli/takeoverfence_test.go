@@ -96,7 +96,7 @@ func TestWhatTheFenceKeysName(t *testing.T) {
 	s := &replicationServe{log: slog.New(slog.DiscardHandler)}
 	c, _ := place()
 	f, err := s.openTakeoverFence(t.Context(), c)
-	if err != nil || f.broker == nil || f.orders == nil || f.options().Guest != rig.Guest(node).Target || string(f.options().Allowlist) != string(rig.Allowlist) {
+	if err != nil || f.broker == nil || f.orders == nil || f.options().Dir != c.AllOriginTakeoverFenceDir || f.options().Guest != rig.Guest(node).Target || string(f.options().Allowlist) != string(rig.Allowlist) {
 		t.Fatalf("%+v, %v", f, err)
 	}
 	if got := debug.SetMemoryLimit(-1); got > 1<<50 || got < 256<<20 {
@@ -119,7 +119,8 @@ func TestWhatTheFenceKeysName(t *testing.T) {
 			return os.WriteFile(filepath.Join(c.AllOriginTakeoverFenceDir, fenceApprovals), nil, 0o600)
 		}},
 		"others read what is approved": {fenceDirField, func(c Config, _ string) error {
-			return os.Mkdir(filepath.Join(c.AllOriginTakeoverFenceDir, fenceApprovals), 0o755)
+			approvals := filepath.Join(c.AllOriginTakeoverFenceDir, fenceApprovals)
+			return errors.Join(os.Mkdir(approvals, 0o755), os.Chmod(approvals, 0o755)) // whatever the umask
 		}},
 	} {
 		c, allowlist := place()

@@ -110,7 +110,8 @@ func (c *Client) LabMount(ctx context.Context) (*LabMount, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.returned || c.survives && record.TakenOver(a) { // the volume has a history, and its root perhaps another mode
+	// The volume has a history, and its root perhaps another mode. B waits for that of C: if both set it, the second could undo a client's.
+	if c.returned || c.survives && record.TakenOver(a) || c.partner && c.repl.local == a.OwnerPartner {
 		if r := m.run(ctx, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Getattr, Mount: root.Home, Object: root}); r.Code != fsapi.OK {
 			return nil, r.Code
 		}
@@ -131,17 +132,88 @@ func (c *Client) LabMount(ctx context.Context) (*LabMount, error) {
 
 // Serve gives the NFS server that answers what A passes on.
 func (m *LabMount) Serve(server func(ctx context.Context, record []byte) []byte) {
-	m.server.Store(&server)
+	if old := m.server.Swap(&server); old == nil && m.client.partner {
+		m.client.done.Go(m.greets)
+	}
 }
 
-// relayedOn is the key of the session on which A passed a call on, in the context of that call.
+// greetPause is between two looks for a new session with the sequencer, greetAgain behind a greeting that had no answer.
+const (
+	greetPause = 100 * time.Millisecond
+	greetAgain = time.Second
+)
+
+// greets asks the sequencer for the root on each new session until it has an answer, so that the sequencer knows that this node takes
+// its clients' calls there (labRoute.heard). It ends with the mount.
+func (m *LabMount) greets() {
+	var greeted record.UUID
+	for pause := greetPause; !m.Failed() && !m.ended(); {
+		if session, ok := m.client.sessionNow(); ok && session != greeted {
+			pause = greetAgain
+			root, err := m.client.Root()
+			if err == nil && m.once(m.client.ctx, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Getattr, Mount: root.Home, Object: root}, nil).Code == fsapi.OK {
+				greeted, pause = session, greetPause
+			}
+		}
+		select {
+		case <-m.client.ctx.Done():
+			return
+		case <-time.After(pause):
+		}
+	}
+}
+
+// sessionNow is the READY session with the sequencer, if there is one.
+func (c *Client) sessionNow() (record.UUID, bool) {
+	a, _, err := c.repl.clientAuthority()
+	if err != nil {
+		return record.UUID{}, false
+	}
+	h, _, err := c.session(a)
+	return h.Session, err == nil
+}
+
+// relayedOn is the key of a *relayedCall, in the context of a call that A passed on.
 type relayedOn struct{}
+
+type relayedCall struct {
+	session fsapi.UUID // on which A passed it on
+	left    atomic.Bool
+}
+
+// relayed is the session on which A passed on the call of ctx, if it did.
+func relayed(ctx context.Context) (session fsapi.UUID, ok bool) {
+	if call, _ := ctx.Value(relayedOn{}).(*relayedCall); call != nil {
+		return call.session, true
+	}
+	return session, false
+}
+
+// leaves says, with LabPartner, that nobody waits for the answer of the call of ctx any more: A passed it on on a session that has ended, and told
+// its client IO. One worker runs all that A passes on (labRoute.serve), so such a call must not wait for a slot or an outcome that may come only
+// with a takeover. The next ones, on a new session, would wait behind it.
+func (m *LabMount) leaves(ctx context.Context) bool {
+	call, _ := ctx.Value(relayedOn{}).(*relayedCall)
+	if call == nil || !m.client.partner {
+		return false
+	}
+	if !call.left.Load() && !m.client.repl.auth.Ready(call.session) {
+		call.left.Store(true)
+	}
+	return call.left.Load()
+}
+
+// left says that a wait of the call of ctx ended by leaves.
+func left(ctx context.Context) bool {
+	call, _ := ctx.Value(relayedOn{}).(*relayedCall)
+	return call != nil && call.left.Load()
+}
 
 // answer runs a call that A passed on, on that session. Once it has ended, A's client was told IO. It may have written the same
 // file again since, through another node, so the call begins no change any more (Client.sendOnce).
 func (m *LabMount) answer(session fsapi.UUID, record []byte) []byte {
 	if server := m.server.Load(); server != nil {
-		return (*server)(context.WithValue(context.WithoutCancel(m.client.ctx), relayedOn{}, session), record)
+		return (*server)(context.WithValue(context.WithoutCancel(m.client.ctx), relayedOn{}, &relayedCall{session: session}), record)
 	}
 	return nil // not listening yet: A's client connects again
 }
@@ -154,7 +226,8 @@ func (m *LabMount) Dispatch(ctx context.Context, r *fsapi.Request, q fsapi.Comma
 	return r.Completion().Complete(m.call(ctx, r.Credentials(), q))
 }
 
-// Failed reports that the mount has ended for good: every call answers IO.
+// Failed reports that the mount has ended for good: every call answers IO. A mount with LabPartner whose node leads now has ended too, but
+// its export goes on as a relay (Leads), so that is no failure, and its calls are told to come again.
 func (m *LabMount) Failed() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -165,6 +238,15 @@ func (m *LabMount) Failed() bool {
 	if !m.failed && gone {
 		m.end()
 	}
+	return m.failed && !m.Leads()
+}
+
+// Leads says that this node became the sequencer, with LabPartner: then LabRelay passes the calls of its clients on.
+func (m *LabMount) Leads() bool { return m.client.partner && m.leads() }
+
+func (m *LabMount) ended() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	return m.failed
 }
 
@@ -192,6 +274,9 @@ func (m *LabMount) end() {
 func (m *LabMount) call(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fsapi.Result {
 	if m.Failed() {
 		return failed(fsapi.IO)
+	}
+	if m.ended() { // Leads
+		return failed(fsapi.Unavailable)
 	}
 	if err := m.resolve(&q); err != nil {
 		return failed(err)
@@ -355,13 +440,13 @@ const (
 // change runs one mutation. With retirement one that A refused for now is asked again for a
 // while: Unavailable says that it had no effect, and a refused request leaves nothing behind.
 func (m *LabMount) change(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fsapi.Result {
-	only, passed := ctx.Value(relayedOn{}).(fsapi.UUID)
+	only, passed := relayed(ctx)
 	for end := time.Now().Add(mountRoomWait); ; {
 		r := m.changeOnce(ctx, cred, q)
 		if passed && !m.client.repl.auth.Ready(only) {
 			return r // no other try can begin it
 		}
-		if r.Code != fsapi.Unavailable || !m.client.forgets || m.Failed() || !time.Now().Before(end) {
+		if r.Code != fsapi.Unavailable || !m.client.forgets || m.Failed() || m.ended() || !time.Now().Before(end) {
 			return r
 		}
 		select {
@@ -392,7 +477,11 @@ func (m *LabMount) changeOnce(ctx context.Context, cred fsapi.Cred, q fsapi.Comm
 	case fsapi.OK:
 		m.changes++
 	case fsapi.IO: // it may have taken effect
-		m.end()
+		if left(ctx) {
+			m.changes++ // so the next sync covers it
+		} else {
+			m.end()
+		}
 	}
 	return r
 }
@@ -407,7 +496,9 @@ func (m *LabMount) sync(ctx context.Context, cred fsapi.Cred, q fsapi.Command) f
 	if err := checkSync(q); err != nil {
 		return failed(err)
 	}
-	m.barrier.Lock()
+	if !m.turn(ctx) {
+		return failed(fsapi.IO)
+	}
 	defer m.barrier.Unlock()
 	m.mu.Lock()
 	seen := m.changes
@@ -426,13 +517,37 @@ func (m *LabMount) sync(ctx context.Context, cred fsapi.Cred, q fsapi.Command) f
 	case fsapi.NotFound, fsapi.Stale, fsapi.Invalid:
 		return r // about the object: no barrier was sent
 	default:
-		m.Lost()
+		if !left(ctx) {
+			m.Lost()
+		}
 		return failed(fsapi.IO)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.covered = max(m.covered, seen)
 	return r
+}
+
+// turn takes m.barrier. False: the call left before (leaves). It keeps its place among the syncs that wait, so busy clients of this
+// node do not starve those of A.
+func (m *LabMount) turn(ctx context.Context) bool {
+	if _, passed := relayed(ctx); !passed || !m.client.partner {
+		m.barrier.Lock()
+		return true
+	}
+	got := make(chan struct{})
+	go func() { m.barrier.Lock(); close(got) }()
+	for {
+		select {
+		case <-got:
+			return true
+		case <-time.After(doubtPause):
+			if m.leaves(ctx) {
+				go func() { <-got; m.barrier.Unlock() }()
+				return false
+			}
+		}
+	}
 }
 
 func (m *LabMount) run(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fsapi.Result {
@@ -445,7 +560,7 @@ func (m *LabMount) run(ctx context.Context, cred fsapi.Cred, q fsapi.Command) fs
 // once is one command of the client path. An admitted one is never left.
 func (m *LabMount) once(ctx context.Context, cred fsapi.Cred, q fsapi.Command, d *doubt) fsapi.Result {
 	r := fsapi.NewRequest(cred)
-	only, _ := ctx.Value(relayedOn{}).(fsapi.UUID)
+	only, _ := relayed(ctx)
 	if err := m.client.admit(ctx, r, q, clientJob{clientCall: clientCall{doubt: d, only: only}}); err != nil {
 		return failed(err)
 	}

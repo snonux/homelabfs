@@ -103,6 +103,8 @@ func (c *Client) sendOnce(call clientCall, seen *namedObjects, id record.Request
 		return failed(fsapi.Unavailable)
 	}
 	stream := originStream(a, header.Sender.Node, c.repl.roles.cfg.Journal)
+	call.names = a.NamesObjects()
+	call.row, _ = a.Runs()
 	request, object, err := c.claim(call, stream, seen)
 	if err != nil {
 		return failed(err)
@@ -213,15 +215,21 @@ func outcome(command fsapi.Command, object fsapi.ObjectID, out origin.Outcome) f
 // claim builds the REQUEST of a call under fresh IDs, and names the object that
 // it creates or changes.
 func (c *Client) claim(call clientCall, stream record.OriginStream, seen *namedObjects) (record.Request, fsapi.ObjectID, error) {
-	operation, err := newCorrelation()
+	newOperation := newCorrelation
+	if call.row {
+		newOperation = c.repl.roles.ids.next
+	}
+	operation, err := newOperation()
 	if err != nil {
 		return record.Request{}, fsapi.ObjectID{}, err
 	}
 	object := call.command.Object
 	if creates(call.command.Operation) {
-		allocation, err := newCorrelation()
-		if err != nil {
-			return record.Request{}, object, err
+		allocation := operation
+		if !call.names {
+			if allocation, err = newCorrelation(); err != nil {
+				return record.Request{}, object, err
+			}
 		}
 		object = fsapi.ObjectID{Home: stream.Volume, Allocation: allocation}
 	}

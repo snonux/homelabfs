@@ -12,6 +12,7 @@ package normalnode
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -85,7 +86,7 @@ func (c *CatchUp) lookUnopened(ctx context.Context, a record.NormalAuthority, ha
 	d.readAll(ctx, hash)
 	c.compareWords(ctx, a, d)
 	if now, ok := c.still(); !ok || now != before {
-		*d.kept, *d = planKept{now: d.kept.now, span: d.kept.span}, clean // somebody may have written what was read here
+		*d.kept, *d = planKept{now: d.kept.now, span: d.kept.span, most: d.kept.most}, clean // somebody may have written what was read here
 		d.unknown = errLookedBeside
 	}
 }
@@ -149,6 +150,19 @@ func withoutCopy(a record.NormalAuthority, self record.UUID, seen map[record.UUI
 func onlyCopiesUnder(a record.NormalAuthority, node record.UUID) bool {
 	return record.TakenOver(a) && node != a.Sequencer.Node && node != a.OwnerPartner.Node
 }
+
+// neverServed says that disk-fill proved it of a, and that this node is the partner there on a new disk (docs/spec/Takeover/24-a-new-disk.md, "Behind the
+// commit"). Its disk has no frame of the launch that a names, and lost none that anybody was told of.
+func (t *takeoverStart) neverServed(a record.NormalAuthority) bool {
+	if t == nil || len(t.unserved) == 0 {
+		return false
+	}
+	hash, err := record.NormalAuthorityHash(a)
+	return err == nil && t.unserved[hex.EncodeToString(hash[:])]
+}
+
+// IdleKind is idleKind, for disk-fill.
+func IdleKind(kind uint16) bool { return idleKind(kind) }
 
 // idleKind: a frame of this kind is in a journal also if its node never served a client, nor the sequencer. Any other one is not, or is new. The second frame of an A
 // whose authority began with a rollback says what that left out, and is there before the volume serves.

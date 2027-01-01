@@ -84,6 +84,11 @@ func (a *Attempt) installs(ctx context.Context, r transition.Request, writes boo
 		return nil, err
 	}
 	if r.Step.Code == codeI2 {
+		if writes {
+			if err := a.bringsRecovery(ctx, it); err != nil {
+				return nil, err
+			}
+		}
 		says, err := a.installedAt(ctx, record.ReportManifest, it, q)
 		if err != nil {
 			return nil, err
@@ -94,6 +99,47 @@ func (a *Attempt) installs(ctx context.Context, r transition.Request, writes boo
 		return nil, err
 	}
 	return a.storedEvidence(it, q)
+}
+
+// bringsRecovery gives the node of to the recovery of the other one, before it writes a manifest that names it: with all that the other one wrote in
+// its journal behind its work. Else that recovery was on one disk alone, and with that disk gone no later survey had what the manifest
+// names (docs/spec/Takeover/24-a-new-disk.md, "A disk that is lost within a takeover"). No survey counts it: what a recovery writes
+// behind a report is no work.
+func (a *Attempt) bringsRecovery(ctx context.Context, to record.Launch) error {
+	_, from := a.pairAt(to.Node)
+	ref, err := a.recoveryOf(from.Node)
+	if err != nil {
+		return err
+	}
+	way, _, err := a.courier()
+	if err != nil {
+		return err
+	}
+	s, err := a.setOf(ctx, from.Node)
+	if err != nil {
+		return err
+	}
+	l := lack{last: ref}
+	for _, end := range endsOf(s) {
+		if end.Stream == ref.Stream && (l.after == nil || end.Sequence > l.after.Sequence) {
+			l.after = &end // it has this one since S2
+		}
+	}
+	return way.carry(ctx, l, from, to)
+}
+
+// recoveryOf is where the recovery of a node is, by the log.
+func (a *Attempt) recoveryOf(node record.UUID) (ref record.NormalRef, err error) {
+	code := codeM2
+	if node == a.seen.pair[1].Node {
+		code = codeM3
+	}
+	for _, e := range a.last(code, &node) {
+		if ref, err := record.DecodeNormalRef(e.Locator); err == nil && ref.Kind == record.NormalRecoveryKind {
+			return ref, nil
+		}
+	}
+	return ref, fmt.Errorf("takeover: I2 without the recovery of node %s in the log", node)
 }
 
 // rebuilt is I1: the authority made again from the evidence of the log, which has to be the one that both nodes have in their

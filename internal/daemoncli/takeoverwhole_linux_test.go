@@ -94,6 +94,7 @@ type labSteps struct {
 	start     func(*wholeLab)                                        // before the first start
 	installed func(*wholeLab)                                        // the authority is on each disk, and nobody is READY yet
 	first     func(m int, below transport.Network) transport.Network // the network of the first launch of each daemon
+	set       func(m int, c *Config)                                 // more settings of a lab with a mount
 }
 
 func newWholeLabBetween(t *testing.T, set func(m int, c *Config), do labSteps, more ...func(*serveOptions)) *wholeLab {
@@ -120,6 +121,9 @@ func newWholeLabBetween(t *testing.T, set func(m int, c *Config), do labSteps, m
 	l.settings = record.SettingsManifest(l.configs[0].AllOriginNamelessEnd)
 	if l.configs[0].AllOriginTransactions {
 		l.settings = record.RunsManifest()
+		if l.configs[0].AllOriginNamelessEnd {
+			l.settings = record.RunsNamelessManifest()
+		}
 	}
 	l.p = &proof{catchUpCluster: l.catchUpCluster, e: l.e, stop: make(chan struct{})}
 	l.p.revision = livePolicy(t, l.e.client(coord.Operator), l.serveCluster)

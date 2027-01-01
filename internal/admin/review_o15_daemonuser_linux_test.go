@@ -62,7 +62,7 @@ func o15StartDaemon(t *testing.T, entrance bool, groups ...uint32) (top, said st
 	self, err := os.ReadFile("/proc/self/exe")
 	must(t, err)
 	exe := filepath.Join(top, "daemon")
-	must(t, os.WriteFile(exe, self, 0o755))
+	must(t, errors.Join(os.WriteFile(exe, self, 0o755), os.Chmod(exe, 0o755))) // whatever the umask
 	cmd := exec.Command(exe, "-test.run=^TestReviewO15DaemonHelper$", "-test.v")
 	cmd.Dir, cmd.Env = "/", []string{o15DaemonEnv + "=" + top}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: o15Daemon, Gid: o15Daemon, Groups: groups}}

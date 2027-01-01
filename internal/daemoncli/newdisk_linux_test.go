@@ -289,7 +289,7 @@ func TestTheFilesAloneAreNoDiskOfTheThirdNode(t *testing.T) {
 // manifest of I2, etcd may have the authority of the attempt already: no new disk of C is filled then, and nothing is written. I2 asks the node with the
 // lower ID first, and the IDs are random here. If that is C and B was not asked yet, nothing can have been committed, and the fill goes on.
 func TestTheDiskIsLostInAnAttempt(t *testing.T) {
-	for _, steps := range [][]string{{"D2"}, {"D4"}, {"C1"}, {"C3", "S2"}, {"S5", "M3"}, {"M4"}, {"I1", "C2"}, {"I2 at B"}, {"I2 at C"}, {"I4"}} {
+	for _, steps := range [][]string{{"D2"}, {"D4"}, {"C1"}, {"C3", "S2"}, {"S5", "M3"}, {"M4"}, {"I1", "C2"}, {"I2 at B"}, {"I2 at C"}, {"I3"}} {
 		t.Run(strings.Join(steps, " and "), func(t *testing.T) {
 			besideTheBarrier(t)
 			c := newColdLab(t)
@@ -315,16 +315,6 @@ func TestTheDiskIsLostInAnAttempt(t *testing.T) {
 				}
 				b := l.diskOf(1)
 				out, err := l.fills(l.diskOf(0), b, "--new-disk", "--confirm")
-				b1, c1 := l.node(1), l.node(2)
-				if step == "I4" || step == "I2 at B" || step == "I2 at C" && bytes.Compare(b1[:], c1[:]) < 0 {
-					if !errors.Is(err, diskfill.ErrRefused) || !strings.Contains(err.Error(), "came to its I2") {
-						t.Fatalf("%v\n%s", err, out)
-					}
-					if left, err := os.ReadDir(l.configs[2].ControlDir); err != nil || len(left) != 2 {
-						t.Fatalf("the refused fill left %v, %v", left, err)
-					}
-					return
-				}
 				if err != nil {
 					t.Fatalf("%v\n%s", err, out)
 				}
@@ -390,4 +380,41 @@ func (l *wholeLab) lostIn(c *coldLab, lost string, dead *atomic.Bool) (attempt s
 		return dead.Load()
 	})
 	return attempt, stopped
+}
+
+// C's disk is lost behind the commit of a takeover that it led, before the successor served anybody. Its node gets a new one from B, which is the sequencer
+// now, and from A, which comes back first. The next takeover is a cold start with B as the lost one.
+func TestTheDiskIsLostBehindTheCommit(t *testing.T) {
+	for _, x := range []struct {
+		step string
+		at   int
+	}{{"I4", 2}, {"I5", 0}} {
+		t.Run(x.step, func(t *testing.T) {
+			besideTheBarrier(t)
+			l := newCommitted(t, x.step)
+			l.endsHere(2)
+			l.losesDisk(2)
+			if err := os.Mkdir(filepath.Join(l.configs[2].ControlDir, "normal-journal"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			l.endsHere(1)
+			l.rises(0, 59) // it keeps the join record of B's new launch, without which that one installs nothing
+			l.rises(1, 51)
+			l.settled2(1)
+			l.endsHere(0)
+			l.joins(0, 1, 60)
+			s := l.sets()
+			third := s.diskOf(0)
+			out, err := s.fills(s.diskOf(1), third, "--new-disk", "--confirm")
+			if err != nil || !strings.Contains(out, "Nobody was ever served under this authority") {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			t.Log(out)
+			l.rises(2, 52)
+			l.settled2(2)
+			l.hasFloors(2, l.named2())
+			l.goesOver(x.at, "--cold")
+			l.has(0)
+		})
+	}
 }

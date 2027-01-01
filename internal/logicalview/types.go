@@ -115,8 +115,8 @@ type Config struct {
 	Limits   Limits
 	// NamelessEnd, false by default, lets an object end with its last name, in the slot that
 	// takes it, and a removed name leave no trace (nameless.go). It is fixed when the view is
-	// new, and Restore refuses a state with another setting. It needs Limits.Ledger and
-	// excludes transactions.
+	// new, and Restore refuses a state with another setting. It needs Limits.Ledger. Beside
+	// transactions the authority has to say both, and a new object has the ID of its operation.
 	NamelessEnd bool
 }
 

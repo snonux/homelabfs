@@ -15,9 +15,13 @@ type SeenActivation struct {
 	Sequencer Launch
 	Partner   Launch
 	// Lineage are the authorities before Authority, the nearest first. In what a node keeps the last one is that of the ordered
-	// formation; etcd has the nearest one only.
-	Lineage []Hash `wire:"max=64"`
+	// formation; etcd has the nearest one only. There are at most MaxSeenLineage. A build of before 2027-01-02 reads 64.
+	Lineage []Hash `wire:"max=256"`
 }
+
+// MaxSeenLineage is how many takeovers a volume can have behind its ordered formation. What else grows with each takeover takes more: the join
+// records of 1,024 authorities and 4,096 fences of one authority.
+const MaxSeenLineage = 256
 
 // EncodeSeenActivation gives the canonical bytes of a.
 func EncodeSeenActivation(a SeenActivation) ([]byte, error) {

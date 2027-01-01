@@ -92,6 +92,8 @@ type CatchUp struct {
 	views     viewRuns                   // rebuilds of the view at one slot (replica_view.go)
 	starts    atomic.Pointer[startRound] // that of round, for the carrier (run_starts.go)
 
+	lateCopies lateCopies // behind the stop of a takeover (takeover_late_copies.go)
+
 	// mu guards round, lost, wasUnknown, begun and beginning. An ingest holds it shared, so the end of a round waits
 	// for the frame in flight. Only the service's goroutine sets round.
 	mu    sync.RWMutex
@@ -140,6 +142,10 @@ type catchUpRound struct {
 	// checkpoints read. For everything else they are among the unknown ones.
 	torn     []delivery.Held
 	receiver *receiver.Receiver // nil on a node outside R(v)
+	// late is whether stream is that of a sequencer over which a takeover stopped this node (takeover_late_copies.go). Nil on a
+	// node outside R(v).
+	late func(stream record.OriginStream) bool
+	hash record.Hash // of the authority, beside late
 	// returning: node A told a returning node its floor, and the return is not complete.
 	returning func() bool
 	delivery  *asyncDelivery
@@ -217,7 +223,7 @@ func newCatchUp(repl *Replication, carrier *SessionCarrier, o CatchUpOptions) (*
 		o.Interval = defaultDeliveryInterval
 	}
 	c := &CatchUp{o: o, late: clientPassLimit, self: repl.local, repl: repl, roles: repl.roles.cfg, journals: journals, done: make(chan struct{}), trims: map[record.OriginStream]*RetentionObservation{}, releases: map[record.OriginStream]releaseState{}}
-	c.transport = newCatchUpTransport(carrier, o.Dial, c.ingest, o.Report)
+	c.transport = newCatchUpTransport(carrier, o.Dial, c.ingestSent, o.Report)
 	c.transport.passes = c.passes
 	c.transport.catchUp, c.transport.own = c, &journals.frames
 	tell := tellOwn(c.transport.tellBefore)
@@ -461,6 +467,11 @@ func (c *CatchUp) openEarlier(ctx context.Context, a record.NormalAuthority, r *
 // creator still has them. Until then nobody reads from it (adminCopies).
 func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r *catchUpRound) error {
 	r.returning = func() bool { return c.repl.excluded.Load() != nil }
+	var err error
+	if r.hash, err = record.NormalAuthorityHash(a); err != nil {
+		return err
+	}
+	r.late = func(s record.OriginStream) bool { return c.isLate(a, r.hash, s) }
 	cuts, unread := c.cutsAtOpen(ctx, a)
 	if err := ctx.Err(); err != nil { // a stop is no doubt about the disk
 		return err
@@ -660,6 +671,7 @@ func (c *CatchUp) inventory() ([]CheckpointStream, error) {
 	return out, nil
 }
 
+// ingest is for the frames that S2 of a takeover or a person brings: D1 and D5 counted them. Those of a session go through ingestSent.
 func (c *CatchUp) ingest(ctx context.Context, from record.UUID, frame []byte) (receiver.Reply, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -667,6 +679,16 @@ func (c *CatchUp) ingest(ctx context.Context, from record.UUID, frame []byte) (r
 		return receiver.Reply{}, fmt.Errorf("%w: no receiver runs", ErrNotReady)
 	}
 	return c.round.receiver.Ingest(ctx, from, frame)
+}
+
+// ingestSent is ingest for what comes on a bulk connection.
+func (c *CatchUp) ingestSent(ctx context.Context, from record.UUID, frame []byte) (receiver.Reply, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.round == nil || c.round.receiver == nil {
+		return receiver.Reply{}, fmt.Errorf("%w: no receiver runs", ErrNotReady)
+	}
+	return c.ingestLate(ctx, c.round, from, frame)
 }
 
 // DeliveryObservation returns the last finished delivery pass of the current
@@ -689,6 +711,9 @@ func (c *CatchUp) DeliveryObservation() (DeliveryObservation, bool) {
 func (c *CatchUp) roomAgain(ctx context.Context, r *catchUpRound, s record.OriginStream) bool {
 	if p := c.repl.PartnerPin(); p != nil && p.Stream == s && p.Full {
 		return false // B's pin of this copy is full (run_partner_pin.go): asking again brings the same refusal
+	}
+	if r.late != nil && r.late(s) && c.lateCopies.isFull(r.hash) {
+		return false // so too
 	}
 	st := r.receiver.Status(s)
 	if st.TrimWaits != receiver.Ordinary {
