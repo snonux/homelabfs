@@ -19,6 +19,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fencebroker/codec"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
+	"git.buetow.org/homelabfs/internal/recovery/survey"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/vfs"
 )
@@ -213,8 +214,8 @@ func (f *fenceSide) endedHere(ctx context.Context, authority record.Hash) (out [
 	return out, nil
 }
 
-// join writes the join record of this launch under a, here first, and brings it to the other nodes. It returns nil once one of
-// them has synced it. A controller is at B or C and reads both of them: a launch of A is at the one that has it, and a launch of
+// join writes the join record of this launch under a, here first, and brings it to the other nodes with a copy. It returns nil once two of
+// these three have it, this node counted. A controller is at B or C and reads both of them: a launch of A is at the one that has it, and a launch of
 // B or C at its own node too. To wait for both others would let one node that is away keep every other one out.
 func (n *Node) join(ctx context.Context, a record.NormalAuthority, by record.Hash) error {
 	f := n.takeover.fence
@@ -247,8 +248,11 @@ func (n *Node) join(ctx context.Context, a record.NormalAuthority, by record.Has
 }
 
 func (f *fenceSide) brings(ctx context.Context, a record.NormalAuthority, by record.Hash) error {
-	if len(a.Admitted) != 3 || !slices.Contains(a.Admitted, f.self.Node) {
-		return fmt.Errorf("the authority has to be of three nodes, with this one")
+	if !slices.Contains(a.Admitted, f.self.Node) {
+		return errors.New("the authority does not admit this node")
+	}
+	if err := takeover.KnowsCopies(a); err != nil {
+		return err
 	}
 	// The daemon launch is its own serving generation: it is fixed before any right, no other launch has it, and it ends with this one.
 	j := participant.Join{Authority: by, Daemon: f.self, Guest: f.guest, Generation: f.self.Incarnation}
@@ -259,7 +263,12 @@ func (f *fenceSide) brings(ctx context.Context, a record.NormalAuthority, by rec
 	if err != nil {
 		return err
 	}
-	others := slices.DeleteFunc(slices.Clone(a.Admitted), func(node record.UUID) bool { return node == f.self.Node })
+	copies := a.Volumes[0].Replicas
+	others := slices.DeleteFunc(slices.Clone(copies), func(node record.UUID) bool { return node == f.self.Node })
+	left := 1
+	if len(others) == len(copies) { // this node keeps no copy, and no controller asks it: two others are in every pair that a takeover leaves
+		left = 2
+	}
 	said := make(chan error, len(others))
 	if !f.goes(others, func(ctx context.Context, node record.UUID) {
 		_, err := f.asks(ctx, f.route, node, by, a.Closure, record.FenceAsk{What: record.FenceJoin, Bytes: raw})
@@ -274,10 +283,11 @@ func (f *fenceSide) brings(ctx context.Context, a record.NormalAuthority, by rec
 	for range others {
 		select {
 		case err := <-said:
-			if err == nil {
+			if err != nil {
+				all = errors.Join(all, err)
+			} else if left--; left == 0 {
 				return nil
 			}
-			all = errors.Join(all, err)
 		case <-ctx.Done():
 			return ctx.Err()
 		}
@@ -404,8 +414,8 @@ func (f *fenceSide) says(ctx context.Context, h record.ControlHeader, ask record
 }
 
 // closedToJoins is why no new launch of node may join under authority any more, nil if it may. C1 is behind the promises of both nodes that
-// stay, so whatever is read of their records behind it has every launch of the lost one that can ever have a right. These two are let in
-// still: a later attempt needs the record of a C that was started again, and a new launch of either ends the attempt anyway.
+// stay, so whatever is read of their records behind it has every launch of the lost one that can ever have a right, and of one that keeps no copy,
+// which is excluded as well. The two that stay are let in still: a later attempt needs the record of a C that was started again, and a new launch of either ends the attempt anyway.
 func (n *Node) closedToJoins(authority record.Hash, node record.UUID) error {
 	kept, err := n.keptActivation()
 	if err != nil {
@@ -431,7 +441,7 @@ func (n *Node) closedToJoins(authority record.Hash, node record.UUID) error {
 		if err != nil {
 			return err
 		}
-		if hash != authority || node == lost {
+		if hash != authority || node == lost || slices.Contains(survey.NoCopy(a), node) {
 			return ErrJoinsClosed
 		}
 	}
@@ -473,7 +483,7 @@ func (f *fenceSide) mayTell(l record.Launch, d planDisk) bool {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.told[l] && (d.hangs != nil || d.joinsClosed != nil && l.Node == d.joinsOf) {
+	if !f.told[l] && (d.hangs != nil || d.joinsClosed != nil && (l.Node == d.joinsOf || slices.Contains(survey.NoCopy(d.authority), l.Node))) {
 		return false
 	}
 	f.told[l] = true

@@ -27,6 +27,7 @@ type closure struct {
 	direct     bool // its own sealed report (or A's seal naming the successor's reports)
 	report     selection.Coverage
 	equivalent bool // an accepted equivalent; it never proves absence
+	noCopy     bool // that of a node without a copy
 }
 
 type state struct {
@@ -412,7 +413,7 @@ func (s *state) checkLost() {
 		s.block(selection.ReasonContradiction, 0, node, "the disk of the lost sequencer is in the survey")
 	}
 	for _, n := range s.in.Admitted {
-		if _, read := s.disks[n]; !read && n != l.Node {
+		if _, read := s.disks[n]; !read && n != l.Node && !slices.Contains(s.in.NoCopy, n) {
 			s.block(selection.ReasonMissingReport, 0, record.Launch{Node: n}, "no sealed disk, and that of the sequencer is lost")
 		}
 	}
@@ -482,7 +483,7 @@ func (s *state) checkLostPartner() {
 		s.block(selection.ReasonContradiction, 0, record.Launch{Node: lost}, "the disk of the lost partner is in the survey")
 	}
 	for _, n := range s.in.Admitted {
-		if _, read := s.disks[n]; !read && n != lost {
+		if _, read := s.disks[n]; !read && n != lost && !slices.Contains(s.in.NoCopy, n) {
 			s.block(selection.ReasonMissingReport, 0, record.Launch{Node: n}, "no sealed disk, and that of the owner partner is lost")
 		}
 	}
@@ -571,10 +572,12 @@ func (s *state) acceptEquivalent(o record.Launch) {
 			why = "only the sequencer can be given up"
 		case e.Proof == selection.FrontierLostPartner && !s.ofLostPartner(o):
 			why = "only the owner partner can be given up beside the sequencer"
+		case e.Proof == selection.FrontierNoCopy && !slices.Contains(s.in.NoCopy, o.Node):
+			why = "only a node without a copy can be given up so"
 		case e.IssuedThrough < last:
 			why = "equivalent frontier ends before the lifetime's last grant"
 		default:
-			s.closures[o] = closure{equivalent: true}
+			s.closures[o] = closure{equivalent: true, noCopy: e.Proof == selection.FrontierNoCopy}
 			s.sources = append(s.sources, e.Sources...)
 			return
 		}
@@ -616,6 +619,7 @@ func (s *state) checkDisks() {
 	for _, n := range s.in.Admitted {
 		d, read := s.disks[n]
 		switch {
+		case !read && s.withoutCopy(n): // what its disk said could only deny an end that the origin's own disk lost
 		case !read && s.replaced(n):
 			// What else its disk said is unknown. Of a lost sequencer it could only deny an end that the origin's own disk lost.
 			s.absence = s.absence && (s.ofLost(record.Launch{Node: n}) || s.ofLostPartner(record.Launch{Node: n}))
@@ -700,5 +704,18 @@ func (s *state) absent(g selection.Grant) bool {
 		return s.absence && (c.direct || c.equivalent) && s.neverSelected(g)
 	}
 	d, read := s.disks[g.Origin.Node]
+	if !read && slices.Contains(s.in.NoCopy, g.Origin.Node) {
+		return s.absence && s.closures[g.Origin].noCopy && s.neverSelected(g)
+	}
 	return s.closures[g.Origin].direct && s.absence && read && d.Unread == "" && d.Mark == ""
+}
+
+// withoutCopy reports whether node keeps no copy, and nothing else stands for a launch of it.
+func (s *state) withoutCopy(node record.UUID) bool {
+	for l, c := range s.closures {
+		if l.Node == node && !c.noCopy {
+			return false
+		}
+	}
+	return slices.Contains(s.in.NoCopy, node)
 }

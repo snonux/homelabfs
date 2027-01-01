@@ -213,18 +213,23 @@ func (f planFacts) placeBlocks(l *planLines) {
 		l.add(BlockVolumes, "none: the first version takes over one volume only", "the closure has %d volumes", len(a.Volumes))
 	}
 	for _, v := range a.Volumes {
-		if len(a.Admitted) != 3 || !slices.Equal(v.Replicas, a.Admitted) {
-			l.add(BlockCopies, "none: the first version knows three nodes, each with a copy", "%d nodes are admitted, and volume %s has %d copies", len(a.Admitted), v.Volume, len(v.Replicas))
-			break
+		if !slices.Contains(v.Replicas, f.self.Node) && slices.Contains(a.Admitted, f.self.Node) {
+			l.add(BlockNotInS, "give it on a node that keeps a copy of the volume", "this node keeps none")
 		}
+	}
+	if err := takeover.KnowsCopies(a); len(a.Volumes) == 1 && err != nil {
+		l.add(BlockCopies, takeover.NeedsCopies, "%v", err)
 	}
 }
 
-// other is the node that has to help this one: the third of S, beside the lost one. It is false where there
+// other is the node that has to help this one: the third one with a copy, beside the lost one. It is false where there
 // is not exactly one.
 func (f planFacts) other() (record.UUID, bool) {
 	a := f.authority
-	rest := slices.DeleteFunc(slices.Clone(a.Admitted), func(n record.UUID) bool { return n == f.lost() || n == f.self.Node })
+	if len(a.Volumes) != 1 {
+		return record.UUID{}, false
+	}
+	rest := slices.DeleteFunc(slices.Clone(a.Volumes[0].Replicas), func(n record.UUID) bool { return n == f.lost() || n == f.self.Node })
 	if len(rest) != 1 || f.self.Node == f.lost() {
 		return record.UUID{}, false
 	}

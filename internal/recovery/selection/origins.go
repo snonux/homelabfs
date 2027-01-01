@@ -66,10 +66,12 @@ func (s *state) acceptEquivalent(o record.Launch) {
 			why = "only the sequencer can be given up"
 		case e.Proof == FrontierLostPartner && !s.ofLostPartner(o):
 			why = "only the owner partner can be given up beside the sequencer"
+		case e.Proof == FrontierNoCopy && !s.ofNoCopy(o):
+			why = "only a node without a copy can be given up so"
 		case e.IssuedThrough < last:
 			why = "equivalent frontier ends before the lifetime's last grant"
 		default:
-			s.closures[o] = closure{equivalent: true}
+			s.closures[o] = closure{equivalent: true, noCopy: e.Proof == FrontierNoCopy}
 			s.sources = append(s.sources, e.Sources...)
 			return
 		}

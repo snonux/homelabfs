@@ -115,6 +115,8 @@ type RoleConfig struct {
 	// rights makes the rights of this launch under an authority. Nil, the default: no takeover
 	// can stop the roles (ReplicationConfig.Takeover), and no role asks for one.
 	rights func(record.NormalAuthority, record.Hash) ([]*fence.Participant, error)
+	// successors: a takeover can end an authority here, and it rests on what second_disk.go says.
+	successors bool
 	// Resync lets this node take part in a resync that an operator asks for
 	// (CatchUp.RequestResync; Checkpoints E3 and E5, "Policy driver"): A writes the policies, every
 	// replica serves the checkpoint that it has, and a replica that A's policy names fetches and

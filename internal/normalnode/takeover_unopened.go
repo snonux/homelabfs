@@ -20,6 +20,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/recovery/survey"
 	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
@@ -138,7 +139,7 @@ func withoutCopy(a record.NormalAuthority, self record.UUID, seen map[record.UUI
 		return nil // no word to a client rests on a copy here, and the next pair always has the node that serves them
 	}
 	for _, node := range a.Admitted {
-		if !seen[node] && !onlyCopiesUnder(a, node) {
+		if !seen[node] && !onlyCopiesUnder(a, node) && !slices.Contains(survey.NoCopy(a), node) { // of a node without a copy another disk can have it all
 			out = append(out, planStream{stream: record.OriginStream{Origin: node}, absent: true, err: errors.New("no copy of a stream of this node is here")})
 		}
 	}

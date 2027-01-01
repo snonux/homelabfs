@@ -102,6 +102,7 @@ type history struct {
 	last   *record.SelectedRef
 	lives  [nodes]record.Launch // the launch of each node now
 	over   []record.Launch      // and those before (returns_test.go)
+	second bool                 // the choice of O counts only once B or C has confirmed it (no_copy_test.go)
 	opens  bool                 // the promise names a first frame, as under a successor whose leader has no certificate
 }
 
@@ -184,6 +185,11 @@ func (h *history) decides(w *write, g record.NormalGrant, fragment, prepared rec
 	choice := h.put(origin, c, frame{})
 	h.sync(origin)
 	w.choice = choice.ref.Sequence
+	if h.second && origin == nO && (steps >= 4 || h.r.IntN(2) == 0) {
+		to := nB + h.r.IntN(2)
+		h.allTo(nO, to)
+		h.checkpoint(to, nO)
+	}
 	if steps < 4 {
 		return
 	}
