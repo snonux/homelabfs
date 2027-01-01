@@ -8,6 +8,7 @@ package normalnode
 import (
 	"cmp"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -125,7 +126,7 @@ func (n *Node) ownFacts(ctx context.Context) (takeover.Facts, error) {
 	// After the gates of planNode and the floors: an attempt that stopped or closed them meanwhile is in the list and
 	// no block.
 	shut := n.factsShut(f)
-	out.Answered = n.factsAnswered(&l)
+	out.Answered = n.factsAnswered(&l, f.hash)
 	n.factsOfNode(&l, f, shut.unless(out.Answered))
 	for _, b := range l {
 		out.Blocks = append(out.Blocks, takeover.Line{Name: b.Name, Reason: b.Reason, Needs: b.Needs})
@@ -383,8 +384,9 @@ func (n *Node) factsFloor(l *planLines, a record.NormalAuthority) (epoch, term u
 
 // factsAnswered is every attempt that this node answered, and each for which this launch stopped its gates and
 // kept no answer: that one had shown its right as well, and what it stopped is no block. An answer that cannot
-// be read can be of an attempt that etcd has lost.
-func (n *Node) factsAnswered(l *planLines) []record.UUID {
+// be read can be of an attempt that etcd has lost. Those that a disk-fill noted count too: this node may have
+// answered them on the disk that is gone, and the promise that it took over for one of them closed the authority.
+func (n *Node) factsAnswered(l *planLines, authority record.Hash) []record.UUID {
 	var out []record.UUID
 	unread, first := 0, participant.Trace{}
 	for _, t := range n.takeover.answers.Traces() {
@@ -397,6 +399,14 @@ func (n *Node) factsAnswered(l *planLines) []record.UUID {
 	}
 	if unread > 0 {
 		l.add(takeover.BlockAnswerUnread, needsOf(HeldAnswer, "", "", first.Unread), "%d stored answers cannot be read, the first of attempt %s: %v", unread, first.Attempt, first.Unread)
+	}
+	if err := n.takeover.filledErr; err != nil {
+		l.add(takeover.BlockAnswerUnread, "see to the disk of this node", "the takeovers that a disk-fill noted here cannot be read: %v", err)
+	}
+	for _, id := range n.takeover.filled[hex.EncodeToString(authority[:])] {
+		if !slices.Contains(out, id) {
+			out = append(out, id)
+		}
 	}
 	return out
 }

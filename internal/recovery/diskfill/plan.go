@@ -35,6 +35,8 @@ type Journal struct {
 	held []heldJournal // in the order of the disks
 	best int           // in held
 	cut  *segment.OwnCutEnd
+	// kept are frames of reports behind the last frame of held, or from the first one on without one (reports.go).
+	kept []keptFrame
 }
 
 // Half is whether the journal ends in half a frame that stays: it was never written whole, so nobody was told of it.
@@ -62,6 +64,13 @@ type Plan struct {
 	Unseen []record.NormalRef
 	// Files are those of the authority that a new disk gets.
 	Files []string
+	// Attempts are the takeovers that A or B answered, and that this node may have answered on the disk that is gone. Its mark names them, so that the
+	// daemon counts them as answered (cluster.FilledAttempts).
+	Attempts []record.UUID
+	untold   bool // the mark does not name all of them yet
+	// Promise is the one that the disk takes over from A or B, by its name in the control directory, and empty if there is none or it is there.
+	Promise string
+	promise []byte
 	// Begun: an earlier fill of this disk did not end.
 	Begun bool
 	// A and B are the nodes of the volume as it is now.
@@ -72,7 +81,7 @@ type Plan struct {
 
 // Empty is whether the disk has everything.
 func (p Plan) Empty() bool {
-	return !p.Begun && len(p.Files) == 0 && len(p.Joins) == 0 && len(p.Launches) == 0 && !slices.ContainsFunc(p.Journals, func(j Journal) bool { return j.Ends > j.Has })
+	return !p.Begun && !p.untold && len(p.Files) == 0 && p.Promise == "" && len(p.Joins) == 0 && len(p.Launches) == 0 && !slices.ContainsFunc(p.Journals, func(j Journal) bool { return j.Ends > j.Has })
 }
 
 // Plan reads all the disks whole and changes nothing. Its error says why the disk cannot be filled from them.
@@ -89,7 +98,10 @@ func (h *Held) Plan(ctx context.Context) (p Plan, err error) {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return p, err
 	}
-	if err := h.later(); err != nil {
+	if p.Attempts, p.untold, err = h.later(); err != nil {
+		return p, err
+	}
+	if err := h.promised(&p); err != nil {
 		return p, err
 	}
 	if h.floors, err = h.earlier(ctx); err != nil {
@@ -116,6 +128,21 @@ func (h *Held) Plan(ctx context.Context) (p Plan, err error) {
 		}
 		p.Bytes += w.missing
 	}
+	if err := w.reports(ctx); err != nil {
+		return p, err
+	}
+	for _, j := range w.streams {
+		for _, f := range j.kept {
+			p.Bytes += record.DiskOf(f.raw)
+		}
+	}
+	for _, m := range w.manifests {
+		if j := w.streams[m.ref.Stream]; j != nil && m.ref.Sequence <= j.Ends && j.has(ctx, m.ref) == nil {
+			continue // a later attempt brought the recovery to the other node, or it is on a disk of --own
+		}
+		return p, refused("node %s has the manifest of a takeover that this node took part in (frame %d of its journal %s): that one came to its I2, and its recovery, frame %d of journal %s, is on none of these disks. Etcd may have its authority already. "+
+			"See docs/spec/Takeover/24-a-new-disk.md, A disk that is lost within a takeover", m.by.Stream.Origin, m.by.Sequence, m.by.Stream.Journal, m.ref.Sequence, m.ref.Stream.Journal)
+	}
 	if p.Unseen, err = w.named(ctx); err != nil {
 		return p, err
 	}
@@ -137,28 +164,41 @@ func (h *Held) Plan(ctx context.Context) (p Plan, err error) {
 	return p, h.room(ctx, p)
 }
 
-// later refuses a disk that does not know of a takeover that another one knows of. The node may have promised something to that on the disk that is
-// gone, and nothing here says what.
-func (h *Held) later() error {
+// later looks for the takeovers against the authority that another disk knows of and this one does not. The node may have answered them on the disk that
+// is gone. A new disk goes on all the same (docs/spec/Takeover/24-a-new-disk.md, "A disk that is lost within a takeover"), and the caller is told of them.
+// For an older one there can be a newer disk of this node, which would be the one to fill, so that is refused.
+func (h *Held) later() (open []record.UUID, untold bool, err error) {
 	mine, err := h.disks[0].attempts(h.hash)
 	if err != nil {
-		return err
+		return nil, false, err
+	}
+	told, err := cluster.FilledAttempts(h.in.Control)
+	if err != nil {
+		return nil, false, refused("the mark of an earlier fill: %w", err)
+	}
+	open = told[hex.EncodeToString(h.hash[:])]
+	for _, id := range open {
+		mine = append(mine, id.String())
 	}
 	for i, d := range h.disks[1:] {
 		theirs, err := d.attempts(h.hash)
 		if err != nil {
-			return err
+			return nil, false, err
 		}
 		for _, a := range theirs {
 			switch {
 			case slices.Contains(mine, a):
 			case i < 2 && h.in.NewDisk:
-				return refused("%s knows a takeover %s under the authority of now. This node may have answered it on the disk that is gone, and no new disk can say what. "+
-					"So this node does not come back under this authority: see docs/spec/Takeover/24-a-new-disk.md, What it does not cover", d.name, a)
+				id, err := fsapi.ParseUUID(a)
+				if err != nil {
+					return nil, false, refused("%s has an answer to the takeover %s: %w", d.name, a, err)
+				}
+				open, untold = append(open, id), true
 			case i < 2:
-				return refused("%s knows a takeover %s that this disk does not know. This node may have answered it on the disk that is gone", d.name, a)
+				return nil, false, refused("%s knows a takeover %s that this disk does not know. This node may have answered it on a newer disk. If there is one, fill that. "+
+					"If it is gone for good, give the node a new, empty one (--new-disk)", d.name, a)
 			default:
-				return refused("%s knows a takeover or a promise %s that this disk does not know. So it is the one that this node ran on last: fill that one, and name this one by --own", d.name, a)
+				return nil, false, refused("%s knows a takeover or a promise %s that this disk does not know. So it is the one that this node ran on last: fill that one, and name this one by --own", d.name, a)
 			}
 		}
 		if i < 2 {
@@ -166,20 +206,21 @@ func (h *Held) later() error {
 		}
 		promises, err := files(d.dir, promise.Directory)
 		if err != nil {
-			return refused("%s: %w", d.name, err)
+			return nil, false, refused("%s: %w", d.name, err)
 		}
 		for _, f := range promises {
 			if !here(filepath.Join(h.in.Control, f)) {
-				return refused("%s has the promise %s, and this disk does not. So it is the one that this node ran on last: fill that one, and name this one by --own", d.name, f)
+				return nil, false, refused("%s has the promise %s, and this disk does not. So it is the one that this node ran on last: fill that one, and name this one by --own", d.name, f)
 			}
 		}
 	}
-	return nil
+	slices.SortFunc(open, func(x, y record.UUID) int { return bytes.Compare(x[:], y[:]) })
+	return slices.Compact(open), untold, nil
 }
 
 func here(name string) bool { _, err := os.Lstat(name); return err == nil }
 
-// attempts lists the takeovers against the authority that a node answered. An answer that cannot be read counts.
+// attempts lists the takeovers against the authority that a node answered.
 func (d disk) attempts(authority record.Hash) (out []string, err error) {
 	all, err := files(d.dir, participant.Directory)
 	if err != nil {
@@ -194,7 +235,10 @@ func (d disk) attempts(authority record.Hash) (out []string, err error) {
 			return nil, refused("%s: %w", d.name, err)
 		}
 		a, err := participant.DecodeAnswer(raw)
-		if err != nil || slices.ContainsFunc(a.Results, func(r participant.Result) bool { return r.Predecessor == authority }) {
+		if err != nil {
+			return nil, refused("%s has an answer to a takeover that cannot be read, %s: %w", d.name, f, err)
+		}
+		if slices.ContainsFunc(a.Results, func(r participant.Result) bool { return r.Predecessor == authority }) {
 			out = append(out, filepath.Base(filepath.Dir(f)))
 		}
 	}
@@ -228,7 +272,10 @@ type walk struct {
 	names   []named // the frames that a certificate chose, or that a node confirmed
 	grants  map[record.UUID]record.NormalRef
 	wrote   map[record.UUID]bool // the starts of the node with a frame
-	missing uint64               // the bytes that the last read found missing
+	kept    []keptFrame          // of reports of the node
+	// manifests are the recoveries of the node that an attempt at its I2 names.
+	manifests []named
+	missing   uint64 // the bytes that the last read found missing
 }
 
 func (w *walk) inOrder() (out []*Journal) {
@@ -410,6 +457,16 @@ func (w *walk) frame(f record.NamedFrame) error {
 		if c.Durable > 0 {
 			w.names = append(w.names, named{c.Sources[0].Last, f.Ref})
 		}
+	case record.ForwardedReport:
+		if p.Original.Stream.Origin == w.h.in.Node {
+			w.kept = append(w.kept, keptFrame{p.Original, f.Ref, bytes.Clone(p.Frame)})
+		}
+	case record.TransitionManifest:
+		for _, ref := range p.Recoveries {
+			if ref.Stream.Origin == w.h.in.Node {
+				w.manifests = append(w.manifests, named{ref, f.Ref})
+			}
+		}
 	}
 	return nil
 }
@@ -438,7 +495,7 @@ func (w *walk) named(ctx context.Context) (unseen []record.NormalRef, err error)
 				"before the stop of this node, or is a copy that was made while its daemon ran, make a new one", ErrMissing, ref.Sequence, ref.Stream.Journal, ref.Stream.Origin,
 				n.by.Sequence, n.by.Stream.Journal, n.by.Stream.Origin)
 		}
-		if _, err := j.held[j.best].src.Read(ctx, ref); err != nil {
+		if err := j.has(ctx, ref); err != nil {
 			return nil, refused("frame %d of journal %s of node %s is not the one that was certified or confirmed: %w", ref.Sequence, ref.Stream.Journal, ref.Stream.Origin, err)
 		}
 	}

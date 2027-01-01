@@ -76,7 +76,7 @@ Then in this order. The minutes are those of an emulated machine; with KVM nobod
 
 ```sh
 ROWS="EtcdAndLinks LostHistory PartnerDies SlowReplica ResyncInterrupted LaggingSuccessor PausedOwner OldOwnerReturns
-  PartnerStops PartnerRestarts NewPartner NewPartnerTransactions NewDisk AllRestart TakeoverRace"     # in bash; zsh does not split $ROWS
+  PartnerStops PartnerRestarts NewPartner NewPartnerTransactions NewDisk NewDiskInATakeover AllRestart TakeoverRace"     # in bash; zsh does not split $ROWS
 ```
 
 - **Anything else in steps 1 and 6 to 9** ends with `NOT GREEN`, and the log. Read the log for `--- FAIL` and `--- SKIP`; a skip is no pass. `these VMs run: stop them first` is exit 2:
@@ -219,7 +219,7 @@ Each line needs a driver with a review first. A takeover on the lab is [runbook 
 | `205`, windows 2 and 3; the rows with clients | `tools/cloud/rows.sh`, `takeover.sh` | The parts of windows 2 and 3; clients in the lab's window driver; for F01, R08 and others a takeover |
 | `m15`, M03 | `tools/cloud/mixed-versions.sh`, 2026-12-29: old and new build in one cluster, node after node, all three daemons stopped at each step | The part `upgrade` in `native-suite-window.sh`; client I/O during it; an upgrade without a full stop; a proven way back to the old build |
 | `n15`, a new partner | `tools/cloud/rows.sh NewPartner`, 2026-12-31, and `NewPartnerTransactions`, 2027-01-01 | The program that stops a real host (as in runbook 06). The move to a fourth node is not wired (`nr3`), and there is no fourth guest |
-| `nr3`, a new disk for a dead one | `tools/cloud/rows.sh NewDisk`, 2027-01-01 | The program that stops a real host (as in runbook 06, [section 6](06-takeover.md#6-a-node-on-a-new-disk)) |
+| `nr3`, a new disk for a dead one | `tools/cloud/rows.sh NewDisk NewDiskInATakeover`, 2027-01-01 | The program that stops a real host (as in runbook 06, [section 6](06-takeover.md#6-a-node-on-a-new-disk)) |
 | `cb5`, S01 | Steps 1 to 3 and 7: `TestSnapshotThreeVMs` (`three-nodes.sh`). 7 with a crash of A: `TestLabTakeoverSetThreeVMs`. 5: `TestLabRollbackThreeVMs` (both `takeover.sh`) | Any driver. Step 4: `TestLabOlderDiskThreeVMs`, by `disk-fill`, and `TestLabOlderPartnerDiskThreeVMs`, [without it](../../design/Fill-an-older-disk.md#the-disk-of-the-partner-or-of-the-sequencer) (both `takeover.sh`). Step 6 is at the start of the test of step 5; the refusals of step 5 ran in one process only |
 | `cb5`, S02 | `TestLabRollbackThreeVMs` (`takeover.sh`) | Any driver, and the takeover of runbook 06 |
 | `br3`, owners on different guests | Not started. Nearest: `MEM=3072 tools/cloud/rows.sh ThreeVolumes` | `8r3` first, then the test itself |

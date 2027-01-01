@@ -35,6 +35,7 @@ type mark struct {
 	Launches  []string      `json:"launches,omitempty"`
 	Silent    []string      `json:"launches_without_a_frame,omitempty"`
 	NewDisk   bool          `json:"new_disk,omitempty"`
+	Attempts  []string      `json:"attempts,omitempty"` // Plan.Attempts; cluster.FilledAttempts reads them
 }
 
 type markJournal struct {
@@ -58,6 +59,9 @@ func (h *Held) mark(p Plan) ([]byte, error) {
 	}
 	for _, id := range p.Silent {
 		m.Silent = append(m.Silent, id.String())
+	}
+	for _, id := range p.Attempts {
+		m.Attempts = append(m.Attempts, id.String())
 	}
 	raw, err := json.MarshalIndent(m, "", "  ")
 	return append(raw, '\n'), err
@@ -134,6 +138,17 @@ func (h *Held) Run(ctx context.Context, p Plan) error {
 	}
 	if err := h.bring(ctx); err != nil {
 		return err
+	}
+	if p.Promise != "" { // before the reports, which name it
+		if err := makeDirectory(ctx, control, path.Dir(p.Promise)); err != nil {
+			return err
+		}
+		if err := vfs.PublishFile(ctx, control, p.Promise+".tmp", p.Promise, p.promise, nil); err != nil {
+			return err
+		}
+		if err := h.step("promise"); err != nil {
+			return err
+		}
 	}
 	if err := h.records(ctx, p); err != nil {
 		return err
@@ -255,24 +270,36 @@ func (h *Held) fill(ctx context.Context, j Journal) (err error) {
 	if to.Next() != j.Has+1 {
 		return fmt.Errorf("it ends with frame %d now, and not with %d", to.Next()-1, j.Has)
 	}
-	from := j.held[j.best].src
-	var after *record.NormalRef
-	if after, err = to.LastFrame(ctx); err != nil {
-		return err
-	}
-	c, err := from.Cursor(ctx, after)
-	if err != nil {
-		return err
-	}
-	for to.Next() <= j.Ends {
-		raw, _, err := c.Next(ctx)
-		if err != nil {
-			return err
-		}
+	add := func(raw []byte, what string) error {
 		if _, err := to.AppendSpooled(ctx, raw, spoolName); err != nil {
 			return err
 		}
-		if err := h.step("frame"); err != nil {
+		return h.step(what)
+	}
+	if end := j.heldEnd(); to.Next() <= end {
+		var after *record.NormalRef
+		if after, err = to.LastFrame(ctx); err != nil {
+			return err
+		}
+		c, err := j.held[j.best].src.Cursor(ctx, after)
+		if err != nil {
+			return err
+		}
+		for to.Next() <= end {
+			raw, _, err := c.Next(ctx)
+			if err != nil {
+				return err
+			}
+			if err := add(raw, "frame"); err != nil {
+				return err
+			}
+		}
+	}
+	for _, f := range j.kept {
+		if f.ref.Sequence < to.Next() {
+			continue
+		}
+		if err := add(f.raw, "report"); err != nil {
 			return err
 		}
 	}

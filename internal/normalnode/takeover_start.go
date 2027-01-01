@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -139,6 +140,9 @@ type takeoverStart struct {
 	held  Held
 	known record.Hash
 
+	filled    map[string][]record.UUID // cluster.FilledAttempts at the start, which no daemon changes
+	filledErr error
+
 	streams map[record.Hash][]record.TransitionPromise // what streamPromises read, by the authority
 	unread  unreadStreams                              // the last look of it that could not read all
 	about   record.NormalAuthority                     // the last one that this node tried to install
@@ -180,7 +184,7 @@ type takeoverStart struct {
 
 // startTakeover opens the answer store. One that cannot be read refuses the start, as the
 // promise store does: the node would not know what it answered.
-func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster record.UUID, o *TakeoverOptions, authorityFile string) error {
+func (n *Node) startTakeover(ctx context.Context, controlDir string, clusterID record.UUID, o *TakeoverOptions, authorityFile string) error {
 	if o == nil {
 		return nil
 	}
@@ -194,24 +198,25 @@ func (n *Node) startTakeover(ctx context.Context, controlDir string, cluster rec
 	n.services = append(n.services, root)
 	t := &takeoverStart{pause: o.Pause, barred: o.Barred, held: Held{Reason: HeldNoAuthority, Since: time.Now(), Floor: FloorUnknown}, etcd: map[record.UUID]etcdSays{}, started: time.Now(), root: root,
 		isEmergency: o.IsEmergency, emergencyChanged: o.EmergencyChanged, frontEnd: o.FrontEnd, space: root.Space, besideSpace: spaceBeside(authorityFile)}
+	t.filled, t.filledErr = cluster.FilledAttempts(controlDir)
 	t.successors, t.noSuccessor = NewSuccessorFiles(authorityFile, n.lifetime.Identity().Node)
 	if t.pause <= 0 {
 		t.pause = startupPause
 	}
 	if t.begun = o.Begun; t.begun == nil {
-		attempts, err := transition.NewStore(root, cluster)
+		attempts, err := transition.NewStore(root, clusterID)
 		if err != nil {
 			return err
 		}
 		t.begun = func(ctx context.Context, volume record.UUID, authority record.Hash) ([]record.Launch, error) {
-			return takeover.ReadBegun(ctx, root, attempts, cluster, volume, authority)
+			return takeover.ReadBegun(ctx, root, attempts, clusterID, volume, authority)
 		}
 	}
-	if t.answers, err = participant.OpenStore(ctx, root, cluster, n.lifetime.Identity().Node); err != nil {
+	if t.answers, err = participant.OpenStore(ctx, root, clusterID, n.lifetime.Identity().Node); err != nil {
 		return fmt.Errorf("answers of takeover steps: %w", err)
 	}
 	n.services = append(n.services, t.answers)
-	if t.fence, err = n.startFence(ctx, root, cluster, o, t.pause); err != nil {
+	if t.fence, err = n.startFence(ctx, root, clusterID, o, t.pause); err != nil {
 		return err
 	}
 	attempts := o.Attempts

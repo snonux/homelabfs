@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -155,9 +156,9 @@ func (n *Node) planMemory(hash record.Hash) (d planDisk) {
 }
 
 // stoppedUnder is whether a step that this node answered stopped its rights under authority. They stay so, whatever becomes of
-// the attempt.
+// the attempt. An attempt that a disk-fill noted counts as one (factsAnswered).
 func (n *Node) stoppedUnder(authority record.Hash) bool {
-	return n.takeover != nil && n.takeover.answers != nil && slices.ContainsFunc(n.takeover.answers.Traces(), func(t participant.Trace) bool {
+	return n.takeover != nil && len(n.takeover.filled[hex.EncodeToString(authority[:])]) > 0 || n.takeover != nil && n.takeover.answers != nil && slices.ContainsFunc(n.takeover.answers.Traces(), func(t participant.Trace) bool {
 		return t.Unread == nil && slices.Contains(t.Predecessors, authority)
 	})
 }

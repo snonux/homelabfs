@@ -14,14 +14,17 @@ import (
 )
 
 // diskOf copies the control directory of node m, with its journals, as it is at one moment: a snapshot of ZFS. A copy that takes a while has frames that
-// name others which it lacks. So the journals are listed until two lists in a row are the same, and the copy has only those files: none of them changes.
+// name others which it lacks. So only the frames count that are no newer than a file made before the list, a moment before, as a clock of files has
+// ticks: what such a frame names was there before it. None of them changes. Clients may write on meanwhile: until 2027-01-01 this waited for two
+// lists that were the same, and beside a client that wrote fast enough it waited for good.
 func (l *snapshotLab) diskOf(m int) string {
 	l.t.Helper()
 	dir := filepath.Join(l.t.TempDir(), "disk")
 	const script = `set -e
 cd "$1"
-is=$(find normal-journal | sort)
-until test "$is" = "$was"; do was=$is; is=$(find normal-journal | sort); done
+touch "$2.now"
+sleep 0.05
+is=$(find normal-journal \( -type d -o ! -newer "$2.now" \) | sort)
 mkdir -m 700 "$2"
 find . -mindepth 1 -maxdepth 1 ! -name normal-journal -exec cp -a -t "$2" {} +
 printf '%s\n' "$is" | tar -c --no-recursion -T - | tar -xp -C "$2"`

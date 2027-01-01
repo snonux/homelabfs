@@ -130,7 +130,7 @@ Each with nothing written:
 - half a frame at the end of a copy that no other disk has whole, or that begins another frame than the whole one. **At the end of a journal of its own it stays where it is** if nobody has more: it was never written whole, and
   [a takeover leaves it out](../spec/Takeover/13-building-the-messages.md#an-end-that-was-never-written). But if A or B has the beginning of that frame as well, C once had all of it, and the disk is refused;
 - a frame that is named and on none of the disks (`ErrMissing`), or a grant to a start whose journal is nowhere;
-- a takeover against this authority that A or B answered and this disk does not know: C may have answered it too, on the disk that is gone;
+- a takeover against this authority that A or B answered and this disk does not know: C may have answered it on a newer disk, and that one is to be filled. If it is gone for good, C gets a new one: `--new-disk` [goes on](../spec/Takeover/24-a-new-disk.md#a-disk-that-is-lost-within-a-takeover), up to `I1` of that takeover;
 - transactions (`all_origin_transactions`, or a frame of one), `all_origin_nfs_lab_restart`, `all_origin_restored`, starts kept as a chain (`--ordered`) of which one is missing;
 - A or B as the node to fill ([their way](#the-disk-of-the-partner-or-of-the-sequencer));
 - too little room: what is missing and 64 MiB.
@@ -138,7 +138,7 @@ Each with nothing written:
 ## What it leaves
 
 - The birth record does not name the filled frames, and the two marks are names that `journal-repair-tail` and `journal-witness` do not know. So both refuse this disk, as before the fill.
-- The snapshot book, the audit log, promises and answers are not touched. **A snapshot set that the book of A or B has and C's does not is printed:** C's part of it may be gone, so nothing is restored from there.
+- The snapshot book, the audit log, promises and answers are not touched. (The promise of a takeover that A or B knows is brought if the disk lacks it. The mark of a *new* disk names the takeovers that they answered.) **A snapshot set that the book of A or B has and C's does not is printed:** C's part of it may be gone, so nothing is restored from there.
   New sets count C as ever.
 - The floors of the guests (`fence-floor-v1`) and what the etcd gate saw (`gate-v1`) stay as old as the disk. The gate's word matters only if etcd was set back as well, and a floor only if the store of the broker was.
 - Checkpoints are not copied. C makes its next one itself.

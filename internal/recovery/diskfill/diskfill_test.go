@@ -302,11 +302,16 @@ func (w *world) join(name string, node, launch, guest byte) {
 // answered puts the answer of a node to a takeover against authority on a disk.
 func (w *world) answered(name string, node byte, authority record.Hash) {
 	w.t.Helper()
-	a := participant.Answer{Cluster: id(1), Key: transition.Key{Attempt: id(50), Code: participant.StepPreserve, Instance: id(node)}, Launch: record.Launch{Node: id(node), Incarnation: id(node + 10)},
+	w.answeredTo(name, node, 50, authority)
+}
+
+func (w *world) answeredTo(name string, node, attempt byte, authority record.Hash) {
+	w.t.Helper()
+	a := participant.Answer{Cluster: id(1), Key: transition.Key{Attempt: id(attempt), Code: participant.StepPreserve, Instance: id(node)}, Launch: record.Launch{Node: id(node), Incarnation: id(node + 10)},
 		Request: record.Hash{1}, Results: []participant.Result{{Predecessor: authority, Outcome: participant.Done, RAM: participant.RAMEmpty}}}
 	raw, err := participant.EncodeAnswer(a)
 	w.ok(err)
-	w.put(name, participant.Directory+"/"+id(1).String()+"/"+id(50).String()+"/s004.hfsntpa", raw)
+	w.put(name, participant.Directory+"/"+id(1).String()+"/"+id(attempt).String()+"/s004.hfsntpa", raw)
 }
 
 // A was in the takeover that made this authority, and C was not. That is no reason.

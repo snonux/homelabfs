@@ -11,6 +11,7 @@
 #   NewPartner                                         46 minutes, with two whole takeovers
 #   NewPartnerTransactions                             34 minutes, the same with transactions on the volume
 #   NewDisk                                            32 minutes, with two whole takeovers; each node loses its disk once
+#   NewDiskInATakeover                                 17 minutes, with a whole takeover behind one that is lost with the disk of C
 #   AllRestart TakeoverRace                            30 and 13 minutes, with a whole takeover each
 #   ThreeVolumes                                       62 minutes, with a whole takeover; 3 GB of memory for each VM
 #                                                      (HFS_ROWS_FULL_SPEED=1: its clients write without a pause)
@@ -23,7 +24,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 readonly VM=tools/cloud/vm.sh
 export MEM=${MEM:-2048} TB=${TB:-256}
-readonly ALL="EtcdAndLinks LostHistory PartnerDies SlowReplica ResyncInterrupted LaggingSuccessor PausedOwner OldOwnerReturns PartnerStops PartnerRestarts NewPartner NewPartnerTransactions NewDisk AllRestart TakeoverRace ThreeVolumes"
+readonly ALL="EtcdAndLinks LostHistory PartnerDies SlowReplica ResyncInterrupted LaggingSuccessor PausedOwner OldOwnerReturns PartnerStops PartnerRestarts NewPartner NewPartnerTransactions NewDisk NewDiskInATakeover AllRestart TakeoverRace ThreeVolumes"
 [ $# -gt 0 ] || read -ra all <<<"$ALL"
 [ $# -gt 0 ] || set -- "${all[@]}"
 [ -z "$(printf '%s\n' "$@" | sort | uniq -d)" ] || { echo "a name is there twice"; exit 2; }
