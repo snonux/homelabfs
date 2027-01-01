@@ -20,7 +20,7 @@ Run both first on a machine with KVM, as in [runbook 02, stage 1](02-three-nodes
 ## What it shows
 
 That a person with two short texts (`signer` and `sums_sha256`) and two directories gets every file back, by programs of the bundle alone. It does **not** show how old a set may
-be, that sets are made on time (nothing makes them by itself), or a set of several volumes or with transactions: neither can be packed.
+be, that sets are made on time (nothing makes them by itself), or a set of several volumes, which cannot be packed.
 
 ## What you need
 
@@ -69,6 +69,7 @@ For a real answer, somebody does it who did not do A, with the two texts and the
 ## C. Back to the set
 
 Only if a run wants the volume itself back: the [commands of the rollback](../../design/Rollback-in-the-daemon.md#the-commands-in-order), with `SET` from the store. It gives up what was written since the set, by design; a person types how much. It works after step 8 of A too.
+With transactions, each later `homelabfs transaction` needs [`--generation`](../../spec/Transactions/21-the-command.md), and its numbers begin again at 1.
 
 ## When it fails, and the way back
 

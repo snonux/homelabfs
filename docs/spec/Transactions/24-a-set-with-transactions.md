@@ -18,7 +18,8 @@ One volume, as everywhere with these keys. The sets themselves are in [the barri
    start is made any more ([part 18](18-one-node-away.md), item 5). Who finds another digest than A ends the set. No transaction is open at such a start, so a set never holds half of one.
 
 3. **The trim** ([part 20](20-the-trim-in-a-daemon.md)) goes on behind a set. What a set is restored from is in its own ZFS snapshots, so nothing in the running volume waits for it. While the gate is closed
-   no later start can be made, so nothing at the cut can go before the snapshots are there.
+   no later start can be made, so nothing at the cut can go before the snapshots are there. The records of a set in A's own journal go too, once the node's book of sets has them
+   (`CatchUpOptions.Snapshots`): a journal that kept them would never get shorter again behind the first set.
 
 4. **The check** (`rollback.Check`, `restore.Validate`) takes the start from any received control directory: one whole copy is enough, and the digest says whether it is the right one. It compares
    the authority and the slot with the record of the cut, and looks for the last frame of each node's journal in the received journals: so files and journals are of one moment. A set whose
@@ -29,7 +30,8 @@ One volume, as everywhere with these keys. The sets themselves are in [the barri
    | | Why |
    | --- | --- |
    | The new authority is like a first one: it has no transaction from before, and its base is the files of the set in place of the empty volume | At the cut nothing was open, so there is nothing to end |
-   | The list of used operation IDs and all answers from before are left out | An ID belongs to one launch of a daemon, and no launch from before the rollback can ask any more. Who asks for an old answer hears that the volume went back |
+   | The list of used operation IDs and all answers from before are left out | An ID of a write belongs to one launch of a daemon, and no launch from before the rollback can ask any more. Who asks for an old answer hears that the volume went back, also behind a later takeover. *For whoever gives another client a session for transactions:* its name has to have the recovery generation in it, as that of the command does |
+   | `homelabfs transaction` takes a number only with `--generation`, the recovery generation that the number is of, and its numbers begin again at 1 ([part 21](21-the-command.md), item 10) | Its one session is for the life of a volume, and the new authority has nothing of it. A command of before the set that is given once more would be done twice |
    | A takeover behind it begins from the same files, as the first takeover of a volume begins from the empty one | All three nodes have the same base file, and its hash goes into the evidence of the takeover. That file stays as long as the authority file of the rollback does |
    | The plan takes nodes whose last frames are of transactions, if the authority of the set says that it has them | The set and the nodes have to be of one kind. A volume cannot change the key on its way back |
 
@@ -41,6 +43,7 @@ One volume, as everywhere with these keys. The sets themselves are in [the barri
    ([Takeover, part 24](../Takeover/24-a-new-disk.md)). A set before the first change of an authority is refused, as without transactions: there is no cut to take.
 
 Checked with three real daemons and a real etcd: `TestASnapshotSetHasTheTransactions`, `TestATakeoverWithTransactionsEndsAHeldSet`, `TestAVolumeWithTransactionsGoesBackToASet`,
-`TestATakeoverFarBehindARollbackWithTransactions`, `TestARollbackByItsCommandsWithTransactions`, `TestARollbackOfAPackedSetWithTransactions`, `TestNoStatementOverADamagedStart`. The other tests
+`TestATakeoverFarBehindARollbackWithTransactions`, `TestARollbackByItsCommandsWithTransactions`, `TestARollbackOfAPackedSetWithTransactions`, `TestNoStatementOverADamagedStart`,
+`TestTheTransactionCommandBehindARollback`, and the reviewer's `TestRvTxn*` ([report](../../reviews/REVIEW-or3-rollback.md#snapshot-sets-with-transactions)). The other tests
 of a rollback pass with transactions too (`HFS_TAKEOVER_TRANSACTIONS=1`), but for those of a cold start and of `disk-fill`, which such a volume refuses. Over simulated disks: `TestASnapshotSetIsCutAtAStartOfAllNodes`,
 `TestACutWaitsForEachNodesStart`, `TestACutIsOfOneInstall`.

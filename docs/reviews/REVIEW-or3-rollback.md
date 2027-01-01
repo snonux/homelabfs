@@ -45,9 +45,14 @@ Tests: `review_or3_r8_linux_test.go`, `review_or3_r8b_linux_test.go`.
 
 2027-01-01, an independent review of `fe3b2d8f1` ([part 24](../spec/Transactions/24-a-set-with-transactions.md)). No product code was changed.
 
-**Verdict: BLOCK for the rollback of a volume with transactions, until 15, 16 and 17 are cured.** No way was found to capture a set that lacks a change or a transaction that
-a client was told of, and none by which two authorities act. The cut, the check, the authority of a rollback and `withoutBooks` hold. What does not hold is around them.
-The tests are in `daemoncli/review_or3_txn_lab_linux_test.go`; those of the findings fail until the cure.
+**Verdict of the first look: BLOCK, until 15, 16 and 17 are cured.** No way was found to capture a set that lacks a change or a transaction that
+a client was told of, and none by which two authorities act. The cut, the check, the authority of a rollback and `withoutBooks` hold. What did not hold is around them.
+The tests are in `daemoncli/review_or3_txn_lab_linux_test.go`. **All five are cured the same day**, and the tests of the findings pass:
+
+- **15** as proposed (`olddir/named.go`). **16** as proposed (`CatchUpOptions.Snapshots`). **19** as proposed.
+- **17** by the recovery generation: behind a rollback the command takes a number only with `--generation`, and its session has the generation in its name
+  ([part 21](../spec/Transactions/21-the-command.md), item 10; `TestTheTransactionCommandBehindARollback`). No list of old numbers is kept.
+- **18** by the authority: it has one generation for itself and its volume only behind a rollback, and a takeover keeps both (`wentBack`). A node that was started again behind such a takeover still says "not ready", as with every takeover with transactions.
 
 | | Finding | Severity, due | Cure |
 | --- | --- | --- | --- |
