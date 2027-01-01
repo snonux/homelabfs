@@ -416,7 +416,7 @@ func (l *labNFS) turns(ctx context.Context, m *normalnode.LabMount) error {
 		return nil
 	}
 	m.Quit()
-	err := errors.Join(server.Close(), l.auth.Revoke(ctx))
+	err := errors.Join(closes(server), l.auth.Revoke(ctx))
 	end := <-served
 	served <- end // close may wait for it too
 	if err = errors.Join(err, end); err != nil {
@@ -444,6 +444,14 @@ func (l *labNFS) stopped() error {
 	}
 }
 
+// closes closes a front end that turns or close may have closed already.
+func closes(server *nfsfront.Server) error {
+	if err := server.Close(); !errors.Is(err, net.ErrClosed) {
+		return err
+	}
+	return nil
+}
+
 // close ends the export while the node still has its sessions. An error says
 // that the client may hold an answer that it never confirmed.
 func (l *labNFS) close() error {
@@ -464,7 +472,7 @@ func (l *labNFS) close() error {
 			defer time.AfterFunc(labStopWait, mount.Quit).Stop()
 		}
 	}
-	err := errors.Join(server.Close(), l.auth.Revoke(context.Background()))
+	err := errors.Join(closes(server), l.auth.Revoke(context.Background()))
 	end := <-served
 	served <- end // turns may wait for it too
 	err = errors.Join(err, end)

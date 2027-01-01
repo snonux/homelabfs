@@ -54,7 +54,9 @@ func TestReviewPartnerStopWhileTheExportTurns(t *testing.T) {
 	l.cancels[1]()
 	select {
 	case err := <-l.done[1]:
-		t.Logf("B stopped: %v", err)
+		if err != nil {
+			t.Errorf("B stopped: %v", err)
+		}
 		l.done[1] = nil
 	case <-time.After(45 * time.Second):
 		var b bytes.Buffer

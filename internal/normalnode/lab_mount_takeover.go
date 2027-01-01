@@ -109,6 +109,11 @@ func (m *LabMount) over(ctx context.Context, cred fsapi.Cred, q fsapi.Command) f
 		defer m.client.open.Add(-1)
 		return m.settled(ctx, cred, q, &d)
 	}
+	// A change that leaves gave up may have ended on this node's disk since, and badly. Nobody else ends the mount then.
+	if m.client.partner && r.Code == fsapi.Unavailable && d.origin != nil && errors.Is(d.origin.Blocked(), origin.ErrUncertain) {
+		m.Lost()
+		return failed(fsapi.IO)
+	}
 	// A refusal that met the change of the authority may be about that alone. It had no effect either way.
 	// So may one of a node that leads now: it takes no client, but its export passes their calls on soon.
 	if after, ok := m.client.repl.installedHash(); r.Code != fsapi.OK && r.Code != fsapi.IO && (!ok || after != before || m.Leads()) {

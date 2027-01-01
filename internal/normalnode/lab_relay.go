@@ -143,7 +143,10 @@ func (l *LabRelay) Relay(ctx context.Context, record []byte) ([]byte, error) {
 func (l *LabRelay) relayAny(ctx context.Context, record []byte) ([]byte, error) {
 	for range 2 {
 		if l.look(); l.failed && !l.rebind() {
-			return nil, nil
+			if !l.client.carrier.lab.live(l.link) || l.over() {
+				return nil, nil
+			}
+			l.failed = false // its node said that it does not serve, and it may since: nobody else is there
 		}
 		before := l.client.carrier.lab.began(l.link)
 		reply, err := l.pass(ctx, record)
@@ -220,9 +223,7 @@ func (l *LabRelay) rebind() bool {
 	}
 	var next *carrierLink
 	if l.client.partner {
-		if next, err = l.anyone(a, l.link); err != nil && l.client.carrier.lab.live(l.link) {
-			next, err = l.anyone(a, nil) // its node said that it does not serve, and it may since: nobody else is there
-		}
+		next, err = l.anyone(a, l.link)
 	} else if next, err = l.client.carrier.lab.toC(a); err == nil && next.header.Receiver == l.link.header.Receiver {
 		return false
 	}
