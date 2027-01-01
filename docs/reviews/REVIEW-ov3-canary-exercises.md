@@ -28,3 +28,21 @@ Read at a first version, before any run on VMs. The reviewer did not write the c
 | 23 | More datasets stay than the page said | Named, and never mounted |
 | 24, 25 | A writer that met an error was waited for, and one whose start was cut off never started | The first is a FAIL, the second starts |
 | 26 to 31 | Leftovers, the sealer, files of a login, the operator's certificate, the plan at B, the manifest of the power-off | Looked at |
+
+## Second part: the repairs, and what the tests see
+
+The reviewer read the repairs, and then changed 117 single lines of the package, one at a time. The tests saw 44. Of the other 73 the reviewer wrote trial tests for nearly all that matter; they are in `rest_test.go` and `canary_test.go` now.
+
+| # | Finding | Now |
+|---|---|---|
+| 1 | A guest that loads `ipfw` at boot passed the cut, and could never pass the wait for its return | Only the rules of this tool count |
+| 2 | The client of A could end itself by a rule that its cache may break, and a mapped page that is gone ended a process | It says what it read, and the check behind it compares; a page that is gone is an error like another |
+| 3 | If a person approved before the tool had looked at the cut-off owner, the report could say that its daemon had ended by itself | It says that nobody saw it; the runbook says when to approve |
+| 4 | If C did not name A's daemon before the cut, the later rule "a new launch" was empty | Asked again until C names it |
+| 5 | Behind a failed `restore` the next one found the package of the first, and nobody said what to do | The message and the page do |
+| 6 | A login with `-i` made the tool read a private key; `ssh` without `-F` was not pinned | Both refused |
+| 7 | The client was not asked for `pgrep` | It is |
+| 8 | `remove` by another build may refuse | The page says so |
+| 9 | The test for finding 6 of the first part tested something else | It changes only the launch |
+
+Left as they are: changes that a second rule or the daemon refuses too, and the text of scripts that only a VM runs. For the latter a table names each part that has to be there.

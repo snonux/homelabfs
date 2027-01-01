@@ -55,7 +55,7 @@ For each exercise: `canary-plan`, and **a second person reads every script of it
 3. `restore`, if the site has `keep`. The volume has 64 KiB in all, of which each attempt takes about 20. No other client: the list of the client is only right if nobody writes until the set is held.
    Do not interrupt it between `barrier` and `acknowledge`: the writes wait there, and the set is lost after two minutes. That is a FAIL, and then `remove` is closed too.
 4. Then one of the two:
-   - `fence`. At `approved` the approvals, steps 4 to 6 of [runbook 06, section 3](06-takeover.md#3-one-takeover). **One stop, of A's guest.** At `a-runs` the grant and the start of that guest, and its launch file; no daemon. Then the enrolment once more, for the new launch.
+   - `fence`. At `approved` the approvals, and **not before the call says `TO DO`**, as the tool looks first what the cut-off owner does: steps 4 to 6 of [runbook 06, section 3](06-takeover.md#3-one-takeover). **One stop, of A's guest.** At `a-runs` the grant and the start of that guest, and its launch file; no daemon. Then the enrolment once more, for the new launch.
    - `load`, at once `canary-power-manifest >manifest.json`, and [runbook 08, the run](08-power-off-and-on.md#the-run), from step 1. Do not wait for days between: the client writes all the time, and a small volume fills.
 5. `canary-report`. Copy it into the evidence as it is. What is `NOT_RUN` stays so.
 6. `remove`, only once the evidence is copied away. It leaves the directories with logs and configurations, the empty datasets `POOL/ROLE` and `hfs-run-K` above those of the run, the authority in etcd, and the kept set with its key.
