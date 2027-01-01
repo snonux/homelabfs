@@ -3,6 +3,7 @@ package daemoncli
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"net"
 	"net/netip"
@@ -24,6 +25,8 @@ type labMounts struct {
 	*catchUpCluster
 	rpc  [3]*rpcClient
 	root []byte
+
+	patience time.Duration // for each call, 0: half a minute
 }
 
 func newLabMounts(t *testing.T, more ...func(*Config)) *labMounts {
@@ -74,7 +77,7 @@ func (x *labMounts) mounted(opts serveOptions) {
 // nfs calls proc at daemon m and returns the status and what follows it.
 func (x *labMounts) nfs(m int, proc uint32, args []byte) (uint32, []byte) {
 	x.t.Helper()
-	_ = x.rpc[m].conn.SetDeadline(time.Now().Add(30 * time.Second)) // for each call
+	_ = x.rpc[m].conn.SetDeadline(time.Now().Add(cmp.Or(x.patience, 30*time.Second)))
 	body, err := x.rpc[m].call(100003, 3, proc, args)
 	if err != nil || len(body) < 4 {
 		x.t.Fatalf("procedure %d at daemon %d: %v", proc, m, err)
