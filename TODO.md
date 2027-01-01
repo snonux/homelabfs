@@ -67,7 +67,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/hb5.md)
 
 - State: Started, off by default. An operator can have a lagging replica [fetch A's checkpoint](docs/spec/Checkpoints.md#ask-a-replica-to-resync) (`all_origin_replica_resync`), also while clients write through the lab mount. The replica's daemon builds its view from that checkpoint, goes on to A's newest change and gives the digest (`all_origin_replica_inspect`), the same as A's; shown with three real daemons. The digests can also be compared behind a takeover, a cold start and the return of a node, and the lab mount goes on after a restart of C or of all nodes, by `takeover-start`.
-- Next: A resync beside a takeover (`all_origin_takeover`) stays refused; it is needed with the first trim. Beside a node C that comes back (`all_origin_nfs_lab_restart`) a resync is refused, since only A keeps C's data there. A resync cures lag, not a copy that stopped on a disk error. Before the first trim: see the notes; their last entries list what is open.
+- State: **A third node that is gone for good does not hold the volume up any more** (`takeover-start --owner-stays` with it as the lost node, [Takeover part 25](docs/spec/Takeover/25-a-third-node-given-up.md), off by default, 2027-01-01): A and B run on, also if its disk failed within a write of its own, and it comes back later, also on a new disk, with transactions too.
+- Next: Nothing that is needed. A resync beside a takeover (`all_origin_takeover`) stays refused: daemons trim only on volumes with transactions, and there this command takes its place. Limits of the resync: see the last notes.
 
 ### ad5: Takeover: another node takes over when the owner fails
 

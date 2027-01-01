@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/etcdgate"
@@ -64,8 +65,14 @@ func (l *wholeLab) givesCUp(more ...string) record.Hash {
 		attempt = r.Attempt
 		return err == nil
 	})
-	l.approves(l.waitsForAPerson(), attempt)
-	if c := l.isOver(); c.State != "FINISHED" || c.Attempt != attempt {
+	c := (*admin.TakeoverController)(nil)
+	if len(more) == 0 {
+		l.approves(l.waitsForAPerson(), attempt)
+		c = l.isOver()
+	} else { // C had several launches, and each wants an approval
+		c = (&coldLab{wholeLab: l}).goesThroughIt(attempt)
+	}
+	if c.State != "FINISHED" || c.Attempt != attempt {
 		l.t.Fatalf("%+v", c)
 	}
 	return l.authorityIs(0, 1)
@@ -156,6 +163,7 @@ func (l *wholeLab) losesAThen(second record.Hash, files []string) {
 	l.t.Helper()
 	l.mu.Lock()
 	l.at, l.lost = 2, l.node(0)
+	stops := l.rig.Stops(l.node(2))
 	l.mu.Unlock()
 	l.stopOne(0)
 	r, _, err := l.give(2, "takeover-start", "--volume", l.configs[0].VolumeID, "--lost-node", l.configs[0].NodeID, "--authority", hexHash(second))
@@ -172,5 +180,5 @@ func (l *wholeLab) losesAThen(second record.Hash, files []string) {
 		return err == nil || errors.Is(err, fsapi.Exists)
 	})
 	l.hasAll(2, append(files, "without A"))
-	l.nowStops(1, 0, 1)
+	l.nowStops(1, 0, stops)
 }

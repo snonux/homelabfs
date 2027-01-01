@@ -73,7 +73,7 @@ func TestTransactionsGoOnWithoutC(t *testing.T) {
 		"again": {func(l *txnLab, _ string) {
 			c := &coldLab{wholeLab: l.wholeLab}
 			c.goesDown(2)
-			l.changesAt(1, "two", 20)
+			l.moves("two", "four")
 			c.rises(2, 42)
 			c.joined2(2)
 			l.stopOne(2)
@@ -124,9 +124,9 @@ func TestTransactionsGoOnWithoutC(t *testing.T) {
 			x.register()
 			l.repeats(1, "one", "three", first)
 			l.repeats(number, name, "of A that stayed", last)
-			x.shows(2, "of A that stayed", "99B")
+			x.shows(2, "of A that stayed", "99 B")
 			l.moves("of A that stayed", "at last")
-			x.shows(1, "at last", "99B")
+			x.shows(2, "at last", "99 B")
 		})
 	}
 }
