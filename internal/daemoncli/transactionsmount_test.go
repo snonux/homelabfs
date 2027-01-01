@@ -8,6 +8,8 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 func withLabTransactions(c *Config) { c.AllOriginTransactions, c.AllOriginRetention = true, true }
@@ -112,7 +114,15 @@ func TestAMountGoesWithTransactions(t *testing.T) {
 // Clients of both mounts write and sync while transactions go on beside them, so a sync meets a transaction at each of its steps. Each answered write
 // is there, also behind the next change of the same file.
 func TestASyncMeetsTransactions(t *testing.T) {
-	x, s := mountTransactions(t, txnServeOptions())
+	o, patience := txnServeOptions(), time.Duration(0)
+	if proofRace {
+		// On a loaded machine a write beside the transactions took over half a minute there (2027-01-01). A's relay waits for three times the
+		// reply, and then its export is over for good.
+		patience = 5 * time.Minute
+		o.assemble = func(_ Config, _ *vfs.OS, r *normalnode.ReplicationConfig) { r.Client.ReplyTimeout = patience / 3 }
+	}
+	x, s := mountTransactions(t, o)
+	x.patience = patience
 	files := [3][]byte{0: x.create(0, "of A"), 2: x.create(2, "of C")}
 	x.create(0, "moved")
 	var clients sync.WaitGroup
