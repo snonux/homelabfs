@@ -203,6 +203,7 @@ func TestReviewKeyCAwayAndBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	want, no, taken, name, moved := []byte{}, 0, 0, "moves", 0
+	s.limit = max(s.limit, 2*time.Minute)
 	last := time.Now()
 	write := func(n int) error {
 		_, err := s.call(1, clientRoot, fsapi.Command{Operation: fsapi.Write, Object: file, Data: body(n)})

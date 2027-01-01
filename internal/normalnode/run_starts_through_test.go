@@ -9,8 +9,9 @@ import (
 )
 
 // A node that proves a start of A reads each stream only until a later slot begins. Every start is the same as from all frames, at each node,
-// from the first baseline and from a start in the middle, and what the node takes from its disk does not grow with what came since: else a node
-// that was away reads all of it for each start on its way back.
+// from the first baseline and from a start in the middle, and what the node takes from its disk does not grow with the writes that came since: else a
+// node that was away reads all of it for each start on its way back. Only the stream of a node that writes nothing is read to its end
+// (TestReviewB1AStreamWithoutLaterSlots).
 func TestAStartIsProvenWithoutWhatCameSince(t *testing.T) {
 	for name, silent := range map[string]bool{"all write": false, "C writes nothing": true} {
 		t.Run(name, func(t *testing.T) {

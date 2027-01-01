@@ -429,7 +429,8 @@ func (r *catchUpRound) framesOf(ctx context.Context, a record.NormalAuthority, h
 //
 // through is the slot of a start that A made already, and the reader stops at the first frame of a later one: a node that was
 // away would else read all that came since for each start on its way back. That is a bound like the other. Nothing that the start
-// is made of lies behind it, as every frame that its slots name was written before A granted the next slot (origintxn.PrefixAt). 0: no such bound.
+// is made of lies behind it, as every frame that its slots name was written before A granted the next slot (origintxn.PrefixAt). The stream of a node that writes nothing
+// names no slot, so it is read to its end, which is little. 0: no such bound.
 func framesBehind(ctx context.Context, src *segment.OriginSource, hash record.Hash, at *record.NormalRef, below uint64, limit int, through uint64) (frames [][]byte, end, upTo uint64, err error) {
 	size, last, highest := 0, uint64(0), map[record.Hash]uint64{}
 	take := func(raw []byte, ref record.NormalRef) (bool, error) {

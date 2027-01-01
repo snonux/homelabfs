@@ -465,6 +465,8 @@ The rest is a plan.
       whose frames, or what the checkpoints among them name, lie behind it. A node that writes nothing itself
       has only checkpoints of its copies in its stream, which name no slot. Then it is read on, without
       keeping it, up to the next slot.
+      A node that proves a start of A also stops at the first frame of a later slot (since 2027-01-01): a node
+      that was away would else read all that came since for each start on its way back.
     - *When.* A makes the next one once its own stream has grown by 512 frames. After a try that gave none it
       waits a minute, after one that gave a start it does not, or an A that is behind would stay so.
       It reports if two tries in a row name the same slot as short of a frame, or if none of the slots that are
