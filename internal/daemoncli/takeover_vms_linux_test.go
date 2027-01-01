@@ -61,6 +61,7 @@ type takeoverVMs struct {
 	built          func()                           // called once the programs are built, or nil
 	plain          bool                             // the daemon is homelabfs itself and not this test binary
 	restartFlags   string                           // of a daemon that is started again
+	launcher       string                           // what follows homelabfs in the name of the program that reads the launch of a guest
 	earlier        [3]string                        // what the launches of the daemon before the present one said: the writes of their clients count for good
 	said           syncBuffer                       // by the fence host
 	hangs          func()                           // called when the broker could not stop the guest, before the next approval; or nil
@@ -228,7 +229,7 @@ func (x *takeoverVMs) handsIn(m int) {
 func (x *takeoverVMs) saysLaunch(m int) {
 	x.t.Helper()
 	x.on(m, nil, "mount -t tmpfs -o mode=755 tmpfs "+x.dir+"/guest")
-	x.homelabfs(m, "guest-launch --out "+x.dir+"/guest/launch")
+	x.on(m, nil, strings.TrimSpace(x.program())+x.launcher+" guest-launch --out "+x.dir+"/guest/launch")
 	started, err := x.fences.Target(x.names[m])
 	want, err2 := exclusion.EncodeGuest(started)
 	if is := x.on(m, nil, "cat "+x.dir+"/guest/launch"); errors.Join(err, err2) != nil || !bytes.Equal(is, want) {

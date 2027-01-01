@@ -181,14 +181,14 @@ func TestLabMountCreateTruncateTouch(t *testing.T) {
 func TestLabMountBarriers(t *testing.T) {
 	w := newLabMount(t, 90204)
 	c := w.clients[roleC]
-	if r := w.syncDir(); r.Code != fsapi.OK || c.syncs != 1 {
-		t.Fatalf("first: %v, %d barriers", r.Code, c.syncs)
+	if r := w.syncDir(); r.Code != fsapi.OK || c.syncs.Load() != 1 {
+		t.Fatalf("first: %v, %d barriers", r.Code, c.syncs.Load())
 	}
 	f := w.file("file")
 	w.ok(fsapi.Command{Operation: fsapi.Write, Object: f, Data: []byte("a")})
 	for range 3 {
-		if r := w.syncDir(); r.Code != fsapi.OK || c.syncs != 2 {
-			t.Fatalf("shared: %v, %d barriers", r.Code, c.syncs)
+		if r := w.syncDir(); r.Code != fsapi.OK || c.syncs.Load() != 2 {
+			t.Fatalf("shared: %v, %d barriers", r.Code, c.syncs.Load())
 		}
 	}
 	n := w.published()
@@ -240,8 +240,8 @@ func TestLabMountTogether(t *testing.T) {
 	all.Wait()
 	w.mount.mu.Lock()
 	defer w.mount.mu.Unlock()
-	if w.mount.failed || w.mount.covered != w.mount.changes || w.mount.running != 0 || w.clients[roleC].syncs > int(w.mount.changes) {
-		t.Fatalf("%+v, %d barriers", w.mount.changes, w.clients[roleC].syncs)
+	if w.mount.failed || w.mount.covered != w.mount.changes || w.mount.running != 0 || w.clients[roleC].syncs.Load() > int64(w.mount.changes) {
+		t.Fatalf("%+v, %d barriers", w.mount.changes, w.clients[roleC].syncs.Load())
 	}
 }
 

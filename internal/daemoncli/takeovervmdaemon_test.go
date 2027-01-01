@@ -32,6 +32,7 @@ const (
 	vmFiles = 8 // that a client writes, one after the other
 	vmPause = 100 * time.Millisecond
 	vmPace  = 5 * time.Second // of a client with a steady pace
+	vmReads = time.Minute     // for reads that a new session with A holds up
 )
 
 func vmFile(client string, n int) string { return client + itoa(n%vmFiles) }
@@ -253,8 +254,14 @@ func (x *vmLoad) answers(ctx context.Context) {
 		if err := json.Unmarshal(raw, &names); err != nil {
 			tree["error"] = err.Error()
 		}
-		for _, name := range names {
-			if tree[name], err = x.reads(ctx, name); err != nil {
+		for end, n := time.Now().Add(vmReads), 0; n < len(names); n++ {
+			name := names[n]
+			if tree[name], err = x.reads(ctx, name); errors.Is(err, fsapi.Unavailable) && time.Now().Before(end) && ctx.Err() == nil {
+				time.Sleep(vmPause) // a session with A began anew
+				n--
+				continue
+			}
+			if err != nil {
 				tree[name] = "error: " + err.Error()
 			}
 		}
