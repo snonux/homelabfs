@@ -20,25 +20,22 @@ Leave the 24-hour canary until the end. No production migration or NFS retiremen
 **Since the handoff:** M1 is reached, on one Linux host and in three FreeBSD VMs; what is
 open is in [TODO.md](../TODO.md) under `9d5`. The rest of this page is the state at the handoff.
 
-**Race run of `internal/normalnode` and `internal/daemoncli` only**, 31 December, on the one commit
-`987329680`, main after PR 150 (4 CPUs, two machines, `HFS_CL5_LONG=1 HFS_ALL_KILLS=1`): of 4,238 tests 4,139 passed,
-81 were skipped and 18 were red at least once. No red test showed a lost write, and none is known to be
-red through a fault of the product. All pass since, on later code or run again alone.
-- Seven with transactions have one cause. With the race detector the nodes need up to a minute to agree on a start.
-  Meanwhile a full view refuses writes, and a session that carries nothing ends after its 20 s, so a write near the 60th
-  change ended in UNAVAILABLE or, in doubt, in IO. The tests now allow more time and repeat a write in doubt (PR 163, 170, 171).
-  `TestASecondTakeoverWithTransactions` also got `NO_SPACE`, which a full view says when a start is more than a minute
-  late; that stays, and the test repeats such a write (PR 171).
-- `TestReviewTxBLate` read before the first write of the new authority (PR 163).
-- Too short limits: `TestReviewTxNoBase` (PR 166), and `TestReviewTxLedger`, `TestReviewTxFiles` and
-  `TestReviewKeyCStartedAgain` (with this note).
-- `TestAStopUnderWritesEnds` let the copies confirm only once an hour (PR 165).
-- Data races in the tests: `TestReview6f2RandomMix` (PR 160), `TestANodeThatDoesNotAnswerHoldsAAtOneStart` (PR 166).
-  `TestNFSKeysAbsentChangeNothing` did not know two new keys (PR 166).
-- Only the runner: `TestReviewLargeReturnLongNames` ran out of time under load, and
-  `TestAColdStartBehindGuestsThatEndedByThemselves` met a socket path that the runner made too long.
+**Race run of `internal/normalnode` and `internal/daemoncli` only**, 1 January, on the one commit
+`44136171c`, main after PR 174 (4 CPUs, two machines, `HFS_CL5_LONG=1 HFS_ALL_KILLS=1`): of 4,349 tests 4,260 passed,
+84 were skipped and 5 were red. None showed a lost write or a wrong answer; one showed a step that was needlessly slow.
+All pass since, on later code or run again alone.
+- `TestReviewKeyCAwayAndBack`: node C came back 2,263 slots behind and caught up in steps that took too long for the
+  test with the race detector. C read up to 67 MB of the journals for such a step and now reads 3 MB (PR 182).
+- `TestReview9gRenamesNearTheBrim` asks for 10 renames in 15 s. With the race detector it got 1 to 11, without it 15
+  and 16. It has more time with the race detector (PR 182).
+- `TestAThirdNodeEndsWithItsGrant` tried 40 times to cut C off at the right moment and always missed it. It now chooses
+  the moment by the time that a write of C takes on this machine (PR 182).
+- `TestTheJournalsOfASuccessor` read before the first write of the new authority (PR 181).
+- Only the runner: `TestReviewHb5N7aInspectionsAllThroughTwoTakeovers` met a socket path that the runner made one
+  character too long.
 
-The runs before it: `1f64d883e` (after PR 127) had 21 red tests of 4,023, none through a fault of the product, though one
+The runs before it: `987329680` (after PR 150) had 18 red tests of 4,238, none through a fault of the product (PR 160,
+163, 165, 166, 170, 171 and 172). `1f64d883e` (after PR 127) had 21 of 4,023, none through a fault of the product, though one
 was found beside them (PR 140). `858a9545d` (after PR 107) had 22 of 3,801, one through a fault of the product (PR 122).
 All are repaired.
 
@@ -55,6 +52,15 @@ Review the carrier, listener and driver before use. Then prove both directions
 before and after a clean B stop, first on Linux, then on three disposable VMs.
 
 ## Suite runs since the handoff
+
+**1 January, `44136171c`** (after PR 174), with the race detector and the same settings as below: all 130 Go packages
+with tests other than `internal/normalnode` and `internal/daemoncli`: 7,481 tests passed, 77 were skipped, four were red.
+The mount tests: all green. Seven modules of the tools' tests that the changes can affect: green. No fault of the
+product was found.
+
+| Red | Cause | State |
+|---|---|---|
+| four tests of `internal/fencebroker/brokerrun`: `TestAnotherOperationIsEndedFirst`, `TestReviewAQuestionBehindAnExitWithoutApprovalsEnds`, `TestReviewAStoreThatTakesNoWriteDoesNotHoldTheLockForGood`, `TestReviewASwappedApprovalOverKills` | the test bench gave a call 5 ms, which were over before the question was written, and did not ask again | it asks again, PR 180 |
 
 **31 December, `987329680`** (after PR 150), with the race detector and the same settings as below: all 126 Go packages
 with tests other than `internal/normalnode` and `internal/daemoncli`: 7,393 tests passed, 77 were skipped, three were red.
