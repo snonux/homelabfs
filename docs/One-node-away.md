@@ -9,6 +9,17 @@
 Built 2027-01-01 (`internal/labrunner/powercycle`, `node.go`), on the parts of the [power-off](Power-cycle-harness.md): the same manifest with one field more, the same state file, the same endings. Nothing calls it by itself, and no daemon knows of it.
 Tried with a fake cluster, and in three FreeBSD VMs with a Linux client that writes (`TestLabOneNodeAwayThreeVMs`). **Never on a real host.**
 
+That test passed on 2027-01-01 in 76 minutes, in emulated VMs without KVM. Every node was away, and the client found each confirmed write. On real hosts only the order of these times says something:
+
+| Away | As | Until it is down | Until all is whole again |
+|---|---|---|---|
+| second node | partner, by the first takeover of the volume | 9 min | 4 min |
+| second node once more | third one, without a takeover | 3 min | 6 min |
+| third node | partner | 24 min | 4 min |
+| first node | sequencer | 8 min | 4 min |
+
+Most of it is the takeover: 5, 20 and 5 minutes. In the long one every step took about four times as long, at both nodes that stayed. The client had written longer before it than before the two others (20 minutes since the last takeover, and 12 before the third one), and a takeover grows with the writes that it has to read. That this is the whole reason is likely and was not measured.
+
 ## Which node, and what its users see
 
 At any time the nodes have these roles. `power-status` and each report say them under `roles`.
