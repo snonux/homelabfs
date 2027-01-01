@@ -6,6 +6,7 @@ package daemoncli
 
 import (
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -270,8 +271,19 @@ func TestReviewThirdAMountAtBGoesOn(t *testing.T) {
 	l.losesC()
 	l.p.await("B says that it has no export", func() bool { return strings.Contains(l.logs[1].String(), labIsB) })
 	l.stopOne(2)
+	taken, err := net.Listen("tcp", l.configs[1].AllOriginNFSLabListen) // nobody sees that before B has to serve
+	if err != nil {
+		t.Fatal(err)
+	}
 	second := l.givesCUp()
 	l.p.ends()
+	l.p.await("B says that its address is taken", func() bool { return strings.Contains(l.logs[1].String(), errLabListen.Error()) })
+	if state, why := (&partnerLab{wholeLab: l}).says(1); state != "BLOCKED" || why != labWaits[labStarts] {
+		t.Errorf("B says %s, %s", state, why)
+	}
+	if err := taken.Close(); err != nil {
+		t.Fatal(err)
+	}
 	l.p.await("the first write", func() bool { return l.serves[0].node.Replication().FirstWriteWait() == nil })
 	one, kept := l.mountAt(1, "one"), l.mountAt(1, "kept")
 	file := kept.makes("kept", "of before")

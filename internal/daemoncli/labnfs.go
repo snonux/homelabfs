@@ -326,12 +326,15 @@ func (l *labNFS) start(ctx context.Context, s *replicationServe) error {
 	front, endpoint, err := l.front(ctx, client)
 	if errors.Is(err, fsapi.Unsupported) {
 		l.told = !l.over // a takeover that gives C up makes B the one that serves
+		l.facts.saw(labNoPart)
 		if !l.isB {
 			l.isB = true
-			l.facts.saw(labNoPart)
 			s.log.Info("lab NFS: this node is B and has no export")
 		}
 		return nil
+	}
+	if l.isB { // not any more: clients come here
+		l.facts.saw(labStarts)
 	}
 	if errors.Is(err, normalnode.ErrNotReady) || errors.Is(err, fsapi.Unavailable) {
 		return nil
@@ -340,6 +343,9 @@ func (l *labNFS) start(ctx context.Context, s *replicationServe) error {
 		return err
 	}
 	if serving, err := l.serve(client, front); err != nil || !serving {
+		if l.isB && errors.Is(err, errLabListen) {
+			return err // nobody saw before that the address is not there, and a new start of this node would serve only behind one more takeover
+		}
 		if err != nil && l.mount { // else a hard mount at the other node would wait for this one for ever
 			l.told = true
 			l.facts.saw(labEnded)
@@ -375,6 +381,9 @@ func (l *labNFS) front(ctx context.Context, client *normalnode.Client) (nfsfront
 	return nfsfront.Config{ObjectMode: true, Service: service, ObjectObserver: service, FinalRefusal: service, IdleTimeout: labIdleTimeout}, endpoint, nil
 }
 
+// errLabListen says that the address of the export is not to be had now.
+var errLabListen = errors.New("the address of the lab export")
+
 // serve starts the front end c. false without an error: the node is stopping.
 func (l *labNFS) serve(client *normalnode.Client, c nfsfront.Config) (bool, error) {
 	l.mu.Lock()
@@ -389,13 +398,13 @@ func (l *labNFS) serve(client *normalnode.Client, c nfsfront.Config) (bool, erro
 	c.Enabled, c.Volume, c.Root, c.IOBytes, c.Clients, c.Authority = true, root.Home, root, labIOBytes, l.clients(), l.auth
 	c.AllowUnreservedPorts = testNFSLoopback && testNFSUnreservedPorts
 	c.MaxConnections = l.connections()
-	server, err := newNFSFront(c)
-	if err != nil {
-		return false, err
-	}
 	listener, err := net.Listen("tcp", l.listen.String())
 	if err != nil {
-		return false, err
+		return false, errors.Join(errLabListen, err)
+	}
+	server, err := newNFSFront(c)
+	if err != nil {
+		return false, errors.Join(err, listener.Close())
 	}
 	if err := l.auth.Grant(l.epoch + 1); err != nil {
 		return false, errors.Join(err, listener.Close())

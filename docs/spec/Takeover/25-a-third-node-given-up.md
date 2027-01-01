@@ -51,7 +51,7 @@ That happens to a C that was given up, never came back, and is to be given up on
 
 With transactions C needs a build that reads version 4, as A and B have. C comes back as [a node that comes back](21-a-node-that-comes-back.md) does: its guest with a grant of the broker, and the files of `takeover-base` from A or B. On its disk of before it takes them over what it has. If the disk is gone: [a new one](24-a-new-disk.md#for-the-operator), with `takeover-base --new-disk`. That is what brings a third copy back **on a volume with transactions**, where `disk-fill` refuses: first give C up, then give it the new disk.
 
-From then on C **only keeps copies**, as every node that came back does: it serves no client until the next takeover takes it into the pair. Its clients move to B's mount. B opens its export by itself once the attempt is over, without a start of its daemon, also if it said before that it has none (with `all_origin_nfs_lab_takeover`).
+From then on C **only keeps copies**, as every node that came back does: it serves no client until the next takeover takes it into the pair. Its clients move to B's mount. B opens its export by itself once the attempt is over, without a start of its daemon, also if it said before that it has none (with `all_origin_nfs_lab_takeover`). If its `all_origin_nfs_lab_listen` cannot be had then, its log says so and it tries again; do not start it again for that, as a new start serves only behind one more takeover.
 
 ## If something else fails meanwhile
 
@@ -62,7 +62,7 @@ From then on C **only keeps copies**, as every node that came back does: it serv
 | B is lost too, and C is back with its disk | At A: `--owner-stays --lost-node B --supersede ATTEMPT`, with `--stops-recorded`. The attempt before closed the joins for C, and the promise of this one opens them |
 | B starts again, before `I4` | The attempt ends by the name of B's launch. The command again, with `--supersede ATTEMPT`, and `--stops-recorded` once the broker has the stop of B's guest |
 | The daemon of A ends, before `I4` | No attempt with `--owner-stays` is possible any more. A is the lost node then, and a takeover without it needs B and C, with C's disk: start C's node, and give `takeover-start --stops-recorded --supersede ATTEMPT --node-gone A` at C, which passes over its `JOINS_CLOSED`. With `--cold` only if B was started again too. So **give C up only if its disk is gone or it cannot be had soon** |
-| A ends, and C's disk is gone for good | The volume does not open again by a command, since a takeover needs the disks of two nodes beside the lost one. What is left is [accepted loss](04-rc14-rc15-rc04-accept-loss.md) or a restored snapshot set. Before the attempt it was the same |
+| A's disk is gone for good too, or with transactions A only ends | The volume does not open again by a command, since a takeover needs the disks of two nodes beside the lost one. What is left is [accepted loss](04-rc14-rc15-rc04-accept-loss.md) or a restored snapshot set. Before the attempt it was the same. Without transactions, if A only ended and its disk can be read, [`disk-fill --new-disk`](24-a-new-disk.md) for C and a takeover at C should do; nobody tried that behind such an attempt |
 | One of the two ends between `I4` and the first write behind `V1` | As in [part 23](23-a-new-partner.md#if-something-else-fails-meanwhile) |
 
 ## For the operator

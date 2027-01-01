@@ -283,7 +283,7 @@ With `all_origin_admin` beside `all_origin_nfs_lab_mount` a node answers the thr
 also go to `nfs-serve`, from memory and without a change. No key of its own; without the mount all
 is as before.
 
-| Command | A and C | B |
+| Command | A and C, and B once [C was given up](../spec/Takeover/25-a-third-node-given-up.md) | B else |
 |---|---|---|
 | `nfs-status` | The address, the client (`second_client` too, if there is one), the epoch, `serving`, the counts of the connections, the inode number of the root, the SHA-256 of the running program, `logical_bytes` 65536, or 524288 [with the key](#a-larger-volume) | `enabled` false |
 | `status` | The volume with its generation, profile `disposable-lab-mount`, `SERVING`, or `BLOCKED` with the reason: not started, C is gone, closed, or over | The command fails: `admin status target mismatch` |
