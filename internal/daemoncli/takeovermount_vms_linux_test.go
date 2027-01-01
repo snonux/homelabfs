@@ -90,14 +90,14 @@ func roundsAtC(t *testing.T, more string) (x *takeoverVMs, c string) {
 }
 
 // roundsAtCWith is roundsAtC with another setting, and with an environment of the program.
-func roundsAtCWith(t *testing.T, more, environment string, set func(*Config)) (x *takeoverVMs, c string) {
+func roundsAtCWith(t *testing.T, more, environment string, set func(*Config), changes ...func(*takeoverVMs)) (x *takeoverVMs, c string) {
 	t.Helper()
 	x = newTakeoverVMsWith(t, func(c *Config, listen string) {
 		withVMTakeover(c, listen)
 		withLabMount(c, listen)
 		c.AllOriginNFSLabTakeover = true
 		set(c)
-	}, false)
+	}, false, changes...)
 	x.opened()
 	x.on(3, nil, "mkdir -p -m 700 "+x.dir)
 	a, c, _ := x.mountFormed(labMountOptions)

@@ -8,7 +8,8 @@
 # lose their power under that client and start again before the takeover, and TestLabTakeoverColdThreeVMs and TestLabTakeoverHostCutThreeVMs, in which
 # all three nodes were down and B and C start again, and TestLabTakeoverMountDaemonsBackThreeVMs, in which only the daemons of B and C do, and TestLabTakeoverSuccessorColdThreeVMs, the same behind a takeover, and TestLabTakeoverSetThreeVMs, in which A dies while a snapshot set is held, and TestLabTakeoverCommitThreeVMs, in which C dies right behind the commit, and TestLabOlderDiskThreeVMs (docs/design/Fill-an-older-disk.md), in which the disk of C is set back, and TestLabOlderPartnerDiskThreeVMs, in which that of B is, and TestLabRollbackThreeVMs
 # (or3, docs/design/Rollback-in-the-daemon.md), in which the volume goes back to a snapshot set twice before a takeover, and TestLabPowerCycleThreeVMs
-# (mv3, docs/Power-cycle-harness.md), in which all is powered off and on again in order under a client of r0. About 20 minutes for each takeover. What is missing is made. etcd runs on this machine,
+# (mv3, docs/Power-cycle-harness.md), in which all is powered off and on again in order under a client of r0, and TestLabUpgradeThreeVMs
+# (m15, docs/Upgrade.md), in which all three get a new build under that client; it needs the history of the repository for the older build. About 20 minutes for each takeover. What is missing is made. etcd runs on this machine,
 # so it outlives A. The fence host of the test (internal/recovery/exclusion/fencehost) has to start
 # the VMs itself, as a proof of a stop needs the process from its start: the VMs must be off before,
 # and are off afterwards. Each test leaves its folder /hfsdata0/m1-TIME on every VM.
@@ -16,6 +17,9 @@
 # TestLabRecoveryBundleVMs (docs/spec/Backup-policy/07-recovery-bundle.md) is not among them, as it needs a fifth VM for the restore, made once and off:
 #   tools/cloud/vm.sh make freebsd n3 2403; tools/cloud/vm.sh start n3; tools/cloud/vm.sh stop n3; tools/cloud/vm.sh start r0
 #   cd internal; MEM=1536 TB=256 HFS_BUNDLE_VM=n3 HFS_M1_VMS="n0 n1 n2 r0" go test -count=1 -timeout 180m -v -run TestLabRecoveryBundleVMs ./daemoncli
+#
+# HFS_TAKEOVER_WRITES=600 confirms that many writes before A is lost (TestLabTakeoverThreeVMs, and each test that begins like it), to see
+# how the length of a takeover grows with them; takeover_times.py reads it out of the log.
 #
 # Files as in vm.sh: HFS_VMS. MEM and TB as in vm.sh, here 2048 and 256: about 9 GB of memory.
 # Exit 0 only if all passed; a skip is no pass.
@@ -51,6 +55,6 @@ fi
 $VM ssh r0 'command -v mount.nfs >/dev/null || dnf -y -q install nfs-utils'
 
 log=$(mktemp "${TMPDIR:-/tmp}/takeover.XXXX")
-HFS_M1_VMS="n0 n1 n2 r0" go test -count=1 -timeout 560m -v -run '^TestLab(Takeover(CutOff|Twice|ControllerDies|Mount|MountTransactions|TransactionsCut|MountBack|MountDaemonsBack|Cold|HostCut|SuccessorCold|Set|Commit)?|Rollback|OlderDisk|OlderPartnerDisk|PowerCycle)ThreeVMs$' "$@" ./internal/daemoncli 2>&1 7>&- | tee "$log"
-[ "$(grep -cE '^--- PASS: TestLab(Takeover(CutOff|Twice|ControllerDies|Mount|MountTransactions|TransactionsCut|MountBack|MountDaemonsBack|Cold|HostCut|SuccessorCold|Set|Commit)?|Rollback|OlderDisk|OlderPartnerDisk|PowerCycle)ThreeVMs' "$log")" = 18 ] || { echo "NOT GREEN, log $log"; exit 1; }
+HFS_M1_VMS="n0 n1 n2 r0" go test -count=1 -timeout 560m -v -run '^TestLab(Takeover(CutOff|Twice|ControllerDies|Mount|MountTransactions|TransactionsCut|MountBack|MountDaemonsBack|Cold|HostCut|SuccessorCold|Set|Commit)?|Rollback|OlderDisk|OlderPartnerDisk|PowerCycle|Upgrade)ThreeVMs$' "$@" ./internal/daemoncli 2>&1 7>&- | tee "$log"
+[ "$(grep -cE '^--- PASS: TestLab(Takeover(CutOff|Twice|ControllerDies|Mount|MountTransactions|TransactionsCut|MountBack|MountDaemonsBack|Cold|HostCut|SuccessorCold|Set|Commit)?|Rollback|OlderDisk|OlderPartnerDisk|PowerCycle|Upgrade)ThreeVMs' "$log")" = 19 ] || { echo "NOT GREEN, log $log"; exit 1; }
 echo "PASS, log $log"

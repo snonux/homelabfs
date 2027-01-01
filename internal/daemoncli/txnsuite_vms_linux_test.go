@@ -194,7 +194,10 @@ func (v *suiteVMs) watched(mounts txconformance.Mounts, first uint64) {
 // The takeover of TestLabTakeoverMountThreeVMs with transactions: the Linux client at C goes on without an error, and the command for a transaction that
 // A committed before it lost its power says at B, which is A then, what it said. It does nothing again, and the next number works.
 func TestLabTakeoverMountTransactionsThreeVMs(t *testing.T) {
-	x, c := roundsAtCWith(t, "", "ROUND_TIMES=10 ROUND_PAUSE=4", func(c *Config) { withTransactionsInstead(0, c) }) // room for some 20 rounds
+	x, c := roundsAtCWith(t, "", "", func(c *Config) { // each round takes the last name of two files, and without the second key the volume has room for some 25 rounds
+		withTransactionsInstead(0, c)
+		c.AllOriginNamelessEnd = true
+	})
 	commits := func(m int, number uint64, words ...string) admin.Transaction {
 		t.Helper()
 		got, err := x.asksAt(m, number, words...)

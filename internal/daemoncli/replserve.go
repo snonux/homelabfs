@@ -50,6 +50,7 @@ type serveOptions struct {
 	restart                                bool
 	// versionGate checks an existing normal unit at start and each session.
 	versionGate bool
+	configFile  string // for that check: it may lie in the control directory
 	// orderLaunches enables local restart ordering from the first launch.
 	// restartPort selects the separate recovery listener on ordered launches.
 	formationDir       string // explicit first-start exchange only
@@ -183,7 +184,7 @@ func runReplicationServe(ctx context.Context, args []string, stderr io.Writer) e
 		return err
 	}
 	opts := defaultServeOptions
-	opts.versionGate = *versionGate
+	opts.versionGate, opts.configFile = *versionGate, *config
 	opts.restart = *restart
 	opts.restartPort = *restartPort
 	opts.formationDir = *formation
@@ -311,7 +312,7 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	}
 	s.node, err = normalnode.Start(ctx, normalnode.Config{ControlDir: c.ControlDir, Node: node, Loader: loader, OrderLaunches: opts.orderLaunches,
 		Inventory: inventory,
-		Transport: transport.Config{VersionGate: opts.versionGate, VersionRefused: s.versionRefused(), Local: local, Network: s.network, Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64},
+		Transport: transport.Config{VersionGate: opts.versionGate && !c.AllOriginTakeover, VersionRefused: s.versionRefused(), Local: local, Network: s.network, Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64},
 			MaxConnections: serveConnections(c), Timeout: opts.timeout, Normal: true, Takeover: c.AllOriginTakeover, SecurityEvents: s.security.hook()},
 		ReplicaOnlyBoot: s.orderedBoot(replication), Replication: replication, Emergency: s.emergencyGate(c), Launched: s.launched(c, newRoot)})
 	if err != nil {

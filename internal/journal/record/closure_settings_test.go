@@ -38,8 +38,19 @@ func TestUnknownSettingsAreNotOff(t *testing.T) {
 	}
 }
 
-// An authority with transactions says that all_origin_nameless_end is off, and no other one says that it has them.
+// An authority with transactions says all_origin_nameless_end too, and no other one says that it has them.
 func TestTheManifestOfTransactions(t *testing.T) {
+	ends := RunsNamelessManifest()
+	if got := hex.EncodeToString(ends[:]); got != "a12b99eb8f2e3cfefbe640eedaeda8481e84b2f66f0d50f8bd860325f54ee758" {
+		t.Error(got)
+	}
+	both := NormalAuthority{ManifestSHA256: ends}
+	if on, known := both.Runs(); !on || !known || !both.NamesObjects() {
+		t.Error("it does not say that it has transactions")
+	}
+	if on, known := both.NamelessEnd(); !on || !known {
+		t.Error("it does not say that files end with their last name")
+	}
 	h := RunsManifest()
 	if got := hex.EncodeToString(h[:]); got != "a97c5a588be2596bdc23e1cc7b3dba0f092c143de03096851b33511ed4f8adf6" {
 		t.Error(got)
@@ -56,14 +67,20 @@ func TestTheManifestOfTransactions(t *testing.T) {
 		known bool
 	}{{SettingsManifest(false), true}, {SettingsManifest(true), true}, {Hash{}, false}, {Hash{1}, false}} {
 		a := NormalAuthority{ManifestSHA256: c.h}
-		if on, known := a.Runs(); on || known != c.known {
+		if c.known && (KeepsSettings(a, both) || KeepsSettings(both, a)) {
+			t.Errorf("%x: a successor may change it from or to both", c.h[:2])
+		}
+		if on, known := a.Runs(); on || known != c.known || a.NamesObjects() {
 			t.Errorf("%x: %v, known %v", c.h[:2], on, known)
 		}
 		if c.known && (KeepsSettings(a, runs) || KeepsSettings(runs, a)) {
 			t.Errorf("%x: a successor may change it", c.h[:2])
 		}
 	}
-	if !KeepsSettings(runs, runs) {
+	if KeepsSettings(runs, both) || KeepsSettings(both, runs) || runs.NamesObjects() {
+		t.Error("the two with transactions are one")
+	}
+	if !KeepsSettings(both, both) || !KeepsSettings(runs, runs) {
 		t.Error("kept")
 	}
 }

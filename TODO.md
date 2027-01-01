@@ -60,7 +60,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 - State: Started, large parts on `main`, off by default. Three daemons pass a restart, a rejoin with data and reads and writes in tests with real connections. With `all_origin_nfs_lab` three normal programs on one Linux machine serve the M1 test client in both directions, also after B stopped; three FreeBSD VMs do the same, so [the M1 plan](docs/design/Core-client-io.md#m1-for-one-disposable-volume) is done.
   A stock Linux kernel mounts the volume in VMs, and node C comes back with its data after a power cut under load, again and again, and ends the change that it had open, at whatever step ([Lab mount](docs/design/Lab-mount.md)). With retirement beside the mount the volume goes on after 63 or 255 changes, [for some thousands](docs/design/Lab-mount.md#a-volume-that-goes-on), also [with that return](docs/design/Lab-mount.md#on-a-volume-that-goes-on).
-- Next: a return of A or B, which needs `ad5`. Two guests [mount the volume](docs/design/Lab-mount.md#two-guests), each from its own address.
+- Next: a return of A or B, which needs `ad5`. Also open, from the audit (D1): **A takes no write of its own clients** (slice 3 of [the client path](docs/design/Core-client-io.md#remaining-slices)); the mount at A hands each call to C, so without C nobody writes at A. And B has no mount. Two guests [mount the volume](docs/design/Lab-mount.md#two-guests), each from its own address.
 
 ### hb5: Resync: a node that fell behind starts from a snapshot and catches up
 
@@ -85,8 +85,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 - State: Slices up to 5d (the handoff after a run, `ExportTransfer`) on `main`, the mixed capture of a chain with A's own work, the proof of a checkpoint of any authority (handoffs in a row), the proof with the captured view of any authority, a recovery that starts at a proven checkpoint (5e, [part 11](docs/spec/Transactions/11-start-at-a-checkpoint.md)), and the durable store for what a recovery must keep (`keepstore`); no caller. The conditions K1, S1, U1, R1 to R3 and W1 of the key (part 6, item 8) are met.
   A recovery proves a 3.5 checkpoint that A made while it went on, also with A's own view (5f, `CheckpointInside`, off, no caller). The history up to a slot of an A that still runs is read without a seal (6a, `RecoverPrefix`, off, no caller), and a recovery can begin there and read only what lies behind it (6b, version 3 of the start with its images, and one behind the other in the same authority, off, no caller). What a takeover began from is one record that A keeps on B's disk and its own before it serves (6b2, `keepstore.Takeovers`, off; the way to a third node waits for `9d5` and `ad5`). A start keeps its table of operations outside its frame, up to 2^20 of them (6c, off). A node makes such a start from its own frames, finds the same one as every other node, and keeps it with its images (6d, `startproof`, `normalnode.startProver`, `keepstore.Starts`). The catch-up joins the nodes: A makes one start at a time, each node proves it from its own disk, and that all agree is durable.
 - Next: The steps of [part 12](docs/spec/Transactions/12-a-checkpoint-while-a-runs.md), the trim below a start on which all nodes agree (6e), are built, off: a recovery begins at such a start (item 16), and each node trims its journals and copies below it (item 17). Old starts, records of takeovers and journals of an authority that is over go too ([part 13](docs/spec/Transactions/13-what-goes-behind-a-start.md)). A's view gives up what lies below an agreed start, so it no longer fills for good ([part 15](docs/spec/Transactions/15-memory-below-a-start.md), off), and so do the phase frames in the memory of A and B. A node with a new disk or store takes a start and the evidence of the takeover from another one ([part 14](docs/spec/Transactions/14-a-start-for-another-node.md), off, no command yet). A handoff behind a start stays refused until `lz3` needs it. In a daemon both survivors run a recovery (`ad5`), and a takeover with transactions, and the way of its evidence to a third node, are built, off ([part 16](docs/spec/Transactions/16-the-takeover-of-a-daemon.md)): a B that lives writes what it kept in memory into its journal before its report (7a, off), and both nodes of the pair make the evidence without the disk of A (7b, first half, off) and choose, write and check by it what the successor begins with (7c, off), serve behind the takeover, and the plan refuses only what no successor could be made of (7d, off), and `takeover-base` brings the third node what it needs (7e, off); all of it works behind a trim too, from the later agreed start of the two nodes (7b, second half, off). The key `all_origin_transactions` ([part 17](docs/spec/Transactions/17-the-key.md)) turns this on, off by default: three real daemons decide transactions between the writes of two nodes and go on over agreed starts. `all_origin_takeover` goes with it: three real daemons and etcd take over, twice, and the lost node comes back between. While a third node is away, also behind a takeover, writing goes on up to a bound, by starts that A and B alone keep ([part 18](docs/spec/Transactions/18-one-node-away.md)); also if it was cut off right behind a write of its own; but if A waits for its word at that moment, all writing waits until that node is back or a takeover (its item 8). A volume also comes back once B's daemon was started again, or behind a power cut of all nodes: `takeover-journals` at the lost node writes the file that B needs ([part 19](docs/spec/Transactions/19-the-disk-of-the-lost-node.md)). The daemons trim their journals below the agreed starts ([part 20](docs/spec/Transactions/20-the-trim-in-a-daemon.md)), so a volume that took more than 256 MiB can still be taken over. A person at A asks with the command `homelabfs transaction` ([part 21](docs/spec/Transactions/21-the-command.md)), and NFS clients can mount such a volume at A and at C (part 17, item 9); the mount at C goes on over a takeover with `all_origin_nfs_lab_takeover` (part 16, item 11). If B is lost for good, C becomes the partner of the A that runs ([Takeover part 23](docs/spec/Takeover/23-a-new-partner.md#with-transactions)). Next: nothing within one volume. To ask from another node waits for `8w3`: within one volume a rename of a client is one write already, and NFS has no call for more.
-- Known limit of a volume with transactions, open (from 2026-12-31):
-  - *Removed files keep their room.* `all_origin_nameless_end` is excluded, so a file that is removed or replaced counts for good. A lab volume of 64 KiB has room for about 45 files in its whole life, and says `NO_SPACE` from then on.
+- Removed and replaced files give their room back with `all_origin_nameless_end` beside the key, for a new volume ([part 22](docs/spec/Transactions/22-removed-files.md), 2027-01-01, off by default). Without it a lab volume of 64 KiB is full for good after about 45 of them.
+- Known limit: a volume takes 32,768 changes in its whole life, about 10,900 saves. Lifting it is five pieces of work, written down in [part 23](docs/spec/Transactions/23-no-end-of-the-ledger.md), not started.
 
 ### 9b5: Snapshot barrier in the daemon
 
@@ -183,15 +183,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/m15.md) · needs `205`
 
-- State: Code done, opt-in. First pass of M03 held on three FreeBSD VMs (`tools/cloud/mixed-versions.sh`): the build of 23 December and today's in one cluster, one node after the other; later formats and another volume are refused by name and left as they are.
-- Next: An upgrade without a full stop, once a node can start twice under one authority (`9d5`), and with client I/O. Then the lab.
-
-### rr3: Format and protocol versions with clear rules
-
-[notes](docs/todo-notes/rr3.md) · needs `m15`
-
-- State: Its code is `m15`.
-- Next: Check its goal in the notes, close it with `m15`.
+- State: **Three nodes get a new build one after the other, with one pause for the clients** ([Upgrade](docs/Upgrade.md), `TestLabUpgradeThreeVMs`, 2027-01-01): B without any, C and A by one takeover. The three are never all down. `--version-gate` works on such a volume too. Later formats and another volume are refused by name and left as they are (`tools/cloud/mixed-versions.sh`).
+- Next: The lab (M03), behind T16 of `ad5`. Not possible today: an upgrade without any pause, as a C that started again gets its right only by a takeover. Not tried: with transactions, and a way back behind the takeover.
 
 ### n15: Move a volume's replica to another node: wiring
 
@@ -279,7 +272,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/jr3.md) · needs `205`, `br3`
 
 - State: Each row of R and F has a test in VMs ([run sheet](docs/lab/Native-suite.md#8-rows-in-vms)), and `tools/cloud/takeover_times.py` gives the time of each part. They ran one by one, on several commits.
-- Next: All of them on one commit (`tools/cloud/rows.sh` and `takeover.sh`), and the times from that. Then the lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md).
+- Next: All of them on one commit (`tools/cloud/rows.sh` and `takeover.sh`), and the times from that. With it one history of clients at B and C that change the same names, given to `sim.CheckConcurrentHistory` (audit, D5): the rows judge each client alone. Then the lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md).
 
 ### aw3: Transactions
 
@@ -299,7 +292,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 ### sr3: Emergency, membership, snapshot, security and operations
 
-**lab** · [notes](docs/todo-notes/sr3.md) · needs `jr3`, `nr3`, `or3`, `pr3`, `rr3`
+**lab** · [notes](docs/todo-notes/sr3.md) · needs `jr3`, `nr3`, `or3`, `pr3`
 
 - State: Not started.
 - Next: After the tasks it needs. It also needed `lz3` and `mr3`, now in a [later version](#6-a-later-version): the emergency cases (E01 to E04, that part of M02, SEC05) and moving the preferred owner stay "not run".
@@ -324,8 +317,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 [notes](docs/todo-notes/mz3.md) · needs `lz3`, which is in a [later version](#6-a-later-version)
 
-- State: Not started.
-- Next: D7 (moving the preferred owner) stays open until `lz3`, and so do the parts of D3 (emergency mode) and D4 (`8w3`) that are in the later version. So this task cannot close in this one; the other findings can be checked. Go through [the review](docs/reviews/20261030-multiwriter-review.md) finding by finding against the final code.
+- State: [First pass](docs/reviews/REVIEW-mz3-first-pass.md) on `7cfdb707b` (2027-01-01): B1 to B5 repaired; D2, D5 and D6 closed within named limits; D1, D3 and D4 in part; D7 open.
+- Next: It cannot close in this version: D7 waits for `lz3`, parts of D3 (emergency mode) and D4 (`8w3`) are in the later one too. At the end look again at what [the pass lists](docs/reviews/REVIEW-mz3-first-pass.md#what-to-look-at-again), on the final code.
 
 ### nz3: Set the audit marker after `mz3`
 
@@ -370,7 +363,7 @@ before this version is done. What is merged of them stays as it is, off by defau
 
 ### rw3: Emergency mode: record formats
 
-[notes](docs/todo-notes/rw3.md) · needs `rr3`
+[notes](docs/todo-notes/rw3.md)
 
 - State: The parts EM01 to EM06 are done.
 - Next: Reader and upgrade gates on top of `m15`.
@@ -402,3 +395,4 @@ before this version is done. What is merged of them stays as it is, off by defau
 
 - `6m5` (2026-12-29): a start of 3,500 files takes 3.8 s instead of 16.5 s, and [real power cuts](docs/lab/Power-cut-starts.md#6-result) on ZFS at a start, a stop and a removal lost nothing.
 - `zb5` (2026-12-29): readers on two workers at once, several volumes and certificates, tried with a real Kubernetes in VMs ([results](docs/lab/results/20261229-csi-vms/about.txt)); subtree views stay unbuilt.
+- `rr3` (2027-01-01): every format and protocol has a version and a rule for what a reader does with another one ([Versioning](docs/spec/Versioning.md)); mixed builds run in one cluster, and a later or foreign state is refused and left as it is. The upgrade itself is `m15`.

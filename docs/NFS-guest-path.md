@@ -37,7 +37,7 @@ pod → Rocky kernel NFSv3 client → host-only network → HomelabFS daemon on 
 | Version | NFSv3 over TCP | Small and mostly stateless; the server restart is simple. NFSv4 is much larger |
 | Writes | Every WRITE is answered `FILE_SYNC`, after the service commit | No acknowledged data exists only in memory of the NFS layer |
 | Locks | `nolock`: POSIX and flock locks stay inside one guest | Same scope Paul accepted for 9p on 2026-10-30. No locks between hosts |
-| Credentials | AUTH_SYS: uid, gid and up to 16 groups from the guest | The guest kernel is trusted. More than 16 groups are not supported |
+| Credentials | AUTH_SYS: uid, gid and up to 16 groups from the guest | The guest kernel is trusted. More than 16 groups are not supported: Linux sends the first 16 and says nothing, so a later group neither permits nor forbids |
 | Network | Private host-only network, no physical uplink, no encryption | The traffic never leaves the host |
 | Admission | One listen address, one client address, reserved source ports, filter rules | AUTH_SYS lets any admitted client claim any uid, so pods must not reach the port |
 | Not serving | Answer `NFS3ERR_JUKEBOX`; the client waits and retries | Fits gated I/O during recovery; no stale answer |

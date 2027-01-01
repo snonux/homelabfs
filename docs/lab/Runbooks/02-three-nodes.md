@@ -68,7 +68,7 @@ Then in this order. The minutes are those of an emulated machine; with KVM nobod
 | 3 | `tools/cloud/mixed-versions.sh` | any | 22 min | exit 0, the parts `etcd` and `upgrade` `HELD` |
 | 4 | `tools/cloud/security-suite.sh` | any | 60 min | exit 0, each of the 8 parts `HELD`. A line `FINDING` is no fault |
 | 5 | `for v in n0 n1 n2 r0; do tools/cloud/vm.sh stop $v; done` | | 2 min | `NAME is off` four times |
-| 6 | `tools/cloud/takeover.sh` | **n0 to n2 off** | 17 tests, about 20 min each | last line `PASS, log FILE`, exit 0 |
+| 6 | `tools/cloud/takeover.sh` | **n0 to n2 off** | 19 tests, about 20 min each | last line `PASS, log FILE`, exit 0 |
 | 6b | `tools/cloud/canary.sh` | **n0 to n3 off** | 2 tests, about an hour each | last line `PASS, log FILE`, exit 0 |
 | 7 | `tools/cloud/transactions.sh` | **n0 to n2 off** | 50 min (47 measured, emulated) | last line `PASS, log FILE`, exit 0 |
 | 8 | `tools/cloud/rows.sh $ROWS` (below) | **all four off** | 8 hours | last line `PASS, log FILE`, exit 0 |
@@ -218,7 +218,7 @@ Each line needs a driver with a review first. A takeover on the lab is [runbook 
 | Task | What passed in VMs, and by what | What a lab run needs and does not exist |
 |---|---|---|
 | `205`, windows 2 and 3; the rows with clients | `tools/cloud/rows.sh`, `takeover.sh` | The parts of windows 2 and 3; clients in the lab's window driver; for F01, R08 and others a takeover |
-| `m15`, M03 | `tools/cloud/mixed-versions.sh`, 2026-12-29: old and new build in one cluster, node after node, all three daemons stopped at each step | The part `upgrade` in `native-suite-window.sh`; client I/O during it; an upgrade without a full stop; a proven way back to the old build |
+| `m15`, M03 | `tools/cloud/mixed-versions.sh`, 2026-12-29: old and new build in one cluster, node after node, all three daemons stopped at each step. `TestLabUpgradeThreeVMs` in `takeover.sh`, 2027-01-01: one after the other under a client, [with one takeover](../../Upgrade.md) | The part `upgrade` in `native-suite-window.sh`. For the second way the program of runbook 06 that stops a real host, and then the steps of the page |
 | `n15`, a new partner | `tools/cloud/rows.sh NewPartner`, 2026-12-31, and `NewPartnerTransactions`, 2027-01-01 | The program that stops a real host (as in runbook 06). The move to a fourth node is not wired (`nr3`), and there is no fourth guest |
 | `nr3`, a new disk for a dead one | `tools/cloud/rows.sh NewDisk NewDiskInATakeover`, 2027-01-01 | The program that stops a real host (as in runbook 06, [section 6](06-takeover.md#6-a-node-on-a-new-disk)) |
 | `cb5`, S01 | Steps 1 to 3 and 7: `TestSnapshotThreeVMs` (`three-nodes.sh`). 7 with a crash of A: `TestLabTakeoverSetThreeVMs`. 5: `TestLabRollbackThreeVMs` (both `takeover.sh`) | Any driver. Step 4: `TestLabOlderDiskThreeVMs`, by `disk-fill`, and `TestLabOlderPartnerDiskThreeVMs`, [without it](../../design/Fill-an-older-disk.md#the-disk-of-the-partner-or-of-the-sequencer) (both `takeover.sh`). Step 6 is at the start of the test of step 5; the refusals of step 5 ran in one process only |

@@ -62,6 +62,7 @@ LIVE = [
         ("docs/Deployment-readiness.md", "Steps before real use; canary prerequisites."),
         ("docs/Deployment-tests.md", "Guest-path and Kubernetes lifecycle compatibility tests."),
         ("docs/Packaging-and-rollout.md", "Building once and distributing kernel, module and daemon artifacts."),
+        ("docs/Upgrade.md", "Upgrade three nodes one after the other under clients, with one takeover."),
         ("docs/Live-smoke-tests.md", "Stage 2: live end-to-end smoke tests from real Rocky guests."),
     ]),
     ("Understand: design", [

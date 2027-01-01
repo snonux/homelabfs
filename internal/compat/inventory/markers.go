@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -281,6 +282,12 @@ func classifyIncarnation(f *Finding, raw []byte, _ string, r Reader) {
 	var b struct {
 		clusterBinding
 		Incarnation string `json:"incarnation_id"`
+	}
+	if name, _ := strings.CutSuffix(path.Base(f.Path), ".json"); r.TakesCutEnd && r.Caps.Has(V1) && !json.Valid(raw) && bytes.HasPrefix([]byte(`{"format_version":1,`), raw[:min(len(raw), 20)]) {
+		if u, err := fsapi.ParseUUID(name); err == nil && u.Valid() { // the name is all that later starts take from it
+			f.Family, f.Outcome, f.Detail = compat.FamilyLegacy, compat.OutcomeSupported, "a start that ended within its record"
+			return
+		}
 	}
 	if !bindingVersion(f, raw, &b, &b.FormatVersion, 1, r) {
 		return
