@@ -2,13 +2,13 @@
 
 > **What:** the order in which a fourth node is built, each slice useful or at least safe alone, and what each one leaves closed. Tasks `n15` and `nr3`.
 > **When:** before work on a cluster of four nodes, `authority-first --d`, `ADMIT` or `PLACEMENT`.
-> **Sections:** What a fourth node is; The order; Slice 1; Slice 2; How a node is taken in; What a takeover needs of D; Open. The text decides; the rules of a move are in [Takeover part 17](../spec/Takeover/17-moving-a-replica.md).
+> **Sections:** What a fourth node is; The order; Slice 1; Slice 2; Slice 3a; Slice 3b; Slice 3c; How a node is taken in; What a takeover needs of D; Open. The text decides; the rules of a move are in [Takeover part 17](../spec/Takeover/17-moving-a-replica.md).
 
 *Decided 2027-01-01 under the owner's delegation, the safest default each time; the owner may override.* It is not said yet whether this belongs to the first version, so nothing else waits for it. A node that is dead, or a machine that is to be replaced, **needs none of this:** the new one takes over the ID ([Takeover part 24](../spec/Takeover/24-a-new-disk.md)).
 
 ## What a fourth node is
 
-The roles: **A** sequencer, **B** its partner, **C** the third node, **D** the fourth. The volume keeps *three* copies, at A, B and C. D is admitted, so its clients read and write, and it keeps no copy. A write of D is acknowledged by the same rule as one of C: it is on D's own disk and in A's memory. From there it goes to the three copies.
+The roles: **A** sequencer, **B** its partner, **C** the third node, **D** the fourth. The volume keeps *three* copies, at A, B and C. D is admitted, so its clients read and write, and it keeps no copy. A write of D is acknowledged once it is on D's own disk, in A's memory, **and on the disk of B or C** ([slice 3a](#slice-3a)). From there it goes to the other copies.
 
 So D brings clients on a fourth machine, and no more safety. More safety against the loss of a machine comes only with the last slice, when a copy can move to D.
 
@@ -20,7 +20,9 @@ Each slice is merged alone. Until its own slice comes, each thing refuses four n
 | --- | --- | --- |
 | 1 | **Built.** The core with four nodes, and the commands that make a first authority of them | - |
 | 2 | **Built.** The ordered formation, and the registration in etcd | - |
-| 3 | A takeover of four nodes, and by it a D or a C that starts again with its data | `all_origin_takeover` in `checkFourthKeys`; `COPIES` in `takeover-plan` and in the controller's look |
+| 3a | **Built.** A write of D counts only once B or C has it on its disk | - |
+| 3b | **Built.** A takeover of four nodes, and by it a C that starts again with its data | - |
+| 3c | D takes writes again behind a takeover | `UNSUPPORTED` for its clients |
 | 4 | The lab mount at D | the other keys of `checkFourthKeys`; `Authorizer.Install` with a frontend |
 | 5 | `ADMIT`: D is taken into a volume that has three nodes and runs | there is no command |
 | 6 | `PLACEMENT`: a copy moves from C to D | there is no command |
@@ -31,7 +33,7 @@ Each slice is merged alone. Until its own slice comes, each thing refuses four n
 
 - **Nothing in the core had to change.** With four real daemons on one host D writes and reads, its journal is byte for byte at A, B and C, and it keeps no copy of anybody. If D or B is away between two writes, the others go on (`fourth_node_test.go`).
 - `authority-first` takes `--d`, a fourth configuration or identity file. The static registry has to have four nodes then. Three files of such a registry would have passed for all of it, so a node there writes its identity file in format 3, and each command takes only the format that fits the number of its files.
-- **Such a volume is for trials only.** It has no takeover, no later start of a node, no mount, no transactions, no retirement and no checkpoints: `authority-first` refuses a daemon that has one of these keys.
+- **Such a volume is for trials only.** It has no mount and no transactions, and retirement and checkpoints only beside the keys of a takeover: `authority-first` refuses a daemon with such a key (`checkFourthKeys`).
 - *As with three nodes:* a D that is cut off in the middle of its own write stops the writes of all, since its slot stays open. Without a takeover that is for good.
 
 ## Slice 2
@@ -40,6 +42,50 @@ Each slice is merged alone. Until its own slice comes, each thing refuses four n
 - **Its use comes with slice 3:** a formation through etcd is what a takeover needs. Until then such a volume takes no client at all, as the ordered port without a lab mount never did.
 - **No return by the ordered port.** With three nodes C comes back by it without a takeover ([part 20](../spec/Takeover/20-return-above-a-floor.md)). A seals the history of C's old launch there, and that seal accounts for each slot of the volume: those of C, and under narrow conditions those of B. With four there are two nodes that write and keep no right of the pair, so each slot of the other one would be a contradiction. A trial showed it: A refused, and the returning node stayed out. Since a failed return is final, A now takes no such return, for C or for D (`restartScopeLocked`). The node that starts again writes its first note of a return, waits with the reason `exclusion`, and says nothing of the fourth node as the cause.
 - *Decided:* not to extend that seal. It is the way of volumes without a takeover, and the two exclude each other. Where a takeover is possible, a node that starts again gets its right by an attempt, also if A and B are healthy ([part 23](../spec/Takeover/23-a-new-partner.md)). So slice 3 gives it to D and C.
+
+## Slice 3a
+
+D alone keeps no copy of the volume. By the rule of C a write of D could be on D's disk and in A's memory only, and then a takeover without D would lose it. So D waits for one disk more:
+
+- **D sends its choice (COMMIT or DECLINE) to A only once B or C has confirmed it,** by a receiver checkpoint, which is a frame in that node's own journal. The fragment with the data lies before the choice in D's journal, and a copy has no gaps, so it is there too. A selects no slot without the choice. So every choice of D that was ever selected is on the disk of B or C (`origin/covered.go`, `normalnode/second_disk.go`).
+- **The price is small while B is there.** D delivers at once when it has chosen, and B confirms at once. Without B the confirmation is C's, with its next tick, so a write of D then takes about a second. It also takes up to some seconds after a session begins, since no node confirms on a new one sooner. A write of D costs B one frame more in its own journal.
+- **D needs a second node besides A.** While it has no READY session with B or C it asks for no slot, and its clients hear `UNAVAILABLE`, as when A is away. *What stays open:* if both break away after A gave D a slot, or the sessions live and no frame gets through, the slot is open until one is back, and the writes of all nodes wait for it. With C's rule they would not. That is the price of the rule; the cure, an A that hands D's frames on to B, is not built.
+- A node that answers nothing does not hold up the other one: D's dials run beside its deliveries (`delivery/dial.go`, only at a node that keeps no copy).
+- *What is in the way of it:* a full disk at B and at C. Then neither takes a frame of D. Its writes wait until one has room.
+- It is no key. Every node that keeps no copy does it, if its catch-up service runs and knows the other nodes (the mesh). By the ordered port without a takeover it knows A alone, and there the rule of C stays. **No takeover may build on the rule there,** so with the keys of a takeover such a node does not serve at all (`errNoSecondDisk`).
+- B's checkpoints come with each write of D, not once a second. A keeps 512 of them in memory for its copy of B's journal. If D writes more than that, then B writes once and its disk is lost before the next delivery, within a second, A's copy of B's journal stays behind that write.
+
+## Slice 3b
+
+A takeover with four admitted nodes, off without the [keys of a whole takeover](../spec/Takeover/19-the-successor.md#the-keys-of-a-whole-takeover). The rules are [below](#what-a-takeover-needs-of-d); this is how they are built.
+
+- **Which authority it takes** (`takeover/copies.go`): one volume with a copy at three nodes, A and B among them, and at most one node more. Not with transactions.
+- **Who leads and who is asked:** the two nodes with a copy that are left. D leads none: its plan says `NOT_IN_S`, and `takeover-floors` says that it needs none.
+- **The survey** has a proof of its own for a launch without a copy, `FrontierNoCopy` (`selection/no_copy.go`): it is accepted only for such a node, only if the attempt excluded it, and a slot of D that is selected and has no choice at the disks that are read is a contradiction, so the attempt waits. 1,200 random histories with a live D, a lost D and cut links lose no write that a client was told of. Without the rule of the second disk 103 of them do.
+- **Which launches of D there are:** C3 has to stop each one, and nobody asks D. So a launch of D serves only once *two* of the three nodes with a copy have its [join record](../spec/Takeover/11-broker-process.md#the-join-record-at-the-nodes). Any two that a takeover leaves have it then at one of them. *The price:* D starts only while two of A, B and C answer. Behind the promise of B or C no new launch of D joins under the old authority, like one of the lost node.
+- **Nobody waits for D behind a takeover** (`goneOf`), also if it stayed away over several. Such a D has no launch that the next survey could name.
+- **A node with a copy is a witness only if it has all that it confirmed.** Before `C1` each one holds its own receiver checkpoints against its copies (`compareWords`), and a disk that lost frames makes its report UNKNOWN. The survey cannot look at that again for D: a frame of A may name frames that D had alone.
+- **With `--owner-stays`** A brings D's journal to its own disk too before it promises, from its memory (`lostWithPartner`).
+- **The fence broker** takes an allowlist of four guests, the fourth with the name `hfs-test3`. A broker of an older build refuses such a list. *The lab has no such guest:* its launch guard, its helper and its scripts know three (`EnrolledNames`).
+
+**What the operator does otherwise than with three nodes:**
+
+1. `authority-first --ordered --d` with the keys of a takeover at all four, then `authority-register`, the installs and the exchange as with three.
+2. An allowlist with all four guests, a statement of each of them (`homelabfs fence-statement`), and `takeover-floors` at A, B and C. Not at D.
+3. Each node writes one file, D too. Until then A makes no checkpoint, and the writes of all stop at 63 changes ([why](Core-client-retirement.md)).
+4. `takeover-start` as always, also with D healthy. **The status asks for two approvals, the lost node's guest and D's:** D's clients have a pause, and its guest is stopped.
+5. `takeover-base` at a node of the new pair, and its files to the lost node and to D, as in [part 21](../spec/Takeover/21-a-node-that-comes-back.md). D starts, and serves no client until slice 3c. **A D that missed two takeovers** does not follow by these files, as any node ([limit](../spec/Takeover/21-a-node-that-comes-back.md#the-base)). Nobody needs its disk: give it a new, empty one with its ID by `takeover-base --new-disk` ([part 24](../spec/Takeover/24-a-new-disk.md)).
+6. If D was started again in a *new* guest before the takeover, `takeover-start` needs `--stops-recorded`, as for any node.
+
+**Shown** with four real daemons, a real etcd and the real state machine of the broker (`takeoverfourth_linux_test.go`): A lost under a D that lives and writes; A and D lost together; B and D lost together while A stays, with writes of D that only B had confirmed; two takeovers in a row; a cold start with and without D; a D that stays away over two takeovers, and comes back on an empty disk; a D that started again before, or in the middle of the attempt, in the same guest and in a new one; links of D cut at random under writes, and then A, or B and D, lost at once (`review_fourth3b_linux_test.go`); the formation by the operator's commands. Each write that a client was told of is there. **Not shown:** VMs, a real broker with four guests, more than some 100 writes behind a takeover, all the keys that are allowed beside each other.
+
+*Refused with four nodes, by name:* transactions, the return by the ordered port, `disk-fill`, a volume that begins with a snapshot set (`all_origin_restored`), and `all_origin_replica_resync`.
+
+## Slice 3c
+
+*Not built.* A successor gives rights to its own pair and keeps the other nodes as keepers of copies ([part 21](../spec/Takeover/21-a-node-that-comes-back.md)): a node that was given up may come back in any launch, and nobody can tell then which one wrote last. C is in the pair after most takeovers, so with three nodes that costs the returned A its clients. **D can never be in the pair,** so behind the first takeover it would serve nobody for good.
+
+The idea: every launch of D before the successor is excluded. So the *first* launch of D that joins under the successor can have rights, with a new journal, as nobody wrote before it under this authority. Two of the three nodes with a copy have to say that they know no other launch of D there. A later launch gets its right by an attempt again, one in which nobody is lost. Whether the returned A can have the same is to be looked at with it.
 
 ## How a node is taken in
 
@@ -52,12 +98,22 @@ Two ways were compared for slice 5.
 
 ## What a takeover needs of D
 
-*Read, not built (slice 3).* An acknowledged write of D can be on D's disk and in A's memory alone. If A is lost, the survey has to have D's journal up to its end, or that write is gone. So D is asked for its promise, its stop and its report like a node of the pair. D has no copies, so it never leads, and is never A or B of the successor. B and C are replicas: they bring themselves what their copies of D's journal lack, and both keep D's report.
+*Decided; built in [slice 3b](#slice-3b).* Nothing. Two ways were compared.
 
-- **If D is away in a takeover, the attempt waits.** It is not passed over: nobody can know what D alone had. A person can say that D is gone for good; then it is a second loss, by the rules of [accepted loss](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md).
-- This is the price of a fourth node that the operator has to know: **the loss of A and D together can lose writes of D's clients,** and a takeover needs D's disk.
+1. *D is asked like a node of the pair:* for its promise, its stop and its report. Then a takeover cannot go on without D, each step has three nodes to ask in place of two, and the loss of A and D together loses writes of D's clients.
+2. *D waits for a second disk before its write counts* ([slice 3a](#slice-3a)). Then B and C have every choice of D that was ever selected.
+
+**Chosen: the second.** What follows from it:
+
+- **D is excluded like the lost A,** if it lives too: the fence broker stops its guest (C3), and no report of it is waited for. D's clients have a pause, and D comes back as A does, as a node behind a takeover.
+- **Both B and C have to be read,** or A and the one that is left. Either alone may be the one that did not confirm.
+- **A slot of D without a choice at B and C** was never selected: it has no effect, and no client was told of it. If it lies at or below the highest slot that is selected, then a disk lost something, and the attempt waits with a contradiction.
+- With `--owner-stays` the lost node is B, and B may be the one that confirmed. Then A, which lives, has the frame in its memory and has to bring it to its own disk before it promises. It does so for the writes of both (`takeover_selected_owner.go`).
+- **The loss of A and D together loses nothing** that was acknowledged.
 
 ## Open
 
-- Whether D's journal on its own disk may be trimmed by the rule of the three copies. It looks so by the code (`retention.Trim` takes the replicas), and is to be shown in slice 3.
-- The bounds that hold three: the facts of a takeover and the allowlist of the broker ([list](../spec/Takeover/17-moving-a-replica.md#where-the-code-knows-three-nodes-only)).
+- Whether D's journal on its own disk may be trimmed by the rule of the three copies. It looks so by the code (`retention.Trim` takes the replicas), and is not shown.
+- A new, empty disk for A, B or C of such a volume (`takeover-base --new-disk`) is not tried. For D it is shown.
+- *For slice 3c:* if B or C comes back on an empty disk under the same authority, a join record of D can be at one node only.
+- What is left that holds three: [the list](../spec/Takeover/17-moving-a-replica.md#where-the-code-knows-three-nodes-only).

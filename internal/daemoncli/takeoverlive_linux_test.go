@@ -208,6 +208,9 @@ func livePolicyAt(t *testing.T, ctl *coord.Client, s *serveCluster, address func
 		p.Registry.Nodes = append(p.Registry.Nodes, cluster.Node{ID: id, Admission: cluster.Admitted, Addresses: []netip.Addr{netip.MustParseAddr(address(m))}})
 		p.Registry.Volumes[0].Members = append(p.Registry.Volumes[0].Members, cluster.Member{Node: id, Role: role})
 	}
+	for m := 3; m < len(s.configs); m++ { // admitted, without a copy
+		p.Registry.Nodes = append(p.Registry.Nodes, cluster.Node{ID: nodeOf(t, s.configs[m]), Admission: cluster.Admitted, Addresses: []netip.Addr{netip.MustParseAddr(address(m))}})
+	}
 	snapshot, err := ctl.PutPolicy(t.Context(), 0, p)
 	if err != nil {
 		t.Fatal(err)

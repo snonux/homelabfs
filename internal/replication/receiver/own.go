@@ -186,7 +186,7 @@ func (r *Receiver) flushTurn(ctx context.Context, todo []*copyState) ([]*copySta
 				continue
 			}
 		}
-		if !c.due(behind) || !r.founded(c) || (!c.lastWrite.IsZero() && now.Sub(c.lastWrite) < r.cfg.Interval) {
+		if !c.due(behind) || !r.founded(c) || (!c.urged && !c.lastWrite.IsZero() && now.Sub(c.lastWrite) < r.cfg.Interval) {
 			continue
 		}
 		needed := trimmed(own.state) && (behind || c.awaited(r.cfg.Self))
@@ -207,6 +207,17 @@ func (r *Receiver) flushTurn(ctx context.Context, todo []*copyState) ([]*copySta
 		}
 	}
 	return todo, nil
+}
+
+// Urge has the next flush write the checkpoint of s, if one is due, without waiting for
+// Config.Interval and outside of the budget: a write of its creator is waiting for it (a creator
+// that keeps no copy of its own; docs/design/Fourth-node.md).
+func (r *Receiver) Urge(s record.OriginStream) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if c := r.streams[s]; c != nil && c.pending {
+		c.urged = true
+	}
 }
 
 // due reports whether c has a checkpoint to write. A gated copy writes nothing
@@ -236,7 +247,7 @@ func compareStreams(a, b record.OriginStream) int {
 // returns), and Own.Append syncs the checkpoint before it becomes the reply.
 // One that a trim needs is not held to the budget: a node that writes nothing
 // else never begins an instance with a fresh one, and would block every other
-// node's trims for good.
+// node's trims for good. Neither is one that a write waits for (Urge).
 func (r *Receiver) writeCheckpoint(ctx context.Context, c *copyState, needed bool) error {
 	if r.ownNext == 1 {
 		if err := r.openOwn(ctx); err != nil {
@@ -247,7 +258,7 @@ func (r *Receiver) writeCheckpoint(ctx context.Context, c *copyState, needed boo
 	if err != nil {
 		return err
 	}
-	if !needed && !r.budgetAllows(int64(len(data))) {
+	if !needed && !c.urged && !r.budgetAllows(int64(len(data))) {
 		c.blocked = true
 		return nil
 	}
@@ -261,7 +272,7 @@ func (r *Receiver) writeCheckpoint(ctx context.Context, c *copyState, needed boo
 	if err := r.scanOwn(ctx); err != nil {
 		return err
 	}
-	c.pending, c.zeroDue, c.blocked = false, false, false
+	c.pending, c.zeroDue, c.blocked, c.urged = false, false, false, false
 	c.zeroDone = c.zeroDone || c.through == 0
 	return nil
 }

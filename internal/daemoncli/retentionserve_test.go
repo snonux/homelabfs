@@ -81,6 +81,15 @@ func (s *catchUpCluster) run(opts serveOptions) {
 	s.await("three daemons READY", s.allReady)
 	// With the client path A grants only once every node had a session with it.
 	s.await("the first write", func() bool { return s.serves[0].node.Replication().FirstWriteWait() == nil })
+	s.secondDisk()
+}
+
+// secondDisk waits until a node without a copy may write: it needs a session with B or C too.
+func (s *catchUpCluster) secondDisk() {
+	s.t.Helper()
+	for m := s.copies; m < len(s.serves); m++ {
+		s.await("a session of D with B", func() bool { return s.serves[m].node.Replication().SessionReady(s.session(m, 1)) })
+	}
 }
 
 // restart stops every daemon and runs new lifetimes under a new authority.

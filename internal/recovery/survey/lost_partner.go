@@ -15,7 +15,11 @@ import (
 func LostPartner(a Attempt, missing []record.Launch, said []record.OriginCloseReport) ([]selection.Equivalent, error) {
 	a.Equivalents = nil
 	for _, l := range missing {
-		a.Equivalents = append(a.Equivalents, selection.Equivalent{Missing: l, Proof: selection.FrontierLostPartner})
+		proof := selection.FrontierLostPartner
+		if a.noCopy(l.Node) {
+			proof = selection.FrontierNoCopy
+		}
+		a.Equivalents = append(a.Equivalents, selection.Equivalent{Missing: l, Proof: proof})
 	}
 	if err := a.lostPartner(said); err != nil {
 		return nil, err
@@ -31,6 +35,8 @@ func (a Attempt) lostPartner(said []record.OriginCloseReport) error {
 	given := false
 	for _, e := range a.Equivalents {
 		switch {
+		case e.Proof == selection.FrontierNoCopy && a.noCopy(e.Missing.Node) && slices.Contains(a.Excluded, e.Missing):
+			continue
 		case e.Missing.Node != gone.Node || e.Proof != selection.FrontierLostPartner:
 			return fmt.Errorf("%w: launch %s of another node has no report either", ErrNotProven, e.Missing.Incarnation)
 		case !slices.Contains(a.Excluded, e.Missing):
@@ -53,7 +59,7 @@ func (a Attempt) lostPartner(said []record.OriginCloseReport) error {
 		lives = lives || r.Origin == sequencer && r.Reporter == sequencer
 	}
 	for _, n := range a.Authority.Admitted {
-		if n != gone.Node && !whole[n] {
+		if n != gone.Node && !whole[n] && !a.noCopy(n) {
 			return fmt.Errorf("%w: node %s has no report", ErrNotProven, n)
 		}
 	}

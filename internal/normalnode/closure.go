@@ -381,6 +381,9 @@ func (s *roleState) buildOrigin(a record.NormalAuthority, hash record.Hash, sess
 	s.own.Store(nil)
 	s.origin.release()
 	var source *fencedSource
+	if stream := originStream(a, s.local.Node, s.cfg.Journal); s.cfg.successors && keepsNoCopy(a, stream.Volume, s.local.Node) && s.secondDisk(a, stream) == nil {
+		return errNoSecondDisk
+	}
 	cfg := origin.Config{Authority: a, Stream: originStream(a, s.local.Node, s.cfg.Journal), Launch: s.local, Session: session, Peer: s.carrier(), Resume: s.cfg.resumes()}
 	if err := s.configureOrigin(&cfg, hash); err != nil {
 		return err
@@ -406,6 +409,9 @@ func (s *roleState) buildOrigin(a record.NormalAuthority, hash record.Hash, sess
 		} else {
 			cfg.Source, cfg.Next = source, next
 		}
+	}
+	if s.local != a.Sequencer {
+		cfg.Covered = s.secondDisk(a, cfg.Stream)
 	}
 	o, err := origin.New(cfg)
 	if err != nil {

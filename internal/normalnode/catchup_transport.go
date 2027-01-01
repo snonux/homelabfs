@@ -102,6 +102,9 @@ func newCatchUpTransport(carrier *SessionCarrier, dialer BulkDialer, ingest inge
 		err := t.table.take(from, session, frame)
 		if err == nil {
 			t.kept.keep(from, frame)
+			if t.catchUp != nil {
+				t.catchUp.confirmedMore(t.ctx)
+			}
 		}
 		return err
 	})
@@ -376,6 +379,16 @@ func (t *catchUpTransport) push(ctx context.Context, checkpoints []receiver.Chec
 		t.report("PROGRESS", l.launch.Node, t.pushOne(ctx, l, s, checkpoints))
 	}
 	t.pushed = current
+}
+
+// pushTo is push for the nodes that to names, between two of them. It sends only where push
+// does already.
+func (t *catchUpTransport) pushTo(ctx context.Context, checkpoints []receiver.Checkpoint, to func(record.Launch) bool) {
+	for _, l := range t.carrier.readyLinks() {
+		if s := t.pushed[l.header.Session]; s != nil && s.steady >= progressSteady && to(l.launch) && t.takesProgress(l.launch) {
+			t.report("PROGRESS", l.launch.Node, t.pushOne(ctx, l, s, checkpoints))
+		}
+	}
 }
 
 func (t *catchUpTransport) takesProgress(l record.Launch) bool {
