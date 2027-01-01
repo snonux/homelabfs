@@ -208,9 +208,9 @@ type roleState struct {
 	// producer writes checkpoints beside the clients (client_checkpoint.go), or nil. A full
 	// view and the status ask it how its last pass ended.
 	producer atomic.Pointer[checkpointer]
-	// ids are those of this node's changes on a volume with transactions, and phaseIDs those of its service of
-	// transactions, which A's ledger never sees: in one row they would be gaps there.
-	ids, phaseIDs operationIDs
+	// ids are those of this node's changes on a volume with transactions. The phases of transactions have random ones: a successor
+	// asks for some again behind later ones, so no row could hold them.
+	ids operationIDs
 
 	mu      sync.Mutex
 	closure *closure             // A's closure state of the last built authority

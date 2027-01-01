@@ -123,7 +123,7 @@ func TestNamelessExpectationNeedsTheDirectory(t *testing.T) {
 // A replay asks it too, not only the view that took the write: an object that is not named by its operation is no history of this rule.
 func TestNamelessReplayWantsTheNamesOfObjects(t *testing.T) {
 	made := storage.Operation{ID: uid(80), Objects: []storage.ObjectChange{{After: storage.Object{Descriptor: storage.Descriptor{Object: fsapi.ObjectID{Home: uid(1), Allocation: uid(81)}}, Attr: fsapi.Attr{Object: fsapi.ObjectID{Home: uid(1), Allocation: uid(81)}}}}}}
-	h := &TransactionHistory{ends: true, used: map[fsapi.UUID]bool{}}
+	h := &TransactionHistory{ends: true, used: record.NewOperations(true)}
 	if err := h.project(t.Context(), TransactionRecovery{}, made); !errors.Is(err, fsapi.Stale) || !strings.Contains(err.Error(), "ID of its operation") {
 		t.Fatal(err)
 	}

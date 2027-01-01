@@ -406,7 +406,7 @@ func (s *roleState) recoverRuns(ctx context.Context, limits segment.OriginLimits
 			return nil, err
 		}
 	}
-	if err := logicalview.CheckBaseline(s.cfg.Limits, history.Images(), history.Used()); err != nil {
+	if err := logicalview.CheckBaseline(logicalview.Config{Authority: a, NamelessEnd: s.cfg.NamelessEnd, Limits: s.cfg.Limits, Baseline: history.Images(), Used: history.Used()}); err != nil {
 		return nil, fmt.Errorf("normalnode: the recovered files have no room in the view: %w", err)
 	}
 	h := &runStart{history: history, limits: storageLimits}

@@ -475,6 +475,7 @@ func TestWhoShowsACut(t *testing.T) {
 			"client_retire.go roleState.makesRoom: published.Newest",
 			"run_retire.go closure.below: published.complete",
 			"run_retire.go closure.below: view.NewestAt",
+			"run_retire.go closure.below: view.NamesObjects", // whether a start names one operation of each row
 			"run_retire.go closure.below: view.Open",
 			"run_retire.go closure.below: view.Retirable",
 			"run_retire.go closure.forgetPhases: view.Selected", // from where its next stage descends, before the frames below go

@@ -123,11 +123,8 @@ type TransactionConfig struct {
 	// in a call that begins with an error. Nil: nothing stops it.
 	Stopped func() error
 
-	Clock  fsapi.Clock
-	Random io.Reader
-	// NewID gives the ID of each operation of the service, never one twice. Nil: one from Random.
-	NewID func() (fsapi.UUID, error)
-
+	Clock         fsapi.Clock
+	Random        io.Reader
 	StorageLimits storage.Limits
 	LogicalBytes  int64
 	// Requests bounds the requests that no retirement floor covers yet,
@@ -272,14 +269,6 @@ func buildTransactionService(c TransactionConfig, chain func(origintxn.Config) (
 	}
 	if c.Random == nil {
 		c.Random = rand.Reader
-	}
-	if c.NewID == nil {
-		c.NewID = func() (id fsapi.UUID, err error) {
-			if _, err = io.ReadFull(c.Random, id[:]); err == nil {
-				id[6], id[8] = id[6]&15|64, id[8]&63|128
-			}
-			return id, err
-		}
 	}
 	if c.LogicalBytes == 0 {
 		c.LogicalBytes = 64 << 20
@@ -478,10 +467,11 @@ func transactionCredentials(c fsapi.Cred) (record.Credentials, bool) {
 
 // operation draws a fresh operation ID and claims it for this origin.
 func (s *TransactionService) operation() (fsapi.UUID, error) {
-	id, err := s.config.NewID()
-	if err != nil {
+	var id fsapi.UUID
+	if _, err := io.ReadFull(s.config.Random, id[:]); err != nil {
 		return id, err
 	}
+	id[6], id[8] = id[6]&15|64, id[8]&63|128
 	s.origin.Own(id)
 	return id, nil
 }
