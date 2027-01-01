@@ -264,14 +264,18 @@ func TestWhatIsKeptGoesWithoutAnAsk(t *testing.T) {
 				t.Fatal("it stays")
 			}
 		}
-		ask()
-		s.reporting.Lock() // an ask that takes longer than that
-		time.Sleep(2 * keptIdle)
-		s.letsGo(keptIdle)
-		s.reporting.Unlock()
-		if synctest.Wait(); !has() {
-			t.Fatal("it went in an ask")
-		}
-		time.Sleep(keptIdle + time.Second)
 	})
+	s := &takeoverStart{} // an ask that takes longer than that, in real time: a wait for a lock stops the clock of a bubble
+	s.reporting.Lock()
+	s.reports.disk = &reportKept{}
+	s.letsGo(10 * time.Millisecond)
+	time.Sleep(50 * time.Millisecond) // the timer waits for the end of it
+	s.letsGo(time.Hour)
+	s.reporting.Unlock()
+	time.Sleep(5 * time.Millisecond)
+	s.reporting.Lock()
+	defer s.reporting.Unlock()
+	if s.reports.idle.Stop(); s.reports.disk == nil && time.Since(s.reports.asked) < 10*time.Millisecond {
+		t.Fatal("it went in an ask")
+	}
 }
