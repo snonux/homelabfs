@@ -220,8 +220,12 @@ func (r *Runner) ill(ctx context.Context) (held []string) {
 }
 
 // illness is what the status of t says against it, whatever goes on meanwhile. Only the node that is the third one now may be one that never leads
-// again in this launch.
+// again in this launch. It also has the journals of each launch since the last takeover, more than a status has room for after some of them. What is not
+// CURRENT comes first there, so if all that it shows is, the rest is too.
 func (r *Runner) illness(lag admin.ReplicationLag, t Target) []string {
+	if r.isThird(t) && len(lag.Entries) != 0 && !slices.ContainsFunc(lag.Entries, func(e admin.LagEntry) bool { return e.State != "CURRENT" }) {
+		lag.Omitted = 0
+	}
 	if r.isThird(t) && lag.Takeover != nil && lag.Takeover.Restart != "" {
 		its := *lag.Takeover
 		its.Restart = ""
@@ -452,7 +456,7 @@ func (r *Runner) stopsOne(ctx context.Context) error {
 // time for it.
 func (r *Runner) lastLookAtOne(ctx context.Context) error {
 	t := r.Manifest.gone()
-	if is := r.observe(ctx, t); r.asked(Stop, t.Name) || is.known && !is.up { // it ends or has ended, and then there is no way back
+	if is := r.observe(ctx, t); is.known && !is.up { // no way back. That a stop was asked for says nothing: it may never have come there
 		return nil
 	}
 	if err := r.sameDaemons(ctx).whole(); err != nil {

@@ -3,6 +3,7 @@ package powercycle
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -122,6 +123,96 @@ func TestNoGuestStopsWhileAnotherNodeIsAway(t *testing.T) {
 	}
 }
 
+// A stop that never came to the node says nothing. The same call looks at everything again, however late it is given.
+func TestAStopThatNeverCame(t *testing.T) {
+	for name, c := range map[string]struct {
+		do   func(*trio, *Runner)
+		want error
+		text string
+	}{
+		"a mark": {func(x *trio, _ *Runner) {
+			x.status = func(n string, l *admin.ReplicationLag) { l.Marked = make([]admin.MarkedJournal, len(n)/36) }
+		}, ErrWaiting, "1 journals"},
+		"a block": {func(x *trio, _ *Runner) {
+			x.plan = func(p *admin.TakeoverPlan) error { p.Blocks = []admin.PlanLine{{Name: "ROOM"}}; return nil }
+		}, ErrWaiting, "ROOM"},
+		"another launch": {func(x *trio, _ *Runner) { x.starts["dc"]++ }, ErrOperator, "dc: not the launch"},
+		"no time":        {func(_ *trio, r *Runner) { r.Remaining = 90 * time.Second }, ErrDeadline, "the stop and what follows it"},
+	} {
+		for _, gone := range []string{nodeA, nodeB} {
+			t.Run(name+" "+daemons[gone], func(t *testing.T) {
+				x := newTrio(t, gone, 2)
+				x.before = func(d Target, op string) (bool, error) {
+					if d.Name == daemons[gone] && op == Stop {
+						return false, errors.New("no route to host")
+					}
+					return true, nil
+				}
+				rep, err := x.runner().Down(t.Context())
+				fails(t, rep, err, ErrWaiting, "no route to host")
+				x.before = nil
+				r := x.runner()
+				c.do(x, r)
+				rep, err = r.Down(t.Context())
+				if fails(t, rep, err, c.want, c.text); slices.Contains(x.did, "stop "+daemons[gone]) {
+					t.Fatal(x.order())
+				}
+			})
+		}
+	}
+}
+
+// A third node that came back often has more journals than a status shows. What is not CURRENT is shown first.
+func TestAThirdNodeWithManyJournals(t *testing.T) {
+	for last, want := range map[string]string{"CURRENT": "", "BEHIND": "dc: its status has no room"} {
+		x := newTrio(t, nodeC, 4)
+		x.status = func(n string, l *admin.ReplicationLag) {
+			if n == nodeC {
+				for i, o := range []string{nodeA, nodeB} {
+					l.Entries = append(l.Entries, admin.LagEntry{ReplicaNode: o, StreamOrigin: nodeC, StreamJournal: "j", OwedTail: 3, Through: 3, State: []string{"CURRENT", last}[i]})
+				}
+				l.Omitted = 2
+			}
+		}
+		rep, err := x.runner().Down(t.Context())
+		if want == "" && err != nil {
+			t.Fatal(err)
+		} else if want != "" {
+			fails(t, rep, err, ErrWaiting, want)
+		}
+	}
+}
+
+// A plan counts only if it is one of the node that was asked, and ended well or says what is in the way.
+func TestAPlanThatSaysNothing(t *testing.T) {
+	for text, plan := range map[string]func(*admin.TakeoverPlan) error{
+		"the plan of dc is one of node": func(p *admin.TakeoverPlan) error {
+			if p.Found.Node == nodeC {
+				p.Found.Node = nodeA
+			}
+			return nil
+		},
+		"exit 2": func(p *admin.TakeoverPlan) error {
+			if p.Found.Node == nodeC {
+				p.Blocks = nil
+				return errors.New("exit 2")
+			}
+			return nil
+		},
+	} {
+		x := newTrio(t, nodeB, 2)
+		x.plan = plan
+		if _, err := x.runner().Down(t.Context()); err == nil || !strings.Contains(err.Error(), text) || len(x.did) != 0 {
+			t.Errorf("not %q: %v; %s", text, err, x.order())
+		}
+	}
+	x := newTrio(t, nodeC, 4) // without a takeover the command has the names of now
+	x.down(x.runner())
+	x.plan = func(p *admin.TakeoverPlan) error { p.Blocks = []admin.PlanLine{{Name: "OTHER_AUTHORITY"}}; return nil }
+	rep, err := x.runner().Back(t.Context())
+	fails(t, rep, err, ErrWaiting, "OTHER_AUTHORITY")
+}
+
 func unknown(name string) func(Target) (string, error) {
 	return func(d Target) (string, error) {
 		if d.Name == name {
@@ -157,8 +248,18 @@ func TestAStopThatComesLate(t *testing.T) {
 			}
 		})
 	}
-	x := newTrio(t, nodeB, 2) // but not if nobody asked it to end
-	rep, err := inPhase(x.runner(), Draining, func() { x.up["db"] = false }).Down(t.Context())
+	x := newTrio(t, nodeB, 2) // but not with a partner missing
+	x.before = func(d Target, op string) (bool, error) { return op != Stop || d.Name != "db", nil }
+	_, _ = x.runner().Down(t.Context())
+	x.up["user"] = true
+	_, _ = x.runner().Down(t.Context())
+	x.up["db"], x.up["dc"] = false, false
+	rep, err := x.runner().Down(t.Context())
+	if fails(t, rep, err, ErrOperator, "db, dc went down before the first stop"); rep.Phase != Draining {
+		t.Fatal(rep.Phase)
+	}
+	x = newTrio(t, nodeB, 2) // and not if nobody asked it to end
+	rep, err = inPhase(x.runner(), Draining, func() { x.up["db"] = false }).Down(t.Context())
 	if fails(t, rep, err, ErrOperator, "db went down before the first stop"); rep.Phase != Draining {
 		t.Fatal(rep.Phase)
 	}
@@ -243,6 +344,23 @@ func TestNoStopWithoutTheTimeForTheTakeover(t *testing.T) {
 	if m.Seconds--; m.Validate() == nil {
 		t.Fatal("no time for the guest")
 	}
+
+	y, _, _ := twoTrios(t, nodeB, [3]string{nodeB, nodeC, nodeA})
+	l = y.m.Limits
+	if y.m.Seconds = 4*l.Client + 2*l.Drain + 4*l.Daemon + l.Recover; y.m.Validate() != nil {
+		t.Fatal(y.m.Validate())
+	}
+	if y.m.Seconds--; y.m.Validate() == nil {
+		t.Fatal("no time for the second volume")
+	}
+	y.m.Seconds += 1000
+	r = y.runner()
+	a := y.of[0].(*trio)
+	inPhase(r, NodeStopping, func() { a.now = r.end.Add(-seconds(y.m.stopping() - 1)) })
+	rep, err = r.Down(t.Context())
+	if fails(t, rep, err, ErrDeadline, "the stop and what follows it"); strings.Contains(y.order(), "stop db") {
+		t.Fatal(y.order())
+	}
 }
 
 // What is wrong ends the call in the phase where it is, and not one later.
@@ -267,15 +385,22 @@ func TestWhereItEnds(t *testing.T) {
 			}
 		})
 	}
-	x := newTrio(t, nodeB, 2)
-	x.status = func(_ string, l *admin.ReplicationLag) {
-		if x.over {
-			l.EtcdGate.State = "CLOSED"
+	for _, f := range []func(*admin.ReplicationLag){
+		func(l *admin.ReplicationLag) { l.EtcdGate.State = "CLOSED" },
+		func(l *admin.ReplicationLag) { l.Enabled = false },
+		func(l *admin.ReplicationLag) { l.Stopped = "x" },
+		func(l *admin.ReplicationLag) { l.Takeover.Stopped = &admin.HeldAlso{} },
+	} {
+		x := newTrio(t, nodeB, 2)
+		x.status = func(_ string, l *admin.ReplicationLag) {
+			if x.over {
+				f(l)
+			}
 		}
-	}
-	rep, err := x.runner().Down(t.Context())
-	if fails(t, rep, err, ErrWaiting, "does not serve"); rep.Phase != Opening || slices.Contains(x.did, "start user") {
-		t.Fatalf("%+v: %s", rep, x.order())
+		rep, err := x.runner().Down(t.Context())
+		if fails(t, rep, err, ErrWaiting, "does not serve"); rep.Phase != Opening || slices.Contains(x.did, "start user") {
+			t.Fatalf("%+v: %s", rep, x.order())
+		}
 	}
 	for at, not := range map[Phase]string{NodeStarting: "start gb", Returning: "start db"} {
 		x := newTrio(t, nodeB, 2)
@@ -298,6 +423,11 @@ func TestNoVolumeStopsIfAnotherCannotFollow(t *testing.T) {
 		t.Fatal(x.order())
 	}
 	b.plan = nil
+	b.up["user"] = true // a client of the second one is back
+	rep, err = x.runner().Down(t.Context())
+	if fails(t, rep, err, ErrWaiting, "the drain begins again: user.2"); strings.Contains(x.order(), "stop db") {
+		t.Fatal(x.order())
+	}
 	x.ends(x.runner().Down)
 }
 

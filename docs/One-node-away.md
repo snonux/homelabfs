@@ -40,7 +40,7 @@ hfs-lab power-status -manifest FILE                where the run is, and what ru
 | `PLANNED` | Looks only. All targets run, the daemons have the volume of the manifest, no takeover is at work, no node has anything against itself in its status, and the `plan` has no block and names the roles of the manifest. If the node has a role, **both others are asked for a plan**: what stands against one of them shows in no other plan. And there has to be time for all of it, up to the end of the takeover |
 | `QUIESCING` | The clients that have to move end their programs and unmount. The others go on |
 | `DRAINING` | Waits until all that was written up to now is on all three disks. What the other clients write meanwhile is on two when they hear of it, as always. The daemons all run, whatever happens here |
-| `NODE_STOPPING` | All of `PLANNED` once more, for every volume before the first stop: both others in the launch of the beginning, and no client that has to move is back. Then the daemon ends. **The guest stays up,** unless the node is the third one: then it is asked to shut down, with 120 s and without force, once the two others have said again that they serve |
+| `NODE_STOPPING` | The roles, the status of each, the plans and the time once more, for every volume before the first stop: both others in the launch of the beginning, and no client that has to move is back. Then the daemon ends. **The guest stays up,** unless the node is the third one: then it is asked to shut down, with 120 s and without force, once the two others have said again that they serve |
 | `RECOVERING` | `takeover-start`, once. A person approves, and the fence broker stops the guest of the node. A stop of anything else ends the call. Not for the third node |
 | `OPENING` | The clients that had to move mount at the new partner, and look for what was confirmed to them. Not for the third node |
 | `NODE_DOWN` | The daemon and the guest are down, the pair serves, its daemons name the new roles, and all clients run. **Now the work on the node can begin.** Its guest may be started and stopped as often as it takes, by the launch guard, with its daemon off |
@@ -69,13 +69,13 @@ As for [the power-off](Power-cycle-harness.md#the-manifest), with these differen
 - `takeover` for the sequencer: `homelabfs takeover-start --config FILE --volume UUID --lost-node UUID --authority HASH --stops-recorded`. For the partner the same with `--owner-stays`.
   `--stops-recorded` is the word of a person that the broker recorded each end of a guest, or that its launch guard started the guest again. It is true as long as every guest starts through the guard. If it is not, the attempt waits with the volume closed.
 - `plan` has the same three names at each node; if the third node goes, with the sequencer as the lost one. At the third node a plan about the partner says `LOST_NODE_NOT_A`, and that alone is no block here.
-- `seconds` has to be enough for the limits of everything up to the end of the takeover. A call with less time left, also by `-remaining`, stops nothing.
+- `seconds` has to be enough for the limits of everything up to the end of the takeover. A call with less time left, also by `-remaining`, stops no daemon; one that goes on behind `PLANNED` may still close clients.
 - `observe` of a client must not call the server, or it hangs while the pair is stopped: read `/proc/mounts`, and do not ask `mountpoint` or `df`.
 
 ## The next node
 
 The roles and the authority are others then, so the next node needs a manifest of its own, with a new `run`, a new `state_dir` and the `roles` of the last report. The hash of the authority is `found.authority` of `takeover-plan`.
-**The guest that came back has a new launch.** The fence broker needs it in its inventory, and the daemons its enrolment, before another node goes ([runbook 06, steps 10 and 11](lab/Runbooks/06-takeover.md#2-the-order-from-nothing-to-a-first-takeover)). The harness cannot see either, and without them the next takeover waits with the volume closed.
+**The guest that came back has a new launch.** The fence broker needs it in its inventory, and its enrolment, before another node goes ([runbook 06, steps 10 and 11](lab/Runbooks/06-takeover.md#2-the-order-from-nothing-to-a-first-takeover)). The harness cannot see either, and without them the next takeover waits with the volume closed.
 From A, B, C the three go in this order with two or three pauses:
 
 | Goes | Roles before | Roles behind | A pause for the clients |
@@ -102,6 +102,7 @@ As [there](Power-cycle-harness.md#how-a-call-ends): `INCOMPLETE(deadline)`, `WAI
 | The guest of a node with a role ended by itself before the broker stopped it | The takeover waits, with the volume closed: an end that nobody saw proves nothing. Start the guest again through the launch guard, without its daemon, and give `node-down -again GUEST` |
 | The daemon ended and the takeover is refused | There is no way back: a daemon that ended gets its role never again. The report names what stands against the takeover; end that, and give the same call again. Both plans were clean right before the stop, so it is something new |
 | The daemon ended only after its time, and a client was back by then | The run goes on and is not `drained`. At `OPENING` it names the client: it had no server to end with, so unmount it by hand, and call again |
+| The daemon of the third node has ended, and then another node goes away | Its guest is left running, and `node-up` refuses too. Start the daemon again in its guest by hand, bring the other node back, and begin a new run |
 | One of the pair went down in the takeover | [The table of part 23](spec/Takeover/23-a-new-partner.md#if-something-else-fails-meanwhile) for the partner, [runbook 08](lab/Runbooks/08-power-off-and-on.md#when-it-stops) for the sequencer |
 | The node does not come back, or its disk is gone | The run stays at `NODE_DOWN` and the pair serves. [A new disk](design/Fill-an-older-disk.md), and then by hand |
 | The daemon started with its guest, before its files were there | `node-up` refuses. End it, and call again |

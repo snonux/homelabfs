@@ -20,3 +20,15 @@ The reviewer had an own work tree, wrote nine tests against the fake cluster, an
 For the changes that no test saw there is `TestWhereItEnds`, `TestTheReportIsOfAllVolumes`, and more lines in the tables.
 
 **Found by the first run in VMs, and by no test or reader:** behind a takeover the third node was refused as if there had been none. The harness went by the manifest version, and a takeover of this kind raises only the epoch. `takeover-plan` now says it itself (`found.taken_over`).
+
+## Second look
+
+At `3f7047adf`: no new path that loses a confirmed write. What was missing:
+
+| # | Finding | Now |
+|---|---|---|
+| 1 | Once a stop was asked for, the looks of rows 1 and 6 were not taken again, also if that stop never reached the node | Only a daemon that is known to be down is not looked at. `TestAStopThatNeverCame` |
+| 2 | A third node that came back about ten times under one authority has more journals than its status shows, and was then refused for good | What is left out holds only if something that is shown is not `CURRENT`, as that comes first. `TestAThirdNodeWithManyJournals` |
+| 3 | Three sentences of the page | Corrected |
+
+Six more changes of single lines that no test saw have one now.
