@@ -118,6 +118,7 @@ func TestSitesThatAreRefused(t *testing.T) {
 		"a space in a path":         func(s *Site) { s.Program = "/opt/a b" },
 		"a path with ..":            func(s *Site) { s.Nodes[0].Dir = "/hfsdata0/../etc" },
 		"a top directory":           func(s *Site) { s.Nodes[0].Dir = "/etc" },
+		"no room for a socket":      func(s *Site) { s.Nodes[1].Dir = "/hfsdata0/" + strings.Repeat("a", 80) },
 		"a relative path":           func(s *Site) { s.Client.Dir = "run/here" },
 		"fences in control":         func(s *Site) { s.Nodes[1].FenceDir = s.Nodes[1].Dir + "/control/fence" },
 		"a pool with an @":          func(s *Site) { s.Nodes[1].Pool = "a@b" },

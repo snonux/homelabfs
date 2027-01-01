@@ -217,7 +217,7 @@ func mounted(at string) string { return "grep -qsF ' " + at + " ' /proc/mounts" 
 
 // status asks a daemon what it knows.
 func (b *builder) status(n Node) string {
-	return `echo '{"version":1,"operation":"replication-lag"}' | nc -N -U ` + n.Dir + "/control/replication-admin.sock"
+	return `echo '{"version":1,"operation":"replication-lag"}' | nc -N -U ` + n.Dir + adminSocket
 }
 
 // named are the options of every command of a takeover from A.

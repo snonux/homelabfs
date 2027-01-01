@@ -6,7 +6,7 @@
 
 ## State
 
-Built 2027-01-01 (`internal/labrunner/canary`). Nothing calls it by itself, no daemon knows of it, and it needs a site, so it is off by default. STATE-OF-TESTS
+Built 2027-01-01 (`internal/labrunner/canary`). Nothing calls it by itself, no daemon knows of it, and it needs a site, so it is off by default. In VMs all of it passed (2027-01-01, three FreeBSD nodes, a store that never knew the volume, a Rocky client; emulated, no KVM), with calls that were ended in the middle and given again. `TestLabCanaryVMs`: `deploy` 3 min, `restore` 3, `fence` 13 of which the takeover took 7, `remove` 1; 28 min with the start of the VMs. `TestLabCanaryPowerVMs`: `deploy`, `load`, power-off and power-on with the generated manifest, `remove`, 23 min. Both: `tools/cloud/canary.sh`. Nothing of it ran on a real host.
 
 ## What it does
 

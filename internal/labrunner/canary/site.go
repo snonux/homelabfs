@@ -161,6 +161,10 @@ func hashOf(v any) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// adminSocket is where a daemon answers, below the directory of its node. A name of a socket has at most 103 bytes on FreeBSD (package sockpath
+// knows only the system that it is built for).
+const adminSocket, socketMax = "/control/replication-admin.sock", 103
+
 // Validate refuses a site that is not complete, or that names what no tool of this project may touch.
 func (s Site) Validate() error {
 	var errs []error
@@ -202,6 +206,9 @@ func (s Site) Validate() error {
 		ids[what] = n.ID
 		is(what+": pool", n.Pool, poolRule)
 		dir(what+": dir", n.Dir)
+		if len(n.Dir+adminSocket) > socketMax {
+			bad("%s: dir is too long for the socket of its daemon: %d bytes at most", what, socketMax-len(adminSocket))
+		}
 		dir(what+": fence_dir", n.FenceDir)
 		dir(what+": launch", n.Launch)
 		if strings.HasPrefix(n.FenceDir+"/", n.Dir+"/control/") {

@@ -212,7 +212,7 @@ func (b *builder) authority() {
 	a, from := b.a(), ""
 	for i, n := range b.Nodes {
 		at, own := letter(i), n.Dir+"/exchange/identity"
-		b.add(Step{Name: "socket-" + at, At: n.Name, Does: "wait until the daemon answers", Until: true, Check: "up", Script: b.runs(n) + " && [ -S " + n.Dir + "/control/replication-admin.sock ] && echo up"})
+		b.add(Step{Name: "socket-" + at, At: n.Name, Does: "wait until the daemon answers", Until: true, Check: "up", Script: b.runs(n) + " && [ -S " + n.Dir + adminSocket + " ] && echo up"})
 		b.add(Step{Name: "identity-" + at, At: n.Name, Does: "the daemon says who it is", Keep: "identity-" + at,
 			Script: "[ -s " + own + " ] || " + b.Program + " authority-first-identity --disposable-validation --ordered --config " + b.config(n) + " --output " + own + " >/dev/null; cat " + own})
 		b.add(Step{Name: "identity-" + at + "-at-a", At: a.Name, Does: "bring that to A", From: "identity-" + at, Script: put(a.Dir + "/exchange/" + at + ".identity")})
