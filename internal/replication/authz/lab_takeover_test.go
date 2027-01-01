@@ -43,6 +43,57 @@ func TestTheClientsNodeBehindATakeover(t *testing.T) {
 	}
 }
 
+// With AdmitLabPartner the clients of B write under each authority, and A passes calls on to B under each, to C only under the first. Nobody passes
+// one on between B and C, and B does not pass one on to the sequencer's own clients.
+func TestThePartnerServesClientsToo(t *testing.T) {
+	first := authority()
+	first.Admitted = first.Volumes[0].Replicas
+	first.Volumes = append([]record.NormalVolume(nil), first.Volumes...)
+	first.Volumes[0].Epoch = 1
+	next := first
+	next.Volumes = append([]record.NormalVolume(nil), first.Volumes...)
+	next.Volumes[0].Epoch++
+	for name, c := range map[string]struct {
+		auth            record.NormalAuthority
+		sender          record.Launch
+		receiver        record.Launch
+		writes, passing bool
+	}{
+		"B at first":              {first, nodeB, first.Sequencer, true, true},
+		"C at first":              {first, nodeC, first.Sequencer, true, true},
+		"A to B":                  {first, first.Sequencer, nodeB, false, true},
+		"A to C":                  {first, first.Sequencer, nodeC, true, true}, // the roles refuse a REQUEST of A
+		"B to C":                  {first, nodeB, nodeC, false, false},
+		"C to B":                  {first, nodeC, nodeB, false, false},
+		"B behind a takeover":     {next, nodeB, next.Sequencer, true, true},
+		"A to B behind it":        {next, next.Sequencer, nodeB, false, true},
+		"the third behind it":     {next, nodeC, next.Sequencer, false, false},
+		"to the third, behind it": {next, next.Sequencer, nodeC, false, false},
+	} {
+		v := view{auth: &installed{authority: c.auth}, goesOn: true, partnerToo: true, sender: c.sender, receiver: c.receiver}
+		if v.clientsNode() != c.writes || v.passesOn() != c.passing {
+			t.Errorf("%s: writes %v, passes on %v", name, v.clientsNode(), v.passesOn())
+		}
+	}
+	a, err := New(first.Sequencer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.AdmitClientBarriers()
+	if err := a.AdmitLabFrontend(); err != nil {
+		t.Fatal(err)
+	}
+	if a.AdmitLabPartner() == nil {
+		t.Error("taken without AdmitLabTakeover")
+	}
+	if err := a.AdmitLabTakeover(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.AdmitLabPartner(); err != nil {
+		t.Error(err)
+	}
+}
+
 // AdmitLabTakeover comes right after AdmitLabFrontend, or not at all. With it the next session of the same launch and the next
 // authority are taken; without it neither is.
 func TestALabFrontendGoesOn(t *testing.T) {

@@ -45,6 +45,7 @@
 - [docs/design/Restart-after-kill.md](design/Restart-after-kill.md) (M): Design (mc5, off): the guest waits, gets no IO, after a kill of its daemon.
 - [docs/design/Core-client-io.md](design/Core-client-io.md) (M): Distributed client reads and writes, M1 plan, refusals and remaining work (9d5).
 - [docs/design/Lab-mount.md](design/Lab-mount.md) (M): A shared volume mounted by a kernel at A and C (9d5, off): key, caches, limits.
+- [docs/design/Lab-mount-without-C.md](design/Lab-mount-without-C.md) (S): B serves too; A goes on without C (9d5, off).
 - [docs/design/Core-client-ledger.md](design/Core-client-ledger.md) (S): 9d5 slice 6c3 (built, off): A's permanent ledger of operation IDs and objects, its cost, what the next authority takes over; links, largest write.
 - [docs/design/Core-client-release.md](design/Core-client-release.md) (M): 9d5 slice 6c2 (built, off): when A's memory role forgets a published slot, and what it still answers about it.
 - [docs/design/Core-client-retirement.md](design/Core-client-retirement.md) (M): Design (9d5, slice 6c): how A frees finished mutations: proof, late frames, ID ledger, checkpoints, limits, sub-slices.

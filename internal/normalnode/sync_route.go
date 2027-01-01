@@ -114,7 +114,8 @@ func (c *closure) checkSyncHolder(ctx context.Context, now time.Time, limit time
 // in A's copy, so neither is a change behind it, and the view keeps the claim of that one.
 // Only the oldest held sync may have changes before it that are retired and that it does not
 // count as covered: those that were in C's queue before it (syncsBehind). So there are no more
-// held syncs than claims and those, and a full view refuses the change first.
+// held syncs than claims and those, and a full view refuses the change first. With two origins that mount
+// (ClientOptions.LabPartner) this holds for each, and the claims are those of both together, so A has room for syncsBehind twice.
 func (c *closure) keptSyncs() int {
 	if c.copies != nil {
 		return len(c.recipient.HeldBarriers())

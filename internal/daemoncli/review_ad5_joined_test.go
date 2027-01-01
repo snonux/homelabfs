@@ -16,7 +16,7 @@ import (
 func reviewJoinedNode(i int, ordered bool, c Config) firstNode {
 	t := firstTermsOf(c)
 	x := firstNode{firstIdentity: firstIdentity{Version: firstFormat(ordered), Cluster: uuidN(1).String(), Revision: 1, Registry: strings.Repeat("0", 64), Volume: uuidN(7).String(), Promise: uuidN(11).String(), Port: 1,
-		NFSLab: t.nfsLab, Large: t.large, Retires: t.retires, Ends: t.namelessEnd, Node: uuidN(byte(20 + i)).String(), Incarnation: uuidN(byte(30 + i)).String()}, takeover: t.takeover, gate: t.gate}
+		NFSLab: t.nfsLab, Large: t.large, Retires: t.retires, Ends: t.namelessEnd, Node: uuidN(byte(20 + i)).String(), Incarnation: uuidN(byte(30 + i)).String()}, labPartner: t.labPartner, takeover: t.takeover, gate: t.gate}
 	if ordered {
 		x.formation = uuidN(101).String()
 	}
@@ -44,6 +44,7 @@ func TestReviewJoinedEachSettingOfEachFormat(t *testing.T) {
 	}
 	format2 := maps.Clone(both)
 	format2["all_origin_takeover"] = func(c *Config, on bool) { c.AllOriginTakeover = on }
+	format2["all_origin_nfs_lab_partner"] = func(c *Config, on bool) { c.AllOriginNFSLabPartner = on }
 	format2["all_origin_etcd_gate"] = func(c *Config, on bool) { c.AllOriginEtcdGate = on }
 	for ordered, settings := range map[bool]map[string]func(*Config, bool){false: both, true: format2} {
 		for key, set := range settings {

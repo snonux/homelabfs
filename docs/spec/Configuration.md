@@ -189,23 +189,23 @@ are further keys allowed only with `all_origin:true` and read only by
   ([limits](Checkpoints-W3-daemon-wiring.md#limits)).
 - `all_origin_client_io` (bool, needs `all_origin_retention`, beside
   `all_origin_snapshot_holder` only with one of its producers): the client path through the distributed core
-  ([design](../design/Core-client-io.md)). Only the lab exports call it. Set it on every node or on none, all of this version.
+  ([design](../design/Core-client-io.md)). Only the lab exports call it. On every node or on none, all of this version.
   A grants the first write once every node of the authority said that its disk holds no earlier data
   (A's log names one without the key), and then serves the others without B. It refuses writes
   behind a node that has held the slot for 5 s (`WAITING(slot-holder)` in its log).
   **After a restart of A or of all three nodes the data is kept, but not served until
   `ad5`.** A new authority over a volume that was written, or whose journals cannot be
-  read, is refused by the daemon and by `authority-install`; for disposable data the only
+  read, is refused by the daemon and by `authority-install`; the only
   way on is a new, empty `control_dir` on each node
   ([6a](../design/Core-client-io.md#never-an-empty-volume-over-earlier-data-6a-built)). For disposable data only; an authority takes at most 63 mutations, more with `all_origin_retirement` or `all_origin_nfs_lab_large`.
-  **Use fills a volume (64 KiB) for good:** removed files keep space. After 29 saves of a 1 KiB file by rename, or 65 files made and removed: `NO_SPACE`; cure: a new volume or `all_origin_nameless_end`. `all_origin_nfs_lab` with `all_origin_nfs_lab_listen` (address:port) and `all_origin_nfs_lab_client` (address), loopback or private, on all nodes or none: [M1 export](../design/Core-client-io.md#m1-for-one-disposable-volume) for a test client; with `all_origin_nfs_lab_mount` for a [kernel client](../design/Lab-mount.md) (`all_origin_nfs_lab_second_client`: [another](../design/Lab-mount.md#two-guests)); `all_origin_nfs_lab_restart`: [C comes back](../design/Lab-mount.md#node-c-comes-back); `_takeover`: [over a takeover](../design/Lab-mount.md#over-a-takeover); `_large`: [512 KiB](../design/Lab-mount.md#a-larger-volume). A node that ran needs restart; checkpoints with [mount and retirement](../design/Lab-mount.md#a-volume-that-goes-on). Excludes readiness (but with these two), emergency, accept-loss, trim; without the mount snapshots too.
+  **Use fills a volume (64 KiB) for good:** removed files keep space. 29 saves of 1 KiB by rename, or 65 files made and removed: `NO_SPACE`; cure: a new volume or `all_origin_nameless_end`. `all_origin_nfs_lab` with `all_origin_nfs_lab_listen` (address:port) and `all_origin_nfs_lab_client` (address), loopback or private, on all or none: [M1 export](../design/Core-client-io.md#m1-for-one-disposable-volume) for a test client; `all_origin_nfs_lab_mount`: a [kernel client](../design/Lab-mount.md) (`all_origin_nfs_lab_second_client`: [another](../design/Lab-mount.md#two-guests)); `all_origin_nfs_lab_restart`: [C comes back](../design/Lab-mount.md#node-c-comes-back); `_takeover`: [over a takeover](../design/Lab-mount.md#over-a-takeover); `_partner`: [B serves too](../design/Lab-mount-without-C.md); `_large`: [512 KiB](../design/Lab-mount.md#a-larger-volume). A node that ran needs restart; checkpoints with [mount and retirement](../design/Lab-mount.md#a-volume-that-goes-on). Excludes readiness (but with these two), emergency, accept-loss, trim; without the mount snapshots too.
 - `all_origin_checkpoints` (bool, needs `all_origin_client_io`): while this node is A it
   publishes a checkpoint of the volume after every 16 mutations, looked for once a minute, in
   `closure-v3/` of the journal directory
   ([6b](../design/Core-client-io.md#the-checkpoint-producer-beside-the-clients-6b)).
-  **Nothing deletes them yet**, and a restart does not use them. It writes only while more than a [limit](Checkpoints-W3-daemon-wiring.md#the-archive-and-its-limit)
+  **Nothing deletes them yet**, and a restart does not use them. It writes only while over a [limit](Checkpoints-W3-daemon-wiring.md#the-archive-and-its-limit)
   of the journals' disk is free. A failure is in the log as `checkpoint producer`; clients do not
-  notice it, unless `all_origin_retirement` is on ([full disk](#what-a-full-disk-does)). Each node may have it on or off.
+  notice it without `all_origin_retirement` ([full disk](#what-a-full-disk-does)). Each node may have it on or off.
 - `all_origin_retirement` (bool, needs `all_origin_checkpoints`): while this node is A its
   memory role forgets a finished mutation once it is published and A's own copy on disk has
   the origin's frames ([6c2](../design/Core-client-release.md)), and its view the claims that a checkpoint on
