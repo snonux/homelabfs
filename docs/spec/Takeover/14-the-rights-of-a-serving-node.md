@@ -49,7 +49,7 @@ A refused message ends its session, as at every gated origin. The next session i
 | Path | Right |
 | --- | --- |
 | `HandleGrant`, `HandleAcceptance`, `HandleSelection`, `HandlePublished` | yes |
-| `Submit`, `SubmitOn`, `Resume` | yes |
+| `Submit`, `SubmitOn`, `Resume`, `SecondDisk` | yes |
 | `SubmitBarrier`, `HandleBarrier`, `HandleBarrierDone` | yes |
 | `Cancel`, `Drain` | no: they can write a DECLINE and nothing else |
 | `HandleCancelReply`, `Refused` | no: *A holds no grant*. For a barrier that failed: *A holds no cut*, and it is dropped |

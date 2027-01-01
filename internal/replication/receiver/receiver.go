@@ -169,6 +169,7 @@ type copyState struct {
 	zeroDue    bool
 	zeroDone   bool
 	blocked    bool
+	urged      bool // somebody waits for the next checkpoint (Urge)
 	lostLaunch bool
 	// released is the newest SourceRelease frame seen in the copy.
 	released uint64
