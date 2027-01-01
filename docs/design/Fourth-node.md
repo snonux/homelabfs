@@ -2,7 +2,7 @@
 
 > **What:** the order in which a fourth node is built, each slice useful or at least safe alone, and what each one leaves closed. Tasks `n15` and `nr3`.
 > **When:** before work on a cluster of four nodes, `authority-first --d`, `ADMIT` or `PLACEMENT`.
-> **Sections:** What a fourth node is; The order; Slice 1; How a node is taken in; What a takeover needs of D; Open. The text decides; the rules of a move are in [Takeover part 17](../spec/Takeover/17-moving-a-replica.md).
+> **Sections:** What a fourth node is; The order; Slice 1; Slice 2; How a node is taken in; What a takeover needs of D; Open. The text decides; the rules of a move are in [Takeover part 17](../spec/Takeover/17-moving-a-replica.md).
 
 *Decided 2027-01-01 under the owner's delegation, the safest default each time; the owner may override.* It is not said yet whether this belongs to the first version, so nothing else waits for it. A node that is dead, or a machine that is to be replaced, **needs none of this:** the new one takes over the ID ([Takeover part 24](../spec/Takeover/24-a-new-disk.md)).
 
@@ -19,9 +19,9 @@ Each slice is merged alone. Until its own slice comes, each thing refuses four n
 | # | Slice | What refuses until then |
 | --- | --- | --- |
 | 1 | **Built.** The core with four nodes, and the commands that make a first authority of them | - |
-| 2 | D, and then C, starts again with its data; the ordered formation, and the registration in etcd | `authority-first --ordered --d`; `authority-register`; `formationScopeLocked` |
-| 3 | The lab mount at D | `checkFourthKeys`; `Authorizer.Install` with a frontend |
-| 4 | A takeover of four nodes | `COPIES` in `takeover-plan` and in the controller's look |
+| 2 | **Built.** The ordered formation, and the registration in etcd | - |
+| 3 | A takeover of four nodes, and by it a D or a C that starts again with its data | `all_origin_takeover` in `checkFourthKeys`; `COPIES` in `takeover-plan` and in the controller's look |
+| 4 | The lab mount at D | the other keys of `checkFourthKeys`; `Authorizer.Install` with a frontend |
 | 5 | `ADMIT`: D is taken into a volume that has three nodes and runs | there is no command |
 | 6 | `PLACEMENT`: a copy moves from C to D | there is no command |
 
@@ -34,6 +34,13 @@ Each slice is merged alone. Until its own slice comes, each thing refuses four n
 - **Such a volume is for trials only.** It has no takeover, no later start of a node, no mount, no transactions, no retirement and no checkpoints: `authority-first` refuses a daemon that has one of these keys.
 - *As with three nodes:* a D that is cut off in the middle of its own write stops the writes of all, since its slot stays open. Without a takeover that is for good.
 
+## Slice 2
+
+- `authority-first --ordered --d` and `authority-first-identity --ordered` take the fourth node, `authority-register` writes a registry of four nodes and three copies to etcd, and the formation by the exchange directory has four members. Nobody serves before **each of the four** has given its word, D too: D may have data of an earlier life like any other. An identity file of such a node has format 4.
+- **Its use comes with slice 3:** a formation through etcd is what a takeover needs. Until then such a volume takes no client at all, as the ordered port without a lab mount never did.
+- **No return by the ordered port.** With three nodes C comes back by it without a takeover ([part 20](../spec/Takeover/20-return-above-a-floor.md)). A seals the history of C's old launch there, and that seal accounts for each slot of the volume: those of C, and under narrow conditions those of B. With four there are two nodes that write and keep no right of the pair, so each slot of the other one would be a contradiction. A trial showed it: A refused, and the returning node stayed out. Since a failed return is final, it is now refused before it begins (`restartScopeLocked`), for C and for D.
+- *Decided:* not to extend that seal. It is the way of volumes without a takeover, and the two exclude each other. Where a takeover is possible, a node that starts again gets its right by an attempt, also if A and B are healthy ([part 23](../spec/Takeover/23-a-new-partner.md)). So slice 3 gives it to D and C.
+
 ## How a node is taken in
 
 Two ways were compared for slice 5.
@@ -45,12 +52,12 @@ Two ways were compared for slice 5.
 
 ## What a takeover needs of D
 
-*Read, not built (slice 4).* An acknowledged write of D can be on D's disk and in A's memory alone. If A is lost, the survey has to have D's journal up to its end, or that write is gone. So D is asked for its promise, its stop and its report like a node of the pair. D has no copies, so it never leads, and is never A or B of the successor. B and C are replicas: they bring themselves what their copies of D's journal lack, and both keep D's report.
+*Read, not built (slice 3).* An acknowledged write of D can be on D's disk and in A's memory alone. If A is lost, the survey has to have D's journal up to its end, or that write is gone. So D is asked for its promise, its stop and its report like a node of the pair. D has no copies, so it never leads, and is never A or B of the successor. B and C are replicas: they bring themselves what their copies of D's journal lack, and both keep D's report.
 
 - **If D is away in a takeover, the attempt waits.** It is not passed over: nobody can know what D alone had. A person can say that D is gone for good; then it is a second loss, by the rules of [accepted loss](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md).
 - This is the price of a fourth node that the operator has to know: **the loss of A and D together can lose writes of D's clients,** and a takeover needs D's disk.
 
 ## Open
 
-- Whether D's journal on its own disk may be trimmed by the rule of the three copies. It looks so by the code (`retention.Trim` takes the replicas), and is to be shown in slice 2.
+- Whether D's journal on its own disk may be trimmed by the rule of the three copies. It looks so by the code (`retention.Trim` takes the replicas), and is to be shown in slice 3.
 - The bounds that hold three: the facts of a takeover and the allowlist of the broker ([list](../spec/Takeover/17-moving-a-replica.md#where-the-code-knows-three-nodes-only)).
