@@ -78,6 +78,7 @@ type asyncDelivery struct {
 	interval, bound time.Duration
 	cancel          context.CancelFunc
 	done            chan struct{}
+	soon            chan struct{} // has room for one: a pass before the next tick
 	mu              sync.Mutex
 	obs             DeliveryObservation
 	closeOnce       sync.Once
@@ -110,7 +111,7 @@ func newAsyncDelivery(self record.Launch, o DeliveryOptions) (*asyncDelivery, er
 	if err != nil {
 		return nil, err
 	}
-	d := &asyncDelivery{sender: s, interval: o.Interval, bound: o.PassTimeout, done: make(chan struct{})}
+	d := &asyncDelivery{sender: s, interval: o.Interval, bound: o.PassTimeout, done: make(chan struct{}), soon: make(chan struct{}, 1)}
 	if d.interval == 0 {
 		d.interval = defaultDeliveryInterval
 	}
@@ -123,7 +124,15 @@ func newAsyncDelivery(self record.Launch, o DeliveryOptions) (*asyncDelivery, er
 	return d, nil
 }
 
-// run passes on every tick until ctx ends or a pass fails locally.
+// now asks for a pass before the next tick. It waits for nothing.
+func (d *asyncDelivery) now() {
+	select {
+	case d.soon <- struct{}{}:
+	default: // one is asked for, and it reads the journals after this call
+	}
+}
+
+// run passes on every tick, and when asked to, until ctx ends or a pass fails locally.
 func (d *asyncDelivery) run(ctx context.Context) {
 	defer close(d.done)
 	t := time.NewTicker(d.interval)
@@ -133,6 +142,7 @@ func (d *asyncDelivery) run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case <-d.soon:
 		}
 		if err := d.pass(ctx); err != nil {
 			d.mu.Lock()

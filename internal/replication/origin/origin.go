@@ -136,6 +136,11 @@ type Config struct {
 	// for Own: a sequencer that is its own origin reads the evidence of its slot there.
 	Evidence bool
 
+	// Covered, if set, says whether a replica other than A has the stream on its disk up to
+	// ref, a choice of this origin. Until it does the choice does not go to A (covered.go). It
+	// must not call the origin, nor wait. Nil, the default, waits for no other disk.
+	Covered func(ref record.NormalRef) bool
+
 	// Right is asked before every step that chooses or tells what was chosen. Nil, the
 	// default, asks nobody.
 	Right Right
@@ -196,6 +201,8 @@ type Origin struct {
 	reported atomic.Pointer[error] // blocked, for readers that must not wait for mu
 	again    []*operation          // in doubt at the last Return: Resume sends them again
 	ends     []record.UUID         // barriers that A still has to end: Resume asks for it
+	// waiting has the choice of each operation that waits for a second disk (covered.go).
+	waiting map[record.UUID][]byte
 	// forgotten is the newest cut of the operations that ForgetAnswered dropped, or nil.
 	forgotten *record.SelectedRef
 }

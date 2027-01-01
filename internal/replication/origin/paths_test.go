@@ -22,7 +22,7 @@ func TestEveryMethodOfTheOrigin(t *testing.T) {
 	const right, decline, told, hands = "enters", "writes only a DECLINE", "tells what others noted, or forgets", "is one of the others with an argument fixed"
 	want := map[string]string{
 		"HandleAcceptance": right, "HandleBarrier": right, "HandleBarrierDone": right, "HandleGrant": right, "HandlePublished": right,
-		"HandleSelection": right, "Resume": right, "SubmitOn": right, "SubmitBarrier": right,
+		"HandleSelection": right, "Resume": right, "SecondDisk": right, "SubmitOn": right, "SubmitBarrier": right,
 		"Submit": hands, // SubmitOn
 		"Cancel": decline, "Drain": decline,
 		"Away": told, "BarrierStatus": told, "Blocked": told, "Forget": told, "ForgetAnswered": told, "ForgetBarriers": told, "HandleCancelReply": told, "Newest": told, "Outcome": told, "Own": told, "OwnResult": told,

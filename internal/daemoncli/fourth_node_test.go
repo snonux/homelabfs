@@ -2,14 +2,17 @@ package daemoncli
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 // Four admitted nodes, of which D (daemon 3) has no copy of the volume (docs/design/Fourth-node.md, slice 1). Its writes are on its own disk and in
@@ -178,5 +181,51 @@ func TestTheKeysThatFourNodesCannotHave(t *testing.T) {
 		if err := checkFourthKeys(c); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// A write of D is acknowledged only once B or C has it on its disk: then no takeover needs D's disk for it (normalnode, second_disk.go).
+func TestTheFourthNodeWaitsForASecondDisk(t *testing.T) {
+	s := newClientClusterOf(t, 4)
+	opts := retentionServeOptions
+	opts.tick = 500 * time.Millisecond // a write that waits for a tick shows in the time
+	s.run(opts)
+	root := s.root(3)
+	s.must(3, createCommand(root, "first"))
+	choices := func(m int) (n int) {
+		for _, raw := range s.framesOf(m, s.own(3)) {
+			if ref, err := record.NormalReference(raw); err != nil {
+				t.Fatal(err)
+			} else if ref.Kind == record.NormalChoiceKind {
+				n++
+			}
+		}
+		return n
+	}
+	var took time.Duration
+	for i := range 10 {
+		began := time.Now()
+		s.must(3, createCommand(root, "f"+itoa(i)))
+		took += time.Since(began)
+		if has := max(choices(1), choices(2)); has != i+2 {
+			t.Fatalf("write %d of D was acknowledged, and B and C have %d choices", i+2, has)
+		}
+	}
+	t.Logf("ten writes of D took %v", took)
+	if took > 10*opts.tick/2 {
+		t.Error("each waited for a tick")
+	}
+	s.stopOne(1)
+	s.must(3, createCommand(root, "without B"))
+	s.stopOne(2)
+	c, request := createCommand(root, "without both"), fsapi.NewRequest(clientRoot)
+	c.Mount = uuidN(7)
+	if err := s.serves[3].node.Client().Dispatch(t.Context(), request, c); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	if r, err := request.Completion().Wait(ctx); err == nil {
+		t.Fatalf("answered without a second disk: %+v", r)
 	}
 }

@@ -98,6 +98,11 @@ func (o *Origin) resend(ctx context.Context, op *operation) error {
 		}
 		return o.choose(ctx, op, choiceDecline, nil) // the first try had no room
 	case Committed, Declined:
+		if o.uncovered(op) {
+			last := len(op.own) - 1
+			o.waits(op, op.own[last])
+			return o.sendOwn(ctx, op.own[:last])
+		}
 		return o.sendOwn(ctx, op.own)
 	}
 	return nil
