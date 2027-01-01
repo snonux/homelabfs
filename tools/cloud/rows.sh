@@ -10,7 +10,7 @@
 #   PartnerRestarts                                    34 minutes, with a whole takeover
 #   NewPartner                                         46 minutes, with two whole takeovers
 #   NewPartnerTransactions                             34 minutes, the same with transactions on the volume
-#   NewDisk                                            TIME minutes, with two whole takeovers; each node loses its disk once
+#   NewDisk                                            32 minutes, with two whole takeovers; each node loses its disk once
 #   AllRestart TakeoverRace                            30 and 13 minutes, with a whole takeover each
 #   ThreeVolumes                                       62 minutes, with a whole takeover; 3 GB of memory for each VM
 #                                                      (HFS_ROWS_FULL_SPEED=1: its clients write without a pause)
