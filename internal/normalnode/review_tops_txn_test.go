@@ -228,7 +228,7 @@ func TestReviewTopsALateNumberIsDenied(t *testing.T) {
 	}
 }
 
-// The table of A's answers has an entry for each transaction too, and none is ever dropped. Its room in the budget is that of the
+// The table of A's answers has an entry for each transaction too, and here no start lets one go. Its room in the budget is that of the
 // ledger's limit (reserveAnswers), so the view has to stop there. It does not count them.
 func TestReviewTopsAnswersOfTransactionsAreWithinTheirRoom(t *testing.T) {
 	const limit = 16

@@ -61,6 +61,7 @@ type startsConfig struct {
 	ahead                 int64
 	disk                  int64 // of all journals and copies on A's disk; 0: diskAhead
 	aheadSlots, stopSlots uint64
+	lateSlots             uint64 // 0: answersLate. Only tests set it
 	// old is this node's own store of takeovers (keepstore.Takeovers). Nil: what is over stays there.
 	old interface {
 		DropOld(ctx context.Context, successor record.Hash) error
@@ -103,6 +104,7 @@ func (c *startsConfig) dropOld(ctx context.Context, hash record.Hash) error {
 type startRound struct {
 	hash    record.Hash
 	partner record.UUID // B
+	answers bool        // A drops its answers below a start, and each node says before which slot it awaits none (NormalAuthority.NamesObjects)
 	run     *resyncRun  // the latest one, or nil. Of the goroutine of the steps
 	asks    *resyncRun  // of A: the latest questions to the nodes that are not B. As run
 	next    time.Time   // no try of A before it. Of that goroutine too
@@ -125,7 +127,11 @@ type startRound struct {
 	mu     sync.Mutex
 	asked  *record.OrderStart     // at a node that is not A: what A last asked for
 	voices map[record.UUID]*voice // at A: of each other node
-	let    uint64                 // B's roles hold no slot before it any more (OrderStartProven.Below)
+	// dropped is the slot before which A's answers are gone. Of the steps.
+	dropped uint64
+	let     uint64 // B's roles hold no slot before it any more (OrderStartProven)
+	// partnerBelow is the last Below of B, which can have come before B had a voice here.
+	partnerBelow uint64
 }
 
 // driveStarts is a step's part. Its work runs beside the steps, one at a time, and at A the questions to the nodes that are not B.
@@ -253,6 +259,9 @@ func (c *CatchUp) proveStart(ctx context.Context, r *catchUpRound, a record.Norm
 		if answer.Below, err = c.forgetBelow(hash, own); err != nil {
 			return err
 		}
+		if answered := c.answeredBelow(hash, want.Serial); a.NamesObjects() && (c.self != a.OwnerPartner || answered < answer.Below) {
+			answer.Below = answered
+		}
 	}
 	return errors.Join(err, c.transport.carrier.controlTo(ctx, a.Sequencer, answer))
 }
@@ -270,6 +279,16 @@ func (c *CatchUp) forgetBelow(hash, digest record.Hash) (below uint64, err error
 		return 0, err
 	}
 	return at.Serial, nil
+}
+
+// answeredBelow is before which slot, serial at the most, no call of this node's origin awaits an answer. serial is that of a start that
+// this node keeps, so each slot before it is over. Zero where there is no origin yet: a first session with A makes it.
+func (c *CatchUp) answeredBelow(hash record.Hash, serial uint64) uint64 {
+	o, err := c.repl.Origin()
+	if err != nil {
+		return 0
+	}
+	return o.AnsweredBelow(hash, serial)
 }
 
 // take is what A asked for last, once. What failed before is not due until next.
@@ -314,9 +333,14 @@ func (c *CatchUp) heardStart(from record.UUID, authority record.Hash, payload an
 		s.asked = &p
 	case record.OrderStartProven:
 		if from == s.partner { // what another node says of B's roles would free room that B does not have
+			s.partnerBelow = max(s.partnerBelow, p.Below)
 			s.let = max(s.let, p.Below)
+			if v := s.voices[from]; s.answers && v != nil && p.Below > 0 && p.Serial == v.asked.Serial && p.Digest == v.asked.Digest {
+				s.let = max(s.let, p.Serial) // its roles let go before it answers with A's digest (proveStart), and Below waits for its origin too
+			}
 		}
 		if v := s.voices[from]; v != nil {
+			v.below = max(v.below, p.Below)
 			v.heard(p)
 		}
 	}

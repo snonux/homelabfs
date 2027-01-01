@@ -56,6 +56,7 @@ func (l *wholeLab) servesWithout(name string) {
 		p.await("the gate of daemon "+itoa(m), func() bool { return l.serves[m].etcdGate.keeper.Status().State == etcdgate.Open })
 	}
 	p.await("the first write", func() bool { return l.serves[0].node.Replication().FirstWriteWait() == nil })
+	p.firstRead(2)
 	file := p.must(2, createCommand(p.root(2), name)).Attr.Object
 	for i := range 20 {
 		p.must(2, fsapi.Command{Operation: fsapi.Write, Object: file, Data: []byte("write " + itoa(i))})

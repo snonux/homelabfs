@@ -47,11 +47,18 @@ func (s *catchUpCluster) again(m int, parent fsapi.ObjectID, name string) {
 
 func (s *catchUpCluster) exists(parent fsapi.ObjectID, name string) bool {
 	s.t.Helper()
-	_, err := s.call(1, clientRoot, fsapi.Command{Operation: fsapi.Lookup, Parent: parent, Name: name, Unreferenced: true})
-	if err != nil && !errors.Is(err, fsapi.NotFound) {
-		s.t.Fatalf("lookup of %s: %v", name, err)
+	// Without a mount nothing keeps an idle connection open (docs/spec/Transport.md), so a session of these tests ends after
+	// the read timeout and a read says UNAVAILABLE until the next one is up. A read has no effect: it is asked again.
+	for end := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		_, err := s.call(1, clientRoot, fsapi.Command{Operation: fsapi.Lookup, Parent: parent, Name: name, Unreferenced: true})
+		if errors.Is(err, fsapi.Unavailable) && time.Now().Before(end) {
+			continue
+		}
+		if err != nil && !errors.Is(err, fsapi.NotFound) {
+			s.t.Fatalf("lookup of %s: %v", name, err)
+		}
+		return err == nil
 	}
-	return err == nil
 }
 
 func TestClientIOHolderLosesItsConnection(t *testing.T) {
