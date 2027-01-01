@@ -30,6 +30,22 @@ type keeping struct {
 	promise record.TransitionPromise
 	b       record.Launch
 	before  *origintxn.Takeover // what old began from, nil for the first authority
+	stays   bool                // A stays, and B is the lost node
+}
+
+// pairRoles are the two nodes of a takeover, the next sequencer first.
+func (k *keeping) pairRoles() []int {
+	if k.stays {
+		return []int{roleA, roleC}
+	}
+	return []int{roleB, roleC}
+}
+
+func (k *keeping) lostLaunch() record.Launch {
+	if k.stays {
+		return k.old.OwnerPartner
+	}
+	return k.old.Sequencer
 }
 
 // newKeeping has as many transactions as renames, and one own write of A's if own.
@@ -57,6 +73,9 @@ func (k *keeping) over(t *testing.T) *keeping {
 		if *d, err = vfs.NewSimulator(vfs.Config{DataLoss: vfs.Lose, NamespaceLoss: vfs.Lose}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if k.stays {
+		return k // B has nobody who could
 	}
 	if _, err := k.journals().Journal(t.Context(), k.ownOf()); err != nil { // a node that serves has one
 		t.Fatal(err)

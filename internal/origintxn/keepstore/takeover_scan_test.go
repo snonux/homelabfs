@@ -63,6 +63,10 @@ func TestAScanTakesWhatDecodes(t *testing.T) {
 			t.Fatal(err)
 		}
 		from = append(from, raw)
+		if raw, err = encodeTakeover(lostPartner(framed(t, n))); err != nil {
+			t.Fatal(err)
+		}
+		from = append(from, raw)
 	}
 	same := func(what string, x []byte) bool {
 		t.Helper()

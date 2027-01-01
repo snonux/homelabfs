@@ -72,12 +72,12 @@ func TestWhereAnOwnerDoesNotStay(t *testing.T) {
 	}
 }
 
-// An authority with transactions gets no new partner.
-func TestNoNewPartnerBesideTransactions(t *testing.T) {
+// An authority with transactions gets a new partner as one without them does.
+func TestANewPartnerBesideTransactions(t *testing.T) {
 	var l lines
 	a := record.NormalAuthority{Sequencer: launch(nodeA, lifeA), OwnerPartner: launch(nodeB, lifeB), ManifestSHA256: record.RunsManifest()}
 	l.ownerStays(Command{LostNode: id(nodeB), OwnerStays: true}, a, a.Sequencer)
-	if len(l) != 1 || l[0].Name != BlockTransaction {
+	if len(l) != 0 {
 		t.Fatal(l)
 	}
 }

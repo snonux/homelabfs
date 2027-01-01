@@ -14,7 +14,8 @@ import (
 )
 
 // What a successor with transactions begins from, as each node of a takeover makes it from its own disk (r15 slice 7b;
-// docs/spec/Transactions/16-the-takeover-of-a-daemon.md, items 4 to 6). The disk of A is never among it.
+// docs/spec/Transactions/16-the-takeover-of-a-daemon.md, items 4 to 6). Either the disk of A is not among it, or A stays and that of B is not
+// (docs/spec/Takeover/23-a-new-partner.md, "With transactions").
 
 // errNoKept: the evidence stands on what B kept in memory, and no other word about A's own work is taken in its place.
 var errNoKept = fmt.Errorf("WAITING(own-writes): the journals of the two nodes do not have the whole set of what B kept in memory of A's own work: %w", fsapi.Unavailable)
@@ -56,16 +57,21 @@ func pairEvidence(old, next record.NormalAuthority, b survey.Both, before *origi
 			return none, err
 		}
 	}
-	kept, whole, err := survey.OwnWork(old, journals)
-	switch {
-	case err != nil:
-		return none, err
-	case !whole || b.Basis.Own != selection.OwnKept:
-		return none, errNoKept
-	}
-	frames, err := withCopies(kept, old, journals)
-	if err != nil {
-		return none, err
+	copied, lostB := origintxn.Equivalent{Authority: hash}, b.Basis.GaveUpPartner(old)
+	if lostB {
+		copied.Holder, copied.Missing, copied.Frames = old.Sequencer, old.OwnerPartner.Node, copiesOf(old, old.OwnerPartner.Node, journals)
+	} else {
+		kept, whole, err := survey.OwnWork(old, journals)
+		switch {
+		case err != nil:
+			return none, err
+		case !whole || b.Basis.Own != selection.OwnKept:
+			return none, errNoKept
+		}
+		copied.Holder, copied.Missing = old.OwnerPartner, old.Sequencer.Node
+		if copied.Frames, err = withCopies(kept, old, journals); err != nil {
+			return none, err
+		}
 	}
 	out.Successor, out.Predecessors = next, append(slices.Clone(out.Predecessors), old)
 	out.Journals, out.Equivalents, out.Witnesses = slices.Clone(out.Journals), slices.Clone(out.Equivalents), slices.Clone(out.Witnesses)
@@ -84,15 +90,29 @@ func pairEvidence(old, next record.NormalAuthority, b survey.Both, before *origi
 		}
 		out.Witnesses = append(out.Witnesses, origintxn.Witness{Authority: hash, Disk: eachOnce(b.Reports[i].Disk)})
 	}
-	out.Equivalents = append(out.Equivalents, origintxn.Equivalent{Authority: hash, Holder: old.OwnerPartner, Missing: old.Sequencer.Node, Frames: frames})
+	out.Equivalents = append(out.Equivalents, copied)
 	out.Gone = slices.Clone(out.Gone)
 	for _, l := range b.Attempt(old, record.TransitionPromise{}).Excluded {
 		if !slices.Contains(out.Gone, l) {
 			out.Gone = append(out.Gone, l)
 		}
 	}
-	out.Lost = append(slices.Clone(out.Lost), hash)
+	if lostB {
+		out.LostPartners = append(slices.Clone(out.LostPartners), hash)
+	} else {
+		out.Lost = append(slices.Clone(out.Lost), hash)
+	}
 	return out, out.Check()
+}
+
+// copiesOf are the frames of node under a as the copies at both nodes have them.
+func copiesOf(a record.NormalAuthority, node record.UUID, journals []survey.Journal) (frames [][]byte) {
+	for _, j := range journals {
+		if j.Stream.Origin == node && under(a, j.Stream) {
+			frames = append(frames, j.Frames...)
+		}
+	}
+	return frames
 }
 
 // eachOnce is d with each statement one time: every frame that names another one makes the same one again, and all of them would take more

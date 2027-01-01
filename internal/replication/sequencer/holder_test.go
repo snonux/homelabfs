@@ -5,7 +5,9 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/origintxn"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 )
 
@@ -164,5 +166,56 @@ func TestAbandonLetsTheNextMachineGo(t *testing.T) {
 	}
 	if err := old.SubmitBarrier(sequencer.BarrierRequest{}); !errors.Is(err, sequencer.ErrPoisoned) {
 		t.Fatalf("it takes a barrier: %v", err)
+	}
+}
+
+// Abandon gives back what a run has that was granted something, and what waits behind it: a write, a barrier and another run. The room in the
+// streams is free too, and nobody gets a
+// grant any more. The run that waited may be told that it had no effect. The one that was granted something may not.
+func TestAbandonGivesBackTheRuns(t *testing.T) {
+	x := newMixed(t)
+	x.setup(launchO1)
+	x.settle()
+	before := x.budget.Usage()
+	x.rename(launchO1, 1)
+	x.intercept = func(m origintxn.Message) bool { return m.To == launchO1 && m.Grant.Kind == record.TxnBeginKind }
+	if _, err := x.advance(); err != nil {
+		t.Fatal(err)
+	}
+	x.write(launchO2, 1)
+	x.submitBarrier(launchO2, 3)
+	x.rename(launchO2, 2)
+	kept := 0
+	for _, l := range x.ledgers {
+		kept += int(l.kept)
+	}
+	if h, held := x.machine.Holder(); !held || h.Launch != launchO1 || kept == 0 || x.budget.Usage() == before {
+		t.Fatalf("%+v %v, %d bytes of room", h, held, kept)
+	}
+	sent, replies := len(x.chain()), len(x.replies)
+	for range 2 {
+		if err := x.machine.Abandon(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if after := x.budget.Usage(); after.Used != before.Used || after.Queued != before.Queued || after.Running != before.Running {
+		t.Errorf("the budget has %+v, and had %+v", after, before)
+	}
+	for v, l := range x.ledgers {
+		if l.kept != 0 {
+			t.Errorf("%d bytes of room are kept in the stream of %v", l.kept, v)
+		}
+	}
+	x.intercept = nil
+	for range 3 {
+		_, _ = x.advance() // the service may still ask, and is refused
+	}
+	for _, r := range x.replies[replies:] {
+		if r.ID.Request.Number != 2 || r.State != origintxn.Unknown {
+			t.Errorf("told %+v", r)
+		}
+	}
+	if len(x.chain()) != sent {
+		t.Errorf("%d grants, and there were %d", len(x.chain()), sent)
 	}
 }

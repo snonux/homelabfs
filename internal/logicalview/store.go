@@ -449,7 +449,8 @@ func (s *Store) Close() error {
 
 // CloseSucceeded is Close for the view of an authority that ended for good, once the caller has the files, answers and IDs of a
 // successor that was made of the disks and activated. Then no claim here is the proof of anything, a write that was selected and not shown is
-// decided there, and no handle of this view opens a file any more. Whoever still reads or pins a version makes it fail with Busy
+// decided there, and no handle of this view opens a file any more. So is a transaction that has the view reserved, whose service has ended:
+// its reservation ends here, and nothing is published by it. Whoever still reads or pins a version makes it fail with Busy
 // all the same, and only the next call closes it.
 func (s *Store) CloseSucceeded() error {
 	s.mu.Lock()
@@ -457,17 +458,21 @@ func (s *Store) CloseSucceeded() error {
 	if s.closed {
 		return nil
 	}
+	if r := s.transaction; r != nil && s.unread() {
+		r.ended, r.gated, r.next, r.operations = true, false, nil, nil
+		s.transaction = nil
+	}
 	return s.closeLocked()
 }
 
+// unread is whether nobody reads or pins a version.
+func (s *Store) unread() bool {
+	return s.readers == 0 && !slices.ContainsFunc(s.versions, func(v *version) bool { return v.pins > 0 })
+}
+
 func (s *Store) closeLocked() error {
-	if s.transaction != nil || s.readers > 0 {
+	if s.transaction != nil || !s.unread() {
 		return fsapi.Busy
-	}
-	for _, v := range s.versions {
-		if v.pins > 0 {
-			return fsapi.Busy
-		}
 	}
 	releaseArenas(s.arena)
 	releaseArenas(s.recovery)

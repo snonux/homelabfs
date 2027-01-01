@@ -2,6 +2,7 @@ package origintxn
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -81,10 +82,10 @@ func readLineages(in RecoverInput) (order []*lineage, copies []Equivalent, err e
 		if len(order) == 0 && in.inside != nil {
 			c.begins(in.inside)
 		}
-		c.lost = slices.Contains(in.Lost, hash)
+		c.lost, c.lostB = slices.Contains(in.Lost, hash), slices.Contains(in.LostPartners, hash)
 		e.chains[hash], order = c, append(order, c)
 	}
-	if slices.ContainsFunc(in.Lost, func(h record.Hash) bool { return e.chains[h] == nil }) {
+	if slices.ContainsFunc(slices.Concat(in.Lost, in.LostPartners), func(h record.Hash) bool { return e.chains[h] == nil }) {
 		return nil, nil, fmt.Errorf("%w: a lost disk of an authority that was never installed before", ErrContradiction)
 	}
 	held, err := e.sources(in)
@@ -110,7 +111,7 @@ func readLineages(in RecoverInput) (order []*lineage, copies []Equivalent, err e
 	if err := e.witnesses(in); err != nil {
 		return nil, nil, err
 	}
-	if err := e.grantsOfLost(in); err != nil {
+	if err := errors.Join(e.grantsOfLost(in), e.grantsOfLiving(in)); err != nil {
 		return nil, nil, err
 	}
 	e.index(order)
@@ -399,6 +400,9 @@ func (c *lineage) covered(in RecoverInput) error {
 			return fmt.Errorf("%w: no journal of the admitted origin %x", ErrWaiting, node[:4])
 		}
 		m := memoryHolder(c.authority, node)
+		if c.lostB && m == c.authority.Sequencer {
+			continue // it reported itself, and goes on
+		}
 		if m == c.authority.Sequencer && !slices.Contains(in.Gone, m) {
 			return fmt.Errorf("%w: launch %x of node %x, the old A, may still hold choices of origin %x. There is no seal of it: what it acted on is in its own journal. Once a takeover has stopped it, not before, start that node again; the launch is then handed in as ended", ErrWaiting, m.Incarnation[:4], m.Node[:4], node[:4])
 		}

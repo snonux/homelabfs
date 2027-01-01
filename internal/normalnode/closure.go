@@ -564,7 +564,10 @@ func (b *boundOrigin) release() {
 // published an ordinary write leaves gone behind, whether it closed or not. The cut of a
 // transaction does not: with runs the next authority begins from what the recovery proves
 // of the disks, not from an empty view (answers.wrote).
-func (s *roleState) reset(keep record.Hash) {
+func (s *roleState) reset(keep record.Hash) { s.resetFor(keep, s.succeeds(keep)) }
+
+// resetFor is reset before the look of an install with runs, which keeps nothing, for an authority that begins with next.
+func (s *roleState) resetFor(keep record.Hash, next *succession) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.keepsOwnOrigin(keep) {
@@ -580,7 +583,6 @@ func (s *roleState) reset(keep record.Hash) {
 	if s.closure == nil {
 		s.order.end.Store(nil)
 	}
-	next := s.succeeds(keep)
 	kept := s.held[:0]
 	for _, c := range s.held {
 		closed := c.releaseUnder(next.replaces(c.hash)) // it waits for a publication that runs
@@ -600,7 +602,7 @@ func (s *roleState) reset(keep record.Hash) {
 	}
 	clear(s.held[len(kept):])
 	s.held = kept
-	if next != nil && next.view != nil && s.closure == nil { // its roles are about to be built, not kept
+	if next != nil && (next.view != nil || next.runs != nil && next.runs.start != nil) && s.closure == nil { // its roles are about to be built, not kept
 		s.producer.Load().startsOver()
 		if r := s.order.repl; r != nil {
 			r.retired.startsOver()

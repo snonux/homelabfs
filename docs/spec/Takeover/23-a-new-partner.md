@@ -2,7 +2,7 @@
 
 > **What:** B alone is lost, A and C are healthy, and one command at A makes C the partner of the A that runs (task `n15`).
 > **When:** before changing `--owner-stays`, the basis `FrontierLostPartner`, or who may join under an authority that ends; and as the operator of such a change.
-> **Sections:** What is built and what not; The attempt; The survey; What the owner looks at first; Who joins behind C1; If something else fails meanwhile; For the operator; What shows it. This summary is not normative; the text below decides.
+> **Sections:** What is built and what not; The attempt; The survey; With transactions; What the owner looks at first; Who joins behind C1; If something else fails meanwhile; For the operator; What shows it. This summary is not normative; the text below decides.
 
 *Decided 2026-12-31 under the owner's delegation; the owner may override.* Off by default: it needs the [keys of a whole takeover](19-the-successor.md#the-keys-of-a-whole-takeover), and nothing begins it but the command.
 
@@ -18,7 +18,7 @@ Without B the volume goes on (but if B died with a write of its own open, then [
 | The old B | its launches are excluded by the [fence broker](11-broker-process.md) (`C3`) | A's revocation alone |
 | What is new in it | one rule of the survey, one of the joins | five steps with their messages |
 
-*Why:* each rule of the longer way was proven on the running code, and a pause is what every takeover has. Part 6 stays as it is, for a later version. **Not here:** a fourth node (`PLACEMENT`, `ADMIT`, [part 17](17-moving-a-replica.md)), an authority [with transactions](../Transactions/16-the-takeover-of-a-daemon.md) (`TRANSACTION`), and an attempt that begins by itself.
+*Why:* each rule of the longer way was proven on the running code, and a pause is what every takeover has. Part 6 stays as it is, for a later version. **Not here:** a fourth node (`PLACEMENT`, `ADMIT`, [part 17](17-moving-a-replica.md)), and an attempt that begins by itself.
 
 In the code the trigger is `TriggerReplace` (7), since 2 is the unbuilt one. The manifest of the successor says `PARTNER` (2), which is what happened.
 
@@ -36,12 +36,29 @@ What can be missing without B's disk is one thing: the frames of B's own journal
 1. Every launch of B's node that has no report is excluded for good, the one of the authority among them, and no disk of that node is in the survey.
 2. Every other admitted node has a whole report under this promise.
 3. **The sequencer reports itself, in the launch that the authority names.** It closed its gates first. So each grant and each selection that ever was is in its own journal, and it makes no other.
-4. The authority runs no transactions: of these B can have accepted more than any journal here has.
 
 Then a slot of B's that no certificate selects, and of which no disk here has the choice, **has no effect**. A client of B hears of its write only behind the selection, so nobody was told of it. A slot that *is* selected and whose choice no disk here has **waits**: it was promised, and only B's disk has it.
 The rule rests on A's own journal being whole. An end of it that went silently would hide a selection. In a launch that lives the journal keeps its end in RAM, and a look finds [a disk that was set back](15-the-status-of-a-takeover.md#a-disk-that-was-set-back).
 
 `selection` checks it once more from the records, and [the model](../../../internal/recovery/selection/squaretest/square.go) of all small histories finds no lost write and no second outcome. Two false rules fail there, as they should: one without point 3, and one that gives a selected slot up.
+
+## With transactions
+
+*Decided 2027-01-01 under the owner's delegation; the owner may override.* The rule above holds for an authority with [transactions](../Transactions/16-the-takeover-of-a-daemon.md) too. Until then the plan refused it (`TRANSACTION`), because B has frames in memory that no journal of B's has. That was no reason while A lives:
+
+- **What B kept in memory of A's own work is never more than A's journal has.** A makes each frame durable before it sends it, the phases of a transaction as well. B keeps them in case A is lost. Here A is not, so nobody has to write B's memory down (kind 34) or to read a disk for it (kind 35).
+- **A alone selects and answers.** The certificate of each slot is durable in A's journal before B or a client hears of it. So A is the witness of its own work, and of what every other origin promised.
+- **What can be missing is the end of B's own journal**, as without transactions, with the same three cases: a slot of B's is decided by its choice if a disk has it, has no effect if A never selected it, and waits if A did.
+
+How the parts do it:
+
+1. *The evidence.* The successor's evidence has the journals and the whole disks of A and C, the copies of B's journal, B's launches as ended, and the authority in a list of its own, `LostPartners`, beside `Lost`. `origintxn` holds the rest against that word (`lost_partner.go`): a disk of B in it, or both lost under one authority, is a contradiction; a missing disk of A or C waits. A's grants come from A's journal.
+2. *The bytes.* Evidence with such an entry begins with version 3 (`HFSTAKE\x03`), all other with version 2 as before. A build of before refuses version 3 by its form. So that it does not come to that behind `C1`, a node says with its asks that it reads it (`AsksLast`), and one that does not is refused before anything is stopped (`OLDER_BUILD`).
+3. *The start* is the later agreed one of A and C, by the same word as at a takeover.
+4. *A goes on in its process, with new roles.* `V1` gives up the order, the view and the budget of the old authority also where a transaction was in the middle and had the view reserved. What became of it stands in the history that the successor begins with. A transaction that only waited had no effect and may be told so. One that was granted something is **not** told that: its caller gets no final answer from the old roles, asks again, and hears it from the new ones.
+5. *The ordinary reader* of a survey (`survey.InputOf`) still gives no cut under an authority with transactions. Only `origintxn` decides there.
+
+**What it is for.** Without B a volume with transactions stops all writing ([part 18 there](../Transactions/18-one-node-away.md), item 7). If B's disk is gone for good, this is the way on.
 
 ## What the owner looks at first
 
@@ -84,4 +101,4 @@ A new launch of C may join, as before: a later command needs it. The rule is ove
 - *Three FreeBSD VMs* (`TestLabRowNewPartnerThreeVMs`, row [`NewPartner`](../../lab/Native-suite.md)): B loses its power under writes, A stays, B comes back, and then A loses its power.
 - Two independent reviews. The first found that a new launch of B could join behind `C1`; the rule above is the cure.
 
-**It does not show:** a lab host; how long the pause is on real hardware; a volume with transactions; several volumes in one closure.
+**It does not show:** a lab host; how long the pause is on real hardware; several volumes in one closure.

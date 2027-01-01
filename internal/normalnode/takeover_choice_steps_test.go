@@ -36,7 +36,7 @@ func (m *pairMix) stepsOf(promise record.TransitionPromise, copies [2]int, strea
 func (m *pairMix) asks7c() *choosingRuns {
 	m.t.Helper()
 	x := &choosingRuns{pairMix: m, way: &pairOf{t: m.t, nodes: map[record.UUID]*nodeReport{}, promise: m.promise}}
-	for i, role := range []int{roleB, roleC} {
+	for i, role := range m.pairRoles() {
 		x.node[i] = m.choosingNode(role)
 		x.node[i].copies = x.node[i].openCopies
 		x.way.nodes[x.node[i].self.Node] = x.node[i]
@@ -51,8 +51,8 @@ func (x *choosingRuns) toS5() error {
 	if err != nil {
 		return err
 	}
-	s := takeover.Survey{Authority: x.old, Promise: x.promise, Sets: sets[:], Excluded: []record.Launch{x.old.Sequencer}, Missing: []record.Launch{x.old.Sequencer}}
-	for _, role := range []int{roleB, roleC} {
+	s := takeover.Survey{Authority: x.old, Promise: x.promise, Sets: sets[:], Excluded: []record.Launch{x.lostLaunch()}, Missing: []record.Launch{x.lostLaunch()}, OwnerStays: x.stays}
+	for _, role := range x.pairRoles() {
 		s.Excluded = append(s.Excluded, x.launches[role][:len(x.launches[role])-1]...)
 	}
 	for i := range 2 { // whichever node has the controller

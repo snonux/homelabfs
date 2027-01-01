@@ -152,6 +152,10 @@ type RecoverInput struct {
 	// under one takeover, and the copy for A's node has all that its memory holder B kept, and what these disks have of
 	// A's journal. The caller vouches for both. Then nobody waits for the ledger of A (lost.go).
 	Lost []record.Hash
+	// LostPartners are the predecessors whose owner partner's disk never comes back, while their sequencer reported itself in the launch
+	// that they name and went on. The disk of every other admitted node is a whole one under one takeover, and the copy for B's node has
+	// what these disks have of B's journal. The caller vouches for all of that (lost_partner.go).
+	LostPartners []record.Hash
 
 	skipped []record.NormalAuthority // the predecessors up to Start
 	inside  *inside                  // of the first of Predecessors, if Start is inside it
@@ -367,6 +371,7 @@ type lineage struct {
 	verdicts         []selection.TxnVerdict
 	decided          decision
 	lost             bool       // see RecoverInput.Lost
+	lostB            bool       // see RecoverInput.LostPartners
 	later            []*lineage // the authorities after it
 	all              []*lineage
 	streams          []record.OriginStream // with a frame of any kind in a journal or copy
@@ -462,7 +467,7 @@ func (r *Recovered) addAuthority(in RecoverInput, c *lineage, next record.Normal
 	if err := c.covered(in); err != nil {
 		return err
 	}
-	if err := c.checkLost(in); err != nil {
+	if err := errors.Join(c.checkLost(in), c.checkLostPartner(in)); err != nil {
 		return err
 	}
 	if err := c.shorter(in); err != nil {
@@ -569,6 +574,7 @@ func (c *lineage) choose(evidence RecoverInput, baseline record.Hash, without *r
 	}
 	closeOrigins(&in, last, gone)
 	c.withoutA(&in)
+	c.withoutB(&in)
 	for stream, ref := range c.through {
 		in.Sources = append(in.Sources, record.SourceCoverage{Stream: stream, Holder: ref.Creator, Through: ref.Sequence, Last: ref})
 	}

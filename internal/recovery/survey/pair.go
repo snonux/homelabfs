@@ -181,9 +181,14 @@ type Basis struct {
 	Own     selection.OwnWrites
 }
 
+// GaveUpPartner is whether the attempt goes on without the owner partner of a, beside a sequencer that lives. Check holds that against the reports.
+func (b Basis) GaveUpPartner(a record.NormalAuthority) bool {
+	return len(b.GivenUp) > 0 && b.GivenUp[0].Node == a.OwnerPartner.Node
+}
+
 // proof is what stands for the launches that are given up: those of the owner partner, or of the sequencer.
 func (b Basis) proof(a record.NormalAuthority) selection.FrontierBasis {
-	if len(b.GivenUp) > 0 && b.GivenUp[0].Node == a.OwnerPartner.Node {
+	if b.GaveUpPartner(a) {
 		return selection.FrontierLostPartner
 	}
 	return selection.FrontierLostSequencer

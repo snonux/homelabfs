@@ -347,6 +347,8 @@ func TestReviewPartsAScanChecksWhatItDrops(t *testing.T) {
 	edits := []func(*origintxn.Takeover, record.Hash){
 		func(x *origintxn.Takeover, h record.Hash) { x.Lost = append(x.Lost, h) },
 		func(x *origintxn.Takeover, h record.Hash) { x.Lost = append([]record.Hash{h}, x.Lost...) },
+		func(x *origintxn.Takeover, h record.Hash) { x.LostPartners = []record.Hash{h} },
+		func(x *origintxn.Takeover, h record.Hash) { x.LostPartners = []record.Hash{x.Lost[0], h} },
 		func(x *origintxn.Takeover, h record.Hash) { x.Witnesses[0].Authority = h },
 		func(x *origintxn.Takeover, h record.Hash) { x.Witnesses[1].Authority = h },
 		func(x *origintxn.Takeover, h record.Hash) { x.Equivalents[0].Authority = h },
@@ -367,6 +369,9 @@ func TestReviewPartsAScanChecksWhatItDrops(t *testing.T) {
 			x.Witnesses, x.Equivalents, x.Lost = slices.Clone(x.Witnesses), slices.Clone(x.Equivalents), slices.Clone(x.Lost)
 			edit(&x, h)
 			c := &takeoverCodec{raw: []byte(takeoverMagic)} // as encodeTakeover, without Check
+			if len(x.LostPartners) > 0 {
+				c.raw, c.partners = []byte(takeoverPartnersMagic), true
+			}
 			if c.takeover(&x); c.err != nil {
 				continue
 			}

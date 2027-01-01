@@ -40,6 +40,7 @@ type powerWorld struct {
 	aborts   int
 	boots    int
 	hide     func(*runEvidence) // what the evidence lacks
+	watched  int                // the node whose end is the end of a life, roleA if nobody says another one
 }
 
 var errPowerGone = errors.New("the power is gone")
@@ -205,7 +206,7 @@ func (w *powerWorld) begin() bool {
 	return !w.dark()
 }
 
-func (w *powerWorld) dark() bool { return w.power[roleA].on(false) != nil }
+func (w *powerWorld) dark() bool { return w.power[w.watched].on(false) != nil }
 
 // cut ends the power of A, and of B too if both, and starts them again, each as a new launch
 // under the next authority. A B that lived on had sealed what it kept.
