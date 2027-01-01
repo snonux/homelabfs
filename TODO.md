@@ -251,13 +251,6 @@ None of them blocks M1. Do not wait for an answer; take the default.
 - State: The harness is built and tried in three VMs (2026-12-31): `hfs-lab power-off` and `power-on`, [its page](docs/Power-cycle-harness.md). It stops and starts nothing without a manifest.
 - Next: The run on real hosts ([runbook 08](docs/lab/Runbooks/08-power-off-and-on.md)). Not built: rolling maintenance of one node, several volumes on the same guests.
 
-### ov3: Scripts for canary deployment, fencing, power and restore
-
-[notes](docs/todo-notes/ov3.md) · needs `cw3`, `lv3`, `mv3`, `nv3`
-
-- State: Not started.
-- Next: After the four tasks it needs. It also needed `lz3`, now in a [later version](#6-a-later-version): the scripts leave out moving the preferred owner.
-
 ## 4. Runs in Paul's lab
 
 ### br3: Replication with fixed owners
@@ -306,9 +299,9 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 ### pv3: Later canary with fencing, power, restore and takeover
 
-**lab** · [notes](docs/todo-notes/pv3.md) · needs `ov3`, `sr3`, `zk5`
+**lab** · [notes](docs/todo-notes/pv3.md) · needs `sr3`, `zk5`
 
-- State: Not started.
+- State: Not started. Its tool is there, `hfs-lab canary-*` (`ov3`, done), and [runbook 09](docs/lab/Runbooks/09-canary-exercises.md).
 - Next: Last of all runs. It also needed `lz3`, now in a [later version](#6-a-later-version): this canary keeps its preferred owner.
 
 ## 5. Closing
@@ -396,3 +389,4 @@ before this version is done. What is merged of them stays as it is, off by defau
 - `6m5` (2026-12-29): a start of 3,500 files takes 3.8 s instead of 16.5 s, and [real power cuts](docs/lab/Power-cut-starts.md#6-result) on ZFS at a start, a stop and a removal lost nothing.
 - `zb5` (2026-12-29): readers on two workers at once, several volumes and certificates, tried with a real Kubernetes in VMs ([results](docs/lab/results/20261229-csi-vms/about.txt)); subtree views stay unbuilt.
 - `rr3` (2027-01-01): every format and protocol has a version and a rule for what a reader does with another one ([Versioning](docs/spec/Versioning.md)); mixed builds run in one cluster, and a later or foreign state is refused and left as it is. The upgrade itself is `m15`.
+- `ov3` (2027-01-01): deployment, restore, a cut-off owner with takeover, and removal of a disposable volume by plans that a person approves: `hfs-lab canary-*`, off by default ([its page](docs/Canary-exercises.md)). All passed in VMs, with the power-off too (`tools/cloud/canary.sh`, 28 and 23 min). The run on real hosts is `pv3`.

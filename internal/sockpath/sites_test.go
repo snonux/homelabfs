@@ -33,6 +33,7 @@ var sites = map[string]struct {
 	"internal/csicommand/service.go":                       {1, "binds the parsed --endpoint"},
 	"internal/csicommand/launch.go":                        {1, "an argument for kubelet's registrar, which binds it"},
 	"internal/powercut/daemon.go":                          {2, "dials sockets found in a control directory to remove a dead one; any failure but ECONNREFUSED keeps it"},
+	"internal/labrunner/canary/site.go":                    {1, "the length is checked with the site; scripts on a node ask there by nc"},
 	"internal/labrunner/fault.go":                          {1, "plan validation of a name, binds and dials nothing"},
 	"internal/labrunner/fault_binding.go":                  {1, "admin.Call"},
 	"internal/labrunner/fault_native.go":                   {1, "admin.Listen and admin.Call"},
