@@ -19,21 +19,24 @@ import (
 )
 
 // review7aFiles are the whole frames of A's own journal as a power cut left them.
-func review7aFiles(w *powerWorld) map[string]bool {
+func review7aFiles(w *powerWorld) map[string]bool { return filesOfNode(w, roleA) }
+
+// filesOfNode is review7aFiles for the own journal of any node.
+func filesOfNode(w *powerWorld, role int) map[string]bool {
 	w.t.Helper()
 	last := w.lineage[len(w.lineage)-1]
 	hash, err := record.NormalAuthorityHash(last)
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	l := &diskLook{root: w.disks[roleA], node: w.nodes[roleA].launch.Node, authorities: w.lineage}
+	l := &diskLook{root: w.disks[role], node: w.nodes[role].launch.Node, authorities: w.lineage}
 	if err := l.walk(w.t.Context()); err != nil {
 		w.t.Fatal(err)
 	}
 	out := map[string]bool{}
 	for _, s := range l.streams[hash] {
 		dir := segment.OriginDirectory(s)
-		entries, err := readEntries(w.t.Context(), w.disks[roleA], dir)
+		entries, err := readEntries(w.t.Context(), w.disks[role], dir)
 		if err != nil {
 			w.t.Fatal(err)
 		}
@@ -41,7 +44,7 @@ func review7aFiles(w *powerWorld) map[string]bool {
 			if !strings.HasPrefix(e.Name, "s") {
 				continue
 			}
-			f, err := w.disks[roleA].Open(w.t.Context(), dir+"/"+e.Name, os.O_RDONLY, 0)
+			f, err := w.disks[role].Open(w.t.Context(), dir+"/"+e.Name, os.O_RDONLY, 0)
 			if err != nil {
 				w.t.Fatal(err)
 			}

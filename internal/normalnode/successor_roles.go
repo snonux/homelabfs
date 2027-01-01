@@ -45,11 +45,11 @@ func (s *roleState) succeeds(hash record.Hash) *succession {
 // follows says that the authority came of that one, by one takeover or by several.
 func (k *succession) follows(of record.Hash) bool { return k != nil && slices.Contains(k.before, of) }
 
-// replaces says that this authority begins at the files that a takeover made of the disk behind the end of the authority old. So a view of old
-// in this process, whose sequencer stayed, is no proof of anything any more. With transactions the roles begin from the history, and
-// what they rest on is not asked here.
+// replaces says that this authority begins at the files, or with transactions at the history, that a takeover made of the disk behind the
+// end of the authority old. So a view of old in this process, whose sequencer stayed, is no proof of anything any more, and what a
+// transaction had reserved in it is decided there.
 func (k *succession) replaces(old record.Hash) bool {
-	return k.follows(old) && k.view != nil && old != k.hash
+	return k.follows(old) && old != k.hash && (k.view != nil || k.runs != nil && k.runs.start != nil)
 }
 
 // without says that nobody waits for a word of node.

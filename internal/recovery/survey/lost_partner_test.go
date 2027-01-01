@@ -17,7 +17,11 @@ type partnerWorld struct{ *history }
 // newPartnerWorld is one run: the last write goes through node last and stops after steps. With filled, A's copy of B's journal has
 // the choice of each write but the last one, as the daemon of A fetches it before the next slot.
 func newPartnerWorld(t testing.TB, seed uint64, last, steps int, filled bool) *partnerWorld {
-	w := &partnerWorld{newHistory(t, seed)}
+	return newPartnerWorldOf(t, seed, last, steps, filled, authority())
+}
+
+func newPartnerWorldOf(t testing.TB, seed uint64, last, steps int, filled bool, a record.NormalAuthority) *partnerWorld {
+	w := &partnerWorld{newHistoryOf(t, seed, a)}
 	does := func(origin, steps int) {
 		w.write(origin, w.r.IntN(5) > 0, steps)
 		for range w.r.IntN(4) {
@@ -210,5 +214,26 @@ func TestWhatGivesAnOwnerPartnerUp(t *testing.T) {
 		if _, err := LostPartner(a, missing, slices.Concat(reports[0].Records, reports[1].Records, reports[2].Records)); !errors.Is(err, ErrNotProven) {
 			t.Errorf("%v are missing: %v", missing, err)
 		}
+	}
+}
+
+// With transactions the reports prove the same for S4. The ordinary reader knows no slot of a transaction, so it gives no cut from that.
+func TestALostPartnerBesideTransactions(t *testing.T) {
+	auth := authority()
+	auth.ManifestSHA256 = record.RunsManifest()
+	a, reports := newPartnerWorldOf(t, 3, nC, 2, true, auth).without()
+	var said []record.OriginCloseReport
+	for _, r := range reports {
+		said = append(said, r.Records...)
+	}
+	if proven, err := LostPartner(a, []record.Launch{launchOf(nB)}, said); err != nil || len(proven) != 1 || proven[0].Proof != selection.FrontierLostPartner {
+		t.Fatalf("S4 has %v, %v", proven, err)
+	}
+	in, err := InputOf(a, reports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := squaretest.Same(t, in); d.Ready() || in.LostPartner != nil {
+		t.Fatalf("the ordinary reader has a cut: %+v", d.Cut)
 	}
 }

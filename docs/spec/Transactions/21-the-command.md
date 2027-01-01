@@ -41,6 +41,7 @@ homelabfs transaction --config FILE --volume UUID --number N status|cancel|retir
    A rename or link that is not `committed` ends with an error, for a script; so does a `retire` that did not come about. `status` starts nothing but the session, if the volume has none yet.
 
    Nobody hears "nothing was done" only because nothing can be asked now, for instance at an A that has started without its partner: an earlier run of the same command may have done it, so that is `unknown`.
+   If it stays `unknown` with `no_authority`, the status of A may say why: `transactions.off` in `replication-lag` is there once no transaction begins any more before a new authority ([part 6](06-one-order-joining.md), item 3).
 
 6. **One at a time.** A second rename, link or retire on the node is refused at once as busy, and has not reached the service then. A `status` or `cancel` goes beside it, one at a time too.
    A rename that waits for room asks again and again, and in between the service does not know it. `status` says `pending` then. `cancel` ends the waiting: the rename says `refused`, `cancelled`, without a claim, and the cancel `never_asked`.

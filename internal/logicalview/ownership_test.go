@@ -2,6 +2,7 @@ package logicalview_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -317,6 +318,40 @@ func TestSelectedNoEffectRetainsResultWithoutPublishingCandidateBytes(t *testing
 	}
 	if f.view.Frontiers().Visible.Slot.Serial != 1 {
 		t.Fatal("no-effect did not advance selected cut")
+	}
+}
+
+// So does one that a transaction has reserved, and nothing is published by it any more. Without the word of a successor it holds the view.
+func TestCloseSucceededEndsAReservation(t *testing.T) {
+	for _, gated := range []bool{false, true} {
+		f := newViewFixture(t)
+		r := prepared(t, f, 70)
+		if gated {
+			r.Gate()
+		}
+		requireError(t, f.view.Close(), fsapi.Busy)
+		if err := f.view.CloseSucceeded(); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Publish(t.Context(), txnPublication(f, 12)); err == nil {
+			t.Fatal("published in a closed view")
+		}
+		_ = r.Release() // its service does that whenever it hears of the end
+		if got := f.config.Budget.Usage().Used; got != (admission.Resources{}) {
+			t.Fatalf("close leaked %+v", got)
+		}
+	}
+	f := newViewFixture(t)
+	reader, err := f.view.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := prepared(t, f, 70)
+	r.Gate()
+	requireError(t, f.view.CloseSucceeded(), fsapi.Busy)
+	requireError(t, r.Publish(t.Context(), txnPublication(f, 12)), fsapi.Busy) // the refused call ended nothing
+	if err := errors.Join(reader.Close(), f.view.CloseSucceeded()); err != nil {
+		t.Fatal(err)
 	}
 }
 

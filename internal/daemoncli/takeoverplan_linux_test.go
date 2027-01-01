@@ -154,6 +154,9 @@ func (l *planLab) plan(m int, args ...string) admin.TakeoverPlan {
 	least := 8
 	if slices.ContainsFunc(p.NotKnown, func(u admin.PlanLine) bool { return u.Name == normalnode.UnknownLifeOfB }) {
 		least = 6 // A makes the plan about a lost B: nothing is unknown about the disk of A
+		if labTransactions {
+			least = 5 // and there is no checkpoint of which it read the header only
+		}
 	}
 	if len(p.NotKnown) < least || !strings.Contains(p.Note, "promises nothing") {
 		l.t.Fatalf("daemon %d does not say what it cannot know: %s", m, out.String())

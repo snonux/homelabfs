@@ -95,6 +95,9 @@ func (w *powerWorld) takenBack() record.UUID {
 	if b := m.RunsBlocked(); b == nil || !strings.Contains(b.Error(), "the successor's first run was taken back") {
 		w.t.Fatalf("the first run was not taken back: %v", b)
 	}
+	if off := w.nodes[roleA].r.adminTransactions().Off; !strings.Contains(off, "the successor's first run was taken back") || !strings.Contains(off, "the writes of others go on, and only a new authority ends this") {
+		w.t.Fatalf("the status says %q", off)
+	}
 	return waiting
 }
 
@@ -139,5 +142,46 @@ func TestBehindAFirstRunThatWasTakenBackAnothersWriteIsRead(t *testing.T) {
 	}
 	if names := namesOf(start); !slices.Equal(names, []string{"four", script[0][0], "three"}) {
 		t.Fatalf("the second successor shows %v", names)
+	}
+}
+
+// B's session may come long after A's roles behind a takeover. While nobody waits behind the first run it is not taken back, and it goes on with
+// B's word (found by the VM row NewPartnerTransactions: no transaction was decided any more behind it).
+func TestAFirstRunWaitsForBsWordWhileNobodyIsBehindIt(t *testing.T) {
+	var w *powerWorld
+	for at, open, more := 1, false, true; !open; at++ {
+		if !more {
+			t.Fatal("no cut leaves a transaction without a COMMIT decision")
+		}
+		w, open, more = openWithoutCommit(t, at)
+	}
+	clock := &movedClock{start: time.Now()}
+	for _, n := range w.nodes {
+		n.r.roles.cfg.runs.othersWrites = true
+		n.r.roles.cfg.runs.now = clock.now
+	}
+	w.withoutBsWord()
+	if !w.begin() {
+		t.Fatal("dark")
+	}
+	w.net.settle()
+	m := w.closure().machine
+	for range 4 {
+		clock.moved.Add(int64(slotHolderWait + time.Second))
+		if err := w.closure().checkHolder(clock.now, slotHolderWait); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b := m.RunsBlocked(); b == nil || !strings.Contains(b.Error(), "WAITING(order-word)") || w.nodes[roleA].r.adminTransactions().Off != "" {
+		t.Fatalf("the first run does not wait for B's word: %v", b)
+	}
+	w.net.lose.set(nil)
+	w.net.open(roleA, roleB)
+	if !w.work(3) {
+		t.Fatal("dark")
+	}
+	w.after(3)
+	if b := m.RunsBlocked(); b != nil {
+		t.Fatalf("behind B's word: %v", b)
 	}
 }

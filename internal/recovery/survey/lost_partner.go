@@ -24,12 +24,10 @@ func LostPartner(a Attempt, missing []record.Launch, said []record.OriginCloseRe
 }
 
 // lostPartner says why the reports do not prove that a slot of the partner's which is not selected, and of which none of these disks
-// has the choice, was promised to nobody. nil: they do.
+// has the choice, was promised to nobody. nil: they do. It is no other with transactions: what the partner accepted of the sequencer's own work
+// was durable in the journal of the sequencer before it was sent, and that one is here.
 func (a Attempt) lostPartner(said []record.OriginCloseReport) error {
 	gone, sequencer := a.Authority.OwnerPartner, a.Authority.Sequencer
-	if on, _ := a.Authority.Runs(); on {
-		return fmt.Errorf("%w: the authority runs transactions, and of these the partner can have accepted more than any journal here has", ErrNotProven)
-	}
 	given := false
 	for _, e := range a.Equivalents {
 		switch {
@@ -65,8 +63,12 @@ func (a Attempt) lostPartner(said []record.OriginCloseReport) error {
 	return nil
 }
 
-// withoutPartner gives in the basis of a lost partner if the reports that count prove it.
+// withoutPartner gives in the basis of a lost partner if the reports that count prove it. This reader does not know the slots of a
+// transaction, so with them it proves nothing: origintxn has the same rule.
 func (a Attempt) withoutPartner(in *selection.Input, reports []Report) {
+	if on, _ := a.Authority.Runs(); on {
+		return
+	}
 	var said []record.OriginCloseReport
 	for _, r := range reports {
 		if r.Disk.Node == a.Authority.OwnerPartner.Node || a.refuses(r) != "" {

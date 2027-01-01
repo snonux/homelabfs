@@ -224,6 +224,8 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"slot_holder.go closure.cancel: machine.Resend",
 			"slot_holder.go closure.checkHolder: c.sequence",
 			"slot_holder.go closure.checkHolder: machine.AnswerOverdue",
+			"slot_holder.go closure.checkHolder: machine.NoHurry", // a time in RAM
+			"slot_holder.go closure.checkHolder: machine.RunsOff",      // it only reads
 			"slot_holder.go closure.checkHolder: machine.AnswerRoomWait",
 			"slot_holder.go closure.checkHolder: machine.DenyQueued",
 			"slot_holder.go closure.deny: published.Reply",
@@ -410,7 +412,7 @@ func TestWhoShowsACut(t *testing.T) {
 			"successor_base.go Node.SaveBase: succeeds().view",
 			"successor_base.go Node.WriteBase: k.view",
 			"successor_roles.go Replication.earlierAnswer: k.view",
-			"closure.go roleState.reset: next.view",
+			"closure.go roleState.resetFor: next.view",
 			"successor_roles.go succession.replaces: k.view",
 			"successor_roles.go succession.opens: k.view",
 			"successor_roles.go succession.trust: k.view",
@@ -515,7 +517,7 @@ func TestWhoShowsACut(t *testing.T) {
 			"client_ledger.go Replication.Ledger: view.Generation",
 			"client_ledger.go Replication.Ledger: view.Ledger",
 			"client_ledger.go closure.reserveAnswers: view.Ledger",
-			"closure.go roleState.reset: published.wrote",
+			"closure.go roleState.resetFor: published.wrote",
 			"lab_relay.go Client.LabRelay: cl.view", // for the used bytes in nfs-status, a number without a cut
 			"lab_relay.go Client.LabRelay: view.Store",
 			"lab_status.go LabRelay.UsedBytes: view.Load",

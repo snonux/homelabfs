@@ -43,7 +43,7 @@ Status: 2026-12-31. Built, off by default ([the key](17-the-key.md)). *Decided u
    Now it counts from the later one of the two nodes' agreed starts that is whole here (`planDisk.base`).
    A volume with more than 256 MiB of journals on one node is refused a takeover (`REPORT`). The daemons trim them so that it does not come to that ([part 20](20-the-trim-in-a-daemon.md)).
 
-7. **What it does not cure.** B away: A's own work has no second copy then, so writing stops until B's network is back. A lost B ends the writing until a takeover, which then needs the disk of A ([part 19](19-the-disk-of-the-lost-node.md)). A node that was started again is no member of this authority any more (part 17, item 6): the volume goes on without it, up to the bound.
+7. **What it does not cure.** B away: A's own work has no second copy then, so writing stops until B's network is back. If B is lost for good, one command at A makes C the partner, and A runs on ([Takeover part 23](../Takeover/23-a-new-partner.md#with-transactions)). A node that was started again is no member of this authority any more (part 17, item 6): the volume goes on without it, up to the bound.
 
 8. **A third node that leaves within a write of its own.** A start needs the choice and the result of each of its slots from the origin's journal, on the disks of A and B. What happens depends on where C is cut off:
    - *Behind its result:* A has C's last frames in memory, and publishes the slot. C's disk may be the only one that has them. A writes them into its own copy of C's journal once C has no session (`copy_fill.go`, also for checkpoints), and **passes them on to B**

@@ -380,7 +380,7 @@ func (r *Recovered) behind(in RecoverInput, at int) (RecoverInput, error) {
 			return in, err
 		}
 	}
-	in.Lost = slices.DeleteFunc(slices.Clone(in.Lost), skipped)
+	in.Lost, in.LostPartners = slices.DeleteFunc(slices.Clone(in.Lost), skipped), slices.DeleteFunc(slices.Clone(in.LostPartners), skipped)
 	in.Witnesses = slices.DeleteFunc(slices.Clone(in.Witnesses), func(w Witness) bool { return skipped(w.Authority) })
 	return in, nil
 }

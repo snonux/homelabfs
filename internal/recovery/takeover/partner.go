@@ -16,9 +16,6 @@ import (
 // NeedsTakeover is the way on where A cannot stay.
 const NeedsTakeover = "a takeover without --owner-stays, at node C, with the node of A as the lost one. It needs the node of B up with its disk"
 
-// NeedsNoStop is for an authority with transactions, whose B had in its memory what no other disk than A's has.
-const NeedsNoStop = "leave A and C running, and stop neither while B may come back: no change ends before that. If B was started again, a takeover at C needs the file that homelabfs takeover-journals writes at the stopped node of A"
-
 // ownerStays is what the command and the authority alone say against a new partner.
 func (l *lines) ownerStays(cmd Command, a record.NormalAuthority, self record.Launch) {
 	if a.OwnerPartner.Node != cmd.LostNode {
@@ -33,9 +30,6 @@ func (l *lines) ownerStays(cmd Command, a record.NormalAuthority, self record.La
 	}
 	if cmd.Cold {
 		l.add(BlockNotCold, "give the command without --cold, or without --owner-stays", "behind a cold start no A lives that could stay the owner")
-	}
-	if on, _ := a.Runs(); on {
-		l.add(BlockTransaction, NeedsNoStop, "the authority runs transactions, and the first version gives no new partner to such a one")
 	}
 }
 

@@ -13,12 +13,17 @@ import (
 //
 // Then B comes back as the node that keeps copies, and A loses its power: B takes over with C, and has all of it. So the volume bears the
 // loss of its owner again, which it did not while B was gone.
-func TestLabRowNewPartnerThreeVMs(t *testing.T) {
-	x := newRowVMs(t)
+func TestLabRowNewPartnerThreeVMs(t *testing.T) { rowNewPartner(newRowVMs(t), nil) }
+
+// rowNewPartner is that row. asks is nil for a volume without transactions.
+func rowNewPartner(x *takeoverVMs, asks *vmAsks) {
+	t := x.t
 	was, err := x.fences.Target(x.names[0])
 	if err != nil {
 		t.Fatal(err)
 	}
+	asks.goesOn(0, 3)
+	asks.begins(0)
 	x.gone[1] = true
 	x.host("cut", 1)
 	t.Logf("B has lost its power, and A has not. B's clients have no answer to %v", x.rowsOpen(1))
@@ -31,6 +36,9 @@ func TestLabRowNewPartnerThreeVMs(t *testing.T) {
 	began := time.Now()
 	attempt := x.begins(" --owner-stays")
 	x.finishes(attempt, func() { x.quiet("A and C are stopped", 2) })
+	asks.goesOnBehind(3)
+	asks.again(0)
+	asks.shows(2)
 	x.at, x.next = 2, 0
 	x.goesOn(2, 2*vmFiles)
 	x.rowsGoOn(2, 5)
@@ -48,6 +56,7 @@ func TestLabRowNewPartnerThreeVMs(t *testing.T) {
 	x.on(1, nil, "touch "+x.client(1)+"/rows")
 	x.goesOn(2, 2*vmFiles)
 	x.rowsGoOn(2, 5)
+	asks.goesOn(0, 3)
 	x.at, x.lost, x.next = 1, 0, 2
 	x.until("a plan of B without a block", x.unblocked)
 	open := slices.Clone(x.rowsOpen(2))
@@ -55,6 +64,9 @@ func TestLabRowNewPartnerThreeVMs(t *testing.T) {
 	x.host("cut", 0)
 	t.Logf("A has lost its power. C's clients have no answer to %v", open)
 	x.takesOver(nil)
+	asks.again(2)
+	asks.goesOn(2, 3)
 	x.rowsGoOn(1, 5)
 	x.rowsShow(1, "bce")
+	asks.shows(1)
 }

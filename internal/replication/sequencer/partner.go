@@ -449,6 +449,34 @@ func (m *Machine) unstage() error {
 	return nil
 }
 
+// NoHurry begins the time of AnswerOverdue for a successor's first run again if no write and no
+// barrier waits behind it: to take it back would help nobody then, and B may need longer for its
+// session behind a takeover. So that time counts from the last call before one of them came. A
+// run with a decided COMMIT is never taken back, so nothing changes for it. The caller has the
+// lock of a Step.
+func (m *Machine) NoHurry() {
+	r := m.runs
+	if r == nil || r.held == nil || r.held.ready || !r.held.request.First || r.held.request.Decided || r.since.IsZero() || len(m.queued)+len(m.barriers) > 0 {
+		return
+	}
+	r.since = r.inputs.Now()
+}
+
+// RunsOff says why no run and no session begins any more under this authority, or nil. It is
+// for good, unlike RunsBlocked. All: the writes of every node are refused now too. The caller
+// has the lock of a Step.
+func (m *Machine) RunsOff() (why error, all bool) {
+	switch {
+	case m.runs == nil:
+		return nil, false
+	case m.runs.off != nil:
+		return m.runs.off, m.stuck() || m.runs.blocked()
+	case m.runs.taken:
+		return errTaken, false
+	}
+	return nil, false
+}
+
 // AnswerOverdue answers what waits longer than HolderWait at the head of the closure, and
 // all that is queued behind it, and reports whether there was anything. A write that waits
 // for room or for a proof gets BUSY, what is behind it UNAVAILABLE. A successor's first run

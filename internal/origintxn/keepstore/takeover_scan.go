@@ -32,7 +32,7 @@ func scanTakeover(r io.Reader, size int64, each func(raw []byte) error) (t origi
 	in := &failsFirst{r: io.TeeReader(io.LimitReader(r, size), sum)}
 	c := &takeoverCodec{in: bufio.NewReaderSize(in, int(min(size, scanBuffer))), left: size, reads: true, each: each}
 	var head [len(takeoverMagic)]byte
-	if c.fixed(head[:]); c.err == nil && string(head[:]) != takeoverMagic {
+	if c.fixed(head[:]); c.err == nil && !c.begins(string(head[:])) {
 		c.fail(errForm)
 	}
 	c.takeover(&t)

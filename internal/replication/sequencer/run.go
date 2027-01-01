@@ -416,6 +416,33 @@ func (t *turn) release() {
 	t.releases = nil
 }
 
+// abandon gives back the places in the budget and the room in the streams of every run (Machine.Abandon). One that waits is
+// refused, as it had no effect. The one that has the turn fails: what it was granted may have been decided, and only the successor knows.
+func (r *runs) abandon() error {
+	if r == nil {
+		return nil
+	}
+	var errs []error
+	end := func(t *turn) bool {
+		if err := t.lease.Release(); err != nil {
+			errs = append(errs, fmt.Errorf("%s: release abandoned run: %w", errPrefix, err))
+			return false
+		}
+		t.release()
+		t.refused, t.ready = t != r.held, false
+		return true
+	}
+	for lease, t := range r.queued {
+		if end(t) {
+			delete(r.queued, lease)
+		}
+	}
+	if r.held != nil && end(r.held) {
+		r.held = nil
+	}
+	return errors.Join(errs...)
+}
+
 // refuse takes a run back that was granted nothing.
 func (t *turn) refuse() error {
 	r := t.m.runs

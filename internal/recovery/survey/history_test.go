@@ -104,8 +104,10 @@ type history struct {
 	over   []record.Launch      // and those before (returns_test.go)
 }
 
-func newHistory(t testing.TB, seed uint64) *history {
-	h := &history{t: t, r: rand.New(rand.NewPCG(seed, 4)), auth: authority()}
+func newHistory(t testing.TB, seed uint64) *history { return newHistoryOf(t, seed, authority()) }
+
+func newHistoryOf(t testing.TB, seed uint64, a record.NormalAuthority) *history {
+	h := &history{t: t, r: rand.New(rand.NewPCG(seed, 4)), auth: a}
 	var err error
 	if h.hash, err = record.NormalAuthorityHash(h.auth); err != nil {
 		t.Fatal(err)

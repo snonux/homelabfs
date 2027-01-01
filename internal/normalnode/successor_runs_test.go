@@ -95,17 +95,21 @@ func (x *choosingRuns) prepared(i int) {
 // serves is what V1 does at both nodes behind the activation. The lost node keeps its place in the world, as node 2, and never answers.
 func (x *choosingRuns) serves(asks [2]ActivatedSuccessor) (old *Replication, err error) {
 	x.t.Helper()
-	for i, role := range []int{roleB, roleC} {
+	for i, role := range x.pairRoles() {
 		k, gone, err := x.node[i].inherits(x.t.Context(), asks[i])
 		if err != nil {
 			return nil, err
 		}
-		if k.gone = goneOf(asks[i].Authority, gone); len(k.gone) != 1 || k.gone[0] != x.old.Sequencer.Node || !k.began() || k.image() == nil {
+		if k.gone = goneOf(asks[i].Authority, gone); len(k.gone) != 1 || k.gone[0] != x.lostLaunch().Node || !k.began() || k.image() == nil {
 			return nil, fmt.Errorf("node %d begins without %v, began %v", i, k.gone, k.began())
 		}
+		k.before = []record.Hash{asks[i].Predecessor}
 		x.nodes[role].r.roles.inherited.Store(k)
 	}
 	old = x.nodes[roleA].r
+	if x.stays {
+		old = x.nodes[roleB].r
+	}
 	for pair, id := range x.net.b.sessions {
 		for _, i := range pair {
 			x.nodes[i].r.CloseSession(id)
@@ -113,7 +117,11 @@ func (x *choosingRuns) serves(asks [2]ActivatedSuccessor) (old *Replication, err
 		delete(x.net.b.sessions, pair)
 	}
 	x.net.settle()
-	x.turned()
+	if x.stays {
+		x.replaced()
+	} else {
+		x.turned()
+	}
 	x.authority = asks[0].Authority
 	x.lineage = append(x.lineage, x.authority)
 	for _, role := range []int{roleA, roleB} {

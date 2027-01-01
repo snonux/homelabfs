@@ -78,7 +78,46 @@ func openTakeovers(t *testing.T, b Backend, limits Limits) *Takeovers {
 }
 
 func TestATakeoverHasOneEncoding(t *testing.T) {
-	want := taken(t, 3)
+	t.Run("one is lost", func(t *testing.T) { hasOneEncoding(t, taken(t, 3)) })
+	t.Run("a partner too", func(t *testing.T) { hasOneEncoding(t, lostPartner(taken(t, 3))) })
+}
+
+// lostPartner is x with the last authority before it as one whose B was lost beside an A that stayed.
+func lostPartner(x origintxn.Takeover) origintxn.Takeover {
+	h, err := record.NormalAuthorityHash(x.Predecessors[len(x.Predecessors)-1])
+	if err != nil {
+		panic(err)
+	}
+	x.LostPartners = []record.Hash{h}
+	return x
+}
+
+// Without a lost partner the bytes are those that a build of before writes and reads. With one they begin with another version, which that
+// build refuses, and an empty list in that version is refused here.
+func TestOnlyALostPartnerNeedsTheLaterVersion(t *testing.T) {
+	x := taken(t, 3)
+	before, err := encodeTakeover(x)
+	if err != nil || !bytes.HasPrefix(before, []byte("HFSTAKE\x02")) {
+		t.Fatalf("%v: %q", err, before[:8])
+	}
+	after, err := encodeTakeover(lostPartner(x))
+	if err != nil || !bytes.HasPrefix(after, []byte("HFSTAKE\x03")) || len(after) != len(before)+8+len(record.Hash{}) || !bytes.Equal(after[8:len(before)], before[8:]) {
+		t.Fatalf("%v: %d bytes, and %d", err, len(after), len(before))
+	}
+	empty := append(append([]byte("HFSTAKE\x03"), before[8:]...), make([]byte, 8)...)
+	older := append([]byte("HFSTAKE\x02"), after[8:]...)
+	for what, raw := range map[string][]byte{"an empty list": empty, "a list in the version before": older} {
+		if _, err := decodeTakeover(raw); err == nil {
+			t.Errorf("%s is taken", what)
+		}
+		if _, _, err := scanTakeover(bytes.NewReader(raw), int64(len(raw)), nil); err == nil {
+			t.Errorf("a scan takes %s", what)
+		}
+	}
+}
+
+func hasOneEncoding(t *testing.T, want origintxn.Takeover) {
+	t.Helper()
 	raw, err := encodeTakeover(want)
 	if err != nil {
 		t.Fatal(err)
@@ -142,6 +181,7 @@ func TestTakeoversOfOneLine(t *testing.T) {
 	for name, x := range map[string]origintxn.Takeover{
 		"other evidence of one that is kept": edit(3, func(x *origintxn.Takeover) { x.Gone = x.Gone[1:] }),
 		"the disk of A that is not lost":     edit(3, func(x *origintxn.Takeover) { x.Lost = nil }),
+		"a lost partner that it had not":     edit(3, func(x *origintxn.Takeover) { *x = lostPartner(*x) }),
 		"a list that lacks an authority":     edit(5, func(x *origintxn.Takeover) { x.Predecessors = slices.Delete(x.Predecessors, 2, 3) }),
 		"a list that lacks the last one":     edit(5, func(x *origintxn.Takeover) { x.Predecessors = x.Predecessors[:3] }),
 		"another authority in the list":      edit(5, func(x *origintxn.Takeover) { x.Predecessors[1] = sibling(2) }),
@@ -168,6 +208,7 @@ func TestTakeoversOfOneLine(t *testing.T) {
 		"a disk of the successor":           edit(3, func(x *origintxn.Takeover) { x.Witnesses[1].Authority = hashOf(t, x.Successor) }),
 		"a copy of the successor's journal": edit(3, func(x *origintxn.Takeover) { x.Equivalents[0].Authority = hashOf(t, x.Successor) }),
 		"a lost disk of the successor":      edit(3, func(x *origintxn.Takeover) { x.Lost[0] = hashOf(t, x.Successor) }),
+		"a lost partner of the successor":   edit(3, func(x *origintxn.Takeover) { x.LostPartners = []record.Hash{hashOf(t, x.Successor)} }),
 		"a frame that is none":              edit(3, func(x *origintxn.Takeover) { x.Journals[0].Frames = [][]byte{{1}} }),
 	} {
 		if err := s.Keep(t.Context(), x); !errors.Is(err, origintxn.ErrContradiction) {

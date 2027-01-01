@@ -56,8 +56,8 @@ func TestReviewASlotGrantedAndNeverPublishedSpends(t *testing.T) {
 	}
 	// Today the view still holds the claim, so an older rule answers first, for every
 	// authority: errSpent takes nothing from an ordinary node that it had before.
-	if len(r.held) != 1 || !errors.Is(r.secondErr(), errHeld) {
-		t.Fatalf("held %d, %v", len(r.held), r.secondErr())
+	if len(r.held) != 1 || !errors.Is(r.secondErrUnder(record.Hash{}), errHeld) {
+		t.Fatalf("held %d, %v", len(r.held), r.secondErrUnder(record.Hash{}))
 	}
 	r.mu.Lock()
 	r.held = nil

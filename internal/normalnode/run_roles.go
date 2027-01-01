@@ -61,10 +61,11 @@ type closureRuns struct {
 	held    func(context.Context, record.TxnID, logicalview.Domain, record.Hash) error // runsConfig.held
 	looked  func() error                                                               // Replication.everyNodeLooked, until it was nil once
 	unasked atomic.Pointer[error]
-	rights  []*fence.Participant // SequencerGate and OriginChoice, or none (takeGate)
-	unwatch context.CancelFunc   // of watchRights
-	later   func() bool          // a full view will soon have room (roomBelowStarts), or nil
-	stopAt  func() uint64        // RunGateConfig.StopAt, or nil
+	off     atomic.Pointer[runsOff] // Machine.RunsOff at the last look, for the status (notesOff)
+	rights  []*fence.Participant    // SequencerGate and OriginChoice, or none (takeGate)
+	unwatch context.CancelFunc      // of watchRights
+	later   func() bool             // a full view will soon have room (roomBelowStarts), or nil
+	stopAt  func() uint64           // RunGateConfig.StopAt, or nil
 }
 
 var _ record.TxnFrames = (*closureRuns)(nil)
@@ -109,6 +110,19 @@ func (r *closureRuns) firstWait() error {
 		return *err
 	}
 	return nil
+}
+
+// runsOff is why no transaction begins any more under the authority. All: every write is refused too.
+type runsOff struct {
+	why error
+	all bool
+}
+
+// notesOff keeps that for the status. The caller has the stream lock.
+func (r *closureRuns) notesOff(why error, all bool) {
+	if r != nil && why != nil {
+		r.off.Store(&runsOff{why, all})
+	}
 }
 
 // verifies is what the closure's verifier needs to know phase slots, or nil.
@@ -160,6 +174,10 @@ type restartWait struct {
 	commit    bool
 }
 
+// notIfItStays stands before the advice to start a stopped A again. A change that keeps this A (docs/spec/Takeover/23-a-new-partner.md) ends such
+// a wait, and a new start would end that change, with the volume closed.
+const notIfItStays = "If takeover-start --owner-stays is under way here, follow its status and start nothing again: it ends this, and it needs this process. Else: "
+
 func (w *restartWait) Error() string {
 	decided := "this process was not told whether its COMMIT is decided; the disks say it"
 	if w.commit {
@@ -167,7 +185,7 @@ func (w *restartWait) Error() string {
 	}
 	return fmt.Sprintf("WAITING(restart): A's view of authority %x stays reserved for transaction %d of session %v, whose service ended in an install, a stop of the role or a takeover; %s. "+
 		"Nobody in this process can finish it, so no later install here makes this node A again, under no authority, and this never ends by itself. "+
-		"Start the node again: a new authority then recovers the transaction from the disks. The node may still be B or C",
+		notIfItStays+"Start the node again: a new authority then recovers the transaction from the disks. The node may still be B or C",
 		w.authority[:6], w.id.Request.Number, w.id.Request.Session.Nonce, decided)
 }
 
@@ -234,6 +252,13 @@ func (s *roleState) sweepWait(authority record.Hash) error {
 		return fmt.Errorf("WAITING(sequencer-gate): the sweep of the stopped A failed, so what waited there without a grant may wait on: %w: %w", *err, fsapi.Unavailable)
 	}
 	return nil
+}
+
+// leaves gives back the room on the disk that a run of this closure holds. The caller has the stream lock, and the Machine is abandoned.
+func (r *closureRuns) leaves() {
+	if r != nil && r.gate != nil {
+		r.gate.Leave(origintxn.RunRequest{})
+	}
 }
 
 // letTrim lets the trim go on: a Machine that is gone asks for no certificate. The caller

@@ -12,11 +12,21 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/selection"
 )
 
-// The bytes of one takeover, version 2 (1 had no Lost, and no daemon ever wrote one): the magic, and the fields in the order of
+// The bytes of one takeover, version 2 (1 had no Lost, and no daemon ever wrote one), or 3 if it has LostPartners, which a build of before
+// refuses by its form: the magic, and the fields in the order of
 // takeoverCodec.takeover. A number has eight bytes in big endian, a list and a run of bytes begin
 // with their length, a pointer with one byte 0 or 1, and the frames of an end are in the order of
 // their numbers. So there is one encoding of a takeover, and its hash names it on every node.
-const takeoverMagic = "HFSTAKE\x02"
+const (
+	takeoverMagic         = "HFSTAKE\x02"
+	takeoverPartnersMagic = "HFSTAKE\x03"
+)
+
+// begins sets the version of the takeover that the bytes begin with, and is false if that is none.
+func (c *takeoverCodec) begins(head string) bool {
+	c.partners = head == takeoverPartnersMagic
+	return c.partners || head == takeoverMagic
+}
 
 // EncodeTakeover gives the one encoding of t, for a node that keeps it with its attempt before the authority is sure to come
 // (Takeovers takes only authorities of one line). Its SHA-256 is what Takeovers.Digest gives.
@@ -30,6 +40,9 @@ func encodeTakeover(t origintxn.Takeover) ([]byte, error) {
 		return nil, err
 	}
 	c := &takeoverCodec{raw: []byte(takeoverMagic)}
+	if len(t.LostPartners) > 0 {
+		c.raw, c.partners = []byte(takeoverPartnersMagic), true
+	}
 	if c.takeover(&t); c.err != nil {
 		return nil, c.err
 	}
@@ -37,10 +50,11 @@ func encodeTakeover(t origintxn.Takeover) ([]byte, error) {
 }
 
 func decodeTakeover(raw []byte) (t origintxn.Takeover, err error) {
-	if len(raw) < len(takeoverMagic) || string(raw[:len(takeoverMagic)]) != takeoverMagic {
+	c := &takeoverCodec{reads: true}
+	if len(raw) < len(takeoverMagic) || !c.begins(string(raw[:len(takeoverMagic)])) {
 		return t, errForm
 	}
-	c := &takeoverCodec{raw: raw[len(takeoverMagic):], reads: true}
+	c.raw = raw[len(takeoverMagic):]
 	if c.takeover(&t); c.err != nil {
 		return origintxn.Takeover{}, c.err
 	}
@@ -56,6 +70,8 @@ type takeoverCodec struct {
 	raw   []byte
 	reads bool
 	err   error
+
+	partners bool // the version that has LostPartners
 
 	// in is what a scan reads instead of raw, of which left bytes are left. It keeps no text, and once drops is set nothing of a list; each
 	// gets every frame (scanTakeover).
@@ -235,6 +251,19 @@ func (c *takeoverCodec) takeover(t *origintxn.Takeover) {
 			c.drop(t, origintxn.Takeover{Lost: []record.Hash{*h}})
 		}
 	})
+	if !c.partners {
+		return
+	}
+	n := 0
+	each(c, &t.LostPartners, func(h *record.Hash) {
+		n++
+		if c.fixed(h[:]); c.in != nil {
+			c.drop(t, origintxn.Takeover{LostPartners: []record.Hash{*h}})
+		}
+	})
+	if c.err == nil && n == 0 {
+		c.fail(errForm) // version 2 is the one encoding of that
+	}
 }
 
 func (c *takeoverCodec) authority(a *record.NormalAuthority) {
