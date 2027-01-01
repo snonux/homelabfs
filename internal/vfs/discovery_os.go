@@ -25,20 +25,17 @@ var (
 )
 
 // Stat returns no-follow physical information for a regular file or directory.
-func (s *OS) Stat(ctx context.Context, name string) (Info, error) {
+func (s *OS) Stat(ctx context.Context, name string) (out Info, err error) {
 	s.namespaceMu.Lock()
 	defer s.namespaceMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return Info{}, err
 	}
-	if err := s.checkPath(name, false); err != nil {
-		return Info{}, err
-	}
-	info, err := s.root.Lstat(name)
-	if err != nil {
-		return Info{}, err
-	}
-	return physicalInfo(info)
+	err = s.walk(name, false, func(_ *os.Root, _ string, info fs.FileInfo) (err error) {
+		out, err = physicalInfo(info)
+		return err
+	})
+	return out, err
 }
 
 // OpenDir opens a directory for bounded discovery without following symlinks.
@@ -48,21 +45,18 @@ func (s *OS) OpenDir(ctx context.Context, name string) (Dir, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := s.checkPath(name, false); err != nil {
-		return nil, err
-	}
-	info, err := s.root.Lstat(name)
+	var file *os.File
+	err := s.walk(name, false, func(dir *os.Root, base string, info fs.FileInfo) (err error) {
+		if !info.IsDir() {
+			return pathError("opendir", name, syscall.ENOTDIR)
+		}
+		file, err = dir.Open(base)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	if !info.IsDir() {
-		return nil, pathError("opendir", name, syscall.ENOTDIR)
-	}
-	f, err := s.root.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	return &osDir{backend: s, file: f}, nil
+	return &osDir{backend: s, file: file}, nil
 }
 
 // Names lists a directory by name only. Unlike ReadDir it takes one with special files, such as
@@ -192,29 +186,63 @@ func (d *osDir) Close() error {
 	return d.file.Close()
 }
 
-// checkPath rejects every symlink component, including links whose targets are
-// inside the root. The namespace lock protects the check/use sequence only from
-// this backend; admission must establish exclusive ownership of the tree.
+// checkPath is walk for a caller that goes on with the whole name.
 func (s *OS) checkPath(name string, missingFinal bool) error {
+	return s.walk(name, missingFinal, func(*os.Root, string, fs.FileInfo) error { return nil })
+}
+
+// walk rejects every symlink component, including links whose targets are
+// inside the root, and then calls do with the directory that name is in and with what it is
+// there: nil if it is missing and may be. The namespace lock protects the
+// check/use sequence only from this backend; admission must establish
+// exclusive ownership of the tree.
+//
+// It goes down once: each component is looked up in its parent, which was
+// checked and is open. No directory stays open behind the call, so each call answers from the path as
+// it is now (docs/spec/Local-io.md, "Cost of the path walk").
+func (s *OS) walk(name string, missingFinal bool, do func(dir *os.Root, base string, info fs.FileInfo) error) error {
 	if err := validName(name); err != nil {
 		return err
 	}
+	dir := s.root
+	defer func() {
+		if dir != s.root {
+			_ = dir.Close()
+		}
+	}()
 	components := strings.Split(name, "/")
-	for i := range components {
-		current := strings.Join(components[:i+1], "/")
-		info, err := s.root.Lstat(current)
+	for i, base := range components {
+		current, last := func() string { return strings.Join(components[:i+1], "/") }, i == len(components)-1
+		info, err := dir.Lstat(base)
+		switch {
+		case err != nil && missingFinal && last && errors.Is(err, fs.ErrNotExist):
+			info = nil
+		case err != nil:
+			return underName(err, current())
+		case info.Mode()&fs.ModeSymlink != 0:
+			return pathError("nofollow", current(), syscall.ELOOP)
+		case !info.IsDir() && (!info.Mode().IsRegular() || !last):
+			return pathError("type", current(), syscall.EINVAL)
+		}
+		if last {
+			return underName(do(dir, base, info), name)
+		}
+		next, err := dir.OpenRoot(base)
 		if err != nil {
-			if missingFinal && i == len(components)-1 && errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			return err
+			return underName(err, current())
 		}
-		if info.Mode()&fs.ModeSymlink != 0 {
-			return pathError("nofollow", current, syscall.ELOOP)
+		if dir != s.root {
+			_ = dir.Close()
 		}
-		if !info.IsDir() && (!info.Mode().IsRegular() || i < len(components)-1) {
-			return pathError("type", current, syscall.EINVAL)
-		}
+		dir = next
 	}
 	return nil
+}
+
+// underName gives an error that names a file in its directory the name below the root.
+func underName(err error, name string) error {
+	if e, ok := err.(*fs.PathError); ok { //nolint:errorlint // a wrapped one is not of a call in the directory
+		return pathError(e.Op, name, e.Err)
+	}
+	return err
 }

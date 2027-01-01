@@ -43,9 +43,11 @@ func TestSuccessorViewNeedsTheSettingOfTheOldAuthority(t *testing.T) {
 			if _, err := nextview.Build(t.Context(), in); !errors.Is(err, nextview.ErrSettingDiffers) || !strings.Contains(err.Error(), "all_origin_nameless_end") {
 				t.Errorf("%s, with the other key: %v", what, err)
 			}
-			in.NamelessEnd, in.Old.ManifestSHA256 = on, record.RunsManifest()
-			if _, err := nextview.Build(t.Context(), in); !errors.Is(err, nextview.ErrTransactions) {
-				t.Errorf("%s, of an authority with transactions: %v", what, err)
+			for _, runs := range []record.Hash{record.RunsManifest(), record.RunsNamelessManifest()} {
+				in.NamelessEnd, in.Old.ManifestSHA256 = on, runs
+				if _, err := nextview.Build(t.Context(), in); !errors.Is(err, nextview.ErrTransactions) {
+					t.Errorf("%s, of an authority with transactions: %v", what, err)
+				}
 			}
 		}
 		silent, says := w.authority, func(b bool) *bool { return &b }

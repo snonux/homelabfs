@@ -1,6 +1,9 @@
 package record
 
-import "crypto/sha256"
+import (
+	"crypto/sha256"
+	"slices"
+)
 
 // What an authority says of the settings that its history was made with (task ad5, T7;
 // docs/spec/Takeover/18-building-the-controller.md, "The view of a successor"). It stands in
@@ -29,29 +32,45 @@ func SettingsManifest(namelessEnd bool) Hash {
 	return settingsManifests[0]
 }
 
-var runsManifest = Hash(sha256.Sum256([]byte("HOMELABFS-CLOSURE-SETTINGS/1\x00all_origin_nameless_end=false\ntransactions=true\n")))
+func manifestOfRuns(namelessEnd bool) Hash {
+	text := "HOMELABFS-CLOSURE-SETTINGS/1\x00all_origin_nameless_end=false\ntransactions=true\n"
+	if namelessEnd {
+		text = "HOMELABFS-CLOSURE-SETTINGS/1\x00all_origin_nameless_end=true\ntransactions=true\n"
+	}
+	return sha256.Sum256([]byte(text))
+}
 
-// RunsManifest is the ManifestSHA256 of an authority whose nodes may run transactions. They refuse all_origin_nameless_end, so
-// there is one value and not two (docs/spec/Transactions/16-the-takeover-of-a-daemon.md, item 2).
-func RunsManifest() Hash { return runsManifest }
+var runsManifests = [2]Hash{manifestOfRuns(false), manifestOfRuns(true)}
+
+// RunsManifest is the ManifestSHA256 of an authority whose nodes may run transactions, without all_origin_nameless_end.
+func RunsManifest() Hash { return runsManifests[0] }
+
+// RunsNamelessManifest is that of one whose nodes may run transactions and whose files end with their last name
+// (docs/spec/Transactions/22-removed-files.md).
+func RunsNamelessManifest() Hash { return runsManifests[1] }
 
 // Runs reports whether a says that its nodes may run transactions. Not known is no "no", as with NamelessEnd.
 func (a NormalAuthority) Runs() (on, known bool) {
 	_, known = a.NamelessEnd()
-	return a.ManifestSHA256 == runsManifest, known
+	return slices.Contains(runsManifests[:], a.ManifestSHA256), known
 }
 
 // NamelessEnd is the setting of all_origin_nameless_end that a says its history is made
 // with. Not known is no "off": whoever repeats writes of a must not guess it.
 func (a NormalAuthority) NamelessEnd() (on, known bool) {
 	switch a.ManifestSHA256 {
-	case settingsManifests[0], runsManifest:
+	case settingsManifests[0], runsManifests[0]:
 		return false, true
-	case settingsManifests[1]:
+	case settingsManifests[1], runsManifests[1]:
 		return true, true
 	}
 	return false, false
 }
+
+// NamesObjects reports whether a says both, and then a new object has the ID of the operation that makes it. No start has
+// the IDs of the objects that ended, but each has all operations. So an operation that never comes again keeps the ID of
+// its object from coming again too.
+func (a NormalAuthority) NamesObjects() bool { return a.ManifestSHA256 == runsManifests[1] }
 
 // KeepsSettings reports whether next says of the settings what old says. A successor that
 // says something else, or nothing any more, would have the next recovery repeat the history

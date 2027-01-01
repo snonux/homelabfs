@@ -194,6 +194,7 @@ type firstTerms struct {
 	volume, promise string
 	port            uint64
 	nfsLab, large   bool
+	labPartner      bool
 	retires         bool
 	namelessEnd     bool // the authority says it for all three (record.SettingsManifest)
 	takeover, gate  bool
@@ -202,7 +203,7 @@ type firstTerms struct {
 }
 
 func firstTermsOf(c Config) firstTerms {
-	return firstTerms{volume: c.VolumeID, promise: c.AllOriginPromiseGeneration, port: uint64(c.AllOriginPort), nfsLab: c.AllOriginNFSLab, large: c.AllOriginNFSLabLarge, retires: c.AllOriginRetirement, namelessEnd: c.AllOriginNamelessEnd, takeover: c.AllOriginTakeover, gate: c.AllOriginEtcdGate, restored: c.AllOriginRestored, transactions: c.AllOriginTransactions} //nolint:gosec // checkAllOrigin bounds the port
+	return firstTerms{volume: c.VolumeID, promise: c.AllOriginPromiseGeneration, port: uint64(c.AllOriginPort), nfsLab: c.AllOriginNFSLab, large: c.AllOriginNFSLabLarge, labPartner: c.AllOriginNFSLabPartner, retires: c.AllOriginRetirement, namelessEnd: c.AllOriginNamelessEnd, takeover: c.AllOriginTakeover, gate: c.AllOriginEtcdGate, restored: c.AllOriginRestored, transactions: c.AllOriginTransactions} //nolint:gosec // checkAllOrigin bounds the port
 }
 
 func (t firstTerms) agree(first firstTerms) error {
@@ -211,6 +212,9 @@ func (t firstTerms) agree(first firstTerms) error {
 	}
 	if t.large != first.large {
 		return errors.New("authority-first needs all_origin_nfs_lab_large on every node or on none")
+	}
+	if t.labPartner != first.labPartner {
+		return errors.New("authority-first needs all_origin_nfs_lab_partner on every node or on none")
 	}
 	if t.retires != first.retires || t.namelessEnd != first.namelessEnd {
 		return errors.New("authority-first needs all_origin_retirement and all_origin_nameless_end each on every node or on none")
@@ -371,6 +375,9 @@ func newFirstAuthority(c Config, m cluster.Config, launches [3]record.Launch) (r
 		Volumes: []record.NormalVolume{{Volume: volume, Epoch: 1, Replicas: ids}}}
 	if c.AllOriginTransactions {
 		a.ManifestSHA256 = record.RunsManifest()
+		if c.AllOriginNamelessEnd {
+			a.ManifestSHA256 = record.RunsNamelessManifest()
+		}
 	}
 	for _, dst := range []*fsapi.UUID{&a.Registry, &a.Closure, &a.Volumes[0].Generation, &a.Volumes[0].Configuration} {
 		id, err := freshID()

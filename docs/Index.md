@@ -25,6 +25,7 @@
 - [docs/Deployment-readiness.md](Deployment-readiness.md) (M): Steps before real use; canary prerequisites.
 - [docs/Deployment-tests.md](Deployment-tests.md) (S): Guest-path and Kubernetes lifecycle compatibility tests.
 - [docs/Packaging-and-rollout.md](Packaging-and-rollout.md) (M): Building once and distributing kernel, module and daemon artifacts.
+- [docs/Upgrade.md](Upgrade.md) (S): Upgrade three nodes one after the other under clients, with one takeover.
 - [docs/Live-smoke-tests.md](Live-smoke-tests.md) (M): Stage 2: live end-to-end smoke tests from real Rocky guests.
 
 ## Understand: design
@@ -44,6 +45,7 @@
 - [docs/design/Restart-after-kill.md](design/Restart-after-kill.md) (M): Design (mc5, off): the guest waits, gets no IO, after a kill of its daemon.
 - [docs/design/Core-client-io.md](design/Core-client-io.md) (M): Distributed client reads and writes, M1 plan, refusals and remaining work (9d5).
 - [docs/design/Lab-mount.md](design/Lab-mount.md) (M): A shared volume mounted by a kernel at A and C (9d5, off): key, caches, limits.
+- [docs/design/Lab-mount-without-C.md](design/Lab-mount-without-C.md) (S): B serves too; A goes on without C (9d5, off).
 - [docs/design/Core-client-ledger.md](design/Core-client-ledger.md) (S): 9d5 slice 6c3 (built, off): A's permanent ledger of operation IDs and objects, its cost, what the next authority takes over; links, largest write.
 - [docs/design/Core-client-release.md](design/Core-client-release.md) (M): 9d5 slice 6c2 (built, off): when A's memory role forgets a published slot, and what it still answers about it.
 - [docs/design/Core-client-retirement.md](design/Core-client-retirement.md) (M): Design (9d5, slice 6c): how A frees finished mutations: proof, late frames, ID ledger, checkpoints, limits, sub-slices.
@@ -71,7 +73,7 @@
 - [docs/spec/Static-cluster.md](spec/Static-cluster.md) (M): Static cluster membership and durable node lifetimes.
 - [docs/spec/Preferred-owner.md](spec/Preferred-owner.md) (S): Periodic preferred ownership and cooperative handoff. [2 parts](spec/Preferred-owner/), M.
 - [docs/spec/Preferred-owner-W6-wiring.md](spec/Preferred-owner-W6-wiring.md) (M): W6 placement request counters at frontend admission (off by default) and the remaining handoff slices.
-- [docs/spec/Transactions.md](spec/Transactions.md) (S): Cross-volume transactions. [21 parts](spec/Transactions/), S to M.
+- [docs/spec/Transactions.md](spec/Transactions.md) (S): Cross-volume transactions. [23 parts](spec/Transactions/), S to M.
 - [docs/spec/Volumes.md](spec/Volumes.md) (M): Volumes and replication-group boundaries.
 - [docs/spec/Public-claims.md](spec/Public-claims.md) (M): Ordinary public bindings and the durable claim ledger.
 - [docs/spec/Logical-views.md](spec/Logical-views.md) (S): Bounded committed owner RAM views.
@@ -178,7 +180,7 @@
 ## History: do not load unless needed
 Frozen or superseded, one line per folder. Open a file only when a task names it.
 - [docs/todo-notes/](todo-notes/) (56 files): Notes of each task; `docs/Status-log.md`: README status entries. (`CLAUDE.md` points to `AGENTS.md`.)
-- [docs/](./) (55 files): Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing, NFS5 daemon keys and `nfs-serve`, NFS6 Linux mount profile, NFS12 open-handle cache (tasks 455 to 955, h55). The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat). In `docs/reviews/`: reports of reviews.
+- [docs/](./) (58 files): Results of the first NFS slices: NFS1 front end, NFS2 names and attributes, NFS3 commit before reply, NFS4 handles and fencing, NFS5 daemon keys and `nfs-serve`, NFS6 Linux mount profile, NFS12 open-handle cache (tasks 455 to 955, h55). The PoC of the 9p era: its runbook, the f3 and Rocky findings, and FUSE with the first benchmarks; and how the lab on f3 was set up (done, do not repeat). In `docs/reviews/`: reports of reviews.
 - [docs/lab/results/](lab/results/) (201 files): Lab run records and fill reviews dated up to 20261217 (9p and zq3 era), NFS7 r1 to r8, old-workspaces r1 to r4, restart r2 and K2, fence r2, guest gate r9 (76 of 76), S01 in VMs; later runs are live.
 - [docs/lab/](lab/) (32 files): 9p and zq3 lab analyses, plans and run sheets (the files there on 2026-12-17), and the NFS7 fixes after r2, r3 and r5 and of Rocky's LAN name (`NFS7-lan-pin.md`).
 - [docs/spec/](spec/) (14 files): Specs of the removed retained-9p bridge (`Retained-9p-*.md`) and, in `docs/design/`, design notes (et4, hh4, s64, vj4, vv4, xf4, the plan of S4).

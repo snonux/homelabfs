@@ -18,12 +18,12 @@ import (
 )
 
 // newTxnMountLab is newMountLab with transactions.
-func newTxnMountLab(t *testing.T, mute, deaf *atomic.Bool, do labSteps) *txnLab {
+func newTxnMountLab(t *testing.T, nameless bool, mute, deaf *atomic.Bool, do labSteps) *txnLab {
 	t.Helper()
 	before := labTransactions
 	labTransactions = true
 	t.Cleanup(func() { labTransactions = before })
-	l := newMountLabWith(t, false, mute, deaf, do)
+	l := newMountLabWith(t, nameless, mute, deaf, do)
 	x := &txnCluster{catchUpCluster: l.catchUpCluster, session: txnSession}
 	x.waitsLonger()
 	x.register()
@@ -48,7 +48,7 @@ func TestAMountWithTransactionsGoesOnOverATakeover(t *testing.T) {
 	for _, way := range []string{"mute", "deaf"} {
 		t.Run(way, func(t *testing.T) {
 			var mute, deaf atomic.Bool
-			l := newTxnMountLab(t, &mute, &deaf, labSteps{})
+			l := newTxnMountLab(t, way == "deaf", &mute, &deaf, labSteps{})
 			one, two, kept := l.mountAt(2, "one"), l.mountAt(2, "two"), l.mountAt(2, "kept")
 			file := kept.makes("moved0", "of before")
 			stop := make(chan struct{})
@@ -103,7 +103,7 @@ func TestAMountWithTransactionsGoesOnOverATakeover(t *testing.T) {
 func TestAnAnswerFromTheHistoryBehindATakeover(t *testing.T) {
 	mark := filepath.Join(t.TempDir(), "cut")
 	var over atomic.Bool
-	l := newTxnMountLab(t, &atomic.Bool{}, &atomic.Bool{}, labSteps{first: func(m int, below transport.Network) transport.Network {
+	l := newTxnMountLab(t, false, &atomic.Bool{}, &atomic.Bool{}, labSteps{first: func(m int, below transport.Network) transport.Network {
 		if m == 2 {
 			return lateNet{cutNet{below, mark}, mark, &over}
 		}

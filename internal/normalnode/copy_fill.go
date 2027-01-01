@@ -270,7 +270,7 @@ func (c *CatchUp) ingestOwn(ctx context.Context, generation uint64, frame []byte
 	if c.round == nil || c.round.receiver == nil || c.round.generation != generation {
 		return receiver.Reply{}, fmt.Errorf("%w: no receiver of this install runs", ErrNotReady)
 	}
-	return c.round.receiver.Ingest(context.WithoutCancel(ctx), c.self.Node, frame)
+	return c.ingestLate(context.WithoutCancel(ctx), c.round, c.self.Node, frame)
 }
 
 // fill brings the own copy of s.Stream to s.Through, or leaves it as it is if a frame between

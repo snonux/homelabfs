@@ -13,9 +13,9 @@
 #      cluster.json, with a journal of a later format, and for another volume. Each start has to
 #      be refused for just that, and must change nothing in the copy.
 #
-# What it does not show: an upgrade without a stop. A second lifetime of a node needs a new
-# authority on all today, so every step stops all three daemons cleanly. No client reads or writes,
-# and the journals are synthetic. It is no lab run and no PASS of M03.
+# What it does not show: an upgrade without a full stop. Every step stops all three daemons cleanly and
+# gives them a new authority. No client reads or writes, and the journals are synthetic. With clients,
+# and one daemon after the other: TestLabUpgradeThreeVMs in takeover.sh (docs/Upgrade.md). It is no lab run and no PASS of M03.
 #
 # VMs, files, lock and exit codes are those of native-suite.sh, which this sources.
 set -euo pipefail

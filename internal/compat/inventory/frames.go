@@ -235,7 +235,12 @@ func classifyOriginFile(root fs.FS, p string, rel []string, r Reader) (Finding, 
 	if err != nil {
 		return f, err
 	}
+	aside := len(rel) > 0 && (rel[0] == "torn-evidence" || rel[0] == "divergent-evidence")
 	switch {
+	// Empty, cut or damaged, which is why it is there. Of divergent-evidence only the names are used. A torn end is read again for a
+	// takeover report (receiver.BegunAside), so what begins as a frame goes on to the rule below, which looks at its major.
+	case r.TakesCutEnd && aside && r.Caps.Has(Normal3) && (rel[0] == "divergent-evidence" || strings.HasSuffix(p, ".json") || len(head) < 8 && cutMark(head) || bytes.HasPrefix(head, []byte("HFSNSEAL"))):
+		f.Surface, f.Family, f.Outcome, f.Detail = SurfaceNormal3Evidence, compat.FamilyNormal, compat.OutcomeSupported, "set aside"
 	// Torn tails kept as evidence: everything under torn-evidence/ (segment
 	// recovery), and the .partial torn final frame the divergent-suffix
 	// quarantine moves unchanged under divergent-evidence/
@@ -251,12 +256,14 @@ func classifyOriginFile(root fs.FS, p string, rel []string, r Reader) (Finding, 
 	case len(head) >= 8 && privateMagics[string(head[:8])]:
 		classifyPrivate(&f, head[:8], r.Caps)
 		return f, nil
+	case r.TakesCutEnd && len(head) < 8 && cutMark(head):
+		cutEnd(&f)
 	default:
 		corrupt(&f, "unknown file under origin-v3")
 		return f, nil
 	}
 	// origin-v3/<cluster>/<volume>/...; evidence trees insert one component.
-	if len(rel) > 0 && (rel[0] == "torn-evidence" || rel[0] == "divergent-evidence") {
+	if aside {
 		rel = rel[1:]
 	}
 	if len(rel) > 2 {
@@ -351,6 +358,10 @@ func classifyFrameFile(root fs.FS, f *Finding, want compat.Family, reader Reader
 	for {
 		frame, rerr := nextFrame(in)
 		if rerr == io.EOF && frames == 0 {
+			if reader.TakesCutEnd && want == compat.FamilyNormal {
+				cutEnd(f)
+				return nil
+			}
 			corrupt(f, "empty segment file")
 			return nil
 		}
@@ -362,6 +373,11 @@ func classifyFrameFile(root fs.FS, f *Finding, want compat.Family, reader Reader
 		if rerr != nil {
 			if !isFormatError(rerr) {
 				return rerr
+			}
+			var fe *formatError
+			if errors.As(rerr, &fe) && fe.cut && frames == 0 && reader.TakesCutEnd && want == compat.FamilyNormal && cutNormal(fe.head) {
+				cutEnd(f)
+				return nil
 			}
 			corrupt(f, fmt.Sprintf("frame %d: %v", frames, rerr))
 			return nil
@@ -404,7 +420,31 @@ func acceptFrame(f *Finding, frame []byte, index int, want compat.Family, reader
 	return true
 }
 
-type formatError struct{ msg string }
+// cutNormal reports whether head is the beginning of a normal frame of this build's major, as far as it goes.
+func cutNormal(head []byte) bool {
+	n := min(len(head), len(normalMagic))
+	return string(head[:n]) == normalMagic[:n] && (len(head) < 10 || binary.BigEndian.Uint16(head[8:]) == record.NormalMajor)
+}
+
+// cutMark reports whether head is the beginning of a mark that a file of a stream can have, or nothing at all.
+func cutMark(head []byte) bool {
+	for mark := range privateMagics {
+		if strings.HasPrefix(mark, string(head)) {
+			return true
+		}
+	}
+	return cutNormal(head)
+}
+
+func cutEnd(f *Finding) {
+	f.Family, f.Outcome, f.Detail = compat.FamilyNormal, compat.OutcomeSupported, "it ends within its frame; its owner decides about it"
+}
+
+type formatError struct {
+	msg  string
+	cut  bool   // the file ends within a frame
+	head []byte // what is there of its first bytes
+}
 
 func (e *formatError) Error() string { return e.msg }
 
@@ -422,7 +462,7 @@ func nextFrame(in io.Reader) ([]byte, error) {
 		return nil, io.EOF
 	}
 	if err == io.ErrUnexpectedEOF {
-		return nil, &formatError{fmt.Sprintf("torn after %d bytes", n)}
+		return nil, &formatError{msg: fmt.Sprintf("torn after %d bytes", n), cut: true, head: prefix[:n]}
 	}
 	if err != nil {
 		return nil, err
@@ -434,16 +474,16 @@ func nextFrame(in io.Reader) ([]byte, error) {
 	case normalMagic:
 		total = uint64(binary.BigEndian.Uint32(prefix[16:]))
 	default:
-		return nil, &formatError{fmt.Sprintf("unknown frame magic %q", prefix[:8])}
+		return nil, &formatError{msg: fmt.Sprintf("unknown frame magic %q", prefix[:8])}
 	}
 	if total < prefixBytes+4 || total > record.MaxFrame {
-		return nil, &formatError{fmt.Sprintf("frame length %d", total)}
+		return nil, &formatError{msg: fmt.Sprintf("frame length %d", total)}
 	}
 	frame := make([]byte, total)
 	copy(frame, prefix)
 	if _, err := io.ReadFull(in, frame[prefixBytes:]); err != nil {
 		if err == io.EOF || err == io.ErrUnexpectedEOF {
-			return nil, &formatError{"torn frame"}
+			return nil, &formatError{msg: "torn frame", cut: true, head: prefix}
 		}
 		return nil, err
 	}

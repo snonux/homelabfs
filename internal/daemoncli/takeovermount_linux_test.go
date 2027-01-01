@@ -241,7 +241,10 @@ func newMountLabWith(t *testing.T, nameless bool, mute, deaf *atomic.Bool, do la
 	t.Cleanup(func() { testNFSLoopback, testNFSUnreservedPorts = false, false })
 	return newWholeLabBetween(t, func(m int, c *Config) {
 		withLabMount(c, "127.0.0.1:"+itoa(testport.Reserve(t)))
-		c.AllOriginNFSLabTakeover, c.AllOriginNamelessEnd = true, nameless && !labTransactions
+		c.AllOriginNFSLabTakeover, c.AllOriginNamelessEnd = true, nameless
+		if do.set != nil {
+			do.set(m, c)
+		}
 		if err := os.RemoveAll(filepath.Join(c.ControlDir, "normal-journal")); err != nil { // of the fixture (born)
 			t.Fatal(err)
 		}

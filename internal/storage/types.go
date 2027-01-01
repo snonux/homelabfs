@@ -228,8 +228,8 @@ type Image struct {
 	// image of a logical view may have one (floored.go).
 	ReceiptFloor uint64
 	// NamelessEnd says that an object ends with its last name and that a removed name leaves
-	// no trace (nameless.go). Only an image of a logical view may say so. No catalog has it:
-	// whoever writes such an image must say it beside the catalog.
+	// no trace (nameless.go). Only an image of a logical view may say so. Only a catalog of
+	// EncodeMarked has it: whoever writes such an image in another way must say it beside the catalog.
 	NamelessEnd bool
 }
 

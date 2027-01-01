@@ -12,8 +12,8 @@ Status: 2026-12-31. Built (item 9), off by default: `all_origin_takeover` beside
    digests stay as they are. Under an authority with transactions a node makes its choice with `origintxn.Recover` alone. So one reader decides, and never two that
    have to come to the same.
 
-2. **The authority says it.** `ManifestSHA256` gets one more fixed value: with transactions (and so without `all_origin_nameless_end`, which
-   transactions refuse). A node whose own setting is another one refuses the takeover before anything is closed. No authority that exists changes.
+2. **The authority says it.** `ManifestSHA256` gets one more fixed value: with transactions and without `all_origin_nameless_end`; since 2027-01-01
+   a second one with both ([part 22](22-removed-files.md)). A node whose own setting is another one refuses the takeover before anything is closed. No authority that exists changes.
 
 3. **What only B's memory has.** A answers for its own work, and each transaction is that, once B accepted it. B keeps what it accepted in RAM, so without A's disk nobody else has it.
    So a B that lives writes it into its own journal *before* its report (`S1`): each frame of its seal (`KeptPartners.Seal`) in one record of kind 34 (`record.PartnerKept`), in the order of their digests, and

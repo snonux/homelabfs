@@ -95,6 +95,7 @@ type Authorizer struct {
 	frontend      bool
 	boundFrontend record.Launch
 	goesOn        bool // AdmitLabTakeover
+	partnerToo    bool // AdmitLabPartner
 	// placement admits outgoing PlacementSummary and all PlacementAck frames
 	// (W6, q15); false by default.
 	placement bool

@@ -168,8 +168,8 @@ func (r *nodeReport) framesOf(ctx context.Context, s planStream, out *reportDisk
 	if err != nil {
 		return j, err
 	}
-	_, err = s.src.EachBack(ctx, func(raw []byte, ref record.NormalRef) (bool, error) {
-		if !segment.RecoveryKind(ref.Kind) { // a report must not keep its own repeat away, nor another one that is kept
+	err = r.eachBack(ctx, s, func(raw []byte, kind uint16) (bool, error) {
+		if !segment.RecoveryKind(kind) { // a report must not keep its own repeat away, nor another one that is kept
 			if out.left -= record.WorkOf(raw); out.left < 0 {
 				return false, fmt.Errorf("%w: more than %d bytes of work, each frame with 1 KiB more", survey.ErrTooLarge, r.mostWork())
 			}
