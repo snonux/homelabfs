@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -89,6 +90,9 @@ func (r *nodeReport) forward(ctx context.Context, frames [][]byte) (Forwarded, e
 type reportMemory struct {
 	synced map[string]bool
 	look   *reportLook // nil: none, or a write did not end well
+	disk   *reportKept // nil: none
+	asked  time.Time   // when the last ask ended
+	idle   *time.Timer // nil: nobody asked; see letsGo
 
 	parts    transfers
 	choice   *keptChoice                                   // nil: none

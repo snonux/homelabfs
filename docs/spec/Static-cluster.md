@@ -269,6 +269,15 @@ that is A, nobody gets ready; if it is B, A grants no write. If it is C, the
 three form: the authority names no launch of C, and C's new launch looks at
 its disk for earlier data before it installs. With `all_origin_nfs_lab` no node starts twice.
 
+### A fourth node
+
+`--d CONFIG_D` (or `--d FILE_D`) adds a node that takes writes and keeps no copy of the
+volume ([A fourth node](../design/Fourth-node.md)). The registry has to have four nodes then,
+and the steps above are done on four hosts. Each identity file says by its format (3) that it
+is of such a registry, so three of them alone are refused. For trials only: `--ordered`, a
+mount, a takeover, transactions, retirement and checkpoints are refused beside it, and no node
+can start a second time.
+
 ### The first authority of an ordered formation
 
 The daemons of an [ordered first launch](Replication-protocol-W1-config.md#ordered-first-launch) need

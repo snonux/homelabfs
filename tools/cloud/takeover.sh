@@ -19,6 +19,9 @@
 #   tools/cloud/vm.sh make freebsd n3 2403; tools/cloud/vm.sh start n3; tools/cloud/vm.sh stop n3; tools/cloud/vm.sh start r0
 #   cd internal; MEM=1536 TB=256 HFS_BUNDLE_VM=n3 HFS_M1_VMS="n0 n1 n2 r0" go test -count=1 -timeout 180m -v -run TestLabRecoveryBundleVMs ./daemoncli
 #
+# HFS_TAKEOVER_WRITES=600 confirms that many writes before A is lost (TestLabTakeoverThreeVMs, and each test that begins like it), to see
+# how the length of a takeover grows with them; takeover_times.py reads it out of the log.
+#
 # Files as in vm.sh: HFS_VMS. MEM and TB as in vm.sh, here 2048 and 256: about 9 GB of memory.
 # Exit 0 only if all passed; a skip is no pass.
 set -euo pipefail

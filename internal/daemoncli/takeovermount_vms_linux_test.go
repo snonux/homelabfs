@@ -51,7 +51,13 @@ print("ALL", n, flush=True)
 // rounds are the times that the rounds of the Linux client took so far, and whether its program has ended well.
 func (x *takeoverVMs) rounds() (took []float64, all bool) {
 	x.t.Helper()
-	out := string(x.on(3, nil, "cat "+x.dir+"/rounds"))
+	return x.roundsIn("rounds")
+}
+
+// roundsIn is rounds of the program that writes into that file.
+func (x *takeoverVMs) roundsIn(file string) (took []float64, all bool) {
+	x.t.Helper()
+	out := string(x.on(3, nil, "cat "+x.dir+"/"+file))
 	for line := range strings.Lines(out) {
 		f := strings.Fields(line)
 		switch {

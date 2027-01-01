@@ -90,6 +90,7 @@ type planDisk struct {
 	closed        bool                   // and a promise of this node closed the authority
 	busy          bool                   // or as another look still runs: this one did not begin
 	room          error                  // why there is no room for one more file of a successor
+	authorities   int                    // that this disk has, 0 if nothing counted them
 	spaces        []spaceAt              // what is free, and what the bound of needs is made of beside the streams
 	other         *record.FactsSpace     // what the other node of the pair has; only a plan asks it
 	otherErr      error                  // why it did not say it
@@ -205,6 +206,7 @@ func (n *Node) planDiskFrom(ctx context.Context, a record.NormalAuthority, hash 
 	d = n.planMemory(hash)
 	d.kept, d.authority, d.hash = kept, a, hash
 	defer func() { d.kept = nil }()
+	defer kept.looks.LetGo()
 	d.stopped = n.stoppedUnder(hash)
 	d.closed = d.stopped && n.promises != nil && errors.Is(n.promises.Shut(a), promise.ErrClosed)
 	if c == nil {
@@ -378,7 +380,12 @@ func (d *planDisk) read(ctx context.Context, s *planStream, hash record.Hash, sl
 		return
 	}
 	k := d.kept.of(s)
-	err := k.read(ctx, s, slotOnly, d.kept.clock(), func(raw []byte, f record.NamedFrame) (frameFacts, error) { return d.factsOf(s, raw, f, hash) })
+	err := k.read(ctx, s, slotOnly, d.kept.clock(), func(raw []byte, f record.NamedFrame) (frameFacts, error) {
+		if d.kept.most > 0 {
+			d.kept.keeps(k, f.Ref, raw)
+		}
+		return d.factsOf(s, raw, f, hash)
+	})
 	k.tell(s)
 	k.settle()
 	switch {

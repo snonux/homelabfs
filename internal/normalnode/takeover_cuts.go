@@ -177,7 +177,9 @@ func (d *planDisk) holdCuts() {
 func (k *planKept) about(cuts []record.TornTail) {
 	if !slices.Equal(k.cuts, cuts) {
 		k.cuts = slices.Clone(cuts)
-		clear(k.streams)
+		for stream := range k.streams {
+			k.drops(stream)
+		}
 	}
 }
 

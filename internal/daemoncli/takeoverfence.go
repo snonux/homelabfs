@@ -86,6 +86,7 @@ func (s *replicationServe) openTakeoverFence(ctx context.Context, c Config) (_ *
 		return nil, err
 	}
 	f := &takeoverFence{}
+	f.node.Dir = dir
 	if f.node.Allowlist, err = approvals.ReadPrivate(filepath.Join(dir, fenceAllowlist), maxAllowlist); err != nil {
 		return nil, named(fenceDirField, err)
 	}

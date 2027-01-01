@@ -83,7 +83,7 @@ func oneFormation(id, first string) error {
 func gateNote(ctx context.Context, o firstArgs) (string, error) {
 	var t firstTerms
 	if o.identities {
-		x, err := readFirstIdentity(o.nodes[0], o.ordered)
+		x, err := readFirstIdentity(o.nodes[0], o.ordered, len(o.nodes))
 		if err != nil {
 			return "", err
 		}
@@ -136,10 +136,14 @@ func checkRegistered(ctx context.Context, c Config, a record.NormalAuthority) (r
 }
 
 // firstFormat is the format of an identity file. A node writes format 2 for an ordered
-// formation, so neither kind is taken for the other, nor by a build that knows only one.
-func firstFormat(ordered bool) uint64 {
-	if ordered {
+// formation, so neither kind is taken for the other, nor by a build that knows only one. Format 3 is format 1 of a node whose
+// registry has four nodes: without it three such files would pass for all of a registry.
+func firstFormat(ordered bool, nodes int) uint64 {
+	switch {
+	case ordered:
 		return 2
+	case nodes == 4:
+		return 3
 	}
 	return 1
 }
@@ -151,6 +155,7 @@ type firstNode struct {
 	firstIdentity
 	takeover, gate bool
 	restored       bool
+	labPartner     bool   // format 1 has no place for it, and needs none: it goes only with a takeover or with transactions
 	transactions   bool   // format 1 has no place for it either, and its writer refuses the key
 	formation      string // empty in format 1, which is for no ordered formation
 }
@@ -166,6 +171,7 @@ type orderedIdentity struct {
 	Port        uint64 `json:"replication_port"`
 	NFSLab      bool   `json:"all_origin_nfs_lab"`
 	Large       bool   `json:"all_origin_nfs_lab_large"`
+	LabPartner  bool   `json:"all_origin_nfs_lab_partner"`
 	Retires     bool   `json:"all_origin_retirement"`
 	NamelessEnd bool   `json:"all_origin_nameless_end"`
 	Takeover    bool   `json:"all_origin_takeover"`
@@ -179,14 +185,14 @@ type orderedIdentity struct {
 
 // file is what is written.
 func (x firstNode) file() any {
-	if x.Version == firstFormat(false) {
+	if x.Version != firstFormat(true, 3) {
 		return x.firstIdentity
 	}
 	return orderedIdentity{Version: x.Version, Cluster: x.Cluster, Revision: x.Revision, Registry: x.Registry, Volume: x.Volume, Promise: x.Promise, Port: x.Port,
-		NFSLab: x.NFSLab, Large: x.Large, Retires: x.Retires, NamelessEnd: x.Ends, Takeover: x.takeover, Gate: x.gate, Restored: x.restored, Transacts: x.transactions, Formation: x.formation, Node: x.Node, Incarnation: x.Incarnation}
+		NFSLab: x.NFSLab, Large: x.Large, LabPartner: x.labPartner, Retires: x.Retires, NamelessEnd: x.Ends, Takeover: x.takeover, Gate: x.gate, Restored: x.restored, Transacts: x.transactions, Formation: x.formation, Node: x.Node, Incarnation: x.Incarnation}
 }
 
-func readFirstIdentity(name string, ordered bool) (x firstNode, err error) {
+func readFirstIdentity(name string, ordered bool, nodes int) (x firstNode, err error) {
 	raw, err := readPrivateFile(name)
 	if err != nil {
 		return x, err
@@ -194,8 +200,8 @@ func readFirstIdentity(name string, ordered bool) (x firstNode, err error) {
 	var kind struct {
 		Version uint64 `json:"format_version"`
 	}
-	if want := firstFormat(ordered); json.Unmarshal(raw, &kind) == nil && kind.Version != want {
-		return x, fmt.Errorf("unsupported format %d, need %d: format 1 is written without --ordered, 2 with it", kind.Version, want)
+	if want := firstFormat(ordered, nodes); json.Unmarshal(raw, &kind) == nil && kind.Version != want {
+		return x, fmt.Errorf("unsupported format %d, need %d: format 1 is written without --ordered, 2 with it, 3 by a node of a registry with four nodes", kind.Version, want)
 	}
 	if !ordered {
 		err = cluster.DecodeStrict(raw, &x.firstIdentity)
@@ -203,12 +209,12 @@ func readFirstIdentity(name string, ordered bool) (x firstNode, err error) {
 	}
 	var file orderedIdentity
 	if err := cluster.DecodeStrict(raw, &file); err != nil {
-		return x, fmt.Errorf("format 2, with all_origin_retirement, all_origin_nameless_end, all_origin_takeover, all_origin_etcd_gate, all_origin_restored, all_origin_transactions and formation_id: %w", err)
+		return x, fmt.Errorf("format 2, with all_origin_nfs_lab_partner, all_origin_retirement, all_origin_nameless_end, all_origin_takeover, all_origin_etcd_gate, all_origin_restored, all_origin_transactions and formation_id: %w", err)
 	}
 	if _, err := fsapi.ParseUUID(file.Formation); err != nil {
 		return x, fmt.Errorf("formation_id: %w", err)
 	}
-	x.takeover, x.gate, x.restored, x.transactions, x.formation = file.Takeover, file.Gate, file.Restored, file.Transacts, file.Formation
+	x.labPartner, x.takeover, x.gate, x.restored, x.transactions, x.formation = file.LabPartner, file.Takeover, file.Gate, file.Restored, file.Transacts, file.Formation
 	err = json.Unmarshal(raw, &x.firstIdentity) // the fields that both formats have
 	return x, err
 }

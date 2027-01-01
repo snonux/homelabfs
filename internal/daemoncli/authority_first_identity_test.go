@@ -62,7 +62,7 @@ func TestFirstIdentityInstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := firstAuthority(t.Context(), [3]string{configName(s.configs[0]), configName(s.configs[1]), configName(s.configs[2])}, dst+".local", false)
+	want, err := firstAuthority(t.Context(), []string{configName(s.configs[0]), configName(s.configs[1]), configName(s.configs[2])}, dst+".local", false)
 	if err != nil {
 		t.Fatal(err)
 	}
