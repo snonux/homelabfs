@@ -9,14 +9,16 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 )
 
-// operationIDs gives out the IDs of this node's operations on a volume with transactions: the
+// operationIDs is a row of IDs for operations of this node on a volume with transactions: the
 // same ten bytes for the life of the Replication, and a number that only grows
 // (docs/spec/Transactions/23-no-end-of-the-ledger.md, item 4). So the IDs of one launch follow each
 // other, and whoever must remember them all for good can keep "from a to b".
 //
 // The ten bytes are drawn and not made from the launch: no second Replication, in this process or
 // in one that came back with the same names, can begin the same row again. An ID that was given
-// out is used up, whatever becomes of its request, and no order of arrival follows from it.
+// out is used up, whatever becomes of its request, and no order of arrival follows from it. A
+// machine that goes on from a snapshot of its memory would repeat numbers, as it repeats its launch
+// and its place in the journal: A's ledger has them, and refuses.
 type operationIDs struct {
 	mu     sync.Mutex
 	random io.Reader // nil: crypto/rand. Only tests set it.
