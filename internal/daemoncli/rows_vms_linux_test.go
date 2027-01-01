@@ -46,7 +46,13 @@ func (x *takeoverVMs) rowsAgain(m int) {
 // newRowVMs is the volume of a takeover test with the second client at B and C, ready.
 func newRowVMs(t *testing.T, changes ...func(*takeoverVMs)) *takeoverVMs {
 	t.Helper()
-	x := newTakeoverVMs(t, changes...)
+	return newRowVMsWith(t, withVMTakeover, changes...)
+}
+
+// newRowVMsWith is newRowVMs with other keys.
+func newRowVMsWith(t *testing.T, keys func(*Config, string), changes ...func(*takeoverVMs)) *takeoverVMs {
+	t.Helper()
+	x := newTakeoverVMsWith(t, keys, true, changes...)
 	for _, m := range []int{1, 2} {
 		x.on(m, nil, "touch "+x.client(m)+"/rows")
 	}

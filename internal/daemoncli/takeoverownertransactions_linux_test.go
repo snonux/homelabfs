@@ -76,7 +76,7 @@ func TestAnOwnerWithTransactionsGetsANewPartner(t *testing.T) {
 	l.repeats(1, "one", "three", first)
 	l.repeats(2, "nothing", "elsewhere", none)
 	x.shows(2, "three", "of B")
-	x.shows(2, name, "79")
+	x.shows(2, name, "79 C") // over "of C"
 	name = l.changes(name, 100)
 
 	l.comesBackTo(1, second)
@@ -110,9 +110,9 @@ func TestAnOwnerWithTransactionsGetsANewPartner(t *testing.T) {
 	x.register()
 	l.repeats(1, "one", "three", first)
 	l.repeats(number, name, "of A that stayed", last)
-	x.shows(1, "of A that stayed", "99")
+	x.shows(1, "of A that stayed", "99 C")
 	l.moves("of A that stayed", "at last")
-	x.shows(1, "at last", "99")
+	x.shows(1, "at last", "99 C")
 }
 
 // A mount at C goes on over it, with transactions between its changes. B is lost under them, and no call gets an error or a wrong answer.

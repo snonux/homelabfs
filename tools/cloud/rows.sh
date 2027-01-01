@@ -9,6 +9,7 @@
 #   PartnerStops                                       12 minutes, two volumes one after the other
 #   PartnerRestarts                                    34 minutes, with a whole takeover
 #   NewPartner                                         46 minutes, with two whole takeovers
+#   NewPartnerTransactions                             TIME minutes, the same with transactions on the volume
 #   AllRestart TakeoverRace                            30 and 13 minutes, with a whole takeover each
 #   ThreeVolumes                                       62 minutes, with a whole takeover; 3 GB of memory for each VM
 #                                                      (HFS_ROWS_FULL_SPEED=1: its clients write without a pause)
@@ -21,7 +22,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 readonly VM=tools/cloud/vm.sh
 export MEM=${MEM:-2048} TB=${TB:-256}
-readonly ALL="EtcdAndLinks LostHistory PartnerDies SlowReplica ResyncInterrupted LaggingSuccessor PausedOwner OldOwnerReturns PartnerStops PartnerRestarts NewPartner AllRestart TakeoverRace ThreeVolumes"
+readonly ALL="EtcdAndLinks LostHistory PartnerDies SlowReplica ResyncInterrupted LaggingSuccessor PausedOwner OldOwnerReturns PartnerStops PartnerRestarts NewPartner NewPartnerTransactions AllRestart TakeoverRace ThreeVolumes"
 [ $# -gt 0 ] || read -ra all <<<"$ALL"
 [ $# -gt 0 ] || set -- "${all[@]}"
 [ -z "$(printf '%s\n' "$@" | sort | uniq -d)" ] || { echo "a name is there twice"; exit 2; }
