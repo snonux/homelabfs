@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,7 +52,7 @@ func testSite(t testing.TB) Site {
 	place := func(name string) Place {
 		return Place{Name: name, Login: []string{"/usr/bin/ssh", name}, Dir: "/var/" + name}
 	}
-	s.Keep = &Keep{Sealer: place("sealer"), Store: place("store"), Recovery: Recovery{User: "hfsrec", UID: 1100, Dir: "/var/run/hfsrec", Ask: "/var/ask/hfsrec"}, Without: []Without{{"boot", "a-test-has-none"}}}
+	s.Keep = &Keep{Sealer: place("sealer"), Store: place("store"), Recovery: Recovery{User: "hfsrec", UID: 1100, Dir: "/var/run/hfsrec", Ask: "/var/ask/hfsrec"}}
 	s.Keep.Sealer.Program = "/opt/hfs/homelabfs"
 	for _, role := range []string{"package", "keys", "runbook"} {
 		file := dir + "/" + role + ".txt"
@@ -60,6 +61,9 @@ func testSite(t testing.TB) Site {
 		}
 		sum := sha256.Sum256([]byte(role))
 		s.Keep.Files = append(s.Keep.Files, Paper{role, file, hex.EncodeToString(sum[:])})
+	}
+	for _, role := range []string{"previous", "source", "hosts", "etcd", "fence", "client", "images"} {
+		s.Keep.Without = append(s.Keep.Without, Without{role, "a-test-has-none"})
 	}
 	echo := func(ops ...string) map[string][]string {
 		m := map[string][]string{}
@@ -159,7 +163,14 @@ func (w *world) passes(e Exercise, attempt int) {
 // Run finds the step that the script is of, by its whole text.
 func (w *world) Run(ctx context.Context, machine, script string, in io.Reader, out io.Writer) error {
 	var s Step
-	ask := false
+	ask, input := false, ""
+	if in != nil {
+		b, err := io.ReadAll(in)
+		if err != nil || len(b) == 0 {
+			w.t.Errorf("a script at %s reads nothing: %v", machine, err)
+		}
+		in, input = bytes.NewReader(b), hexOfText(string(b))
+	}
 	w.r.mu.Lock()
 	at := w.r.state.Records[len(w.r.state.Records)-1]
 	now, key := at.Steps, func(s Step) string { return fmt.Sprint(at.Exercise, at.Attempt, s.Name) }
@@ -167,7 +178,7 @@ func (w *world) Run(ctx context.Context, machine, script string, in io.Reader, o
 		if !slices.ContainsFunc(now, func(d Done) bool { return d.Name == x.Name && d.Ended.IsZero() }) {
 			continue
 		}
-		text, _ := fill(x.Script, w.r.state.Values)
+		text, _ := fill(strings.ReplaceAll(x.Script, "${input}", input), w.r.state.Values)
 		look, _ := fill(x.Seen, w.r.state.Values)
 		if x.At == machine && (script == text || script == look) {
 			s, ask = x, script != text
@@ -178,13 +189,6 @@ func (w *world) Run(ctx context.Context, machine, script string, in io.Reader, o
 		w.t.Errorf("a script at %s is of no step of the plan: %s", machine, script)
 		return errors.New("no such step")
 	}
-	if in != nil {
-		if b, err := io.ReadAll(in); err != nil || len(b) == 0 {
-			w.t.Errorf("%s reads nothing: %v", s.Name, err)
-		} else {
-			in = bytes.NewReader(b)
-		}
-	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if ask {
@@ -193,7 +197,7 @@ func (w *world) Run(ctx context.Context, machine, script string, in io.Reader, o
 			return w.client(ctx, script, in, out)
 		}
 		if s.SeenCheck != "" {
-			_, err := io.WriteString(out, w.status(w.has[key(s)], false))
+			_, err := io.WriteString(out, w.status(2, w.has[key(s)], false))
 			return err
 		}
 		_, err := io.WriteString(out, map[bool]string{true: "yes\n", false: "no\n"}[w.has[key(s)]])
@@ -238,17 +242,24 @@ func (w *world) text(v any) string {
 
 const attemptID = "00000077-0000-4000-8000-000000000077"
 
-// status is what C says while a takeover stands.
-func (w *world) status(begun, over bool) string {
+func (w *world) launch() string { return uuid(w.t, 30) }
+
+// status is what a node says while a takeover stands.
+func (w *world) status(at int, begun, over bool) string {
 	c := &admin.TakeoverController{State: "IDLE"}
 	if begun {
-		c = &admin.TakeoverController{State: "WAITING", Attempt: attemptID, Runs: true, Step: "C5", Approval: &admin.TakeoverApproval{File: "approve-1", VM: w.s.Nodes[0].Name, Node: w.s.Nodes[0].ID, Stop: true}}
+		c = &admin.TakeoverController{State: "WAITING", Attempt: attemptID, Runs: true, Step: "C5", Approval: &admin.TakeoverApproval{File: "approve-1", VM: w.s.Nodes[0].Name, Node: w.s.Nodes[0].ID, Launch: w.launch(), Stop: true}}
 	}
 	if over {
 		c = &admin.TakeoverController{State: "FINISHED", Attempt: attemptID, Over: true}
 	}
-	return w.text(admin.Response{Version: 1, ReplicationLag: &admin.ReplicationLag{Takeover: &admin.Takeover{Controller: c}, EtcdGate: &admin.EtcdGate{State: "OPEN"},
-		Entries: []admin.LagEntry{{ReplicaNode: w.s.Nodes[0].ID, State: "CURRENT"}, {ReplicaNode: w.s.Nodes[1].ID, State: "HOLE", FramesBehind: 7}}}})
+	lag := admin.ReplicationLag{Enabled: true, Converged: true, Takeover: &admin.Takeover{Controller: c}, EtcdGate: &admin.EtcdGate{State: "OPEN"}}
+	for i, n := range w.s.Nodes {
+		if i != at {
+			lag.Entries = append(lag.Entries, admin.LagEntry{ReplicaNode: n.ID, ReplicaIncarnation: fmt.Sprint(n.Name, over), StreamOrigin: w.s.Nodes[at].ID, State: "CURRENT"})
+		}
+	}
+	return w.text(admin.Response{Version: 1, ReplicationLag: &lag})
 }
 
 func (w *world) answer(s Step) string {
@@ -265,10 +276,17 @@ func (w *world) answer(s Step) string {
 	case "up":
 		return "up\n"
 	case "json":
-		if s.Name == "oracle" {
-			return w.text(map[string]seenFile{".": {Kind: "directory", Mode: 0o755}, "x": {Kind: "file", Mode: 0o600, SHA256: hexOfText("x")}})
-		}
 		return "{}\n"
+	case "oracle":
+		all := map[string]seenFile{}
+		for name, f := range w.tree() {
+			all[name] = f.seenFile
+		}
+		return w.text(all)
+	case "owner":
+		return "runs\n"
+	case "launch":
+		return w.text(map[string]any{"version": 1, "vm": uuid(w.t, 31), "node": n[0].ID, "incarnation": uuid(w.t, 32), "launch": w.launch()})
 	case "clock":
 		return fmt.Sprintln(time.Now().Unix())
 	case "guids-a", "guids-b", "guids-c":
@@ -279,15 +297,17 @@ func (w *world) answer(s Step) string {
 	case "registered":
 		return w.text(map[string]any{"authority_hash": w.hash, "revision": 5})
 	case "open", "attempt-before":
-		return w.status(false, false)
-	case "unblocked":
-		return w.text(admin.TakeoverPlan{Found: admin.TakeoverFound{Node: n[2].ID, Installed: true, A: &admin.PlanLaunch{Node: n[0].ID}, B: &admin.PlanLaunch{Node: n[1].ID}}})
+		return w.status(2, false, false)
+	case "unblocked", "unblocked-b":
+		return w.text(admin.TakeoverPlan{Found: admin.TakeoverFound{Node: n[map[string]int{"unblocked": 2, "unblocked-b": 1}[s.Check]].ID, Installed: true, A: &admin.PlanLaunch{Node: n[0].ID}, B: &admin.PlanLaunch{Node: n[1].ID}}})
 	case "begun":
 		return w.text(admin.TakeoverReply{Attempt: attemptID})
 	case "asks":
-		return w.status(true, false)
-	case "finished", "copied":
-		return w.status(true, true)
+		return w.status(2, true, false)
+	case "finished", "copied-c":
+		return w.status(2, true, true)
+	case "copied-b":
+		return w.status(1, true, true)
 	case "count":
 		return "9\n"
 	case "base":
@@ -305,7 +325,7 @@ func (w *world) answer(s Step) string {
 		return w.text(map[string]string{"sums_sha256": strings.Repeat("34", 32)})
 	}
 	if s.Name == "fetch-files" {
-		return archive(w.t, tar.Header{Name: "./", Typeflag: tar.TypeDir, Mode: 0o700}, tar.Header{Name: "./x", Typeflag: tar.TypeReg, Mode: 0o600, Size: 1})
+		return w.archive()
 	}
 	return "said\n"
 }
@@ -315,23 +335,66 @@ func hexOfText(text string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// archive has an x in each file of one byte.
-func archive(t *testing.T, all ...tar.Header) string {
-	var b bytes.Buffer
-	w := tar.NewWriter(&b)
-	for _, h := range all {
-		h.ModTime = time.Unix(0, 0)
-		if err := w.WriteHeader(&h); err != nil {
-			t.Fatal(err)
+// treeFile is a name of the volume with what is in it.
+type treeFile struct {
+	seenFile
+	text string
+}
+
+// tree is what the client made and sees.
+func (w *world) tree() map[string]treeFile {
+	top := fmt.Sprintf("tree-%d", w.r.plan.Attempt)
+	all := map[string]treeFile{".": {seenFile: seenFile{Kind: "directory", Mode: 0o755}}}
+	add := func(name string, f seenFile, text string) {
+		if f.Kind == "" {
+			f.Kind, f.SHA256 = "file", hexOfText(text)
 		}
-		if h.Size > 0 {
-			if _, err := io.WriteString(w, strings.Repeat("x", int(h.Size))); err != nil {
-				t.Fatal(err)
+		all[top+name] = treeFile{f, text}
+	}
+	add("", seenFile{Kind: "directory", Mode: 0o755}, "")
+	add("/deep", seenFile{Kind: "directory", Mode: 0o750}, "")
+	add("/deep/er", seenFile{Kind: "directory", Mode: 0o1770, Modified: 1e18}, "")
+	add("/deep/er/holes", seenFile{Mode: 0o600}, strings.Repeat("\x00", 3000)+"end")
+	add("/deep/random", seenFile{Mode: 0o640, UID: 1234, GID: 5678, Same: top + "/again"}, "random")
+	add("/again", seenFile{Mode: 0o640, UID: 1234, GID: 5678, Same: top + "/again"}, "random")
+	add("/tool", seenFile{Mode: 0o4755}, "tool")
+	add("/empty", seenFile{Modified: 1e18 + 5}, "")
+	add("/two words\nand lines", seenFile{Mode: 0o644}, "name")
+	add("/away", seenFile{Kind: "symlink", Mode: 0o777, Target: "../../etc/passwd"}, "")
+	return all
+}
+
+// archive is that tree by the tar of the store, in the order of names.
+func (w *world) archive() string {
+	var b bytes.Buffer
+	out := tar.NewWriter(&b)
+	all := w.tree()
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		f := all[name]
+		h := tar.Header{Name: "./" + name, Mode: f.Mode, Uid: f.UID, Gid: f.GID, ModTime: time.Unix(0, f.Modified), Format: tar.FormatPAX}
+		switch {
+		case name == ".":
+			h.Typeflag, h.Mode = tar.TypeDir, 0o700
+		case f.Kind == "directory":
+			h.Typeflag = tar.TypeDir
+		case f.Kind == "symlink":
+			h.Typeflag, h.Linkname, h.Mode = tar.TypeSymlink, f.Target, 0o755
+		case f.Same != "" && f.Same != name:
+			h.Typeflag, h.Linkname = tar.TypeLink, "./"+f.Same
+		default:
+			h.Typeflag, h.Size = tar.TypeReg, int64(len(f.text))
+		}
+		if err := out.WriteHeader(&h); err != nil {
+			w.t.Error(err)
+		}
+		if h.Typeflag == tar.TypeReg {
+			if _, err := io.WriteString(out, f.text); err != nil {
+				w.t.Error(err)
 			}
 		}
 	}
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
+	if err := out.Close(); err != nil {
+		w.t.Error(err)
 	}
 	return b.String()
 }
@@ -350,20 +413,20 @@ func (w *world) realClient() (volume string) {
 	top := filepath.Dir(w.s.Client.Dir)
 	volume = top + "/volume"
 	bin := top + "/bin"
-	last := "#!/bin/sh\nfor at; do :; done\n"
+	last, table := "#!/bin/sh\nfor at; do :; done\n", top+"/mounts"
 	for name, text := range map[string]string{
-		"mount":      last + "rmdir $at && ln -s " + volume + " $at\n",
+		"mount":      last + "rmdir $at && ln -s " + volume + " $at && echo \"server $at nfs\" >>" + table + "\n",
 		"mount.nfs":  last,
-		"umount":     last + "rm $at && mkdir $at\n",
-		"mountpoint": last + "[ -L $at ]\n",
+		"umount":     last + "rm $at && mkdir $at && sed -i \"\\\\| $at |d\" " + table + "\n",
+		"mountpoint": last,
 		"sleep":      last + "exec /bin/sleep $(python3 -c \"print(min(3, $at))\")\n",
 	} {
-		if err := errors.Join(os.MkdirAll(bin, 0o700), os.MkdirAll(volume, 0o700), os.WriteFile(filepath.Join(bin, name), []byte(text), 0o700)); err != nil { //nolint:gosec // a program of the test
+		if err := errors.Join(os.MkdirAll(bin, 0o700), os.MkdirAll(volume, 0o700), os.WriteFile(filepath.Join(bin, name), []byte(text), 0o700), os.WriteFile(table, nil, 0o600)); err != nil { //nolint:gosec // a program of the test
 			w.t.Fatal(err)
 		}
 	}
 	w.client = func(ctx context.Context, script string, in io.Reader, out io.Writer) error {
-		cmd := exec.CommandContext(ctx, "/bin/sh", "-c", script) //nolint:gosec // of the plan
+		cmd := exec.CommandContext(ctx, "/bin/sh", "-c", strings.ReplaceAll(script, "/proc/mounts", table)) //nolint:gosec // of the plan
 		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin:/usr/sbin:/sbin"}
 		var said bytes.Buffer
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, &said

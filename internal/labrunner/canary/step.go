@@ -1,6 +1,8 @@
 package canary
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,7 +29,7 @@ type Step struct {
 	Name string `json:"name"`
 	At   string `json:"at"`   // the name of a machine, or "here"
 	Does string `json:"does"` // for a person
-	// Script has names such as ${authority}: values that an earlier step found.
+	// Script has names such as ${authority}: values that an earlier step found. ${input} is the SHA-256 of what it reads.
 	Script string `json:"script,omitempty"`
 	// Text, File and From are what the script reads: written here, a file of this machine, or what an earlier step kept.
 	Text string `json:"text,omitempty"`
@@ -195,10 +197,23 @@ func (b *builder) file(name, at, does, path, text string) {
 	b.add(Step{Name: name, At: at, Does: does, Text: text, Script: put(path)})
 }
 
-// put writes what it reads to a file that only its owner can read.
+// put writes what it reads to a file that only its owner can read, once all of it is there: a script goes on behind an end that came too early.
 func put(path string) string {
-	return "umask 077; cat >" + path + ".part; [ -s " + path + ".part ]; mv " + path + ".part " + path
+	return "umask 077; t=" + path + ".part$$; cat >$t; [ \"$(" + sum("$t") + ")\" = ${input} ] || { rm -f $t; echo 'it did not come whole' >&2; exit 1; }; mv $t " + path
 }
+
+// sum prints the SHA-256 of a file, on FreeBSD and on Linux.
+func sum(file string) string {
+	return "{ sha256 -q " + file + " 2>/dev/null || sha256sum " + file + " | cut -c1-64; }"
+}
+
+// unpacks unpacks an archive that it reads into dir, once all of it is there.
+func unpacks(dir, flags string) string {
+	return "mkdir -p -m 700 " + dir + "; " + put(dir+"/.archive") + "; tar -C " + dir + " " + flags + " " + dir + "/.archive; rm -f " + dir + "/.archive"
+}
+
+// mounted is a condition on the client that asks no server: behind a dead one every look at the directory itself hangs.
+func mounted(at string) string { return "grep -qsF ' " + at + " ' /proc/mounts" }
 
 // status asks a daemon what it knows.
 func (b *builder) status(n Node) string {
@@ -210,9 +225,16 @@ func (b *builder) named(n Node) string {
 	return " --config " + b.config(n) + " --volume " + b.Volume + " --lost-node " + b.a().ID + " --authority ${authority}"
 }
 
-// runs is a condition that holds as long as the daemon of this run is there: the number in its file belongs to a process of that name.
+// runs is a condition that holds as long as the daemon of this run is there: the number in its file belongs to a process that has its configuration.
 func (b *builder) runs(n Node) string {
-	return "{ [ -s " + n.Dir + "/pid ] && ps -p $(cat " + n.Dir + "/pid) -o comm= | grep -qx homelabfs; }"
+	return "{ [ -s " + n.Dir + "/pid ] && ps -ww -p $(cat " + n.Dir + "/pid) -o args= | grep -q ' replication-serve .*--config " + b.config(n) + "$'; }"
+}
+
+// mine ends a script on a node whose directory is of another run, or of none.
+func (b *builder) mine(n Node) string {
+	text, _ := b.configText(n) // deploys would have failed
+	hash := sha256.Sum256([]byte(text))
+	return "[ \"$(sha256 -q " + b.config(n) + ")\" = " + hex.EncodeToString(hash[:]) + " ] || { echo '" + n.Dir + " is not of this run' >&2; exit 1; }; "
 }
 
 // starts starts a daemon whose log is a new file. daemon(8) keeps its number in the file pid.
@@ -229,7 +251,7 @@ func (b *builder) mounts(which string) {
 		}
 		at := b.Client.Dir + "/" + letter(i)
 		b.add(Step{Name: "mount-" + letter(i), At: b.Client.Name, Does: "mount the volume at " + n.Name, Until: true, Check: "up",
-			Script: "umask 022; mkdir -p " + at + "; mountpoint -q " + at + " || timeout 60 mount -t nfs -o " + b.mountOptions() + " " + b.server(n) + " " + at + "; mountpoint " + at + " && echo up"})
+			Script: "umask 022; " + mounted(at) + " || { mkdir -p " + at + "; timeout 60 mount -t nfs -o " + b.mountOptions() + " " + b.server(n) + " " + at + "; }; " + mounted(at) + " && echo up"})
 	}
 }
 
@@ -251,7 +273,7 @@ func (b *builder) unmounts(which string) {
 	for i := range b.Nodes {
 		if strings.Contains(which, letter(i)) {
 			at := b.Client.Dir + "/" + letter(i)
-			b.add(Step{Name: "unmount-" + letter(i), At: b.Client.Name, Does: "unmount it again", Script: "! mountpoint -q " + at + " || umount " + at})
+			b.add(Step{Name: "unmount-" + letter(i), At: b.Client.Name, Does: "unmount it again", Script: "! " + mounted(at) + " || umount " + at})
 		}
 	}
 }

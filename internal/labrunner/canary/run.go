@@ -3,6 +3,8 @@ package canary
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -172,12 +174,12 @@ func (r *Runner) fits(e Exercise, attempt int) error {
 		return fmt.Errorf("%w: the power-off is %s (%s), so everything stays as it is for a person to look at", errOrder, c.Result, c.Why)
 	}
 	switch {
-	case e == Deploy || e == Remove:
+	case e == Deploy:
 	case !r.passed(Deploy):
 		return fmt.Errorf("%w: the volume is not deployed", errOrder)
-	case moved && e != Join:
+	case moved && e != Join && e != Remove:
 		return fmt.Errorf("%w: the owner has moved, and the plans of this run name the first one", errOrder)
-	case attempt > 1 && r.record(e, attempt-1) == nil:
+	case attempt > 1 && e != Remove && r.record(e, attempt-1) == nil:
 		return fmt.Errorf("%w: there was no attempt %d", errOrder, attempt-1)
 	}
 	return nil
@@ -321,7 +323,7 @@ func (r *Runner) tries(ctx context.Context, s Step, tried bool) (values map[stri
 		return values, "", err
 	}
 	if s.Seen != "" && tried {
-		out, err := r.ask(ctx, s.At, s.Seen, nil)
+		out, err := r.ask(ctx, s.At, s.Seen)
 		if err != nil {
 			return nil, "", fmt.Errorf("nobody can say whether an earlier try had its effect: %w", err)
 		}
@@ -350,34 +352,17 @@ const maxSaid = 2000
 
 // once gives the script once, with what it reads, and keeps what it says.
 func (r *Runner) once(ctx context.Context, s Step) (values map[string]string, said string, err error) {
-	var in io.Reader
-	switch {
-	case s.Text != "":
-		in = strings.NewReader(s.Text)
-	case s.File != nil:
-		if err := (powercycle.File{Path: s.File.Path, SHA256: s.File.SHA256}).Check(); err != nil {
-			return nil, "", err
-		}
-		f, err := os.Open(s.File.Path)
-		if err != nil {
-			return nil, "", err
-		}
-		defer func() { _ = f.Close() }()
-		in = f
-	case s.From != "":
-		f, err := os.Open(r.kept(s.From))
-		if err != nil {
-			return nil, "", err
-		}
-		defer func() { _ = f.Close() }()
-		in = f
+	in, input, done, err := r.reads(s)
+	if err != nil {
+		return nil, "", err
 	}
+	defer done()
 	var out bytes.Buffer
 	if s.Keep == "" {
-		if err := r.run(ctx, s.At, s.Script, in, &limited{w: &out, left: maxOutput}); err != nil {
+		if err := r.run(ctx, s.At, s.Script, input, in, &limited{w: &out, left: maxOutput}); err != nil {
 			return nil, tail(out.Bytes()), err
 		}
-	} else if err := r.keeps(ctx, s, in, &out); err != nil {
+	} else if err := r.keeps(ctx, s, input, in, &out); err != nil {
 		return nil, "", err
 	}
 	if s.Check != "" {
@@ -389,14 +374,44 @@ func (r *Runner) once(ctx context.Context, s Step) (values map[string]string, sa
 	return values, tail(out.Bytes()), err
 }
 
+// reads gives what the script of a step reads, and the SHA-256 of that.
+func (r *Runner) reads(s Step) (in io.Reader, input string, done func(), err error) {
+	done = func() {}
+	hash := sha256.New()
+	switch {
+	case s.Text != "":
+		_, _ = io.WriteString(hash, s.Text)
+		return strings.NewReader(s.Text), hex.EncodeToString(hash.Sum(nil)), done, nil
+	case s.File == nil && s.From == "":
+		return nil, "", done, nil
+	}
+	path := r.kept(s.From)
+	if s.File != nil {
+		path = s.File.Path
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, "", done, err
+	}
+	_, err = io.Copy(hash, f)
+	input = hex.EncodeToString(hash.Sum(nil))
+	if _, again := f.Seek(0, io.SeekStart); errors.Join(err, again) != nil {
+		return nil, "", done, errors.Join(err, again, f.Close())
+	}
+	if s.File != nil && input != s.File.SHA256 {
+		return nil, "", done, errors.Join(fmt.Errorf("%w: %s", powercycle.ErrChanged, path), f.Close())
+	}
+	return f, input, func() { _ = f.Close() }, nil
+}
+
 // keeps puts the output into a file, which has its name only once it is whole, and the beginning of it into out.
-func (r *Runner) keeps(ctx context.Context, s Step, in io.Reader, out io.Writer) (err error) {
+func (r *Runner) keeps(ctx context.Context, s Step, input string, in io.Reader, out io.Writer) (err error) {
 	name := r.kept(s.Keep)
 	f, err := os.OpenFile(name+".part", os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
-	err = r.run(ctx, s.At, s.Script, in, io.MultiWriter(&limited{w: f, left: maxKept, strict: true}, &limited{w: out, left: maxOutput}))
+	err = r.run(ctx, s.At, s.Script, input, in, io.MultiWriter(&limited{w: f, left: maxKept, strict: true}, &limited{w: out, left: maxOutput}))
 	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
 		return err
 	}
@@ -404,15 +419,15 @@ func (r *Runner) keeps(ctx context.Context, s Step, in io.Reader, out io.Writer)
 }
 
 // ask is a short question, whose answer is small.
-func (r *Runner) ask(ctx context.Context, at, script string, in io.Reader) ([]byte, error) {
+func (r *Runner) ask(ctx context.Context, at, script string) ([]byte, error) {
 	var out bytes.Buffer
-	err := r.run(ctx, at, script, in, &limited{w: &out, left: maxOutput})
+	err := r.run(ctx, at, script, "", nil, &limited{w: &out, left: maxOutput})
 	return out.Bytes(), err
 }
 
-func (r *Runner) run(ctx context.Context, at, script string, in io.Reader, out io.Writer) error {
+func (r *Runner) run(ctx context.Context, at, script, input string, in io.Reader, out io.Writer) error {
 	r.mu.Lock()
-	text, err := fill(script, r.state.Values)
+	text, err := fill(strings.ReplaceAll(script, "${input}", input), r.state.Values)
 	r.mu.Unlock()
 	if err != nil {
 		return err

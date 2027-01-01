@@ -35,7 +35,7 @@ func (c Commands) Run(ctx context.Context, machine, script string, in io.Reader,
 		return fmt.Errorf("no machine %q in the site", machine)
 	}
 	for _, f := range c.Site.Files {
-		if slices.Contains(login, f.Path) {
+		if slices.ContainsFunc(login, func(arg string) bool { return strings.HasSuffix(arg, f.Path) }) {
 			if err := f.Check(); err != nil {
 				return err
 			}

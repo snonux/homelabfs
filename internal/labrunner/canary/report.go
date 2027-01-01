@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/labrunner"
@@ -36,13 +37,15 @@ func (r *Runner) Report() (rep Report, err error) {
 	defer func() { err = errors.Join(err, r.lock.Close()) }()
 	rep = Report{Run: r.state.Run, Site: r.state.Site}
 	for _, e := range []Exercise{Deploy, Restore, Load, Fence} {
-		c := Case{ID: string(e), Result: NotRun}
+		begun := false
 		for _, x := range r.state.Records {
 			if x.Exercise != e {
 				continue
 			}
-			c = Case{ID: string(e), Result: x.Result, Attempt: x.Attempt, Ended: x.Ended, Why: x.Why}
+			begun = true
+			c := Case{ID: string(e), Result: x.Result, Attempt: x.Attempt, Ended: x.Ended, Why: x.Why}
 			if x.Result != Pass {
+				rep.Cases = append(rep.Cases, c)
 				continue
 			}
 			p, err := PlanOf(r.Site, e, x.Attempt)
@@ -51,11 +54,17 @@ func (r *Runner) Report() (rep Report, err error) {
 			}
 			if is, err := p.Hash(); err != nil || is != x.Plan {
 				c.Why = "it was done by another build of this tool, which knows what it showed"
-				continue
+			} else {
+				c.Shows, c.NotShown = p.Shows, p.NotShown
 			}
-			c.Shows, c.NotShown = p.Shows, p.NotShown
+			if i := slices.IndexFunc(x.Steps, func(d Done) bool { return d.Name == "owner-lives" }); i >= 0 && x.Steps[i].Said == "ended" {
+				c.Why = "the daemon of the owner ended by itself behind the cut, so what it would have confirmed later nobody saw"
+			}
+			rep.Cases = append(rep.Cases, c)
 		}
-		rep.Cases = append(rep.Cases, c)
+		if !begun {
+			rep.Cases = append(rep.Cases, Case{ID: string(e), Result: NotRun})
+		}
 	}
 	rep.Cases = append(rep.Cases, r.power(),
 		Case{ID: "K01-K05", Result: NotRun, Why: "Kubernetes has its own tool, tools/cloud/csi_vms.py, and runbook 03"},
@@ -78,6 +87,8 @@ func (r *Runner) power() Case {
 	switch {
 	case s.Run != r.Site.derived("power"):
 		c.Why = "that state is of another run"
+	case s.Manifest != r.state.Values["power_manifest"]:
+		c.Result, c.Why = Incomplete, "that power-off had another manifest than the one that this tool wrote"
 	case len(s.Unclean) != 0:
 		c.Result, c.Why = Fail, "this was no clean power-off: "+s.Unclean[0]
 	case !s.Done || s.Phase != powercycle.Serving || len(s.Verified) == 0:

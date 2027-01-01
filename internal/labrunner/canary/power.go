@@ -32,7 +32,14 @@ func (r *Runner) Manifest() (m powercycle.Manifest, err error) {
 	if i < 0 {
 		return m, fmt.Errorf("%w: no client is at work, so nobody could say whether its writes are there afterwards: do %s first", errOrder, Load)
 	}
-	return s.manifest(r.state.Records[i].Attempt, r.state.Values)
+	if m, err = s.manifest(r.state.Records[i].Attempt, r.state.Values); err != nil {
+		return m, err
+	}
+	// The report takes the power-off of this manifest for one of this run, and no other.
+	if r.state.Values["power_manifest"], err = m.Hash(); err != nil {
+		return m, err
+	}
+	return m, r.save()
 }
 
 // manifest is the same with any values, so that a mistake in the site shows before there is a volume that cannot have another one.
@@ -56,7 +63,7 @@ func (s Site) manifest(attempt int, values map[string]string) (m powercycle.Mani
 	dir := s.Client.Dir
 	at, said := dir+"/c", dir+"/writer"+b.nth()+".said"
 	m.Targets = append(m.Targets, target(s.Client.Name, powercycle.Client, s.Client.Login, map[string]string{
-		powercycle.Observe: "if mountpoint -q " + at + "; then echo up mounted; else echo down; fi",
+		powercycle.Observe: "if " + mounted(at) + "; then echo up mounted; else echo down; fi",
 		powercycle.Stop:    "touch " + dir + "/stop; for i in $(seq 120); do ! grep -q '^ALL ' " + said + " || break; sleep 2; done; grep -q '^ALL ' " + said + "; sync -f " + at + "/written" + b.nth() + "/log; umount " + at,
 		powercycle.Start:   "mount -t nfs -o " + b.mountOptions() + " " + b.server(b.c()) + " " + at,
 		powercycle.Verify:  b.python("writer-check.py") + " " + at + "/written" + b.nth() + " " + said,

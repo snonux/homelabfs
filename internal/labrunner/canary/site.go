@@ -20,6 +20,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/labrunner/powercycle"
+	"git.buetow.org/homelabfs/internal/snapshot/bundle"
 )
 
 // Site is what a person writes down and another one reads: which machines there are, and what was prepared on them. Each login is a program
@@ -228,6 +229,9 @@ func (s Site) Validate() error {
 	}
 	dir("state_dir", s.StateDir)
 	dir("program", s.Program)
+	if path.Base(s.Program) != "homelabfs" {
+		bad("program: %q: its name has to be homelabfs, by which a daemon is looked for", s.Program)
+	}
 	is("program_sha256", s.SHA256, hexRule)
 	for what, n := range map[string]int{"replication_port": s.Port, "nfs_port": s.NFSPort} {
 		if n < 1024 || n > 65535 {
@@ -297,6 +301,11 @@ func (s Site) checkLogin(login []string) error {
 	if len(login) == 0 {
 		return errors.New("there is none")
 	}
+	for _, arg := range login[1:] {
+		if i := strings.IndexByte(arg, '/'); i >= 0 && !slices.ContainsFunc(s.Files, func(f powercycle.File) bool { return f.Path == arg[i:] }) {
+			return fmt.Errorf("files does not name %s, and a changed one could lead to another machine", arg[i:])
+		}
+	}
 	return powercycle.CheckProgram(login[0], s.Files)
 }
 
@@ -323,14 +332,21 @@ func (k Keep) check(machine func(what, name string, login []string), dir func(wh
 		}
 		roles[f.Role] = true
 	}
-	for _, role := range []string{"package", "keys", "runbook"} {
-		if !roles[role] {
-			errs = append(errs, fmt.Errorf("keep: files has no %s", role))
-		}
-	}
 	for _, w := range k.Without {
 		if !roleRule.MatchString(w.Role) || !word.MatchString(w.Reason) || roles[w.Role] {
 			errs = append(errs, fmt.Errorf("keep: without: role %q, reason %q", w.Role, w.Reason))
+		}
+		if slices.Contains([]string{"config", "trust", "oracle"}, w.Role) {
+			errs = append(errs, fmt.Errorf("keep: without: %s comes from the run", w.Role))
+		}
+		if slices.Contains([]string{"package", "keys", "runbook"}, w.Role) {
+			errs = append(errs, fmt.Errorf("keep: a bundle without %s is none", w.Role))
+		}
+		roles[w.Role] = true
+	}
+	for _, role := range bundle.Roles { // a deployed volume has no second site, so this shows before
+		if !roles[role.Name] && !slices.Contains([]string{"config", "trust", "oracle"}, role.Name) {
+			errs = append(errs, fmt.Errorf("keep: %s has neither a file nor a reason why it has none", role.Name))
 		}
 	}
 	return errs

@@ -36,7 +36,7 @@ func planOf(t *testing.T, s Site, e Exercise) Plan {
 func TestPlans(t *testing.T) {
 	s := testSite(t)
 	known := map[string]bool{"plan": true}
-	gives := map[string][]string{"authority": {"authority", "closure"}, "attempt-before": {"attempt_before"}, "begun": {"attempt"}, "count": {"rounds"}, "base": {"base1", "base2"}, "signer": {"signer"}, "sums": {"sums"}}
+	gives := map[string][]string{"authority": {"authority", "closure"}, "attempt-before": {"attempt_before", "incarnation_a"}, "launch": {"launch_a"}, "begun": {"attempt"}, "count": {"rounds"}, "base": {"base1", "base2"}, "signer": {"signer"}, "sums": {"sums"}}
 	for _, n := range []string{"a", "b", "c"} {
 		for _, role := range roles {
 			gives["guids-"+n] = append(gives["guids-"+n], "guid_"+n+"_"+role)
@@ -59,7 +59,7 @@ func TestPlans(t *testing.T) {
 					continue
 				}
 				for _, v := range variable.FindAllStringSubmatch(script, -1) {
-					if !known[v[1]] {
+					if !known[v[1]] && (v[1] != "input" || script == x.Seen || x.Text == "" && x.File == nil && x.From == "") {
 						t.Errorf("%s %s: nobody has found %s", e, x.Name, v[1])
 					}
 				}
@@ -142,6 +142,11 @@ func TestSitesThatAreRefused(t *testing.T) {
 		"the store has a program":    func(s *Site) { s.Keep.Store.Program = "/opt/hfs/homelabfs" },
 		"the sealer has none":        func(s *Site) { s.Keep.Sealer.Program = "" },
 		"recovery is root":           func(s *Site) { s.Keep.Recovery.UID = 0 },
+		"a program of another name":  func(s *Site) { s.Program = "/opt/hfs/hfs-1.2" },
+		"a file of a login":          func(s *Site) { s.Nodes[0].Login = []string{"/usr/bin/ssh", "-F", "/opt/ssh.conf", "n-a"} },
+		"an option with a file":      func(s *Site) { s.Nodes[0].Login = []string{"/usr/bin/ssh", "-oUserKnownHostsFile=/opt/known", "n-a"} },
+		"a role without a word":      func(s *Site) { s.Keep.Without = s.Keep.Without[1:] },
+		"no oracle":                  func(s *Site) { s.Keep.Without[0].Role = "oracle" },
 		"a bundle without keys":      func(s *Site) { s.Keep.Files = s.Keep.Files[:1] },
 		"a config of a person":       func(s *Site) { s.Keep.Files[0].Role = "config" },
 		"a reason with a space":      func(s *Site) { s.Keep.Without[0].Reason = "no reason" },
@@ -243,7 +248,7 @@ func TestTheOrderOfExercises(t *testing.T) {
 			t.Errorf("%s %d: %v", e, n, err)
 		}
 	}
-	for _, e := range []Exercise{Restore, Load, Fence, Join} {
+	for _, e := range []Exercise{Restore, Load, Fence, Join, Remove} {
 		refuses(e, 1)
 	}
 	w.passes(Deploy, 1)
@@ -348,9 +353,21 @@ func TestAnswersThatDoNotPass(t *testing.T) {
 		"a set that is lost":          {Restore, "held", text(`{"phase":"ABORTED","abort_reason":"time"}`), ErrFail},
 		"a set that was given up":     {Restore, "captured", text(`{"phase":"RELEASED","outcome":"ABORTED"}`), ErrFail},
 		"a set that nobody let go of": {Restore, "forgotten", text(`{"phase":"RELEASED","pinned":true}`), nil},
-		"a file more": {Restore, "oracle", func(w *world, _ string) string {
-			return w.text(map[string]seenFile{".": {Kind: "directory"}, "y": {Kind: "file"}})
+		"a file more": {Restore, "oracle", func(_ *world, old string) string {
+			return strings.Replace(old, `{"."`, `{"y":{"kind":"file"},"."`, 1)
 		}, ErrFail},
+		"a tree without a hard link": {Restore, "oracle", func(_ *world, old string) string { return strings.Replace(old, `tree-1/again":`, `tree-1/other":`, 1) }, nil},
+		"a tree that is half made":   {Restore, "oracle", func(_ *world, old string) string { return strings.Replace(old, `"mode":2541`, `"mode":420`, 1) }, nil},
+		"another launch of A":        {Fence, "pair-stopped", func(w *world, old string) string { return strings.Replace(old, w.launch(), uuid(w.t, 77), 1) }, ErrFail},
+		"A as it was before the cut": {Fence, "copies-of-b", func(w *world, _ string) string { return w.status(1, true, false) }, nil},
+		"a partner that is gone": {Fence, "copies-of-c", func(_ *world, old string) string {
+			return strings.Replace(old, `"disconnected":null`, `"disconnected":["x"]`, 1)
+		}, nil},
+		"A went down again":      {Fence, "a-serves", text(""), nil},
+		"a writer with an error": {Fence, "writer-goes-on", text("Traceback\ndied\n"), ErrFail},
+		"B has a block": {Deploy, "plan-b", func(_ *world, old string) string {
+			return strings.Replace(old, `"blocks":null`, `"blocks":[{"name":"x"}]`, 1)
+		}, nil},
 	} {
 		t.Run(what, func(t *testing.T) {
 			t.Parallel()
@@ -480,7 +497,12 @@ func TestReport(t *testing.T) {
 	w.passes(Deploy, 1)
 	is(Pass, NotRun, NotRun, NotRun, NotRun)
 	w.passes(Load, 1)
-	power := powercycle.State{Version: 1, Run: w.s.derived("power"), Phase: powercycle.Serving, Done: true, Verified: []string{"client"}}
+	m, err := w.again().Manifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, _ := m.Hash()
+	power := powercycle.State{Version: 1, Manifest: h, Run: w.s.derived("power"), Phase: powercycle.Serving, Done: true, Verified: []string{"client"}}
 	write := func(edit func(*powercycle.State)) {
 		t.Helper()
 		s := power
@@ -496,6 +518,7 @@ func TestReport(t *testing.T) {
 		{func(s *powercycle.State) { s.Done = false }, Incomplete},
 		{func(s *powercycle.State) { s.Phase = powercycle.Stopped }, Incomplete},
 		{func(s *powercycle.State) { s.Verified = nil }, Incomplete},
+		{func(s *powercycle.State) { s.Manifest = strings.Repeat("0", 64) }, Incomplete},
 		{func(s *powercycle.State) { s.Unclean = []string{"a guest"} }, Fail},
 	} {
 		write(x.edit)
@@ -584,6 +607,14 @@ func TestTheClientOfATakeover(t *testing.T) {
 					signal("-STOP", "writer")
 					if x.holds {
 						signal("-STOP", "holder")
+						name := filepath.Join(w.s.Client.Dir, "holder-1.said")
+						raw, err := os.ReadFile(name)
+						for _, what := range []string{"WRITE", "STORE", "READ"} { // the next call of each, which gets no answer
+							raw = fmt.Appendf(raw, "SENT%s 9999 %.3f\n", what, float64(time.Now().UnixMilli())/1000)
+						}
+						if err := errors.Join(err, os.WriteFile(name, raw, 0o600)); err != nil {
+							t.Error(err)
+						}
 					}
 				case "approved":
 					signal("-CONT", "writer")
@@ -666,7 +697,8 @@ func TestTheProgramsSeeIt(t *testing.T) {
 		return exec.Command("python3", append([]string{"-c", program}, args...)...).Run() == nil //nolint:gosec // programs of this package
 	}
 	number := func(n int) string { return fmt.Sprintf("%015d\n", n) + strings.Repeat(".", 4080) }
-	said := "HOLDS 0 1.0\nSENTWRITE 1 2.0\nWRITE 1 2.1\nSENTWRITE 2 9.0\nSENTSTORE 1 2.0\nSTORE 1 2.1\nSENTREAD 1 2.0\nREAD 1 12.0\n"
+	said := "HOLDS 0 1.0\nSENTWRITE 1 2.0\nWRITE 1 6.1\nSENTWRITE 2 9.0\nSENTSTORE 1 2.0\nSTORE 1 6.1\nSENTSTORE 2 7.0\nFAILSTORE 2 EIO 7.5\nSENTREAD 1 2.0\nREAD 1 12.0\nSENTREAD 2 13\n"
+	write("cut", "5.0\n")
 	write("stopped", "10.0\n")
 	write("over", "20.0\n")
 	for what, x := range map[string]struct {
@@ -677,17 +709,22 @@ func TestTheProgramsSeeIt(t *testing.T) {
 		"a sent one came":      {said, number(2), number(1), true},
 		"a write is lost":      {said, number(0), number(1), false},
 		"a store is lost":      {said, number(1), number(0), false},
-		"one that nobody sent": {said, number(1), number(2), false},
+		"one that nobody sent": {said, number(1), number(3), false},
 		"a torn file":          {said, number(1)[:4000], number(1), false},
 		"a late write":         {said + "WRITE 2 10.5\n", number(2), number(1), false},
 		"a late store":         {said + "STORE 1 10.5\n", number(1), number(1), false},
 		"a late read":          {said + "READ 2 20.5\n", number(1), number(1), false},
 		"nothing was written":  {"HOLDS 0 1.0\n", number(0), number(0), false},
+		"dead before the cut":  {strings.Replace(said, "WRITE 1 6.1", "WRITE 1 4.1", 1), number(1), number(1), false},
+		"no write at the cut":  {strings.Replace(said, "SENTWRITE 2 9.0\n", "", 1), number(1), number(1), false},
+		"no read at the cut":   {strings.Replace(said, "SENTREAD 2 13\n", "", 1), number(1), number(1), false},
+		"it ended by an error": {said + "AssertionError\n", number(1), number(1), false},
+		"an empty line":        {said + "\n", number(1), number(1), false},
 	} {
 		write("held/open", x.open)
 		write("held/mapped", x.mapped)
 		write("said", x.said)
-		if passes(holderCheck, "held", "said", "stopped", "over") != x.ok {
+		if passes(holderCheck, "held", "said", "cut", "stopped", "over") != x.ok {
 			t.Errorf("%s: it should be %v", what, x.ok)
 		}
 	}

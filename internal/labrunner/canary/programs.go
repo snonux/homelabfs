@@ -76,8 +76,12 @@ def store(n):
     page[:16] = b"%015d\n" % n
     page.flush()
 def read(n):
+    global seen
     os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
-    os.pread(fd, 16, 0)
+    got = int(os.pread(fd, 16, 0))
+    assert got >= seen, (got, seen)
+    seen = got
+seen = 0
 # One process for each: a hard mount holds the one whose call gets no answer, and not the two others.
 for what, f in (("WRITE", write), ("STORE", store), ("READ", read)):
     if os.fork() == 0:
@@ -95,13 +99,21 @@ for _ in range(3):
     os.wait()
 `
 
-// holderCheck looks through another node at what the holder left. Arguments: the directory there, what the holder said, and two files with a time:
-// since the first one no write may have been confirmed to it, and since the second one no read. Between the two nobody writes anywhere, so a read
+// holderCheck looks through another node at what the holder left. Arguments: the directory there, what the holder said, and three files with a time.
+// Behind the first one A confirmed once more and was then cut off, so each kind has a later call without an answer, or with an error. Since the
+// second one no write may have been confirmed to it, and since the third one no read. Between the two nobody writes anywhere, so a read
 // of the old owner is not stale yet. Each file has its last confirmed number, or a later one that was sent.
 const holderCheck = `import sys
 d, said = sys.argv[1], [l.split() for l in open(sys.argv[2])]
-stopped, over = (float(open(name).read()) for name in sys.argv[3:5])
-assert said[0][0] == "HOLDS" and stopped < over
+cut, stopped, over = (float(open(name).read()) for name in sys.argv[3:6])
+assert said[0][0] == "HOLDS" and cut < stopped < over
+kinds = [a + b for a in ("", "SENT", "FAIL") for b in ("WRITE", "STORE", "READ")]
+foreign = [l for l in said[1:] if l[:1] == [] or l[0] not in kinds]
+assert not foreign, ("the client did not work to the end", foreign[:3])
+for what in ("WRITE", "STORE", "READ"):
+    last = {k: [l for l in said if l[0] == k + what][-1:] for k in ("", "SENT")}
+    assert last[""] and float(last[""][0][-1]) > cut, ("nothing was confirmed right before the cut", what)
+    assert float(last["SENT"][0][-1]) > cut and int(last["SENT"][0][1]) > int(last[""][0][1]), ("no call met the cut", what)
 for what, mark in (("WRITE", stopped), ("STORE", stopped), ("READ", over)):
     late = [l for l in said if l[0] == what and float(l[-1]) > mark]
     assert not late, ("confirmed behind the stop", late[:3])

@@ -2,6 +2,7 @@ package canary
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -15,7 +16,10 @@ import (
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/labrunner/powercycle"
+	"git.buetow.org/homelabfs/internal/recovery/exclusion"
 )
 
 // check looks at what a step said, or for a step "here" at what is kept. It gives the values that later scripts need.
@@ -24,6 +28,9 @@ type check func(r *Runner, out []byte) (map[string]string, error)
 var checks = map[string]check{
 	"up":             word1("up"),
 	"json":           isJSON,
+	"oracle":         oracle,
+	"launch":         launchOfA,
+	"owner":          owner,
 	"clock":          isNow,
 	"guids-a":        guids("a"),
 	"guids-b":        guids("b"),
@@ -31,14 +38,16 @@ var checks = map[string]check{
 	"authority":      firstAuthority,
 	"registered":     registered,
 	"open":           open,
-	"unblocked":      unblocked,
+	"unblocked":      unblocked(2),
+	"unblocked-b":    unblocked(1),
 	"attempt-before": attemptBefore,
 	"attempt-new":    attemptNew,
 	"begun":          begun,
 	"asks":           asks,
 	"finished":       finished,
 	"count":          count,
-	"copied":         copied,
+	"copied-b":       copied(1),
+	"copied-c":       copied(2),
 	"base":           baseFiles,
 	"moved":          moved,
 	"allowlist":      allowlist,
@@ -59,6 +68,9 @@ func fails(format string, a ...any) error {
 func word1(want string) check {
 	return func(_ *Runner, out []byte) (map[string]string, error) {
 		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		if lines[len(lines)-1] == "died" {
+			return nil, fails("a program met an error that it does not expect: %s", tail(out))
+		}
 		if lines[len(lines)-1] != want {
 			return nil, fmt.Errorf("it says %q", tail(out))
 		}
@@ -165,22 +177,25 @@ func open(_ *Runner, out []byte) (map[string]string, error) {
 	return nil, nil
 }
 
-func unblocked(r *Runner, out []byte) (map[string]string, error) {
-	var p admin.TakeoverPlan
-	if err := json.Unmarshal(out, &p); err != nil {
-		return nil, fmt.Errorf("no plan of a takeover: %w", err)
+// unblocked is the plan of a takeover from A, asked at the node with that number.
+func unblocked(at int) check {
+	return func(r *Runner, out []byte) (map[string]string, error) {
+		var p admin.TakeoverPlan
+		if err := json.Unmarshal(out, &p); err != nil {
+			return nil, fmt.Errorf("no plan of a takeover: %w", err)
+		}
+		if len(p.Blocks) != 0 {
+			return nil, fmt.Errorf("blocked: %+v", p.Blocks)
+		}
+		f, n := p.Found, r.Site.Nodes
+		if f.A == nil || f.B == nil || !f.Installed {
+			return nil, errors.New("it does not say who A and B are")
+		}
+		if f.A.Node != n[0].ID || f.B.Node != n[1].ID || f.Node != n[at].ID {
+			return nil, fails("the roles are not those of the site: A %s, B %s, asked at %s", f.A.Node, f.B.Node, f.Node)
+		}
+		return nil, nil
 	}
-	if len(p.Blocks) != 0 {
-		return nil, fmt.Errorf("blocked: %+v", p.Blocks)
-	}
-	f, n := p.Found, r.Site.Nodes
-	if f.A == nil || f.B == nil || !f.Installed {
-		return nil, errors.New("it does not say who A and B are")
-	}
-	if f.A.Node != n[0].ID || f.B.Node != n[1].ID || f.Node != n[2].ID {
-		return nil, fails("the roles are not those of the site: A %s, B %s, asked at %s", f.A.Node, f.B.Node, f.Node)
-	}
-	return nil, nil
 }
 
 func controller(out []byte) (admin.TakeoverController, error) {
@@ -199,7 +214,7 @@ func controller(out []byte) (admin.TakeoverController, error) {
 
 const none = "none"
 
-func attemptBefore(_ *Runner, out []byte) (map[string]string, error) {
+func attemptBefore(r *Runner, out []byte) (map[string]string, error) {
 	c, err := controller(out)
 	if err != nil {
 		return nil, err
@@ -210,7 +225,14 @@ func attemptBefore(_ *Runner, out []byte) (map[string]string, error) {
 	if c.Attempt == "" {
 		c.Attempt = none
 	}
-	return map[string]string{"attempt_before": c.Attempt}, nil
+	values := map[string]string{"attempt_before": c.Attempt, "incarnation_a": none}
+	lag, err := lagOf(out)
+	for _, e := range lag.Entries {
+		if e.ReplicaNode == r.Site.Nodes[0].ID && e.ReplicaIncarnation != "" {
+			values["incarnation_a"] = e.ReplicaIncarnation
+		}
+	}
+	return values, err
 }
 
 func attemptNew(r *Runner, out []byte) (map[string]string, error) {
@@ -247,8 +269,8 @@ func (r *Runner) ofAttempt(out []byte) (admin.TakeoverController, error) {
 	if c.Over && c.State != "FINISHED" {
 		return c, fails("the takeover ended as %s: %s", c.State, c.Detail)
 	}
-	if a := c.Approval; a != nil && a.Stop && a.Node != r.Site.Nodes[0].ID {
-		return c, fails("the takeover wants the guest of node %s stopped, and that is not A's. Do not approve it", a.Node)
+	if a := c.Approval; a != nil && a.Stop && (a.Node != r.Site.Nodes[0].ID || a.Launch != r.value("launch_a")) {
+		return c, fails("the takeover wants the guest of node %s stopped in launch %s, and A's is %s. Do not approve it", a.Node, a.Launch, r.value("launch_a"))
 	}
 	return c, nil
 }
@@ -289,25 +311,71 @@ func count(_ *Runner, out []byte) (map[string]string, error) {
 	return map[string]string{"rounds": text}, nil
 }
 
-func copied(r *Runner, out []byte) (map[string]string, error) {
-	lag, err := lagOf(out)
+// copied holds once the node with that number has nothing owed, to A in its new launch neither.
+func copied(at int) check {
+	return func(r *Runner, out []byte) (map[string]string, error) {
+		lag, err := lagOf(out)
+		if err != nil {
+			return nil, err
+		}
+		n := r.Site.Nodes
+		if holds := powercycle.Holds(lag, n[at].ID, []string{n[0].ID, n[3-at].ID}); len(holds) != 0 {
+			return nil, fmt.Errorf("not every copy is there: %v", holds)
+		}
+		for _, e := range lag.Entries {
+			if e.ReplicaNode == n[0].ID && e.ReplicaIncarnation == r.value("incarnation_a") {
+				return nil, errors.New("what it says of A is from before the cut")
+			}
+		}
+		return nil, nil
+	}
+}
+
+// launchOfA is the launch file of A's guest.
+func launchOfA(r *Runner, out []byte) (map[string]string, error) {
+	node, err := fsapi.ParseUUID(r.Site.Nodes[0].ID)
 	if err != nil {
 		return nil, err
 	}
-	n := 0
-	for _, e := range lag.Entries {
-		if e.ReplicaNode != r.Site.Nodes[0].ID {
-			continue
-		}
-		if n++; e.State != "CURRENT" || e.FramesBehind != 0 {
-			return nil, fmt.Errorf("node A is %d frames behind in the journal %s: %s %v", e.FramesBehind, e.StreamJournal, e.State, e.Causes)
-		}
-	}
-	if n == 0 || lag.Omitted != 0 {
-		return nil, errors.New("it does not say what A has")
+	g, err := exclusion.DecodeGuest(out, node)
+	return map[string]string{"launch_a": g.Launch.Launch.String()}, err
+}
+
+func owner(_ *Runner, out []byte) (map[string]string, error) {
+	if is := strings.TrimSpace(string(out)); is != "runs" && is != "ended" {
+		return nil, fmt.Errorf("it says %q", is)
 	}
 	return nil, nil
 }
+
+// oracle is the list of the client, which has to have all that the tree of this attempt is to show.
+func oracle(r *Runner, out []byte) (map[string]string, error) {
+	all := map[string]seenFile{}
+	if err := json.Unmarshal(out, &all); err != nil {
+		return nil, err
+	}
+	top := fmt.Sprintf("tree-%d/", r.plan.Attempt)
+	at := func(name string) seenFile { return all[top+name] }
+	for what, is := range map[string]bool{
+		"a file of two names": at("again").Same == top+"again" && at("deep/random").Same == top+"again" && at("deep/random").UID == 1234 && at("deep/random").GID == 5678,
+		"a set-user-ID file":  at("tool").Mode == 0o4755,
+		"a symbolic link":     at("away").Kind == "symlink" && at("away").Target == "../../etc/passwd",
+		"a sticky directory":  at("deep/er").Kind == "directory" && at("deep/er").Mode == 0o1770 && at("deep/er").Modified == 1e18,
+		"a hole":              at("deep/er/holes").SHA256 == holes,
+		"a set time":          at("empty").Kind == "file" && at("empty").Modified == 1e18+5,
+		"a line in a name":    at("two words\nand lines").Kind == "file",
+	} {
+		if !is {
+			return nil, fmt.Errorf("the client does not see %s in its tree, so the restore would not show it", what)
+		}
+	}
+	return nil, nil
+}
+
+var holes = func() string {
+	sum := sha256.Sum256(append(make([]byte, 3000), "end"...))
+	return hex.EncodeToString(sum[:])
+}()
 
 var baseRule = regexp.MustCompile(`^authority[A-Za-z0-9._-]{1,200}$`)
 

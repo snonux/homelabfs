@@ -102,7 +102,7 @@ func (s Site) policyText() (string, error) {
 const freeBytes = 401 << 20
 
 // ours are the names below the directory of a run that this tool makes there. None may be there at the beginning.
-var ours = []string{"control", "volume", "mount", "identity", "exchange", "config.json", "cluster.json", "policy.json", "pid", "log.first"}
+var ours = []string{"control", "volume", "mount", "identity", "exchange", "config.json", "cluster.json", "policy.json", "pid", "log.first", "log.power", "log.back-*", "restore-*", "stopping", "gone"}
 
 // private holds if a file is root's and nobody else may touch it.
 func private(file string) string {
@@ -153,8 +153,9 @@ func (b *builder) deploys() error {
 		b.add(Step{Name: "floors-" + letter(i), At: n.Name, Does: "write the first floor of each guest: new_guests is the word of a person", Limit: b.Limits.Settle,
 			Script: b.Program + " takeover-floors --config " + b.config(n) + " --volume " + b.Volume + " --new-guests"})
 	}
+	b.add(Step{Name: "plan-b", At: b.Nodes[1].Name, Does: "B has nothing against it either", Until: true, Check: "unblocked-b", Script: b.Program + " takeover-plan" + b.named(b.Nodes[1]) + " || true"})
 	b.unblocked("plan")
-	b.add(Step{Name: "client-dir", At: b.Client.Name, Does: "the directory of this run on the client", Script: "mkdir -p -m 700 " + b.Client.Dir})
+	b.add(Step{Name: "client-dir", At: b.Client.Name, Does: "the directory of this run on the client", Script: "mkdir -p -m 700 " + b.Client.Dir + "; echo " + b.Run + " >" + b.Client.Dir + "/run"})
 	b.mounts("ac")
 	b.file("program-across", b.Client.Name, "the program of the next step", b.Client.Dir+"/across.py", acrossProgram)
 	b.add(Step{Name: "across", At: b.Client.Name, Does: "write at each of the two nodes and read at the other one", Judge: true, Script: b.python("across.py") + " " + b.Client.Dir + "/a " + b.Client.Dir + "/c"})
@@ -191,11 +192,14 @@ func (b *builder) looks(i int, n Node, formation string) {
 
 // datasets makes the node's own ID and one dataset for each role. All of it can be given again.
 func (b *builder) datasets(i int, n Node, formation string) {
-	s := "cd " + n.Dir + "; [ -s identity/node.json ] || " + b.Program + " node-init --control " + n.Dir + "/identity --node-id " + n.ID + " >/dev/null; "
+	s := "cd " + n.Dir + "; [ -s identity/node.json ] || { rm -rf identity; " + b.Program + " node-init --control " + n.Dir + "/identity --node-id " + n.ID + " >/dev/null; }; "
 	get := ""
 	for _, role := range roles {
 		name, dir := b.dataset(n, role), n.roleDir(role)
-		s += "zfs list -H -o name " + name + " >/dev/null 2>&1 || { zfs create -p -o mountpoint=none " + name[:strings.LastIndexByte(name, '/')] + "; zfs create -o mountpoint=" + dir + " " + name + "; }; " +
+		for _, above := range []string{n.Pool + "/" + role, name[:strings.LastIndexByte(name, '/')]} {
+			s += "zfs list -H -o name " + above + " >/dev/null 2>&1 || zfs create -o mountpoint=none " + above + "; "
+		}
+		s += "zfs list -H -o name " + name + " >/dev/null 2>&1 || { zfs create -o mountpoint=" + dir + " " + name + "; }; " +
 			`[ "$(zfs get -H -o value mounted ` + name + `)" = yes ]; chmod 700 ` + dir + "; "
 		get += "; zfs get -Hp -o value guid,encryptionroot " + name + " | paste -s -d ' ' - | sed 's/^/" + role + " /'"
 	}
@@ -219,7 +223,7 @@ func (b *builder) authority() {
 		Script: "[ -s " + source + " ] || " + b.Program + " authority-first --disposable-validation --ordered --from-identities" + from + " --output " + source + " >/dev/null; cat " + source})
 	b.add(Step{Name: "register", At: a.Name, Does: "etcd takes it, before any node does", Check: "registered",
 		Script: b.Program + " authority-register --config " + b.config(a) + " --authority " + source + " --cluster " + b.Cluster + " --etcd-cert " + b.Etcd.OperatorCert + " --etcd-key " + b.Etcd.OperatorKey})
-	b.add(Step{Name: "operator-gone", At: a.Name, Does: "the daemon could read the key of the operator, so it must not stay", Until: true, Check: "up", Script: "[ ! -e " + b.Etcd.OperatorKey + " ] && echo up",
+	b.add(Step{Name: "operator-gone", At: a.Name, Does: "the daemon could read the key of the operator, so it must not stay", Until: true, Check: "up", Script: "[ ! -e " + b.Etcd.OperatorKey + " ] && [ ! -e " + b.Etcd.OperatorCert + " ] && echo up",
 		Person: "take the operator's certificate and key for etcd away from " + a.Name + ": " + b.Etcd.OperatorCert + " and " + b.Etcd.OperatorKey})
 	for i, n := range b.Nodes {
 		if i != 0 {
@@ -234,12 +238,14 @@ func (b *builder) authority() {
 func (b *builder) carriesRecords(formation string) {
 	for _, kind := range []string{"attestation", "receipt"} {
 		for i, n := range b.Nodes {
+			// A record is never replaced: a daemon may have read it.
 			file := formation + "/" + n.ID + "." + kind + ".json"
 			kept := kind + "-" + letter(i)
 			b.add(Step{Name: kept, At: n.Name, Does: "wait for the " + kind + " of the node", Until: true, Check: "json", Keep: kept, Script: "cat " + n.Dir + "/" + file})
 			for j, to := range b.Nodes {
 				if i != j {
-					b.add(Step{Name: kept + "-to-" + letter(j), At: to.Name, Does: "bring it to another node", From: kept, Script: put(to.Dir + "/" + file)})
+					b.add(Step{Name: kept + "-to-" + letter(j), At: to.Name, Does: "bring it to another node", From: kept,
+						Script: put(to.Dir+"/exchange/"+kept) + "; cd " + to.Dir + "; if [ -e " + file + " ]; then cmp " + file + " exchange/" + kept + "; else mv exchange/" + kept + " " + file + "; fi"})
 				}
 			}
 		}
