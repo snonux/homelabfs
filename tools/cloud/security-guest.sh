@@ -35,6 +35,8 @@ export LC_ALL TZ
 PATH=/sbin:/bin:/usr/sbin:/usr/bin
 export PATH
 NET=172.31.253 TUN=10.78.0 TUN6=fd78:: NET6=fd77:: OUT=172.31.254 PORT=32443 WG=51820 JAIL=hfsout POOL=hfsdata0
+# What is the replication's. Reading asks for it again: tcpdump can take a packet before its filter is on.
+OURS="(tcp port $PORT or net $TUN.0/24 or ip6 net $TUN6/64)"
 BAD=0
 
 refuse() {
@@ -244,7 +246,7 @@ listen() {
 watch() {
 	! kldstat -q -n pf || pfctl -q -z # the packets that each rule has met, for unwatch
 	for c in vtnet0 vtnet1; do
-		daemon -f -p "$ROOT/run/$c.pid" tcpdump -n -p -U -i $c -w "$ROOT/run/$1-$c.pcap" "tcp port $PORT or net $TUN.0/24 or ip6 net $TUN6/64"
+		daemon -f -p "$ROOT/run/$c.pid" tcpdump -n -p -U -i $c -w "$ROOT/run/$1-$c.pcap" "$OURS"
 	done
 	sleep 2
 }
@@ -261,7 +263,7 @@ unwatch() {
 	watched
 	all=0 data=0 text=
 	for c in vtnet0 vtnet1; do
-		tcpdump -n -t -r "$ROOT/run/$2-$c.pcap" 2>/dev/null >"$ROOT/run/$2-$c.txt" || refuse "the record of $c cannot be read"
+		tcpdump -n -t -r "$ROOT/run/$2-$c.pcap" "$OURS" 2>/dev/null >"$ROOT/run/$2-$c.txt" || refuse "the record of $c cannot be read"
 		a=$(wc -l <"$ROOT/run/$2-$c.txt") d=$(grep -c 'Flags.*length [1-9]' "$ROOT/run/$2-$c.txt" || true)
 		all=$((all + a)) data=$((data + d)) text="$text $c: $((a)) packets, $((d)) with data;"
 	done
@@ -309,7 +311,7 @@ leaks() {
 		[ "$n" = "$N" ] || not="$not and not src host $TUN.$((n + 1)) and not src host $TUN6$((n + 1))"
 	done
 	for c in vtnet0 vtnet1; do
-		tcpdump -n -tt -r "$ROOT/run/$2-$c.pcap" "${not# and }" 2>/dev/null >"$ROOT/run/$2-$c.txt" || refuse "the record of $c cannot be read"
+		tcpdump -n -tt -r "$ROOT/run/$2-$c.pcap" "$OURS$not" 2>/dev/null >"$ROOT/run/$2-$c.txt" || refuse "the record of $c cannot be read"
 	done
 	awk -v from="$from" -v to="$to" '
 		!/Flags.*length [1-9]/ { none[FILENAME ~ /vtnet0/ ? 0 : 1]++; next }
