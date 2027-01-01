@@ -7,7 +7,8 @@
 > publication; Evidence and remaining acceptance. This summary is not
 > normative; the text below decides.
 
-Status: all-origin recovery contract, `gz3`, 2026-10-31. **Unimplemented.**
+Status: all-origin recovery contract, `gz3`, 2026-10-31. **Built in part since (2027-01-01), off by default, in VMs only:** a
+takeover by a person's command, a cold start, nodes that come back ([Takeover](spec/Takeover.md)). No takeover starts by itself.
 Use [normal replication](spec/Replication-protocol.md), [Durability](spec/Durability.md)
 and the [all-origin takeover state machine](spec/Takeover.md#all-origin-transition-state-machine)
 together. Fixed-owner v1 model/codec results and local loopback checks establish
@@ -19,7 +20,7 @@ and complete history permit. Waiting for a needed source is a recoverable waitin
 state, not permission to select a stale copy. Manual decisions apply to emergency
 activation/admission/exit, intentional loss/rollback, irreconcilable authority or
 history, and unsupported fencing. The [integration plan](Integration-tests.md)
-describes planned acceptance; no automatic takeover has been implemented.
+describes planned acceptance.
 
 ## Recovery inventory and operating states
 
