@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
 // ledger is what a view knows for good: every operation ID that was ever reserved
@@ -11,9 +12,15 @@ import (
 // Both are sorted and compact. There is no way to take an entry out: a forgotten ID
 // would let a repeated request act twice, and a forgotten object ID could be given out
 // again. So a full ledger ends all writing (Limits.Ledger).
+//
+// Where operations have rows (Config.namesObjects) tops has the highest ID of each row, and all up to it are
+// known (record.Operations). ids has only those in state 1 or 2 then, and an object that has the ID of its operation is in
+// no list (docs/spec/Transactions/23-no-end-of-the-ledger.md).
 type ledger struct {
 	ids     []RecoveryIdentity   // by ID
 	objects []RecoveryAllocation // by object; the baseline's own have no claim
+	tops    *record.Operations   // nil without rows
+	entered int                  // with rows: the IDs that this view entered itself
 }
 
 // Bytes of one ID and one object together, for the arena: in the ledger, in the copy
@@ -32,8 +39,12 @@ func (l Limits) ledger() int {
 	return l.Identities
 }
 
-// newLedger takes a permanent ledger's whole room at once, so that it never grows.
-func newLedger(l Limits) ledger {
+// newLedger takes a permanent ledger's whole room at once, so that it never grows. With rows it has few entries, and that
+// room is not taken.
+func newLedger(l Limits, rows bool) ledger {
+	if rows {
+		return ledger{tops: record.NewOperations(true)}
+	}
 	if l.Ledger == 0 {
 		return ledger{}
 	}
@@ -54,12 +65,31 @@ func (l *ledger) state(id fsapi.UUID) uint8 {
 	if i, ok := l.find(id); ok {
 		return l.ids[i].State
 	}
+	if l.tops != nil && l.tops.Has(id) {
+		return 3
+	}
 	return 0
 }
 
-// put enters id, or moves it on. No state goes back.
+// put enters id, or moves it on. No state goes back. With rows all lower IDs of its row are known from then on: one that
+// comes late is refused, as its node gave it up before it asked for id.
 func (l *ledger) put(id fsapi.UUID, state uint8) {
 	i, ok := l.find(id)
+	if l.tops != nil {
+		if !ok && l.tops.Has(id) {
+			return // retired
+		}
+		if !ok {
+			l.entered++
+			l.tops.Add(id)
+		}
+		if state == 3 {
+			if ok {
+				l.ids = slices.Delete(l.ids, i, i+1)
+			}
+			return
+		}
+	}
 	if !ok {
 		l.ids = slices.Insert(l.ids, i, RecoveryIdentity{ID: id})
 	}
@@ -72,11 +102,17 @@ func (l *ledger) claimOf(object fsapi.ObjectID) (fsapi.UUID, bool) {
 	if i, ok := l.findObject(object); ok {
 		return l.objects[i].Claim, true
 	}
+	if l.tops != nil && l.state(object.Allocation) != 0 {
+		return object.Allocation, true // or that operation made no object, and then no other may have its ID either
+	}
 	return fsapi.UUID{}, false
 }
 
 // use enters an allocated object. An entry that exists stays as it is.
 func (l *ledger) use(object fsapi.ObjectID, claim fsapi.UUID) {
+	if l.tops != nil && object.Allocation == claim {
+		return // put has entered its operation
+	}
 	if i, ok := l.findObject(object); !ok {
 		l.objects = slices.Insert(l.objects, i, RecoveryAllocation{Object: object, Claim: claim})
 	}
@@ -84,10 +120,20 @@ func (l *ledger) use(object fsapi.ObjectID, claim fsapi.UUID) {
 
 // full reports whether either part is at limit. Then every mutation is refused, also
 // one that would need no object.
-func (l *ledger) full(limit int) bool { return len(l.ids) >= limit || len(l.objects) >= limit }
+func (l *ledger) full(limit int) bool { return l.operations() >= limit || len(l.objects) >= limit }
+
+// operations is what counts of the IDs against the limit: each one, and with rows the rows, or those that came since the
+// view was made, whichever is more. The latter is for what A has in memory for each of them (normalnode/answers.go).
+func (l *ledger) operations() int {
+	if l.tops == nil {
+		return len(l.ids)
+	}
+	return max(l.tops.Len(), l.entered)
+}
 
 // export puts a copy of the ledger into state, each vector in ascending order and as
-// large as it must be: a checkpoint takes it under A's stream lock.
+// large as it must be: a checkpoint takes it under A's stream lock. With rows it has the highest ID of each row, retired if
+// it is in no other state, and what is in another state.
 func (l *ledger) export(state *RecoveryState) {
 	owned := 0
 	for _, o := range l.objects {
@@ -96,6 +142,14 @@ func (l *ledger) export(state *RecoveryState) {
 		}
 	}
 	state.Identities = slices.Concat(l.ids)
+	if l.tops != nil {
+		for _, id := range l.tops.List() {
+			if _, ok := l.find(id); !ok {
+				state.Identities = append(state.Identities, RecoveryIdentity{ID: id, State: 3})
+			}
+		}
+		slices.SortFunc(state.Identities, func(a, b RecoveryIdentity) int { return compareID(a.ID, b.ID) })
+	}
 	state.Used, state.Allocations = slices.Grow(state.Used, len(l.objects)), slices.Grow(state.Allocations, owned)
 	for _, o := range l.objects {
 		state.Used = append(state.Used, o.Object)
@@ -108,8 +162,8 @@ func (l *ledger) export(state *RecoveryState) {
 // restoreLedger builds the ledger of state and checks it against claims, the claims of
 // state. A claim whose ID is retired is not live again: a checkpoint carries it, the
 // view does not need it, and it leaves claims. Only a permanent ledger can say so.
-func restoreLedger(state RecoveryState, claims map[fsapi.UUID]Claim, limits Limits) (ledger, error) {
-	l := newLedger(limits)
+func restoreLedger(state RecoveryState, claims map[fsapi.UUID]Claim, limits Limits, rows bool) (ledger, error) {
+	l := newLedger(limits, rows)
 	for _, id := range state.Identities {
 		if !id.ID.Valid() || id.State < 1 || id.State > 3 {
 			return l, fsapi.Invalid
@@ -128,6 +182,12 @@ func restoreLedger(state RecoveryState, claims map[fsapi.UUID]Claim, limits Limi
 		if l.ids[i].ID == l.ids[i-1].ID {
 			return l, fsapi.Invalid
 		}
+	}
+	if l.tops != nil {
+		for _, id := range l.ids {
+			l.tops.Add(id.ID)
+		}
+		l.ids = slices.DeleteFunc(l.ids, func(id RecoveryIdentity) bool { return id.State == 3 })
 	}
 	for i := 1; i < len(l.objects); i++ {
 		if l.objects[i].Object == l.objects[i-1].Object {
@@ -167,7 +227,8 @@ func (l *ledger) settle(open *RecoveryPending, claims map[fsapi.UUID]Claim, limi
 }
 
 // LedgerUse is how much of its ledger a view has used. IDs and Objects have the limit
-// each. WithoutEffect are the slots of this view that were granted and then declined:
+// each. Where operations have rows, IDs is ledger.operations, and Objects has only those of the files that the
+// view began with. WithoutEffect are the slots of this view that were granted and then declined:
 // they keep their entry although nothing was done.
 type LedgerUse struct{ IDs, Objects, Limit, WithoutEffect int }
 
@@ -178,5 +239,5 @@ func (u LedgerUse) Percent() int { return max(u.IDs, u.Objects) * 100 / u.Limit 
 func (s *Store) Ledger() LedgerUse {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return LedgerUse{IDs: len(s.ledger.ids), Objects: len(s.ledger.objects), Limit: s.config.Limits.ledger(), WithoutEffect: s.declined}
+	return LedgerUse{IDs: s.ledger.operations(), Objects: len(s.ledger.objects), Limit: s.config.Limits.ledger(), WithoutEffect: s.declined}
 }

@@ -125,6 +125,9 @@ func (r *Recovered) StartFacts(place record.SelectedRef, images []record.MixedIm
 		return bytes.Compare(a.Origin.Incarnation[:], b.Origin.Incarnation[:])
 	})
 	m.Identities = slices.Compact(m.Identities) // facts names the answered ones of below too
+	if r.rows {
+		m.Identities = record.HighestOfRows(m.Identities)
+	}
 	var err error
 	if m.Start.Operations, err = record.OperationsOf(m.Identities); err != nil {
 		return record.MixedChain{}, fmt.Errorf("%w: a start: %v", ErrUnsupported, err)
@@ -137,9 +140,13 @@ func (r *Recovered) StartFacts(place record.SelectedRef, images []record.MixedIm
 // entry for it, and a successor whose ledger took them could be full where that one is not. A declined write leaves no entry in the ledger of a successor (part 9 of the
 // transactions, slice 3b), so a client that asks again there gets a grant for the same operation,
 // and a start that named it would refuse every checkpoint behind it for good.
+//
+// With rows a declined write below one that took effect may not be asked for again either, and nobody does: the node asked for
+// the later one when it had given up the first. Transactions are not named then. Nobody but A's service gives their
+// phases an ID, each a new one, and what keeps a request from coming twice is its session.
 func (r *Recovered) used() (out []record.MixedIdentity) {
 	for _, t := range r.transactions {
-		if t.Outcome != nil && t.Outcome.Outcome == record.TxnCommitted {
+		if !r.rows && t.Outcome != nil && t.Outcome.Outcome == record.TxnCommitted {
 			out = append(out, record.MixedIdentity{Operation: t.Operation, Origin: t.Origin})
 		}
 	}
@@ -229,7 +236,7 @@ func (r *Recovered) begin(in RecoverInput) (RecoverInput, error) {
 	if in.Checkpoint != nil && slices.Contains(r.predecessors, in.Checkpoint.Manifest.Authority) {
 		return in, fmt.Errorf("%w: a checkpoint at or below the start", ErrUnsupported)
 	}
-	r.start = in.Start
+	r.start, r.rows = in.Start, in.Predecessors[at].NamesObjects()
 	r.below, r.baseline, r.generation, r.affinity = &m, m.History, m.Start.Generation, slices.Clone(m.Affinity)
 	r.highest, r.alive = slices.Clone(m.Highest), slices.Clone(m.Start.Alive)
 	if m.Inside != nil { // the authority is read on, and says all this again

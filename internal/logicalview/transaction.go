@@ -89,7 +89,7 @@ func (s *Store) ReserveTransaction(ctx context.Context, claim fsapi.UUID) (*Tran
 func (s *Store) fullForTransaction() error {
 	l := s.config.Limits
 	switch {
-	case len(s.ledger.ids) >= l.ledger() || l.Ledger > 0 && s.ledger.full(l.Ledger):
+	case s.ledger.operations() >= l.ledger() || l.Ledger > 0 && s.ledger.full(l.Ledger):
 		return fsapi.NoSpace
 	case len(s.versions) >= l.Versions:
 		return ErrFull
@@ -160,7 +160,9 @@ func (r *TransactionReservation) Prepare(ctx context.Context, operations []stora
 		r.operations = append(r.operations, storage.CopyOperation(op))
 	}
 	r.next = next
-	s.ledger.put(r.claim, 3)
+	if s.ledger.tops == nil { // each would be a row by itself. What keeps a request from coming twice is its session, as in the view of a successor
+		s.ledger.put(r.claim, 3)
+	}
 	return nil
 }
 

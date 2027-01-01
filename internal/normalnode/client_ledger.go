@@ -23,8 +23,8 @@ import (
 const answerBytes = 512
 
 // reserveAnswers counts the answers table against the budget before its first entry.
-// Each slot has an ID of its own in the view's ledger and no entry is ever dropped, so
-// the ledger's limit is the table's. Without the client path the table has bare cuts
+// No entry is ever dropped, and the view takes at most as many changes as the ledger's limit, also
+// where its ledger has one entry for many (logicalview.ledger.entered), so that limit is the table's. Without the client path the table has bare cuts
 // and stays uncounted, as before.
 func (c *closure) reserveAnswers(a record.NormalAuthority) (err error) {
 	if !c.clients {
