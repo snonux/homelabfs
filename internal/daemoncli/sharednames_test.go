@@ -72,8 +72,12 @@ func (x *sharedNative) does(ctx context.Context, c sharedCall) sharedAnswer {
 			dir = r.Attr.Object
 		}
 	}
-	if err != nil {
-		return sharedAnswer{Code: "none", Text: err.Error()}
+	if err != nil { // the call itself was not given
+		a := sharedRefusal(err, true)
+		if a.Code != "over" {
+			a.Code = "none"
+		}
+		return a
 	}
 	var object fsapi.ObjectID
 	if slices.Contains([]string{"write", "truncate", "chmod", "link", "read"}, c.Do) {
