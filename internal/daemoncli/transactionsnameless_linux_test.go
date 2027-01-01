@@ -105,9 +105,9 @@ func TestTransactionsGiveBackTheRoomOfRemovedFiles(t *testing.T) {
 			t.Errorf("document %d is %v, and the next one %v", i, a, b)
 		}
 	}
-	// A counts the changes since it began, as it has each answer in memory. Of the objects it counts only those that are there.
+	// A counts the answers that it has in memory: of each change since it began, or fewer once all agreed on a start. Of the objects it counts only those that are there.
 	use, _, ok := s.serves[0].node.Replication().Ledger()
-	if !ok || use.IDs < 7*40 || use.Objects > 4 {
+	if !ok || use.IDs == 0 || use.IDs > 7*40+40 || use.Objects > 4 {
 		t.Errorf("after 40 rounds: %+v, %t", use, ok)
 	}
 	s.gone(ended, 1, 2)
@@ -134,7 +134,7 @@ func TestATakeoverKeepsTheRoomOfRemovedFiles(t *testing.T) {
 	if len(ended) != 53 {
 		t.Fatalf("%d documents ended", len(ended))
 	}
-	// B began with the highest of each row, so nothing counts there but what came since.
+	// B began with the highest of each row, so nothing counts there but what came since, and each answer of it stays while the lost node is away.
 	use, _, ok := x.serves[1].node.Replication().Ledger()
 	if !ok || use.IDs < 7*30 || use.IDs > 7*30+40 {
 		t.Errorf("after 30 rounds behind the takeover: %+v, %t", use, ok)
