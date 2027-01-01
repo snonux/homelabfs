@@ -211,6 +211,12 @@ func (r *Runner) follows(ctx context.Context) error {
 				end = fmt.Errorf("%w: the only stop here is that of launch %s of %s: %s", ErrOperator, r.Now[lost.Name], lost.Name, last)
 				return true
 			}
+			for _, d := range r.Manifest.pair() { // one that is only for the question what the broker recorded serves for a stop too, if that is of the same launch
+				if g := r.Manifest.guest(d.Node); a.Launch != "" && a.Launch == r.Now[g.Name] {
+					end = fmt.Errorf("%w: %s has to run on, and this is about the launch that it runs in: %s", ErrOperator, g.Name, last)
+					return true
+				}
+			}
 		}
 		if last != said {
 			said = last

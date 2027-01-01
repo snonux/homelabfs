@@ -479,3 +479,30 @@ func TestTheReportIsOfAllVolumes(t *testing.T) {
 		t.Fatal(z.order())
 	}
 }
+
+// No approval is for the launch of a guest that has to run on, also if it is only for a question: the same file then serves for the stop.
+func TestNoApprovalForAGuestThatStays(t *testing.T) {
+	for name, c := range map[string]struct {
+		launch string
+		want   string
+	}{
+		"of the new partner": {guestID("gc-1"), "gc has to run on"},
+		"of the leader":      {guestID("ga-1"), "ga has to run on"},
+		"of one before":      {guestID("gc-0"), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := newTrio(t, nodeB, 2)
+			x.status = func(_ string, l *admin.ReplicationLag) {
+				if at := l.Takeover.Controller; at.Attempt != "" && !at.Over && at.Approval == nil {
+					at.Approval = &admin.TakeoverApproval{File: "approval/x-1", Node: nodeC, Launch: c.launch}
+				}
+			}
+			rep, err := x.runner().Down(t.Context())
+			if c.want == "" && err != nil {
+				t.Fatal(err)
+			} else if c.want != "" {
+				fails(t, rep, err, ErrOperator, c.want)
+			}
+		})
+	}
+}

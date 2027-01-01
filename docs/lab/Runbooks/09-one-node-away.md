@@ -38,7 +38,7 @@ Do this for B, then for C, then for A.
 
 1. Write the manifest. `hfs-lab power-check -manifest FILE`; a second reader reads every command and every script, and writes the SHA-256 onto the sheet.
 2. The client has written for five minutes. `hfs-lab node-down -manifest FILE -sha256 HASH`.
-3. At `RECOVERING` the harness names each approval that is waited for. Approve and carry [as in runbook 06, section 3](06-takeover.md#3-one-takeover), steps 4 to 7. **Exactly one is for a stop: that of the guest of this node.** Compare its launch with `ran` in `power.json`. A stop of any other guest: do not approve, that is a FAIL.
+3. At `RECOVERING` the harness names each approval that is waited for. Approve and carry [as in runbook 06, section 3](06-takeover.md#3-one-takeover), steps 4 to 7. **Exactly one is for the launch in which the guest of this node runs, and one is enough:** the file of the first question, which still says `stop false`, serves for the stop behind it if it names this launch. So compare the launch of **every** file with `ran` in `power.json`, whatever `stop` says. One that is the launch of another guest that runs: do not approve, that is a FAIL.
 4. It must end with 0, `NODE_DOWN` and `drained: true`, and `roles` as [the table](../../One-node-away.md#the-next-node) says. Look on the host: this guest is `Stopped`, the two others run.
 5. The client writes for ten minutes more. That is the maintenance. Write down how long the client waited in step 3.
 6. `hfs-lab node-up -manifest FILE -sha256 HASH`. It ends in `NODE_STARTING`, as the guest needs a grant: do steps 1 to 4 of [A's return](06-takeover.md#3-one-takeover) for it, then give `node-up` again, with `-again` and the name of the guest if it says that three tries showed nothing.

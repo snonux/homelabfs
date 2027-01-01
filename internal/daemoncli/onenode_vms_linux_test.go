@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,7 +29,6 @@ type vmHarness struct {
 	commands powercycle.Commands
 	did      []string
 	person   sync.WaitGroup
-	stops    atomic.Int32
 	behind   func(op string) // each effect
 }
 
@@ -117,7 +115,7 @@ func (p *vmHarness) Run(ctx context.Context, t powercycle.Target, op string) (ou
 			if err := json.Unmarshal(out, &r); err != nil || r.Attempt == "" {
 				return out, err
 			}
-			p.person.Go(func() { p.stops.Add(int32(x.approvesAll(r.Attempt))) }) //nolint:gosec // a few
+			p.person.Go(func() { x.approvesAll(r.Attempt) })
 		}
 		return out, err
 	}
@@ -319,13 +317,33 @@ func (p *vmHarness) follows(v int) {
 	}
 }
 
+// guestStops are how many launches of each guest the fence broker has ended.
+func (p *vmHarness) guestStops() (n [3]int) {
+	said := p.all[0].said.String()
+	for host := range n {
+		n[host] = strings.Count(said, "fence host: stop "+p.all[0].names[host]+", attempt 1\n")
+	}
+	return n
+}
+
+// oneStop holds that the broker ended the launch of this guest since then if it had to, once for all volumes, and no other one.
+func (p *vmHarness) oneStop(before [3]int, host int, had bool) {
+	p.t.Helper()
+	if had {
+		before[host]++
+	}
+	if now := p.guestStops(); now != before {
+		p.t.Errorf("the broker stopped the guests %v times, and not %v", now, before)
+	}
+}
+
 // away takes one VM out and brings it back, while the clients write. endDown and endUp are where the harness is ended once.
 func (p *vmHarness) away(run byte, gone int, endDown, endUp string) {
 	p.t.Helper()
 	p.t.Logf("%s goes. The roles are %v", p.all[0].names[gone], p.roles)
 	m := p.manifest(run, gone)
 	p.did = nil
-	p.stops.Store(0)
+	before := p.guestStops()
 	rep := p.does(m, endDown, (*powercycle.Runner).Down)
 	moved, took := 0, 0
 	for v, x := range p.all {
@@ -357,9 +375,7 @@ func (p *vmHarness) away(run byte, gone int, endDown, endUp string) {
 	if len(rep.Verified) != moved {
 		p.t.Errorf("%d clients moved, and %v looked for what they wrote", moved, rep.Verified)
 	}
-	if n := int(p.stops.Load()); min(took, 1) > n || n > took {
-		p.t.Errorf("%d stops were approved for %d takeovers", n, took)
-	}
+	p.oneStop(before, gone, took != 0)
 	p.more(5)
 	p.t.Logf("the clients write while %s is down", p.all[0].names[gone])
 	p.does(m, endUp, (*powercycle.Runner).Back)
@@ -476,11 +492,11 @@ func TestLabTwoVolumesPowerThreeVMs(t *testing.T) {
 	}
 	m := p.manifest(223, -1)
 	p.did = nil
-	p.stops.Store(0)
+	before := p.guestStops()
 	p.does(m, "stop "+p.daemon(0, p.roles[0][0]), (*powercycle.Runner).Off)
 	rep := p.does(m, "takeover "+p.daemon(0, p.roles[0][2]), (*powercycle.Runner).On)
-	if n := p.stops.Load(); n < 1 || n > 2 || len(rep.Verified) != 2 {
-		t.Errorf("%d stops were approved, and %v looked for what they wrote", n, rep.Verified)
+	if p.oneStop(before, p.roles[0][0], true); len(rep.Verified) != 2 {
+		t.Errorf("%v looked for what they wrote", rep.Verified)
 	}
 	t.Logf("the order was %s", strings.Join(p.did, ", "))
 	for v := range p.all {
