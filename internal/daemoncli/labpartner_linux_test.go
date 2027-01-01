@@ -3,7 +3,7 @@
 package daemoncli
 
 // A mount at B too, that takes the calls of A's clients while C is gone (key all_origin_nfs_lab_partner, task 9d5;
-// docs/design/Lab-mount.md, "Without node C").
+// docs/design/Lab-mount-without-C.md).
 
 import (
 	"context"

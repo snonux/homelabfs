@@ -145,7 +145,7 @@ type Config struct {
 	// nodes; needs AllOriginNFSLabMount and the keys of the fence broker, without a restart or more room.
 	AllOriginNFSLabTakeover bool `json:"all_origin_nfs_lab_takeover,omitempty"`
 	// AllOriginNFSLabPartner lets node B serve the mount too, and node A hand its clients' calls to B while C is gone
-	// (docs/design/Lab-mount.md, "Without node C"), on all three nodes or on none; needs AllOriginNFSLabTakeover or AllOriginTransactions.
+	// (docs/design/Lab-mount-without-C.md), on all three nodes or on none; needs AllOriginNFSLabTakeover or AllOriginTransactions.
 	AllOriginNFSLabPartner bool `json:"all_origin_nfs_lab_partner,omitempty"`
 	// AllOriginNFSLabLarge gives the volume of the mount more room (labmount.go), on all
 	// three nodes or on none; needs AllOriginNFSLabMount, without snapshot checkpoints or takeover.
