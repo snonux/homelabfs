@@ -20,10 +20,12 @@ func TestReviewKeyTakesOnlyTheseKeys(t *testing.T) {
 		"all_origin_etcd_ca", "all_origin_etcd_cert", "all_origin_etcd_key", "all_origin_etcd_endpoints", "all_origin_etcd_watch",
 		"all_origin_replication_interface", "all_origin_security_log", "metrics",
 		"all_origin_takeover", // with readiness and etcd
+		"all_origin_nameless_end",
 		// they need another key
 		"all_origin_emergency_boot_gate", "all_origin_emergency_control", "all_origin_emergency_launch_id", "all_origin_emergency_apply", // all_origin_emergency
-		"all_origin_snapshot_signer",                           // all_origin_snapshot_holder
-		"all_origin_nameless_end", "all_origin_replica_resync", // all_origin_retirement
+		"all_origin_snapshot_signer",                                    // all_origin_snapshot_holder
+		"all_origin_replica_resync",                                     // all_origin_retirement
+		"all_origin_nfs_lab_mount",                                      // all_origin_nfs_lab
 		"all_origin_etcd_gate",                                          // all_origin_takeover
 		"all_origin_takeover_etcd_cert", "all_origin_takeover_etcd_key", // all_origin_takeover
 		"all_origin_takeover_fence_dir", "all_origin_takeover_guest_launch", // all_origin_etcd_gate
