@@ -51,10 +51,13 @@ Status: 2027-01-01. **All five steps are built**, for a volume with both keys (`
    - A's own origin has none either.
 
    What can still come for such a slot: the same result once more, which was on its way. A says nothing to it, and the session goes on. Any other frame of it is refused, as before. A reader that names an older cut is served, as the view is beyond all
-   of them; A no longer compares the certificate that it names. The newest answer always stays. No message has a new form, and the other nodes do as the manifest says, so there are no mixed builds: one that gives the field the old meaning refuses the volume.
+   of them; A no longer compares the certificate that it names. The newest answer always stays. No message has a new form. A build from PR 191 on refuses a manifest with another number. An older one
+   does not look at it (item 4: all three nodes need this build first); if it joins all the same, its starts get other digests than A's as soon as a launch has two operations, and without a common start nothing goes.
 
    **What the limit is now.** The view takes no change while A has 32,768 answers (512 bytes each) that it must keep (`NO_SPACE`, `replication-lag` shows it). While all nodes are there, that is a few dozen. While one is away it says nothing, so each answer stays;
-   but then the bounds of [part 18](18-one-node-away.md) come first, after some 2,700 slots. The view also takes no more objects at a time than the next one has room for in its baseline; objects that ended do not count.
+   but then the bounds of [part 18](18-one-node-away.md) come first, after some 2,700 slots. A node that is there, and one of whose calls never ends, holds the answers
+   up too, and then no other bound comes first. From 2,688 slots on A reports `WAITING(answers)` with the node and the slot; if that node is not away, a restart of its daemon ends it. It holds nothing else up: what B's memory roles gave up
+   counts as soon as B keeps the start. The view also takes no more objects at a time than the next one has room for in its baseline; objects that ended do not count. Its memory (64 or 512 KiB) is full long before that, at over 1 KiB for an object.
 
    *Left:* a request of C that A had taken in, whose session ended before its turn, and that comes behind a later one can hear `ESTALE` in place of "not yet". It had no effect, and the file is fine (only read, never seen). `Stale` stays, as A says it
    of each known ID, also of one that took effect, and "not yet" would have the client do that again.

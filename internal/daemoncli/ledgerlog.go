@@ -32,7 +32,11 @@ func ledgerMessage(use logicalview.LedgerUse, level int) string {
 	return ledgerFilling
 }
 
-// ledgerLog tells each level once in the lifetime of a view. The dial loop alone uses it.
+// ledgerAgain is the percentage below which every level can be told again: what counts can fall with Renewed, and a second filling
+// a week later is news. It is well below the first level, so that a use that goes up and down there is told once.
+const ledgerAgain = 25
+
+// ledgerLog tells each level once, until the use falls below ledgerAgain or there is another view. The dial loop alone uses it.
 type ledgerLog struct {
 	view fsapi.UUID
 	told int
@@ -43,6 +47,9 @@ type ledgerLog struct {
 func (l *ledgerLog) reached(view fsapi.UUID, use logicalview.LedgerUse) int {
 	if view != l.view {
 		*l = ledgerLog{view: view}
+	}
+	if use.Percent() < ledgerAgain {
+		l.told = 0
 	}
 	level := 0
 	for _, p := range ledgerLevels {
@@ -58,7 +65,7 @@ func (l *ledgerLog) reached(view fsapi.UUID, use logicalview.LedgerUse) int {
 }
 
 // reportLedger logs a new level of A's ledger. It passes faultLog's limit by: there are
-// at most five such lines for one view, and none may be missing.
+// at most five such lines for one filling, and none may be missing.
 func (s *replicationServe) reportLedger() {
 	use, view, ok := s.node.Replication().Ledger()
 	if !ok {

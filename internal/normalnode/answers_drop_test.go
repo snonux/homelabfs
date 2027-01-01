@@ -71,14 +71,14 @@ func TestDroppedAnswersAreMissedByNobody(t *testing.T) {
 // A drops nothing before each other node said that it awaits nothing there. B's word counts also if it came before B had a voice.
 func TestAnswersWaitForTheWordOfEachNode(t *testing.T) {
 	a := record.NormalAuthority{Sequencer: record.Launch{Node: record.UUID{1}}, OwnerPartner: record.Launch{Node: record.UUID{2}}, Admitted: []record.UUID{{1}, {2}, {3}}}
-	s := &startRound{partner: record.UUID{2}, let: 9}
-	if got := s.answered(a, 20); got != 0 {
+	s := &startRound{partner: record.UUID{2}, partnerBelow: 9, let: 30}
+	if got, _ := s.answered(a, 20); got != 0 {
 		t.Errorf("without a word: below %d", got)
 	}
 	s.voices = map[record.UUID]*voice{{2}: {}, {3}: {}}
 	for _, c := range []struct{ ofC, limit, want uint64 }{{0, 20, 0}, {5, 20, 5}, {12, 20, 9}, {12, 7, 7}} {
 		s.voices[record.UUID{3}].below = c.ofC
-		if got := s.answered(a, c.limit); got != c.want {
+		if got, _ := s.answered(a, c.limit); got != c.want {
 			t.Errorf("C says %d, up to %d: below %d, want %d", c.ofC, c.limit, got, c.want)
 		}
 	}

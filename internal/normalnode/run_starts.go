@@ -61,6 +61,7 @@ type startsConfig struct {
 	ahead                 int64
 	disk                  int64 // of all journals and copies on A's disk; 0: diskAhead
 	aheadSlots, stopSlots uint64
+	lateSlots             uint64 // 0: answersLate. Only tests set it
 	// old is this node's own store of takeovers (keepstore.Takeovers). Nil: what is over stays there.
 	old interface {
 		DropOld(ctx context.Context, successor record.Hash) error
@@ -128,7 +129,9 @@ type startRound struct {
 	voices map[record.UUID]*voice // at A: of each other node
 	// dropped is the slot before which A's answers are gone. Of the steps.
 	dropped uint64
-	let     uint64 // B's roles hold no slot before it any more (OrderStartProven.Below)
+	let     uint64 // B's roles hold no slot before it any more (OrderStartProven)
+	// partnerBelow is the last Below of B, which can have come before B had a voice here.
+	partnerBelow uint64
 }
 
 // driveStarts is a step's part. Its work runs beside the steps, one at a time, and at A the questions to the nodes that are not B.
@@ -330,7 +333,11 @@ func (c *CatchUp) heardStart(from record.UUID, authority record.Hash, payload an
 		s.asked = &p
 	case record.OrderStartProven:
 		if from == s.partner { // what another node says of B's roles would free room that B does not have
+			s.partnerBelow = max(s.partnerBelow, p.Below)
 			s.let = max(s.let, p.Below)
+			if v := s.voices[from]; s.answers && v != nil && p.Below > 0 && p.Serial == v.asked.Serial && p.Digest == v.asked.Digest {
+				s.let = max(s.let, p.Serial) // its roles let go before it answers with A's digest (proveStart), and Below waits for its origin too
+			}
 		}
 		if v := s.voices[from]; v != nil {
 			v.below = max(v.below, p.Below)

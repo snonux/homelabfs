@@ -137,7 +137,8 @@ func (l *ledger) use(object fsapi.ObjectID, claim fsapi.UUID) {
 func (l *ledger) full(limit int) bool { return l.operations() >= limit || len(l.objects) >= limit }
 
 // ledgerFull is ledger.full and, with rows, whether the files have limit objects: the next view has them all in its
-// baseline, and would not open with more.
+// baseline, and would not open with more. A delete is refused then too, which alone could give room. The room of the view's memory is full long
+// before: a daemon's view has 512 KiB at the most, and an object takes over 1 KiB there.
 func (s *Store) ledgerFull(limit int) bool { return s.ledger.full(limit) || s.objects() >= limit }
 
 // objects is how many objects count against the limit. With rows those that ended do not: their operations are in the rows.
