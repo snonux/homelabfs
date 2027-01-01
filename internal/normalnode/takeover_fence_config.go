@@ -25,8 +25,8 @@ func (n *Node) fenced() (*fenceSide, error) {
 }
 
 // TakeoverRuns is exclusion.Config.Runs at this node: the launches with a join record at one of the two nodes that stay, B and C, or A and C if this
-// is A. The third one is not asked, as it can be gone for good, and no launch of it had a right before one of the two had its record. It is an
-// error if one of the two does not say all that it has.
+// is A. The third one is not asked, as it can be gone for good, and no launch of it had a right before one of the two had its record. Nor is one
+// without a copy: two of the three with one had its record before it had a right (brings). It is an error if one of the two does not say all that it has.
 func (n *Node) TakeoverRuns(r TakeoverRoute) func(context.Context, record.NormalAuthority) ([]exclusion.Run, error) {
 	return func(ctx context.Context, a record.NormalAuthority) ([]exclusion.Run, error) {
 		f, err := n.fenced()
@@ -41,7 +41,10 @@ func (n *Node) TakeoverRuns(r TakeoverRoute) func(context.Context, record.Normal
 		if lost == f.self.Node { // it leads only an attempt that replaces its partner
 			lost = a.OwnerPartner.Node
 		}
-		pair := slices.DeleteFunc(slices.Clone(a.Admitted), func(node record.UUID) bool { return node == lost })
+		if err := takeover.KnowsCopies(a); err != nil {
+			return nil, err
+		}
+		pair := slices.DeleteFunc(slices.Clone(a.Volumes[0].Replicas), func(node record.UUID) bool { return node == lost })
 		self := slices.Index(pair, f.self.Node)
 		if len(pair) != 2 || self < 0 {
 			return nil, errors.New("normalnode: this node is not one of the two that a takeover of this authority leaves")
@@ -217,11 +220,17 @@ func (n *Node) TakeoverSettleFloors(r TakeoverRoute) func(context.Context, Floor
 			return err
 		}
 		a, _, ok := n.takeoverAuthority()
-		if !ok || len(a.Admitted) != 3 || !slices.Contains(a.Admitted, f.self.Node) {
+		if !ok {
 			return errors.New("normalnode: this node knows no authority of three nodes to ask")
 		}
+		if err := takeover.KnowsCopies(a); err != nil {
+			return err
+		}
+		if !slices.Contains(a.Volumes[0].Replicas, f.self.Node) {
+			return errors.New("normalnode: this node keeps no copy of the volume, so it can lead no takeover, and needs no floor of a guest")
+		}
 		if gone := words.Gone; gone != (record.UUID{}) {
-			if gone == f.self.Node || !slices.Contains(a.Admitted, gone) {
+			if gone == f.self.Node || !slices.Contains(a.Volumes[0].Replicas, gone) {
 				return fmt.Errorf("%w: %v is not one of the two others", ErrNotGone, gone)
 			}
 			if f.answers(ctx, r, gone) {
@@ -257,7 +266,7 @@ func (n *Node) settleFloor(ctx context.Context, r TakeoverRoute, a record.Normal
 	}
 	var kept [2][]byte
 	none, i := 0, 0
-	for _, node := range a.Admitted {
+	for _, node := range a.Volumes[0].Replicas {
 		if node == f.self.Node || node == words.Gone {
 			continue
 		}

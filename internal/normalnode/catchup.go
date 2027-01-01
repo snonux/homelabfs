@@ -404,7 +404,7 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 	if err != nil {
 		return err
 	}
-	r := &catchUpRound{generation: generation, volume: a.Volumes[0], starts: &startRound{hash: hash, partner: a.OwnerPartner.Node}}
+	r := &catchUpRound{generation: generation, volume: a.Volumes[0], starts: &startRound{hash: hash, partner: a.OwnerPartner.Node, answers: a.NamesObjects()}}
 	if r.own, err = c.journals.Journal(ctx, originStream(a, c.self.Node, c.roles.Journal)); err != nil {
 		return err
 	}

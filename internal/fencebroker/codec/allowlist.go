@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	maxTargets  = 3
+	maxTargets  = 4
 	maxDatasets = 64
 	maxDisks    = 16
 	maxPath     = 1024
@@ -55,7 +55,7 @@ func validDisks(v []record.Hash) bool {
 
 func validTarget(t EnrolledTarget) bool {
 	var zero record.UUID
-	return slices.Contains(EnrolledNames, t.Name) && t.VM != zero && t.Node != zero &&
+	return slices.Contains(AllowedNames, t.Name) && t.VM != zero && t.Node != zero &&
 		t.Cluster != zero && validPath(t.ConfigPath) && validDatasets(t.Datasets) && validDisks(t.Disks)
 }
 

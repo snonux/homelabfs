@@ -96,7 +96,7 @@ type Rig struct {
 	plans []fencebroker.Plan
 }
 
-// New has a guest for each node, each in its first launch and running. Allowlists name three guests at most.
+// New has a guest for each node, each in its first launch and running. Allowlists name four guests at most.
 func New(t testing.TB, cluster record.UUID, nodes ...record.UUID) *Rig {
 	t.Helper()
 	r := &Rig{T: t, Clock: &Clock{now: time.Unix(1_800_000_000, 0)}, Key: ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, 32)), Store: fencebroker.NewMemStore(), Copy: fencebroker.NewMemStore(),
@@ -104,7 +104,7 @@ func New(t testing.TB, cluster record.UUID, nodes ...record.UUID) *Rig {
 	a := codec.Allowlist{HostKeySHA256: record.Hash{1}, Datastore: codec.Datastore, Root: codec.DatastoreRoot}
 	copy(a.AttestationKey[:], r.Key.Public().(ed25519.PublicKey))
 	for i, n := range nodes {
-		name, b := codec.EnrolledNames[i], byte(i+1)
+		name, b := codec.AllowedNames[i], byte(i+1)
 		a.Targets = append(a.Targets, codec.EnrolledTarget{Name: name, VM: ID(1, b), Node: n, Cluster: cluster, ConfigPath: "/zroot/bhyve/homelabfs-lab/" + name + ".conf",
 			ConfigSHA256: record.Hash{2, b}, Datasets: []uint64{uint64(b)}, Disks: []record.Hash{{3, b}}})
 		r.Guests = append(r.Guests, &Guest{Target: codec.Target{VM: ID(1, b), Launch: Launch(n, b)}, Running: true})

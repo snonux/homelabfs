@@ -140,14 +140,12 @@ A run of the [transaction service](14-the-rights-of-a-serving-node.md#the-transa
 
 ## Where the code knows three nodes only
 
-**The order of the work** is in [A fourth node](../../design/Fourth-node.md) since 2027-01-01; `authority-first` takes a fourth node since then.
+**The order of the work** is in [A fourth node](../../design/Fourth-node.md) since 2027-01-01. Built since then: a first authority of four nodes, its formation, and a takeover of it. A takeover asks the fourth node for nothing.
 
-Found 2027-01-01, by reading. Each of these has to change before a daemon runs with four admitted nodes, beside N3 to N6 and N9:
+What is left, found by reading, beside N3 to N6 and N9:
 
-- *The authority and its start:* `daemoncli/authority_first.go`, `normalnode/formation_scope.go`, `replication/authz` want three admitted nodes, each with a replica.
-- *Who takes part:* `normalnode/takeover_plan_blocks.go` ("the first version knows three nodes, each with a copy"), `takeover_joins.go`, `takeover_fence_config.go`, `recovery/takeover/look.go`. The survey asks the two that are left, and a D outside of R(V) is an origin that it has to ask too.
-- *The bounds:* the facts of a takeover (`journal/record/normal_takeover_facts.go`) and the broker's allowlist (`maxTargets`) hold three.
-- *Around it:* the lab mount (`lab_origin.go`, `lab_endpoint.go`), the rollback plan, the emergency registry, and the runner of the smoke tests.
+- *A fourth node that serves behind a takeover:* `normalnode/successor_roles.go` knows only the pair.
+- *Around it:* the lab mount (`lab_origin.go`, `lab_endpoint.go`), `disk-fill`, the rollback plan, the emergency registry, and the runner of the smoke tests.
 
 *The size of it:* five messages with both their sides, sessions for a node outside of S, records with another R(V), these places, a model check of the messages, and a suite with four VMs. That is a project of weeks with its reviews, and not of days. It was judged so on 2027-01-01, with the first version due on 2027-01-05.
 

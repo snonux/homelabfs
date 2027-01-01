@@ -17,6 +17,7 @@ const (
 	FrontierSurvey                      // a complete sealed survey of every used sequencer/partner ledger
 	FrontierLostSequencer               // the disk of every admitted node but the sequencer's, which is lost (Input.Lost)
 	FrontierLostPartner                 // the report of the sequencer that lives, and the disk of every admitted node but the owner partner's, which is lost (Input.LostPartner)
+	FrontierNoCopy                      // a node without a copy, whose choices count only on the disk of one that has one (Input.NoCopy). It stands for that node alone, and for no frontier
 )
 
 // Frontier is the verified last issued serial of the closure.
@@ -192,6 +193,8 @@ type Input struct {
 	Lost *LostSequencer
 	// LostPartner is the node of the owner partner, set with FrontierLostPartner only.
 	LostPartner *record.UUID
+	// NoCopy are the admitted nodes that keep no copy of the volume (no_copy.go). Their disks can be missing.
+	NoCopy []record.UUID
 }
 
 // Outcome is a slot's selected outcome.

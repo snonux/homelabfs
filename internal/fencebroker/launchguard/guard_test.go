@@ -101,6 +101,15 @@ func TestOnlyEnrolledGuests(t *testing.T) {
 	w.host.facts["hfs-test2"] = w.host.facts["hfs-test1"]
 	w.refused("known but not enrolled", "hfs-test2", Identity{}, ErrTarget)
 	w.wantLocks(false, "after the refusals")
+
+	// An allowlist with the guest of a fourth node is of no cluster on this host: it starts none of its guests.
+	a := allowlist()
+	a.Targets[1].Name = "hfs-test3"
+	raw, err := codec.EncodeAllowlist(a)
+	must(t, err)
+	w.write("store/allowlist.bin", raw)
+	w.write("copy/allowlist.bin", raw)
+	w.refused("beside a guest that this host has not", "hfs-test0", Identity{}, ErrTarget)
 }
 
 // A broker holds its locks as long as it runs: no launch then. What it wrote

@@ -43,6 +43,10 @@ func TestLedgerLevels(t *testing.T) {
 	if got := []int{at(uuidN(1), 1000, 0), at(uuidN(2), 499, 0), at(uuidN(2), 0, 920), at(uuidN(2), 940, 0), at(uuidN(2), 950, 0)}; !slices.Equal(got, []int{0, 0, 90, 0, 95}) {
 		t.Fatalf("a new view tells %v", got)
 	}
+	// What counts falls once the nodes have their answers: a second filling is told again, a use that only goes up and down is not.
+	if got := []int{at(uuidN(2), 260, 0), at(uuidN(2), 760, 0), at(uuidN(2), 249, 0), at(uuidN(2), 499, 0), at(uuidN(2), 760, 0)}; !slices.Equal(got, []int{0, 0, 0, 0, 75}) {
+		t.Fatalf("a second filling tells %v", got)
+	}
 }
 
 // ledger is what the admin socket of daemon m says about the ledger, or nil.

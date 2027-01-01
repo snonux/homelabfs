@@ -106,7 +106,7 @@ type proof struct {
 	granted  int64 // the revision at which etcd has the grant and the activation of the first authority, zero without them
 	hash     record.Hash
 
-	lives   [3][]record.Launch // of each node, the last one runs or ran last
+	lives   [4][]record.Launch // of each node, the last one runs or ran last
 	victims []*victimProcess   // the launches of a daemon that is a process of its own
 	turned  int                // by how many places the daemons are turned (behind)
 	often   bool               // a daemon that starts again publishes as often as the first ones
@@ -114,7 +114,7 @@ type proof struct {
 
 	mu       sync.Mutex
 	calls    []*proofCall
-	answered [3]bool // the node gave its first answer
+	answered [4]bool // the node gave its first answer
 	stop     chan struct{}
 	clients  sync.WaitGroup
 	quiet    sync.Once
@@ -149,7 +149,7 @@ func newProof(t *testing.T, e *etcdMembers, endpoint string, set func(*catchUpCl
 func (p *proof) serve(opts serveOptions) *proof {
 	p.t.Helper()
 	p.runGated(opts)
-	for m := range p.lives {
+	for m := range p.serves {
 		p.lives[m] = append(p.lives[m], launchOf(p.serves[m]))
 	}
 	return p.write(1, 2)
@@ -572,7 +572,7 @@ func (p *proof) selects(raw []byte, journals [3][]survey.Journal) {
 	}
 	var reports []survey.Report
 	var over []record.Launch
-	for m, lives := range p.lives {
+	for m, lives := range p.lives[:3] {
 		r, err := survey.Seal(p.auth, promise, survey.Disk{Reporter: p.launch(m), Lifetimes: lives, LostRAM: len(lives) > 1, Journals: journals[m]})
 		if err != nil || r.Disk.Unread != "" {
 			p.t.Fatalf("the disk of daemon %d: %v, %s", m, err, r.Disk.Unread)
