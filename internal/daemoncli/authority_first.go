@@ -32,7 +32,7 @@ import (
 )
 
 type firstArgs struct {
-	nodes      [3]string // a, b and c: configs, or identity files
+	nodes      []string // a, b, c and perhaps d: configs, or identity files
 	identities bool
 	ordered    bool // authority_ordered.go
 	dst        string
@@ -41,10 +41,12 @@ type firstArgs struct {
 func parseAuthorityFirst(args []string, stderr io.Writer) (firstArgs, error) {
 	f := flag.NewFlagSet("authority-first", flag.ContinueOnError)
 	f.SetOutput(stderr)
-	lab := f.Bool("disposable-validation", false, "three fresh live daemons and one empty disposable volume")
+	lab := f.Bool("disposable-validation", false, "fresh live daemons, three or with --d four, and one empty disposable volume")
 	identities := f.Bool("from-identities", false, "a, b and c are files of authority-first-identity, for daemons on three hosts; whether they still run is not checked")
 	ordered := f.Bool("ordered", false, orderedUsage)
 	var names [4]string
+	var fourth string
+	f.Func("d", fourthUsage, onceFlag(&fourth, "d"))
 	for i, key := range []string{"a", "b", "c", "output"} {
 		f.Func(key, "private daemon config (or identity file) for a, b, c or new authority source for output", onceFlag(&names[i], key))
 	}
@@ -54,7 +56,14 @@ func parseAuthorityFirst(args []string, stderr io.Writer) (firstArgs, error) {
 	if !*lab || f.NArg() != 0 || slices.Contains(names[:], "") {
 		return firstArgs{}, errors.New("authority-first requires --disposable-validation --a CONFIG --b CONFIG --c CONFIG --output FILE, or --from-identities with three identity files instead of the configs")
 	}
-	return firstArgs{nodes: [3]string(names[:3]), identities: *identities, ordered: *ordered, dst: names[3]}, firstOutput(names[3])
+	nodes := names[:3:3]
+	if fourth != "" {
+		if *ordered {
+			return firstArgs{}, errFourthOrdered
+		}
+		nodes = append(nodes, fourth)
+	}
+	return firstArgs{nodes: nodes, identities: *identities, ordered: *ordered, dst: names[3]}, firstOutput(names[3])
 }
 
 // onceFlag takes one nonempty value: a repeated flag would silently drop a node.
@@ -119,11 +128,9 @@ func runAuthorityFirst(ctx context.Context, args []string, output, stderr io.Wri
 	return json.NewEncoder(output).Encode(report)
 }
 
-func firstAuthority(ctx context.Context, names [3]string, dst string, ordered bool) (record.NormalAuthority, error) {
+func firstAuthority(ctx context.Context, names []string, dst string, ordered bool) (record.NormalAuthority, error) {
 	var zero record.NormalAuthority
-	var launches [3]record.Launch
-	var formations [3]string
-	var configs [3]Config
+	launches, formations, configs := make([]record.Launch, len(names)), make([]string, len(names)), make([]Config, len(names))
 	var members cluster.Config
 	for i, name := range names {
 		c, err := withSockets(loadStatusConfig(ctx, name))
@@ -134,7 +141,10 @@ func firstAuthority(ctx context.Context, names [3]string, dst string, ordered bo
 		if err := checkFirstConfig(c, configs[0], configs[:i], dst, ordered); err != nil {
 			return zero, err
 		}
-		m, err := firstRegistry(ctx, c)
+		m, err := firstRegistry(ctx, c, len(names))
+		if err == nil && len(names) == 4 {
+			err = checkFourthKeys(c)
+		}
 		if err != nil {
 			return zero, err
 		}
@@ -155,11 +165,12 @@ func firstAuthority(ctx context.Context, names [3]string, dst string, ordered bo
 	return newFirstAuthority(configs[0], members, launches)
 }
 
-var errFirstRegistry = errors.New("authority-first needs one static registry with three nodes and no earlier volumes")
+var errFirstRegistry = errors.New("authority-first needs one static registry with three nodes and no earlier volumes, or with --d one with four nodes")
 
-func firstRegistry(ctx context.Context, c Config) (cluster.Config, error) {
+// firstRegistry wants one of these numbers of nodes.
+func firstRegistry(ctx context.Context, c Config, nodes ...int) (cluster.Config, error) {
 	m, err := (cluster.JSONFile{Path: c.AllOriginCluster}).Load(ctx)
-	if err == nil && (len(m.Nodes) != 3 || len(m.Volumes) != 0) {
+	if err == nil && (!slices.Contains(nodes, len(m.Nodes)) || len(m.Volumes) != 0) {
 		err = errFirstRegistry
 	}
 	return m, err
@@ -175,7 +186,7 @@ func checkFirstConfig(c, first Config, prior []Config, dst string, ordered bool)
 	}
 	for _, other := range prior {
 		if other.NodeID == c.NodeID || other.AllOriginAuthority == c.AllOriginAuthority {
-			return errors.New("authority-first needs three distinct nodes and installation paths")
+			return errors.New("authority-first needs distinct nodes and installation paths")
 		}
 	}
 	return checkFirstPaths(c, dst)
@@ -348,18 +359,24 @@ func firstBirth(ctx context.Context, control string, clusterID, node fsapi.UUID,
 	return nil
 }
 
-func newFirstAuthority(c Config, m cluster.Config, launches [3]record.Launch) (record.NormalAuthority, error) {
+func newFirstAuthority(c Config, m cluster.Config, launches []record.Launch) (record.NormalAuthority, error) {
 	volume, _ := fsapi.ParseUUID(c.VolumeID)
 	recovery, _ := fsapi.ParseUUID(c.AllOriginPromiseGeneration)
-	ids := []fsapi.UUID{launches[0].Node, launches[1].Node, launches[2].Node}
-	slices.SortFunc(ids, func(x, y fsapi.UUID) int { return bytes.Compare(x[:], y[:]) })
+	var ids []fsapi.UUID
+	for _, l := range launches {
+		ids = append(ids, l.Node)
+	}
+	copies := slices.Clone(ids[:3]) // a fourth node writes and keeps none
+	for _, of := range [][]fsapi.UUID{ids, copies} {
+		slices.SortFunc(of, func(x, y fsapi.UUID) int { return bytes.Compare(x[:], y[:]) })
+	}
 	// The lineage starts with this exact first formation, including C's
 	// launch. There is no predecessor and no proof of fencing one.
 	seed := fmt.Appendf(nil, "HOMELABFS-M1-FIRST/1 %s %d %s %s", m.Cluster, m.Revision, volume, recovery)
 	seen := map[fsapi.UUID]bool{}
-	for _, id := range []fsapi.UUID{m.Cluster, volume, recovery, ids[0], ids[1], ids[2]} {
+	for _, id := range append([]fsapi.UUID{m.Cluster, volume, recovery}, ids...) {
 		if !id.Valid() || seen[id] {
-			return record.NormalAuthority{}, errors.New("ambiguous first formation identities: need three distinct nodes, and a cluster, volume and promise generation of their own")
+			return record.NormalAuthority{}, errors.New("ambiguous first formation identities: need distinct nodes, and a cluster, volume and promise generation of their own")
 		}
 		seen[id] = true
 	}
@@ -372,7 +389,7 @@ func newFirstAuthority(c Config, m cluster.Config, launches [3]record.Launch) (r
 	}
 	a := record.NormalAuthority{Cluster: m.Cluster, RegistryRevision: m.Revision, RecoveryGeneration: recovery, ManifestVersion: 1, ManifestSHA256: record.SettingsManifest(c.AllOriginNamelessEnd),
 		Admitted: ids, Sequencer: launches[0], OwnerPartner: launches[1], FenceLineage: []record.Hash{sha256.Sum256(seed)},
-		Volumes: []record.NormalVolume{{Volume: volume, Epoch: 1, Replicas: ids}}}
+		Volumes: []record.NormalVolume{{Volume: volume, Epoch: 1, Replicas: copies}}}
 	if c.AllOriginTransactions {
 		a.ManifestSHA256 = record.RunsManifest()
 		if c.AllOriginNamelessEnd {

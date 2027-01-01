@@ -31,11 +31,12 @@ import (
 type serveCluster struct {
 	settings record.Hash // what the authority says of its settings (record.SettingsManifest); zero: nothing
 	t        *testing.T
-	configs  [3]Config
-	serves   [3]*replicationServe
-	done     [3]chan error
-	cancels  [3]func()
-	logs     [3]*syncBuffer
+	configs  []Config
+	serves   []*replicationServe
+	done     []chan error
+	cancels  []func()
+	logs     []*syncBuffer
+	copies   int    // of the first nodes, with a copy of the volume; the others are outside of R(V)
 	pairs    uint64 // earlier pairs: each new one takes a new epoch
 	// published: an A that published closes with Busy, as its view still
 	// retains published claims (normalnode.Replication.Close).
@@ -76,9 +77,12 @@ func freePort(t *testing.T) int {
 
 // newServeCluster writes three daemon configurations with all_origin set
 // (no authority installed yet) and the shared static cluster file.
-func newServeCluster(t *testing.T) *serveCluster {
+func newServeCluster(t *testing.T) *serveCluster { return newServeClusterOf(t, 3) }
+
+// newServeClusterOf has n nodes, of which the first three have a copy of the volume.
+func newServeClusterOf(t *testing.T, n int) *serveCluster {
 	t.Helper()
-	s := &serveCluster{t: t}
+	s := &serveCluster{t: t, configs: make([]Config, n), serves: make([]*replicationServe, n), done: make([]chan error, n), cancels: make([]func(), n), logs: make([]*syncBuffer, n), copies: 3}
 	volume, clusterFile, port := uuidN(7), filepath.Join(t.TempDir(), "cluster.json"), freePort(t)
 	for m := range s.configs {
 		c, _ := fixtureConfig(t)
@@ -175,13 +179,14 @@ func (s *serveCluster) install(a, b int) record.NormalAuthority {
 	for _, serve := range s.serves {
 		ids = append(ids, serve.node.Identity().Node)
 	}
+	copies := sortedIDs(slices.Clone(ids[:s.copies])...)
 	ids = sortedIDs(ids...)
 	launch := func(m int) record.Launch {
 		id := s.serves[m].node.Identity()
 		return record.Launch{Node: id.Node, Incarnation: id.Incarnation}
 	}
 	auth := record.NormalAuthority{Cluster: uuidN(1), Registry: uuidN(10), RegistryRevision: 1, RecoveryGeneration: uuidN(11), Closure: uuidN(12), ManifestVersion: 1, ManifestSHA256: s.settings, Admitted: ids,
-		Volumes:   []record.NormalVolume{{Volume: uuidN(7), Generation: uuidN(14), Configuration: uuidN(15), Epoch: 1 + s.pairs, Replicas: ids}},
+		Volumes:   []record.NormalVolume{{Volume: uuidN(7), Generation: uuidN(14), Configuration: uuidN(15), Epoch: 1 + s.pairs, Replicas: copies}},
 		Sequencer: launch(a), OwnerPartner: launch(b), FenceLineage: []record.Hash{{1}}}
 	for _, c := range s.configs {
 		if err := normalnode.InstallAuthorityFile(c.AllOriginAuthority, auth); err != nil {

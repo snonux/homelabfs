@@ -15,7 +15,7 @@ import (
 
 func reviewJoinedNode(i int, ordered bool, c Config) firstNode {
 	t := firstTermsOf(c)
-	x := firstNode{firstIdentity: firstIdentity{Version: firstFormat(ordered), Cluster: uuidN(1).String(), Revision: 1, Registry: strings.Repeat("0", 64), Volume: uuidN(7).String(), Promise: uuidN(11).String(), Port: 1,
+	x := firstNode{firstIdentity: firstIdentity{Version: firstFormat(ordered, 3), Cluster: uuidN(1).String(), Revision: 1, Registry: strings.Repeat("0", 64), Volume: uuidN(7).String(), Promise: uuidN(11).String(), Port: 1,
 		NFSLab: t.nfsLab, Large: t.large, Retires: t.retires, Ends: t.namelessEnd, Node: uuidN(byte(20 + i)).String(), Incarnation: uuidN(byte(30 + i)).String()}, labPartner: t.labPartner, takeover: t.takeover, gate: t.gate}
 	if ordered {
 		x.formation = uuidN(101).String()
@@ -56,12 +56,12 @@ func TestReviewJoinedEachSettingOfEachFormat(t *testing.T) {
 						set(&c, on != (i == differs))
 						x := reviewJoinedNode(i, ordered, c)
 						names[i] = write(x)
-						back, err := readFirstIdentity(names[i], ordered)
+						back, err := readFirstIdentity(names[i], ordered, 3)
 						if err != nil || back != x {
 							t.Fatalf("%s, ordered %t: %+v came back as %+v, %v", key, ordered, x, back, err)
 						}
 					}
-					if _, err := identifiedAuthority(names, ordered); err == nil || !strings.Contains(err.Error(), key) {
+					if _, err := identifiedAuthority(names[:], ordered); err == nil || !strings.Contains(err.Error(), key) {
 						t.Errorf("%s, ordered %t: node %d differs: %v", key, ordered, differs, err)
 					}
 				}
@@ -97,10 +97,10 @@ func TestReviewJoinedAFileOfAnotherBuild(t *testing.T) {
 		if err := json.Unmarshal(raw, &whole); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := readFirstIdentity(put(whole), ordered); err != nil {
+		if _, err := readFirstIdentity(put(whole), ordered, 3); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := readFirstIdentity(put(whole), !ordered); err == nil {
+		if _, err := readFirstIdentity(put(whole), !ordered, 3); err == nil {
 			t.Errorf("ordered %t: the other format is taken", ordered)
 		}
 		for key, value := range whole {
@@ -113,15 +113,15 @@ func TestReviewJoinedAFileOfAnotherBuild(t *testing.T) {
 			beside := maps.Clone(whole)
 			beside[strings.ToUpper(key)] = false
 			for what, f := range map[string]map[string]any{"missing": without, "null": null, "in capitals": letters, "twice": beside} {
-				if x, err := readFirstIdentity(put(f), ordered); err == nil {
+				if x, err := readFirstIdentity(put(f), ordered, 3); err == nil {
 					t.Errorf("ordered %t, %s %s: read as %+v", ordered, key, what, x)
 				}
 			}
 		}
 		// The number of the other format over the fields of this one.
 		other := maps.Clone(whole)
-		other["format_version"] = firstFormat(!ordered)
-		if x, err := readFirstIdentity(put(other), !ordered); err == nil {
+		other["format_version"] = firstFormat(!ordered, 3)
+		if x, err := readFirstIdentity(put(other), !ordered, 3); err == nil {
 			t.Errorf("ordered %t: with the number of the other format it is %+v", ordered, x)
 		}
 	}
@@ -139,7 +139,7 @@ func TestReviewJoinedBothWaysSayTheSetting(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			a, err := identifiedAuthority(names, ordered)
+			a, err := identifiedAuthority(names[:], ordered)
 			if err != nil {
 				t.Fatal(err)
 			}

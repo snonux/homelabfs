@@ -22,7 +22,7 @@ import (
 
 // identitiesNote is part of the command's output: an operator who reads only
 // that must not take the source for a statement about the daemons of now.
-const identitiesNote = "built from identity files: whether the three daemons still run as those files say was not checked; if A or B has started again since, the volume takes no write"
+const identitiesNote = "built from identity files: whether the daemons still run as those files say was not checked; if A or B has started again since, the volume takes no write"
 
 // firstIdentity is what one node says about itself, and format 1 of the file (orderedIdentity is format 2). Only public facts: the
 // file travels between hosts, so it has no path, no address and no secret.
@@ -73,7 +73,7 @@ func runFirstIdentity(ctx context.Context, args []string, output, stderr io.Writ
 }
 
 // identifyFirst makes every check that authority-first makes of one node of its
-// own host. What the nodes must share is left to the reader of the three files.
+// own host. What the nodes must share is left to the reader of the files.
 func identifyFirst(ctx context.Context, name, dst string, ordered bool) (firstNode, error) {
 	var zero firstNode
 	c, err := withSockets(loadStatusConfig(ctx, name))
@@ -89,7 +89,12 @@ func identifyFirst(ctx context.Context, name, dst string, ordered bool) (firstNo
 	if err := checkFirstPaths(c, dst); err != nil {
 		return zero, err
 	}
-	m, err := firstRegistry(ctx, c)
+	m, err := firstRegistry(ctx, c, 3, 4)
+	if err == nil && len(m.Nodes) == 4 {
+		if err = checkFourthKeys(c); ordered {
+			err = errFourthOrdered
+		}
+	}
 	if err != nil {
 		return zero, err
 	}
@@ -102,7 +107,7 @@ func identifyFirst(ctx context.Context, name, dst string, ordered bool) (firstNo
 		return zero, fmt.Errorf("authority-first-identity node %s: %w", c.NodeID, err)
 	}
 	t := firstTermsOf(c)
-	return firstNode{labPartner: t.labPartner, takeover: t.takeover, gate: t.gate, restored: t.restored, transactions: t.transactions, formation: formation, firstIdentity: firstIdentity{Version: firstFormat(ordered), Cluster: m.Cluster.String(), Revision: m.Revision, Registry: registry, Volume: t.volume, Promise: t.promise,
+	return firstNode{labPartner: t.labPartner, takeover: t.takeover, gate: t.gate, restored: t.restored, transactions: t.transactions, formation: formation, firstIdentity: firstIdentity{Version: firstFormat(ordered, len(m.Nodes)), Cluster: m.Cluster.String(), Revision: m.Revision, Registry: registry, Volume: t.volume, Promise: t.promise,
 		Port: t.port, NFSLab: t.nfsLab, Large: t.large, Retires: t.retires, Ends: t.namelessEnd, Node: launch.Node.String(), Incarnation: launch.Incarnation.String()}}, nil
 }
 
@@ -119,22 +124,21 @@ func registryHash(m cluster.Config) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// identifiedAuthority builds the authority from the files of A, B and C. It
+// identifiedAuthority builds the authority from the files of A, B and C, and of a fourth node. It
 // reaches no daemon and so cannot tell whether one stopped or started again
 // since. That is safe: the authority names the launches of A and B, so a later
-// one gets no role, and A grants nothing before all three nodes said, with
+// one gets no role, and A grants nothing before all nodes said, with
 // this authority installed, that their disks hold no earlier data
 // (TestFirstIdentityOfAnEndedLaunch). The files need no list of the admitted
-// nodes: each node found itself admitted in a registry of three
-// (identifyFirst), so three distinct ones of the same registry are all of it.
-func identifiedAuthority(names [3]string, ordered bool) (record.NormalAuthority, error) {
+// nodes: each node found itself admitted in a registry of three, or of four by the
+// format of the file (identifyFirst), so as many distinct ones of the same registry are all of it.
+func identifiedAuthority(names []string, ordered bool) (record.NormalAuthority, error) {
 	var zero record.NormalAuthority
-	var ids [3]firstNode
-	var launches [3]record.Launch
+	ids, launches := make([]firstNode, len(names)), make([]record.Launch, len(names))
 	var m cluster.Config
 	for i, name := range names {
 		var err error
-		if ids[i], err = readFirstIdentity(name, ordered); err == nil {
+		if ids[i], err = readFirstIdentity(name, ordered, len(names)); err == nil {
 			m.Cluster, launches[i], err = ids[i].parse()
 		}
 		if err == nil {
