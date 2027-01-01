@@ -47,6 +47,7 @@ type voice struct {
 	since time.Time           // since when
 	told  time.Time           // when A asked last
 	said  *record.Hash        // what it said of it. The first word stands
+	below uint64              // it needs nothing of a slot before this one any more (OrderStartProven.Below)
 }
 
 func (v *voice) heard(p record.OrderStartProven) {
@@ -138,7 +139,7 @@ func (s *startRound) question(node record.UUID, x startState, now time.Time, pat
 	i := slices.IndexFunc(x.kept, func(k keepstore.KeptStart) bool { return k.Serial > v.at })
 	if i < 0 {
 		i = len(x.kept) - 1
-		if v.noted == x.agreed.Digest && (node != s.partner || s.let >= x.kept[i].Serial) || now.Sub(v.told) < startRetry {
+		if v.noted == x.agreed.Digest && (node != s.partner && !s.answers || s.belowOf(node, v) >= x.kept[i].Serial) || now.Sub(v.told) < startRetry {
 			return nil, false
 		}
 	} else {
@@ -160,6 +161,73 @@ func (s *startRound) question(node record.UUID, x startState, now time.Time, pat
 		ask.Agreed = &x.agreed.Digest
 	}
 	return ask, late
+}
+
+// belowOf is the last Below of node, whose voice is v. Under s.mu.
+func (s *startRound) belowOf(node record.UUID, v *voice) uint64 {
+	if node != s.partner {
+		return v.below
+	}
+	return max(v.below, s.partnerBelow)
+}
+
+// answered is before which slot, limit at the most, no node of a but A itself awaits an answer of A any more, and the
+// node that it waits for, if it is less than limit.
+func (s *startRound) answered(a record.NormalAuthority, limit uint64) (floor uint64, waits record.UUID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, node := range a.Admitted {
+		if node == a.Sequencer.Node {
+			continue
+		}
+		v := s.voices[node]
+		if v == nil {
+			return 0, node
+		}
+		if below := s.belowOf(node, v); below < limit {
+			limit, waits = below, node
+		}
+	}
+	return limit, waits
+}
+
+// answersLate is how many slots A keeps the answers of for one node before it says so. A node that is away ends the writing soon behind it
+// (slotsAhead); one that is there and still awaits an answer would end it when the table is full.
+const answersLate = slotsAhead
+
+// dropAnswers is A's: its table forgets the slots before the last start below which its view gave up what it had, as far as
+// every origin has the answers of them (docs/spec/Transactions/23-no-end-of-the-ledger.md, item 5). The view counts what is left.
+// Only the goroutine of the steps calls it, while no work runs beside them.
+func (c *CatchUp) dropAnswers(ctx context.Context, s *startRound, a record.NormalAuthority) error {
+	if !s.answers || s.retired <= s.dropped {
+		return nil
+	}
+	floor, waits := s.answered(a, s.retired)
+	if own := c.answeredBelow(s.hash, floor); own < floor {
+		floor, waits = own, c.self.Node
+	}
+	for _, node := range a.Admitted {
+		var err error
+		if node == waits && s.retired-floor > cmp.Or(c.roles.runs.starts.lateSlots, answersLate) {
+			err = fmt.Errorf("WAITING(answers): A keeps the answers of each change since slot %d for this node. If it is away, that ends once it is back. If it is there, one of its calls never ended: a new session with A (a short cut of its network) or a takeover ends that, and a restart of its daemon does not", floor)
+		}
+		c.o.Report("answers of changes", node, err)
+	}
+	if floor <= s.dropped {
+		return nil
+	}
+	cl, err := c.repl.roles.closureFor(s.hash)
+	if err != nil {
+		return err
+	}
+	if err := cl.serial.Sequence(ctx, func(context.Context) error {
+		cl.view.Answers(cl.published.dropBelow(floor))
+		return nil
+	}); err != nil {
+		return err
+	}
+	s.dropped = floor
+	return nil
 }
 
 // pair is the last start that B keeps too, and all the last one that every node keeps, zero for none. all is due only once each
@@ -222,6 +290,9 @@ func (c *CatchUp) stepStarts(ctx context.Context, r *catchUpRound, a record.Norm
 	if s.run != nil && !s.run.over() {
 		return
 	}
+	if err := c.dropAnswers(ctx, s, a); err != nil {
+		c.o.Report("start of a recovery", record.UUID{}, err)
+	}
 	differing := s.differing()
 	for node, err := range differing {
 		s.stuck.Store(true)
@@ -255,8 +326,19 @@ func (c *CatchUp) stepStarts(ctx context.Context, r *catchUpRound, a record.Norm
 			c.runStart(ctx, r, func(ctx context.Context) error { c.askForStart(ctx, s, s.partner, x); return nil })
 			return
 		}
-		c.nextStart(ctx, r, a, hash, x)
+		if !c.nextStart(ctx, r, a, hash, x) && s.awaits(x, now) {
+			c.runStart(ctx, r, func(ctx context.Context) error { c.askForStart(ctx, s, s.partner, x); return nil })
+		}
 	}
+}
+
+// awaits: B has every start and let go what it may, and its origin still awaited an answer when it said so. Unlike
+// saysNothing it holds no next start up.
+func (s *startRound) awaits(x startState, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, last := s.voiceOf(s.partner, x), x.last()
+	return s.answers && last.Serial > 0 && now.Sub(v.told) >= startRetry && s.belowOf(s.partner, v) < last.Serial
 }
 
 // saysNothing: B has every start, and has yet to say that it noted the agreed one or let go what it may.
@@ -267,21 +349,22 @@ func (s *startRound) saysNothing(x startState, now time.Time) bool {
 	return last.Serial > 0 && now.Sub(v.told) >= startRetry && (v.noted != x.agreed.Digest || s.let < last.Serial)
 }
 
-// nextStart makes the start behind the last one, if one is due and there is room for it.
-func (c *CatchUp) nextStart(ctx context.Context, r *catchUpRound, a record.NormalAuthority, hash record.Hash, x startState) {
+// nextStart makes the start behind the last one, if one is due and there is room for it. It says whether it began.
+func (c *CatchUp) nextStart(ctx context.Context, r *catchUpRound, a record.NormalAuthority, hash record.Hash, x startState) bool {
 	s, last := r.starts, x.last()
 	now, crowded := time.Now(), c.crowded(last, hash) || s.startWanted(last.Serial)
 	pause := cmp.Or(c.roles.runs.starts.pause, startPause)
 	if now.Before(s.next) && (!crowded || now.Sub(s.made) < startRetry) || !crowded && !c.startDue(r, last, hash) {
-		return
+		return false
 	}
 	if err := c.tooFarAhead(r, a, hash, x); err != nil {
 		s.stuck.Store(true)
 		c.o.Report("start of a recovery", record.UUID{}, err)
-		return
+		return false
 	}
 	s.made, s.next = now, now.Add(pause)
 	c.runStart(ctx, r, func(ctx context.Context) error { return c.makeStart(ctx, r, a) })
+	return true
 }
 
 // tooFarAhead: a node lacks so much that no further start is made before it has more.

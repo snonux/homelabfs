@@ -52,6 +52,20 @@ func (o *Origin) Unanswered() []record.NormalRef {
 	return out
 }
 
+// AnsweredBelow is the first slot under authority, and limit at the most, whose grant to this origin is still without its reply: no PUBLISHED and no
+// acceptance of a result of an earlier one is awaited here, now or later, as each of those slots has its grant already. The caller vouches
+// for that: each slot below limit is over.
+func (o *Origin) AnsweredBelow(authority record.Hash, limit uint64) uint64 {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, op := range o.grants {
+		if op.state != Replied && op.grant.Slot.Authority == authority {
+			limit = min(limit, op.grant.Slot.Serial)
+		}
+	}
+	return limit
+}
+
 // Own returns this origin's durable frames of the operation that grant names, in stream
 // order: its fragment, its choice and its result, as far as each is synced. It is nil for a
 // grant that this origin does not know, and for an operation that has its reply. A sequencer

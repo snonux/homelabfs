@@ -29,6 +29,8 @@ func (h fakeHistory) PublishedAt(serial uint64) (record.SelectedRef, bool) {
 	return ref, ok
 }
 
+func (h fakeHistory) PublishedBelow() uint64 { return 0 }
+
 // readsSource builds a baseline-only committed view for each installed
 // authority (A has published nothing yet) and counts the builds.
 type readsSource struct {

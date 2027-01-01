@@ -41,7 +41,7 @@ func TestUnknownSettingsAreNotOff(t *testing.T) {
 // An authority with transactions says all_origin_nameless_end too, and no other one says that it has them.
 func TestTheManifestOfTransactions(t *testing.T) {
 	ends := RunsNamelessManifest()
-	if got := hex.EncodeToString(ends[:]); got != "035190e2ddca1bf40165368eb97e02ccbbce46b691cab08dc0697e540816cbfd" {
+	if got := hex.EncodeToString(ends[:]); got != "7e8c415975ff711df5241a0a5ae738bca10a7573f585ee293b3214c2df869422" {
 		t.Error(got)
 	}
 	both := NormalAuthority{ManifestSHA256: ends}
