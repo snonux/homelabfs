@@ -29,7 +29,8 @@ after 32,768 changes, but **no longer for good**: a restart of A's side or a tak
    - *Gaps* cost nothing: a number that A refused is below the next good one.
    - *Objects* need no list of their own, as a new object has the ID of its operation ([part 22](22-removed-files.md), item 3).
    - *Transactions* have answers by session and number, and a session takes no number twice. So their changes and phases keep random IDs, and under both keys they are neither in the ledger nor in the table of a start.
-   - *The form is that of before:* the table of a start has the same entries, only fewer. What differs is what an entry means, so the manifest of the authority says it (`operations=2` in its text), and a build that does not know this manifest refuses the volume.
+   - *The form is that of before:* the table of a start has the same entries, only fewer. What differs is what an entry means, so the manifest of the authority says it (`operations=2` in its text), and from this build on a node refuses a manifest that it does not know.
+     An older build does not look: its node joins, denies creates and ends the writing, as [part 22](22-removed-files.md), item 6 says. So all three nodes need this build first.
      A volume that was made with both keys by a build of before this step (PR 191, the same day) begins anew. A recovery also refuses to go from a volume without rows to one with them.
    - *Tried first and dropped:* ranges "from a to b". The numbers that A refused made gaps, a successor could need more ranges than the view that runs, and then nothing would open the volume again (found by the review).
 
@@ -43,7 +44,10 @@ after 32,768 changes, but **no longer for good**: a restart of A's side or a tak
    | 4 | A drops an answer below the agreed start once its origin says that it has no call open there. The word goes with the answer to the start, where B already says what it dropped (`OrderStartProven.Below`) | a call in doubt is told right or not at all, over sessions, trims, an outage of C and a takeover. **The riskiest step:** a dropped answer that was still needed is a client that hears an error for a change that was done. A reader that names an older cut must be served too |
    | 5, built with 2 | A used number also uses up all lower ones of its launch | no good change is refused with two clients, passed-on calls and lost sessions |
 
-   **Until step 4** A's answers still grow by 512 bytes for each change, and A has room for 32,768 of them. So a view also counts the changes that it took since it began, and stops there (`NO_SPACE`, `replication-lag` shows it).
+   **Until step 4** A's answers still grow by 512 bytes for each change, and A has room for 32,768 of them. So a view also counts the changes and transactions that it took since it began, and stops there (`NO_SPACE`, `replication-lag` shows it).
+   It also takes no more objects at a time than the next view has room for in its baseline; objects that ended do not count.
+   *Left:* a request of C that A had taken in, whose session ended before its turn, and that comes behind a later one can hear `ESTALE` in place of "not yet". It had no effect, and the file is fine (only read, never seen). `Stale` stays, as A says it
+   of each known ID, also of one that took effect, and "not yet" would have the client do that again.
 
    Checked: random histories against the old ledger (`logicalview/ledger_rows_test.go`); random writes of A and C, transactions, starts of all nodes, power cuts and takeovers, where each start names one change of each launch and what was done in an
    earlier life does not come again (`TestNamelessHistoriesWithIDsInRows`); three real daemons over a takeover (`TestATakeoverKeepsTheRoomOfRemovedFiles`). One long run over 32,768 changes is still to come.

@@ -56,7 +56,7 @@ func CheckRuns(a record.NormalAuthority, runs bool) error {
 	switch {
 	case known && on != runs:
 		return fmt.Errorf("%w: it says %t, and this node has %t", ErrTransactions, on, runs)
-	case !known && runs && a.ManifestSHA256 != record.Hash{}:
+	case !known && a.ManifestSHA256 != record.Hash{}:
 		return fmt.Errorf("%w: it says something that this build does not know", ErrTransactions)
 	}
 	return nil

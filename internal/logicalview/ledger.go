@@ -122,6 +122,21 @@ func (l *ledger) use(object fsapi.ObjectID, claim fsapi.UUID) {
 // one that would need no object.
 func (l *ledger) full(limit int) bool { return l.operations() >= limit || len(l.objects) >= limit }
 
+// ledgerFull is ledger.full and, with rows, whether the files have limit objects: the next view has them all in its
+// baseline, and would not open with more.
+func (s *Store) ledgerFull(limit int) bool { return s.ledger.full(limit) || s.objects() >= limit }
+
+// objects is how many objects count against the limit. With rows those that ended do not: their operations are in the rows.
+func (s *Store) objects() (n int) {
+	if s.ledger.tops == nil || s.selected == nil {
+		return len(s.ledger.objects)
+	}
+	for _, x := range s.selected.images {
+		n += len(x.Image.Objects) + len(x.Image.Retired)
+	}
+	return n
+}
+
 // operations is what counts of the IDs against the limit: each one, and with rows the rows, or those that came since the
 // view was made, whichever is more. The latter is for what A has in memory for each of them (normalnode/answers.go).
 func (l *ledger) operations() int {
@@ -227,10 +242,13 @@ func (l *ledger) settle(open *RecoveryPending, claims map[fsapi.UUID]Claim, limi
 }
 
 // LedgerUse is how much of its ledger a view has used. IDs and Objects have the limit
-// each. Where operations have rows, IDs is ledger.operations, and Objects has only those of the files that the
-// view began with. WithoutEffect are the slots of this view that were granted and then declined:
-// they keep their entry although nothing was done.
-type LedgerUse struct{ IDs, Objects, Limit, WithoutEffect int }
+// each. Where operations have rows, IDs is ledger.operations, and Objects is what the files have now.
+// WithoutEffect are the slots of this view that were granted and then declined: they keep their entry although nothing was done.
+type LedgerUse struct {
+	IDs, Objects, Limit, WithoutEffect int
+	// Renewed is whether the next view begins with room again, as it takes over one ID for each row.
+	Renewed bool
+}
 
 // Percent is that of the fuller part. 100 means that every mutation is refused.
 func (u LedgerUse) Percent() int { return max(u.IDs, u.Objects) * 100 / u.Limit }
@@ -239,5 +257,5 @@ func (u LedgerUse) Percent() int { return max(u.IDs, u.Objects) * 100 / u.Limit 
 func (s *Store) Ledger() LedgerUse {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return LedgerUse{IDs: s.ledger.operations(), Objects: len(s.ledger.objects), Limit: s.config.Limits.ledger(), WithoutEffect: s.declined}
+	return LedgerUse{IDs: s.ledger.operations(), Objects: s.objects(), Limit: s.config.Limits.ledger(), WithoutEffect: s.declined, Renewed: s.ledger.tops != nil}
 }

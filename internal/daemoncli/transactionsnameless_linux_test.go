@@ -97,7 +97,7 @@ func TestTransactionsGiveBackTheRoomOfRemovedFiles(t *testing.T) {
 			t.Errorf("document %d is %v, and the next one %v", i, a, b)
 		}
 	}
-	// A counts the changes since it began, as it has each answer in memory. Of the files it lists only what it began with.
+	// A counts the changes since it began, as it has each answer in memory. Of the objects it counts only those that are there.
 	use, _, ok := s.serves[0].node.Replication().Ledger()
 	if !ok || use.IDs < 7*40 || use.Objects > 4 {
 		t.Errorf("after 40 rounds: %+v, %t", use, ok)

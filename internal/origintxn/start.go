@@ -143,7 +143,7 @@ func (r *Recovered) StartFacts(place record.SelectedRef, images []record.MixedIm
 //
 // With rows a declined write below one that took effect may not be asked for again either, and nobody does: the node asked for
 // the later one when it had given up the first. Transactions are not named then. Nobody but A's service gives their
-// phases an ID, each a new one, and what keeps a request from coming twice is its session.
+// phases an ID, and what keeps a request from coming twice is its session.
 func (r *Recovered) used() (out []record.MixedIdentity) {
 	for _, t := range r.transactions {
 		if !r.rows && t.Outcome != nil && t.Outcome.Outcome == record.TxnCommitted {
