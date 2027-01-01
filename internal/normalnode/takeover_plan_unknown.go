@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"git.buetow.org/homelabfs/internal/admin"
+	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
@@ -28,8 +29,12 @@ const (
 	UnknownFrames          = "FRAMES_NOT_READ_HERE"
 	UnknownClaims          = "CLAIMS_OF_THE_CHECKPOINT"
 	UnknownSpace           = "FREE_SPACE"
+	UnknownRollback        = "WHETHER_A_ROLLBACK_IS_POSSIBLE"
 	UnknownRest            = "ETCD_AND_JOURNALS"
 )
+
+// rollbackEnds is how many authorities one rollback ends (rollback.MakePlan), by the limit of one transaction in etcd.
+const rollbackEnds = coord.MaxClosureMembers - 1
 
 func (f planFacts) notKnown() []admin.PlanLine {
 	l := planLines{}
@@ -70,6 +75,9 @@ func (f planFacts) notKnown() []admin.PlanLine {
 	}
 	if err := f.disk.otherErr; err != nil {
 		l.add(UnknownSpace, "make the plan again when the reason is over. takeover-start asks it before it stops anything, and refuses by NO_ROOM_FOR_SUCCESSOR", "how much the other node has that this one lacks, and whether there is room for it here: %v", err)
+	}
+	if n := f.disk.authorities; n > rollbackEnds*3/4 {
+		l.add(UnknownRollback, "if you may need an older set of snapshots, go back to it before this takeover. It is no block", "whether the volume can still go back to a set of snapshots behind this takeover: this node has %d authorities, each takeover adds one, and a rollback (rollback-plan) ends at most %d, of all nodes together", n, rollbackEnds)
 	}
 	if f.disk.checkpoint != nil {
 		l.add(UnknownClaims, "nothing now", "whether every claim that the checkpoint names can be read, and what its baseline holds: the plan verifies its bytes and reads its header only")
