@@ -47,10 +47,15 @@ type Reader struct {
 	// MatchNormalStream requires every decoded normal frame to belong
 	// to its complete stream path in the daemon's normal-journal tree.
 	MatchNormalStream bool
-	Caps              Capabilities
-	Cluster           fsapi.UUID
-	Node              fsapi.UUID
-	Volume            fsapi.UUID
+	// TakesCutEnd accepts what a power cut or a stop of the guest leaves, and this build starts on: a file that ends before its
+	// version, a normal frame file that ends within its frame, if what is there has the mark and the major of a normal frame
+	// (Takeover part 13), a record of a start that is not whole, and what a start set aside, also empty or damaged. Unset, these are
+	// CORRUPT, but for a torn end that begins as a frame and a whole divergent one.
+	TakesCutEnd bool
+	Caps        Capabilities
+	Cluster     fsapi.UUID
+	Node        fsapi.UUID
+	Volume      fsapi.UUID
 }
 
 // Surface numbers follow the Versioning surface table.
@@ -158,12 +163,7 @@ func Walk(root fs.FS, r Reader) (Report, error) {
 		if d.IsDir() {
 			return nil
 		}
-		if !d.Type().IsRegular() {
-			rep.Findings = append(rep.Findings, Finding{Path: p, Surface: SurfaceUnexpected,
-				Outcome: compat.OutcomeCorrupt, Detail: "non-regular entry " + d.Type().String()})
-			return nil
-		}
-		f, ok, err := classifyFile(root, p, r)
+		f, ok, err := classifyEntry(root, p, d, r)
 		if err != nil {
 			return err
 		}
@@ -178,6 +178,22 @@ func Walk(root fs.FS, r Reader) (Report, error) {
 	checkStorePair(&rep)
 	slices.SortFunc(rep.Findings, func(a, b Finding) int { return strings.Compare(a.Path, b.Path) })
 	return rep, nil
+}
+
+func classifyEntry(root fs.FS, p string, d fs.DirEntry, r Reader) (Finding, bool, error) {
+	if !d.Type().IsRegular() {
+		return Finding{Path: p, Surface: SurfaceUnexpected, Outcome: compat.OutcomeCorrupt, Detail: "non-regular entry " + d.Type().String()}, true, nil
+	}
+	return classifyFile(root, p, r)
+}
+
+// ClassifyOne classifies one file as Walk does. One that Walk does not report is CORRUPT here: the caller says that it is a marker.
+func ClassifyOne(root fs.FS, p string, d fs.DirEntry, r Reader) (Finding, error) {
+	f, ok, err := classifyEntry(root, p, d, r)
+	if err == nil && !ok {
+		f = Finding{Path: p, Surface: SurfaceUnexpected, Outcome: compat.OutcomeCorrupt, Detail: "not a name that this place has"}
+	}
+	return f, err
 }
 
 // classifyFile dispatches on the path. ok is false for a non-marker file.

@@ -23,8 +23,9 @@ Status: 2026-12-31. Built, off by default; three real daemons over real connecti
    (`TestTransactionsGoOnOverAgreedStarts`: 192). Each node trims its journals below the agreed starts ([part 20](20-the-trim-in-a-daemon.md)).
    A full view answers a transaction with `AuthorityUnavailable`, not claimed, while the next start may still make room: ask again.
 
-4. **What it excludes.** Checkpoints, retirement and the end of nameless files, snapshots, and a resync or an inspection of a replica: no checkpoint holds a
+4. **What it excludes.** Checkpoints, retirement, snapshots, and a resync or an inspection of a replica: no checkpoint holds a
    transaction yet (`errCutRuns`). Of the mounts all but the plain one of item 9. Transition, accepted loss, emergency, placement and `trim` (of the older store): nobody tried them together. Nor a rollback (`all_origin_restored`).
+   `all_origin_nameless_end` goes with it since 2027-01-01 ([part 22](22-removed-files.md)).
    `all_origin_takeover` goes with it, and then takes the place of `all_origin_retirement` ([part 16](16-the-takeover-of-a-daemon.md), item 10).
    The flags `--restart`, `--ordered-restart-port` and `--ordered-formation-dir` are refused too. `all_origin_readiness` alone is taken and leaves the volume
    closed, as it does without the key (`TestReviewKeyWithReadiness`).
@@ -61,6 +62,6 @@ Status: 2026-12-31. Built, off by default; three real daemons over real connecti
      What A passed on begins no change any more once its session has ended, so a write that A's client was told had failed never comes over a later one (`TestReview9nACallOfALandsBehindALaterOne`). One that had its slot by then still ends, before any later one.
    - *A cut in the middle of a change or a sync of C* stops all writing until C is back (part 18, item 8), and a client that writes without a pause has one open nearly always: 4 or 5 of 6 cuts met one. `status` and A's log say `WAITING(slot-holder)`, for a sync too, and it ends by itself with the outage (`TestReview9mCutInASync`).
      If C's daemon was started again instead, only a takeover ends it, for which A is stopped (part 18, item 8).
-   - *Excluded still:* the M1 export (numbered requests), a C that was started again, and the large volume. Removed files keep their room, as `all_origin_nameless_end` is excluded: some 25 rounds of a client that makes, renames over and removes files fill the 64 KiB of such a volume for good (`NO_SPACE`).
+   - *Excluded still:* the M1 export (numbered requests), a C that was started again, and the large volume. Removed files keep their room unless `all_origin_nameless_end` is set too ([part 22](22-removed-files.md)): without it some 25 rounds of a client that makes, renames over and removes files fill the 64 KiB of such a volume for good (`NO_SPACE`).
    - *A takeover under the mount* goes with `all_origin_nfs_lab_takeover` beside the two keys of a takeover ([part 16](16-the-takeover-of-a-daemon.md), item 11). Without that key a lost A ends the volume's mounts for good, as C's waits for the same A.
    - Checked with three real daemons and NFS clients over TCP: `TestAMountGoesWithTransactions` (three times what a view has room for, a transaction behind each eighth change), `TestASyncMeetsTransactions` (both at once), `TestTransactionsBehindTheLastSyncOfC`, and with B away for moments `TestReview9mBGoesAwayForAMoment`.

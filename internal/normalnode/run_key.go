@@ -27,9 +27,9 @@ type TransactionsOptions struct {
 	PartnerPin int64
 }
 
-// transactionsDir is the directory in the control directory that has what a node keeps for
+// TransactionsDirectory is the directory in the control directory that has what a node keeps for
 // transactions beside its journals: the starts, and what each takeover began from.
-const transactionsDir = "transactions"
+const TransactionsDirectory = "transactions"
 
 // errNoTransactions: this node takes no transactions now.
 var errNoTransactions = fmt.Errorf("normalnode: this node takes no transactions, which only the node that orders the writes does, with the setting for them: %w", fsapi.Unsupported)
@@ -43,16 +43,16 @@ func (n *Node) startTransactions(ctx context.Context, controlDir string, c Repli
 		return c, nil
 	case c.Roles == nil || c.Client == nil || !c.Client.Retirement || c.Client.Space == nil:
 		return c, errors.New("transactions need the roles and the client path with its free space and with retirement")
-	case c.Roles.runs != nil || c.Client.Checkpoints != nil || c.Checkpoints != nil || c.SnapshotGate || c.OrderedReplica || c.Restored != nil || c.Roles.Resync || c.Roles.NamelessEnd:
+	case c.Roles.runs != nil || c.Client.Checkpoints != nil || c.Checkpoints != nil || c.SnapshotGate || c.OrderedReplica || c.Restored != nil || c.Roles.Resync:
 		// A checkpoint of a stream with a transaction in it cannot be written yet (errCutRuns). The rest is not proven beside them.
-		return c, errors.New("transactions exclude checkpoints, snapshots, a resync on request, ordered launches and the end of nameless files")
+		return c, errors.New("transactions exclude checkpoints, snapshots, a resync on request and ordered launches")
 	case o.PartnerPin < 0:
 		return c, errors.New("the bound of the partner's pin must not be negative")
 	}
 	if _, err := sharedJournals(c); err != nil {
 		return c, err
 	}
-	dir := filepath.Join(controlDir, transactionsDir)
+	dir := filepath.Join(controlDir, TransactionsDirectory)
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return c, err
 	}

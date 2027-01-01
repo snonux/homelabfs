@@ -52,7 +52,7 @@ state it cannot read ([Journal-format](Journal-format.md) l.143–148,
 | S8 | E2 journal (`HFSJREC` major 2) and `/v2/` segment path | Emergency-format l.123–130 | none yet (EM01/`rw3`) | — (reserved) | A v1 reader rejects major 2 (Journal-format l.143); a normal3 reader rejects it (Normal-format l.12) |
 | S9 | E2 object (`HFS2OBJ` 2.0) | Emergency-format l.29–35 | none yet | — (reserved) | Unknown versions/kinds/tags/features fail closed (Emergency-format l.28) |
 | S10 | Transport envelope and greeting 1.0 (`HFST` protocol 1.0, HELLO journal 1.0) | Transport l.57–67, l.103–114; code `transport/handshake.go:43–64` | `transport.Endpoint` | protocol 1.0, journal 1.0 exactly | Connection fails before a session exists (Transport l.57–59; `handshake.go:57`) |
-| S11 | Normal3 capability `HFSNCAP` | [Transport](Transport.md#normal-control-carriage-r01-addendum) | `transport` normal codec, `Negotiator` and `compat` | Exact match. 1 for records, 3 for the base runtime with tag 22, 7 adds transactions, 15 also adds one order. 67 adds only M1 tag 23 to the base, 79 adds it to 15. | Other values fail before stream traffic. 18 is for the separate [takeover session](Takeover/12-participant-messages.md#the-takeover-session), excluded by this gate |
+| S11 | Normal3 capability `HFSNCAP` | [Transport](Transport.md#normal-control-carriage-r01-addendum) | `transport` normal codec, `Negotiator` and `compat` | Exact match. 1 for records, 3 for the base runtime with tag 22, 7 adds transactions, 15 also adds one order. 67 adds only M1 tag 23 to the base, 79 adds it to 15. | Other values fail before stream traffic. 18 is for the separate [takeover session](Takeover/12-participant-messages.md#the-takeover-session), not looked at by this gate |
 | S12 | Normal3 runtime HELLO (`HFST` protocol 3.0, 72-byte body) | [Transport](Transport.md#normal-control-carriage-r01-addendum) | `transport` normal codec and `transport.Endpoint` with `Config.Normal` (off by default) | protocol 3.0, journal 3.0, `HFSNCAP` features 3, 7, 15 or 67 as S11 | 1.0 rejects tags 22 and 23 and journal 3.0 |
 | S13 | E2 Hello (`HFSWIRE2` 2.0, feature 1 `emergency-2`; 2.1, features 3, Emergency-format D1) | Emergency-format l.13–18, l.811–816, l.1863 | `transport` E2 codec and `compat` (EM08; no Endpoint sends it) | — (reserved) | Peer without exact match gets status 5 unsupported version (l.827); a v1 peer never receives a v2 unit (l.816–817) |
 | S14 | Store marker `format.json` (`HOMELABFS-STORE`) | Backing-store "Version 1 private layout" (major 3, minor 0 since `g55`: block checksums in `data/index.db`, `HFSIDX` 1; since S4b (`m55`) `HFSIDX` 2.0 with the catalog buckets and the checkpoint record, a derived cache: a 1.x index is removed unread at start and rebuilt, a 2.x reader refuses 1.x, the store marker stays 3.0); E2 major 2 at Emergency-format l.866–873 | `storage.Open` (`storage/format.go`) | exactly major 3, minor 0, matching role, volume and root; 1.0 refused (no migration) | `fsapi.Invalid` mismatching marker; a v1 reader rejects major 2 before payloads (Emergency-format l.873); `compat/inventory` classifies 3.0 with capability `Store3`; `index.db` (HFSIDX 1 or 2) is a derived cache the inventory does not classify and leaves unchanged (`TestIndexHFSIDX2NotClassified`) |
@@ -71,6 +71,7 @@ state it cannot read ([Journal-format](Journal-format.md) l.143–148,
 | S27 | Control binding `cluster.json` (version 1; 2: phase slots may be in the journals) and incarnation file (version 1) | Static-cluster l.118–122; code `cluster/binding.go`, `cluster/lifetime.go` | `cluster.Start` | 1 (`cluster.json` also 2), matching cluster and node | Corrupt or foreign binding refused and preserved; an unfinished one of a first start is finished (Static-cluster, task 7d5) |
 | S28 | Coordination `PolicyV2` format 2 (EM20) | Coordination "Policy format 2 (EM20 addendum)"; code `coord/policy_v2.go` | `coord.DecodePolicyV2` (not yet read by the client) | format 2 | Value refused: `unsupported policy format`, or an earlier strict-decode or canonical-JSON error for format-1 bytes; the format-1 reader refuses format-2 bytes and the reverse |
 | S29 | Static cluster config `format_version` 2 (EM20) | Static-cluster "Configuration version 2"; code `cluster/config_v2.go` | `cluster.JSONFileV2.LoadV2` (not loaded at start) | 2 | `unsupported static cluster format`; a `volumes` key is an unknown field |
+| S30 | What a node keeps beside its journal for a takeover, a set, a rollback or transactions: records that begin with `HFS` and a mark. JSON and other text beside them is left to its owner | The spec of each; the list is `keptHeads` and `keptMarks` in `compat/inventory/kept.go` | The store of each; before it the [gate](#the-gate-beside-a-takeover) | The heads in that list | Unknown head or version: the gate refuses the start, file preserved |
 
 Version numbering across families is disjoint by magic, not by number: v1
 journal (major 1), E2 (major 2) and normal3 (major 3) share no reader. The
@@ -361,8 +362,9 @@ outcomes](#refusal-outcomes) leave open for the inventory.
 `replication-serve --version-gate` is off by default. It checks an existing,
 quiescent normal unit on each start where the flag is supplied. It cannot
 initialize a unit. The control directory must already have a cluster binding
-and a private `normal-journal` directory. Takeover, emergency service and
-ordered launches are refused with the flag.
+and a private `normal-journal` directory. Emergency service and
+ordered launches are refused with the flag. A volume that can be taken over is
+looked at [in another way](#the-gate-beside-a-takeover) since 2027-01-01.
 
 1. Before opening the grant client or journal, the daemon walks the control
    directory with EM09. It repeats the walk under the node lifetime lock
@@ -391,6 +393,21 @@ ordered launches are refused with the flag.
 The flag sets no persistent downgrade bar. Keep the existing whole-unit
 upgrade and downgrade rules. This change does not authorize mixed versions,
 write a new format or implement lab row M03.
+
+### The gate beside a takeover
+
+*Decided 2027-01-01 under the owner's delegation; the owner may override.* `m15`, for [the upgrade of three nodes](../Upgrade.md). With
+`all_origin_takeover` the control directory has many more records (S30), so the two looks of point 1 are `inventoryTakeover`:
+
+- **Every name** in the control directory and in `normal-journal` has to be one that this build writes, also with `.tmp` behind it, or a file that the configuration names. Any other is
+  `UNSUPPORTED_VERSION`: it may be a store of a later build, which would go on without what it says. Below these two levels each file is looked at, not each name.
+- **Every file** is read by S6, S7, S27 or S30, also the authority and the files beside it if they lie elsewhere. Skipped are a dead socket, an unfinished `.tmp`, the content of files under
+  `transactions/starts/parts/`, whose digests stand elsewhere, a visible `.zfs`, and the other files that the configuration names: they can be keys, so none is opened.
+- **What a stop without a warning leaves is supported** (`inventory.Reader.TakesCutEnd`), as [the start deals with it](Takeover/13-building-the-messages.md#an-end-that-was-never-written): a file that ends within its first frame, a file that ends before its version,
+  a record of a start without its end, and what a start set aside, also empty or damaged. A torn end there still has to be of this major, as a takeover report reads it again. Without these keys all is as in point 1. A frame that is whole and wrong is refused in both, and by its place a file of another volume too.
+- **A new kind of file** needs its mark in `keptHeads` or `keptMarks`, else the gate refuses healthy disks. `TestEveryMarkIsKnown` reads the source and says which is missing.
+- **Sessions are not gated** (`transport.Config.VersionGate` stays off). The greeting compares the capability exactly anyway, and the takeover session has its own (S11).
+- **The first start,** which forms the cluster, and each start with ordered launches is refused as before.
 
 ## Per-connection readiness binding
 

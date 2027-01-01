@@ -3,7 +3,6 @@ package normalnode
 // Reports of three nodes that live, over TCP on the loopback, with their catch-up and its copies open (task ad5, T8).
 
 import (
-	"context"
 	"slices"
 	"testing"
 	"time"
@@ -23,9 +22,11 @@ func (c *catchUpWorld) reporterAt(m int, p record.TransitionPromise) *nodeReport
 	if err != nil {
 		c.w.t.Fatal(err)
 	}
-	return &nodeReport{authority: c.w.authority, promise: p, self: self, current: svc.roles.Journal, lifetimes: []record.Launch{self},
+	r := &nodeReport{authority: c.w.authority, promise: p, self: self, current: svc.roles.Journal, lifetimes: []record.Launch{self},
 		journals: svc.journals, seals: reportSeals{control, p.Transition},
-		look: func(ctx context.Context) planDisk { return n.planDisk(ctx, c.w.authority, p.PredecessorAuthority) }, now: time.Now}
+		now: time.Now}
+	r.look = r.looksAt(n, p.PredecessorAuthority)
+	return r
 }
 
 func TestThreeLivingNodesReportAndKeepEachOther(t *testing.T) {
