@@ -205,7 +205,7 @@ func (f *firstFormation) advance(ctx context.Context, n *normalnode.Node, a reco
 	}
 	sessions := normalnode.RestartSessions{Node: n}
 	links, ok := sessions.FormationLinks(f.commit.Manifest)
-	if f.lacks = "a session with A, or at A with both others"; !ok {
+	if f.lacks = "a session with A, or at A with each other node"; !ok {
 		return false, nil
 	}
 	if f.local.Member != a.Sequencer && f.announced != links {

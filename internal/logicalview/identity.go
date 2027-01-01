@@ -48,7 +48,7 @@ func (s *Store) AskLedger(claim fsapi.UUID) error {
 		return nil
 	case s.ledger.state(claim) != 0:
 		return fsapi.Stale
-	case s.ledger.full(l.Ledger):
+	case s.ledgerFull(l.Ledger):
 		return fsapi.NoSpace
 	}
 	return nil
@@ -68,7 +68,7 @@ func (s *Store) reservable(ctx context.Context, claim fsapi.UUID, allocation fsa
 	if s.ledger.state(claim) != 0 {
 		return fsapi.Stale
 	}
-	if s.ledger.full(s.config.Limits.ledger()) {
+	if s.ledgerFull(s.config.Limits.ledger()) {
 		return fsapi.NoSpace
 	}
 	if allocation == (fsapi.ObjectID{}) {

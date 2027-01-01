@@ -21,6 +21,17 @@ func notInScope(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrNotReady, fmt.Sprintf(format, args...))
 }
 
+// threeCopies: a is over one volume with a copy at each of three nodes, A and B among them. One more node may be admitted: it takes
+// writes and keeps no copy (docs/design/Fourth-node.md), so it says what it is as the third node does, and nobody asks it for a copy.
+func threeCopies(a *record.NormalAuthority) bool {
+	if len(a.Volumes) != 1 {
+		return false
+	}
+	of := a.Volumes[0].Replicas
+	return len(of) == 3 && (len(a.Admitted) == 3 || len(a.Admitted) == 4) && slices.Contains(of, a.Sequencer.Node) && slices.Contains(of, a.OwnerPartner.Node) &&
+		!slices.ContainsFunc(of, func(n record.UUID) bool { return !slices.Contains(a.Admitted, n) })
+}
+
 // formationScopeLocked: one authority was installed, once in this launch, over one volume with a copy at each of three
 // nodes, and it gives this node its right.
 func (r *Replication) formationScopeLocked() error {
@@ -32,8 +43,8 @@ func (r *Replication) formationScopeLocked() error {
 		return notInScope("no authority is installed")
 	case r.generation != 1:
 		return notInScope("the authority was installed %d times in this launch", r.generation)
-	case len(a.Admitted) != 3 || len(a.Volumes) != 1 || !slices.Equal(a.Admitted, a.Volumes[0].Replicas):
-		return notInScope("the authority has to be over one volume with a copy at each of three nodes")
+	case !threeCopies(a):
+		return notInScope("the authority has to be over one volume with a copy at each of three nodes, and at most one node more")
 	case r.auth.Permitted(r.local) == 0:
 		return notInScope("the authority gives this launch no right: it names another one, or this node promised to end it")
 	}
@@ -47,6 +58,9 @@ func (s RestartSessions) FormationCandidate() (record.NormalAuthority, record.Ha
 	defer r.mu.Unlock()
 	if err := r.formationScopeLocked(); err != nil {
 		return record.NormalAuthority{}, record.Hash{}, err
+	}
+	if s.Node.takeover != nil && len(r.authority.Admitted) != 3 {
+		return record.NormalAuthority{}, record.Hash{}, notInScope("no takeover knows a fourth node yet, and this daemon has all_origin_takeover")
 	}
 	return r.authorityCopyLocked()
 }

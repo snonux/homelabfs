@@ -3,6 +3,7 @@ package logicalview
 import (
 	"context"
 	"fmt"
+	"math"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/storage"
@@ -66,6 +67,9 @@ func floorsOf(v *version) map[fsapi.UUID]uint64 {
 
 // retired is the number of retired IDs. An ID stands for at most one receipt in a volume.
 func (l *ledger) retired() (n uint64) {
+	if l.tops != nil {
+		return math.MaxUint64 // rows do not count them, and an ID below a top is known without an entry
+	}
 	for _, id := range l.ids {
 		if id.State == 3 {
 			n++

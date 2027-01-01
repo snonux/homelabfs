@@ -248,6 +248,7 @@ type Recovered struct {
 	below             *record.MixedChain       // what RecoverInput.Start says
 	start             *Start                   // RecoverInput.Start
 	last              decision                 // see LastDecided
+	rows              bool                     // its authorities say that operations have rows (record.Operations)
 }
 
 // Transactions lists every claimed transaction in the closure's order.
@@ -615,6 +616,7 @@ func (c *lineage) othersWrite(g grant) bool {
 // and, apart from them, those of the other origins. COMMIT if the slot's outcome is, else
 // DECLINE. A grant that nobody chose is no write.
 func (r *Recovered) ownWrites(c *lineage) {
+	r.rows = c.authority.NamesObjects()
 	for _, slot := range c.cut {
 		g := c.grants[slot.Grant]
 		own := c.ownWrite(g)
