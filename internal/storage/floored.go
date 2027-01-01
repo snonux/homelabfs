@@ -36,6 +36,66 @@ func withFloor(w imageWire, floor uint64) any {
 	return flooredWire{w, floor}
 }
 
+// markedWire is catalog version 1.2: of an image with NamelessEnd, which alone has it, with a receipt floor or none.
+type markedWire struct {
+	flooredWire
+	NamelessEnd bool `json:"nameless_end"`
+}
+
+// EncodeMarked is EncodeFloored for an image that stands alone, as those of a start in the history of transactions: nothing
+// beside it says NamelessEnd, so its catalog does. Without it the bytes are those of EncodeFloored.
+func EncodeMarked(image Image, limits Limits) ([]byte, error) {
+	if !image.NamelessEnd {
+		return EncodeFloored(image, limits)
+	}
+	return encodeImageAs(image, limits, func(w imageWire) any {
+		w.Minor = 2
+		return markedWire{flooredWire{w, image.ReceiptFloor}, true}
+	})
+}
+
+// DecodeMarked is DecodeFloored for what EncodeMarked writes.
+func DecodeMarked(raw []byte, limits Limits) (Image, error) {
+	if minorOf(raw) != 2 {
+		return DecodeFloored(raw, limits)
+	}
+	var w markedWire
+	if err := boundedJSON(raw, limits, &w); err != nil {
+		return Image{}, err
+	}
+	if w.Minor != 2 || !w.NamelessEnd {
+		return Image{}, fsapi.Invalid
+	}
+	image, err := fromWire(w.imageWire, w.ReceiptFloor, limits)
+	if err != nil {
+		return Image{}, err
+	}
+	image.NamelessEnd = true
+	return image, checkNamelessEnd(image)
+}
+
+// minorOf is the minor version of a catalog, 0 if it has none that can be read.
+func minorOf(raw []byte) uint16 {
+	var version struct {
+		Minor uint16 `json:"minor"`
+	}
+	if json.Unmarshal(raw, &version) != nil {
+		return 0
+	}
+	return version.Minor
+}
+
+func boundedJSON(raw []byte, limits Limits, into any) error {
+	maxBytes := limits.FileBytes
+	if maxBytes == 0 {
+		maxBytes = 16 << 20
+	}
+	if int64(len(raw)) > maxBytes {
+		return fsapi.NoSpace
+	}
+	return strictJSON(raw, into)
+}
+
 // RaiseReceiptFloor returns image without its receipts up to floor. A lower floor than it
 // has changes nothing. The result shares everything with image.
 func RaiseReceiptFloor(image Image, floor uint64) (Image, error) {
@@ -55,21 +115,11 @@ func EncodeFloored(image Image, limits Limits) ([]byte, error) { return encodeIm
 
 // DecodeFloored is DecodeImage for what EncodeFloored writes.
 func DecodeFloored(raw []byte, limits Limits) (Image, error) {
-	var version struct {
-		Minor uint16 `json:"minor"`
-	}
-	if json.Unmarshal(raw, &version) != nil || version.Minor != 1 {
+	if minorOf(raw) != 1 {
 		return DecodeImage(raw, limits) // it also names what is wrong
 	}
-	maxBytes := limits.FileBytes
-	if maxBytes == 0 {
-		maxBytes = 16 << 20
-	}
-	if int64(len(raw)) > maxBytes {
-		return Image{}, fsapi.NoSpace
-	}
 	var w flooredWire
-	if err := strictJSON(raw, &w); err != nil {
+	if err := boundedJSON(raw, limits, &w); err != nil {
 		return Image{}, err
 	}
 	if w.Minor != 1 || w.ReceiptFloor == 0 {

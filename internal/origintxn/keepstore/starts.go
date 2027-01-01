@@ -370,7 +370,7 @@ func (s *Starts) image(x record.MixedImage, part func(name string) ([]byte, erro
 	if err != nil {
 		return nil, storage.Image{}, err
 	}
-	image, err := storage.DecodeFloored(raw, s.images)
+	image, err := storage.DecodeMarked(raw, s.images)
 	if err != nil {
 		return nil, storage.Image{}, fmt.Errorf("%w: the image of volume %x: %w", ErrCorrupt, x.Volume[:4], err)
 	}

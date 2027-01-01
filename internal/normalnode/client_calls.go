@@ -103,6 +103,7 @@ func (c *Client) sendOnce(call clientCall, seen *namedObjects, id record.Request
 		return failed(fsapi.Unavailable)
 	}
 	stream := originStream(a, header.Sender.Node, c.repl.roles.cfg.Journal)
+	call.names = a.NamesObjects()
 	request, object, err := c.claim(call, stream, seen)
 	if err != nil {
 		return failed(err)
@@ -219,9 +220,11 @@ func (c *Client) claim(call clientCall, stream record.OriginStream, seen *namedO
 	}
 	object := call.command.Object
 	if creates(call.command.Operation) {
-		allocation, err := newCorrelation()
-		if err != nil {
-			return record.Request{}, object, err
+		allocation := operation
+		if !call.names {
+			if allocation, err = newCorrelation(); err != nil {
+				return record.Request{}, object, err
+			}
 		}
 		object = fsapi.ObjectID{Home: stream.Volume, Allocation: allocation}
 	}

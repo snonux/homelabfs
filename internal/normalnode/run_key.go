@@ -43,9 +43,9 @@ func (n *Node) startTransactions(ctx context.Context, controlDir string, c Repli
 		return c, nil
 	case c.Roles == nil || c.Client == nil || !c.Client.Retirement || c.Client.Space == nil:
 		return c, errors.New("transactions need the roles and the client path with its free space and with retirement")
-	case c.Roles.runs != nil || c.Client.Checkpoints != nil || c.Checkpoints != nil || c.SnapshotGate || c.OrderedReplica || c.Restored != nil || c.Roles.Resync || c.Roles.NamelessEnd:
+	case c.Roles.runs != nil || c.Client.Checkpoints != nil || c.Checkpoints != nil || c.SnapshotGate || c.OrderedReplica || c.Restored != nil || c.Roles.Resync:
 		// A checkpoint of a stream with a transaction in it cannot be written yet (errCutRuns). The rest is not proven beside them.
-		return c, errors.New("transactions exclude checkpoints, snapshots, a resync on request, ordered launches and the end of nameless files")
+		return c, errors.New("transactions exclude checkpoints, snapshots, a resync on request and ordered launches")
 	case o.PartnerPin < 0:
 		return c, errors.New("the bound of the partner's pin must not be negative")
 	}

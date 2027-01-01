@@ -70,7 +70,7 @@ func (h *txHarness) recovery(a, b fsapi.UUID) (record.NormalAuthority, Transacti
 		evidence.Journals = append(evidence.Journals, j)
 	}
 	sealDisks(&evidence)
-	return next, TransactionRecovery{Evidence: evidence, Images: h.base.Baseline, MaxBytes: h.base.Limits.MaxSnapshotBytes,
+	return next, TransactionRecovery{Evidence: evidence, Images: h.base.Baseline, MaxBytes: h.base.Limits.MaxSnapshotBytes, WithoutReceipts: h.base.NamelessEnd,
 		Retain: func(context.Context, []origintxn.Equivalent) error { return nil }}
 }
 
@@ -132,7 +132,7 @@ func (h *txHarness) seal(a record.NormalAuthority) {
 // successor builds the view and the config of the next service.
 func (h *txHarness) successor(next record.NormalAuthority, history *TransactionHistory) (TransactionConfig, error) {
 	view := h.base
-	view.Authority, view.Baseline = next, history.Images()
+	view.Authority, view.Baseline, view.Used = next, history.Images(), history.Used()
 	budget, err := admission.New(logicalBudget())
 	if err != nil {
 		return TransactionConfig{}, err
@@ -482,7 +482,7 @@ func TestTransactionRandomCrashSchedules(t *testing.T) {
 			t.Parallel()
 			runs, crashes, committed := 0, 0, 0
 			for seed := shard; seed < schedules; seed += 4 {
-				c, n := randomCrashes(t, uint64(seed))
+				c, n := randomCrashes(t, uint64(seed), nil)
 				runs, crashes, committed = runs+1, crashes+c, committed+n
 			}
 			if crashes < 2*runs || committed < runs {
@@ -493,9 +493,9 @@ func TestTransactionRandomCrashSchedules(t *testing.T) {
 	}
 }
 
-func randomCrashes(t *testing.T, seed uint64) (crashes, committed int) {
+func randomCrashes(t *testing.T, seed uint64, view func(*logicalview.Config)) (crashes, committed int) {
 	rng := rand.New(rand.NewPCG(seed, 51))
-	f := openTx(t, nil, nil)
+	f := openTx(t, view, nil)
 	nodes := []fsapi.UUID{uid(6), uid(8), uid(9)}
 	answers := map[uint64]fsapi.TransactionOutcome{}
 	requests := map[uint64]fsapi.ExecuteRequest{}
@@ -582,7 +582,7 @@ func randomCrashes(t *testing.T, seed uint64) (crashes, committed int) {
 	if err != nil || f.Err() != nil || f.verifyGraph() != nil {
 		t.Fatalf("seed %d: %v, %v, %v", seed, err, f.Err(), f.verifyGraph())
 	}
-	reference := openTx(t, nil, nil)
+	reference := openTx(t, view, nil)
 	for n := uint64(1); n <= 8; n++ {
 		if answers[n].State != fsapi.Committed {
 			continue

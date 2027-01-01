@@ -19,7 +19,7 @@ func New(ctx context.Context, config Config) (*Store, error) {
 		if floor := baseline.Image.ReceiptFloor; floor > 0 && (config.Limits.Ledger == 0 || floor > uint64(len(config.Used))) { // nobody would know the IDs below it
 			return nil, fmt.Errorf("%w: a new view on files with a receipt floor of %d, and %d operations", fsapi.Unsupported, floor, len(config.Used))
 		}
-		if baseline.Image.NamelessEnd { // nor the IDs of the objects that ended
+		if baseline.Image.NamelessEnd && !config.namesObjects() { // nor the IDs of the objects that ended, unless their operations are those IDs
 			return nil, fmt.Errorf("%w: a new view on files whose nameless objects ended", fsapi.Unsupported)
 		}
 	}

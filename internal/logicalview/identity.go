@@ -77,6 +77,9 @@ func (s *Store) reservable(ctx context.Context, claim fsapi.UUID, allocation fsa
 	if !allocation.Valid() {
 		return fsapi.Invalid
 	}
+	if s.config.namesObjects() && allocation.Allocation != claim { // here already, as what fails at Stage is tried again and holds up all others
+		return errObjectName
+	}
 	if _, ok := s.visible.images[allocation.Home]; !ok {
 		return fsapi.CrossDevice
 	}
