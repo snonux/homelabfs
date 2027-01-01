@@ -109,7 +109,7 @@ func TestLabMountBeyondItsView(t *testing.T) {
 				t.Fatalf("change %d: %v", n, err)
 			}
 		}
-		if held := w.clients[roleC].syncs; held > 1 {
+		if held := w.clients[roleC].syncs.Load(); held > 1 {
 			t.Fatalf("change %d: C keeps %d syncs", n, held)
 		}
 		kept, frames, claims = max(kept, len(w.closureOfA().recipient.HeldBarriers())), max(frames, w.syncFrames()), max(claims, len(w.live()))
