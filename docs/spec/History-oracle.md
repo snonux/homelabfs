@@ -4,8 +4,8 @@
 checker, seeded script generator and bounded deletion minimizer. The executable
 adapter uses the existing real `fsservice.Service`, journal codecs/recovery,
 storage and crashable VFS fixture. This is disposable **local validation**.
-Normal replication, partner readiness, distributed commit and takeover remain
-unimplemented; these results satisfy none of their acceptance gates. No normal
+Normal replication, partner readiness, distributed commit and takeover are not
+part of it; these results satisfy none of their acceptance gates. No normal
 write acknowledgement or replica receipt is fabricated to run the scenarios.
 
 ## External evidence and supported workload
@@ -24,8 +24,8 @@ This version deliberately supports serial calls per volume. Overlapping
 invocation/completion intervals are rejected, rather than interpreted as a
 linearizable concurrent history. Several client identities can issue successive
 calls. The recorder and runner are single-scenario owned, without concurrent
-Go callers. Multi-client overlapping histories need a separate extension with
-real-time partial-order validation when the distributed engine exists.
+Go callers. Multi-client overlapping histories have an
+[oracle of their own](Simulation/01-engine-oracle-takeover-faults.md#concurrent-all-origin-observation-oracle-iz3).
 
 The independent workload model covers exclusive empty regular-file creation,
 append, chmod, rename to an absent name, and unlink in the volume root. It
