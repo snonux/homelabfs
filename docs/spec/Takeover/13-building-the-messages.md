@@ -137,7 +137,7 @@ A gives up claims and memory over the copies on its own disk, and no grant waits
 
 - *A larger one is no bound either,* and `D5` pays for it: of the 32 MiB it takes away what a volume may have written since `D1`. With 16 MiB that would be 16 and not 24, some 1,500 small writes and not 2,250, for another 15 s of a late copy.
 - *The lag* only A knows, and `D5` runs because nobody can ask A. The RAM of B names a frame of A for each write that it accepted, so a number of frames could be had; but behind `D3` both nodes are stopped, and a refusal at `D5` opens nothing again.
-- **What makes it certain** is at the receiver: a stopped node takes no more frames of A than its report has room for. For the takeover that is the same as a power cut at A a moment earlier. Not built. **Due before the key is set on a volume that can come within 8 MiB of the limit.** Until then such a volume, with an A that lives and copies that are that far behind, can end with `report-too-large` behind `C1`.
+- **What makes it certain** is at the receiver: behind its first answer to a step a node takes 8 MiB more of A's stream, and then none (`takeover_late_copies.go`). For the takeover that is a power cut at A a moment earlier: behind `D3` of both nodes nobody confirms a write of A. The frames stay owed, nobody asks for them again, and the daemon reports `late frames refused` once. What `S2` brings does not count there. If the attempt ends with one node stopped, that one keeps no newer writes than these 8 MiB: give the command again soon. The count is in memory, as a node that starts again has no receiver for that authority.
 - All reports and seals above their limit are refused before they are written. Of an earlier attempt only the names of the frames are kept, and what they say. A frontier is the word for every frame of a journal up to its end, so `Retained` is empty: with the three frames of each write in it a launch could report no more than 1,365 writes.
 
 ### An end that was never written
@@ -181,8 +181,8 @@ Two control bodies on the takeover session, also for `S5` to `V1`, **built** 202
 
 | Ask (kind 54) wants | The node | Answer (kind 55) |
 | --- | --- | --- |
-| 1 its report (`S1`) | seals, or reads what it sealed | the frames |
-| 2 keep this report (`S2`) | writes it into its own journal | where each frame is kept |
+| 1 its report (`S1`) | seals or reads it | the frames |
+| 2 keep this report (`S2`, last) | writes it into its own journal | where each frame is kept |
 | 3 what it has of others | reads its journals, copies and checkpoint | their last frames, how much there is of each journal, and how much it reads |
 | 4 frames of a journal behind a frame | reads up to 4 MiB, or one frame | the frames |
 | 5 store these frames | puts them into its copy, up to the reserve of its disk | nothing |

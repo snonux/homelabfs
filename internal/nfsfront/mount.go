@@ -7,7 +7,9 @@ import "git.buetow.org/homelabfs/internal/fsapi"
 // Home is the object's volume. The allocation is a random 122-bit UUID that
 // the service checks only against live allocations, so it is not reused in
 // practice (a collision is probabilistic, not excluded): it also names the
-// object incarnation, and a deleted object's handle stays stale. No node,
+// object incarnation, and a deleted object's handle stays stale. On a volume
+// with transactions whose files end with their last name it is the next ID of
+// a row instead (normalnode/operation_ids.go), so it is no secret. No node,
 // server instance, session or credential is in a handle.
 //
 // With Config.Generation the layout is "HFS" 0x02, Home, Allocation,

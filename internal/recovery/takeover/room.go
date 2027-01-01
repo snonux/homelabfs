@@ -23,7 +23,8 @@ const (
 
 // PlaceName is how a person hears of a record.FactsPlace.
 func PlaceName(place uint8) string {
-	return map[uint8]string{record.PlaceJournals: "the directory of the journals", record.PlaceControl: "the control directory", record.PlaceBeside: "the directory of the authority file"}[place]
+	return map[uint8]string{record.PlaceJournals: "the directory of the journals", record.PlaceControl: "the control directory", record.PlaceBeside: "the directory of the authority file",
+		record.PlaceBeside + 1: "the directory of the fence"}[place] // the last one is of no facts: only a node names it for itself
 }
 
 // Brought is how much more there comes to a place of a node, from what the other node of the pair has and it has not. Either is nil

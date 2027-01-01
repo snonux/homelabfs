@@ -23,6 +23,8 @@ var (
 	refType    = reflect.TypeFor[record.NormalRef]()
 	slotType   = reflect.TypeFor[record.SelectedRef]()
 	streamType = reflect.TypeFor[record.OriginStream]()
+	// promiseType names in Exclusions a frame that proves nothing (P1e, docs/spec/Takeover/07-rc09-rc12-rc01-promise-store.md).
+	promiseType = reflect.TypeFor[record.TransitionPromise]()
 )
 
 // staying are the types whose number is the first frame that has to stay, or the one of which a cut left the beginning. It may
@@ -71,6 +73,9 @@ func (c *sayings) structure(v reflect.Value) {
 	case refType:
 		c.ref(v.Interface().(record.NormalRef))
 		return
+	case promiseType:
+		c.promise(v.Interface().(record.TransitionPromise))
+		return
 	case slotType:
 		if s := v.Interface().(record.SelectedRef); s.Slot.Authority == c.hash {
 			c.selected = max(c.selected, s.Slot.Serial)
@@ -86,14 +91,34 @@ func (c *sayings) structure(v reflect.Value) {
 }
 
 func (c *sayings) ref(r record.NormalRef) {
-	if !c.journal(r.Stream) {
+	if memoryKind(r.Kind) {
+		c.names(r, 0)
 		return
 	}
-	s := selection.Statement{Stream: r.Stream, Through: r.Sequence, Frame: &r}
-	if memoryKind(r.Kind) {
-		s.Through = 0
+	c.names(r, r.Sequence)
+}
+
+// promise takes what p names. Under a successor that is the first frame of a journal of the node that led the attempt, if that node had no
+// certificate to name. The reports of an attempt have it perhaps before anybody has a copy of that frame, so the disk of that node can be
+// lost with it, and a later attempt must not want it from the new disk. If the journal has such a frame, it is that one.
+//
+// So a survey does not see by this name that the disk lost that journal. Others do before it: a node of the pair without a frame of its own is
+// NEEDS_OPERATOR(no-last-frame) in the plan and at C2, and disk-fill gives the partner one only once it proved that the authority never
+// served (internal/recovery/diskfill/never.go). Whoever loosens one of these has to look here again.
+func (c *sayings) promise(p record.TransitionPromise) {
+	for _, r := range p.Exclusions {
+		if r.Kind == record.NormalOpen {
+			c.names(r, 0)
+		} else {
+			c.ref(r)
+		}
 	}
-	c.statements = append(c.statements, s)
+}
+
+func (c *sayings) names(r record.NormalRef, through uint64) {
+	if c.journal(r.Stream) {
+		c.statements = append(c.statements, selection.Statement{Stream: r.Stream, Through: through, Frame: &r})
+	}
 }
 
 // counted takes the fields of v that count frames of stream.

@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/selection"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
 	"git.buetow.org/homelabfs/internal/recovery/transition"
@@ -26,20 +27,21 @@ const atI4 = "WAITING(serve-not-built)"
 
 // paper is what a node has for a survey: the frames of each journal from the first one on.
 type paper struct {
-	self   record.Launch
-	lives  []record.Launch
-	mark   string
-	noRAM  bool                                               // it lost what it had in RAM
-	sealed map[record.UUID]survey.Set                         // by attempt
-	keeps  map[record.UUID]map[record.Hash][]record.NormalRef // by attempt and digest of what it keeps
-	frames map[record.OriginStream][][]byte
-	cuts   []record.SourceCut // of its checkpoint
-	began  []record.BegunFrame
-	start  *record.AgreedStart
-	writes int
-	atS5   record.ReportSaid
-	stores map[record.Hash]record.NormalAuthority // beside the authority that it runs under
-	serves *record.Hash                           // the successor that it serves
+	self    record.Launch
+	lives   []record.Launch
+	mark    string
+	noRAM   bool                                               // it lost what it had in RAM
+	sealed  map[record.UUID]survey.Set                         // by attempt
+	keeps   map[record.UUID]map[record.Hash][]record.NormalRef // by attempt and digest of what it keeps
+	keptSet map[record.UUID]survey.Set                         // by attempt, the report that keeps is of
+	frames  map[record.OriginStream][][]byte
+	cuts    []record.SourceCut // of its checkpoint
+	began   []record.BegunFrame
+	start   *record.AgreedStart
+	writes  int
+	atS5    record.ReportSaid
+	stores  map[record.Hash]record.NormalAuthority // beside the authority that it runs under
+	serves  *record.Hash                           // the successor that it serves
 }
 
 // desk is a world whose controllers go to I4.
@@ -210,6 +212,8 @@ func (p *paper) does(d *desk, q record.ReportAsk) ([]byte, error) {
 	for _, f := range frames {
 		have := p.frames[*q.Stream]
 		switch at := int(d.ref(f).Sequence); {
+		case at <= len(have) && !slices.Equal(have[at-1], f):
+			return nil, errors.New("the copy has another frame there")
 		case at <= len(have):
 			continue
 		case at > len(have)+1:
@@ -283,6 +287,17 @@ func (p *paper) surveyed(attempt record.UUID, said record.ReportSaid) (none reco
 			through, _ := p.sealed[attempt].Through(s)
 			frames = frames[:through]
 		}
+		// Behind the report of the other node comes what a recovery writes, at any time. It is no work (survey.EndsOfCopies).
+		for through, _ := p.keptSet[attempt].Through(s); len(p.keptSet[attempt].Refs) > 0 && s.Origin == p.keptSet[attempt].Reporter().Node && uint64(len(frames)) > through; {
+			at, err := record.PlaceOf(frames[len(frames)-1])
+			if err != nil {
+				return none, err
+			}
+			if !segment.RecoveryKind(at.Kind) {
+				break
+			}
+			frames = frames[:len(frames)-1]
+		}
 		if len(frames) > 0 {
 			all = append(all, fmt.Sprintf("%x %x", s, sha256.Sum256(framed(frames))))
 		}
@@ -312,11 +327,28 @@ func (p *paper) keep(d *desk, q record.ReportAsk) (raw []byte, err error) {
 		if err != nil {
 			return nil, err
 		}
+		promise, err := d.promiseOf(q)
+		if err != nil {
+			return nil, err
+		}
+		s, err := survey.ReadSet(d.authority, promise, frames)
+		if err != nil {
+			return nil, err
+		}
+		for _, end := range endsOf(s) { // or a lost disk of the reporter leaves a report that names what nobody has
+			if !p.has(d, end) {
+				d.t.Errorf("node %s keeps a report that names frame %d of %s, which it does not have", p.self.Node, end.Sequence, end.Stream.Journal)
+			}
+		}
 		for _, f := range frames {
 			own := p.frames[streamOf(p.self)]
 			kept := d.encode(p.self, uint64(len(own))+1, record.ForwardedReport{Transition: q.Attempt, Original: d.ref(f), Frame: f})
 			p.frames[streamOf(p.self)], refs = append(own, kept), append(refs, d.ref(kept))
 		}
+		if p.keptSet == nil {
+			p.keptSet = map[record.UUID]survey.Set{}
+		}
+		p.keptSet[q.Attempt] = s
 		if p.keeps[q.Attempt] == nil {
 			p.keeps[q.Attempt] = map[record.Hash][]record.NormalRef{}
 		}
@@ -330,6 +362,12 @@ func (p *paper) keep(d *desk, q record.ReportAsk) (raw []byte, err error) {
 		raw = append(raw, at...)
 	}
 	return raw, nil
+}
+
+// has says whether this node has that very frame.
+func (p *paper) has(d *desk, ref record.NormalRef) bool {
+	frames := p.frames[ref.Stream]
+	return uint64(len(frames)) >= ref.Sequence && d.ref(frames[ref.Sequence-1]) == ref
 }
 
 // again starts a node once more: with its disk, and as another launch.
@@ -359,8 +397,9 @@ func (d *desk) whole(where string, attempt record.UUID) {
 		}
 		for stream, frames := range of.frames {
 			through, _ := s.Through(stream)
-			if stream.Origin == of.self.Node && !reflect.DeepEqual(at.frames[stream], frames[:through]) && through > 0 {
-				d.t.Fatalf("%s: node %s has %d of %d frames of the other one", where, at.self.Node, len(at.frames[stream]), through)
+			has := at.frames[stream] // behind the report there can be what a recovery wrote
+			if stream.Origin == of.self.Node && (uint64(len(has)) < through || !reflect.DeepEqual(slices.Clone(has), slices.Clone(frames[:len(has)]))) && through > 0 {
+				d.t.Fatalf("%s: node %s has %d of %d frames of the other one", where, at.self.Node, len(has), through)
 			}
 		}
 	}
@@ -479,7 +518,7 @@ func TestS4WaitsForTheReportOfA(t *testing.T) {
 	}
 	writes := d.papers[id(nodeB)].writes + d.papers[id(nodeC)].writes
 	d.close.Survey.Equivalents, d.proves = prove, true
-	if got := s.run(a); got != atI4 || d.papers[id(nodeB)].writes+d.papers[id(nodeC)].writes != writes+6 { // of each: the recovery, the manifest and the authority
+	if got := s.run(a); got != atI4 || d.papers[id(nodeB)].writes+d.papers[id(nodeC)].writes != writes+12 { // of each: the recovery, the manifest and the authority, and of the other one what its journal has up to the recovery
 		t.Fatal(got)
 	}
 }
