@@ -225,7 +225,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"slot_holder.go closure.checkHolder: c.sequence",
 			"slot_holder.go closure.checkHolder: machine.AnswerOverdue",
 			"slot_holder.go closure.checkHolder: machine.NoHurry", // a time in RAM
-			"slot_holder.go closure.checkHolder: machine.RunsOff",      // it only reads
+			"slot_holder.go closure.checkHolder: machine.RunsOff", // it only reads
 			"slot_holder.go closure.checkHolder: machine.AnswerRoomWait",
 			"slot_holder.go closure.checkHolder: machine.DenyQueued",
 			"slot_holder.go closure.deny: published.Reply",
@@ -505,7 +505,7 @@ func TestWhoShowsACut(t *testing.T) {
 		"refused: a snapshot, a checkpoint": {
 			"snapshot_gate.go Node.SnapshotConflict: published.Newest",
 			"client_checkpoint.go cutWish.take: machine.Coverage",
-			"copy_fill.go checkpointEvidence.awaitNew: machine.Coverage",     // which copies to fill
+			"copy_fill.go checkpointEvidence.awaitNew: machine.Coverage",  // which copies to fill
 			"takeover_selected_owner.go Node.fillsLost: machine.Coverage", // the same, for the controller of a takeover
 			"copy_fill.go copyFiller.fillGone: machine.Coverage",
 			"client_checkpoint.go cutWish.take: published.Newest",
