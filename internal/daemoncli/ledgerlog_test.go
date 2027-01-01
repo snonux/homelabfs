@@ -55,6 +55,16 @@ func (s *catchUpCluster) ledger(m int) *admin.Ledger {
 	return response.ReplicationLag.Ledger
 }
 
+// The way on is a new volume, or with one ID for each launch the next view, and the log has to say the right one.
+func TestLedgerMessageNamesTheWayOn(t *testing.T) {
+	for _, level := range []int{50, 100} {
+		old, renewed := ledgerMessage(logicalview.LedgerUse{}, level), ledgerMessage(logicalview.LedgerUse{Renewed: true}, level)
+		if strings.Contains(old, "room again") || !strings.Contains(renewed, "takeover") || !strings.Contains(renewed, "room again") {
+			t.Errorf("%d: %q and %q", level, old, renewed)
+		}
+	}
+}
+
 // Three real daemons with the key and a ledger of 12 entries: it fills up, every write
 // is refused then, reads go on, and log and status say so. Without the key neither says
 // anything and the same writes go on.

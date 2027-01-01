@@ -16,7 +16,7 @@ import (
 // A failed verifier or incomplete source/baseline leaves the gate unopened.
 func New(ctx context.Context, config Config) (*Store, error) {
 	for _, baseline := range config.Baseline {
-		if floor := baseline.Image.ReceiptFloor; floor > 0 && (config.Limits.Ledger == 0 || floor > uint64(len(config.Used))) { // nobody would know the IDs below it
+		if floor := baseline.Image.ReceiptFloor; floor > 0 && (config.Limits.Ledger == 0 || floor > uint64(len(config.Used)) && !config.namesObjects()) { // nobody would know the IDs below it
 			return nil, fmt.Errorf("%w: a new view on files with a receipt floor of %d, and %d operations", fsapi.Unsupported, floor, len(config.Used))
 		}
 		if baseline.Image.NamelessEnd && !config.namesObjects() { // nor the IDs of the objects that ended, unless their operations are those IDs
@@ -554,7 +554,7 @@ func configure(c *Config) error {
 // baselineBounds checks the size of the baseline and enters its objects, tombstones
 // and receipts into a new ledger. It returns that size too.
 func baselineBounds(c Config) (known ledger, total int64, err error) {
-	known = newLedger(c.Limits)
+	known = newLedger(c.Limits, c.namesObjects())
 	if len(c.Used) > c.Limits.ledger() {
 		return known, 0, fsapi.NoSpace
 	}
@@ -576,17 +576,19 @@ func baselineBounds(c Config) (known ledger, total int64, err error) {
 		for _, r := range baseline.Image.Receipts {
 			known.put(r.ID, 3)
 		}
-		if limit := c.Limits.ledger(); len(known.ids) > limit || len(known.objects) > limit {
+		if limit := c.Limits.ledger(); known.operations() > limit || len(known.objects) > limit {
 			return known, total, fsapi.NoSpace
 		}
 	}
+	known.entered = 0
 	return known, total, nil
 }
 
-// CheckBaseline is whether New would find room for the baseline and the operations of before it. It
-// is for who must know that before anything depends on the new view.
-func CheckBaseline(l Limits, baseline []storage.Snapshot, used []fsapi.UUID) error {
-	_, _, err := baselineBounds(Config{Limits: l.WithDefaults(), Baseline: baseline, Used: used})
+// CheckBaseline is whether New would find room for the baseline and the operations of before it, as Limits, Baseline, Used,
+// Authority and NamelessEnd of c have them. It is for who must know that before anything depends on the new view.
+func CheckBaseline(c Config) error {
+	c.Limits = c.Limits.WithDefaults()
+	_, _, err := baselineBounds(c)
 	return err
 }
 

@@ -52,8 +52,12 @@ func CheckStated(a record.NormalAuthority, key, runs bool) error {
 
 // CheckRuns is the second half of CheckStated, which holds at every node: B keeps what A does in a transaction, and C has its frames.
 func CheckRuns(a record.NormalAuthority, runs bool) error {
-	if on, known := a.Runs(); known && on != runs {
+	on, known := a.Runs()
+	switch {
+	case known && on != runs:
 		return fmt.Errorf("%w: it says %t, and this node has %t", ErrTransactions, on, runs)
+	case !known && a.ManifestSHA256 != record.Hash{}:
+		return fmt.Errorf("%w: it says something that this build does not know", ErrTransactions)
 	}
 	return nil
 }

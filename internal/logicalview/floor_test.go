@@ -285,7 +285,7 @@ func TestANewViewOverAReceiptFloor(t *testing.T) {
 		}
 	}
 	c.Limits.Ledger, c.Used = 32, []fsapi.UUID{uid(50), uid(51)}
-	if err := logicalview.CheckBaseline(c.Limits, c.Baseline, c.Used); err != nil {
+	if err := logicalview.CheckBaseline(c); err != nil {
 		t.Fatal(err)
 	}
 	if f.view, err = logicalview.New(t.Context(), c); err != nil {

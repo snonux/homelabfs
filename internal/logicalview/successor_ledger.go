@@ -64,7 +64,7 @@ func (in Inherited) Unite(other Inherited, limits Limits) (Inherited, error) {
 	var state RecoveryState
 	all.export(&state)
 	in.Identities, in.Used, in.Allocations = state.Identities, state.Used, state.Allocations
-	_, err := restoreLedger(in.state(), nil, limits)
+	_, err := restoreLedger(in.state(), nil, limits, false)
 	return in, err
 }
 
