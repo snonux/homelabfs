@@ -32,6 +32,7 @@ func (l *wholeLab) comesBack() (second record.Hash, copied []string) {
 	p.ends()
 	p.await("the first write", func() bool { return l.serves[1].node.Replication().FirstWriteWait() == nil })
 	p.await("the gate of C to open", func() bool { return l.serves[2].etcdGate.keeper.Status().State == etcdgate.Open })
+	p.firstRead(2)
 	p.must(2, createCommand(p.root(2), "of the second authority"))
 	r, _, err := l.give(2, "takeover-base", "--volume", l.configs[2].VolumeID)
 	if err != nil || len(r.Files) != 2 {
