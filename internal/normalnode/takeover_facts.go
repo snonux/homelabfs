@@ -266,7 +266,7 @@ func (n *Node) factsOfNode(l *planLines, f planFacts, shut floorShut) {
 		f.barred = nil
 		l.add(takeover.BlockEmergencyChanged, takeover.NeedsChangedEmergency, "%v", err)
 	}
-	if err := n.takeover.answers.Takes(); errors.Is(err, participant.ErrFull) {
+	if err := n.takeover.answers.TakesAttempt(f.hash); errors.Is(err, participant.ErrFull) {
 		l.add(BlockStopped, "a person: nothing makes room in the answer store of this node yet", "this launch can keep no further answer: %v", err)
 	} else if err != nil {
 		l.add(BlockStopped, needsOf(HeldStoreFailed, "", role, err), "this launch answers no step any more: %v", err)
