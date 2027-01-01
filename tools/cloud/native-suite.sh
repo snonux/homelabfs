@@ -14,13 +14,15 @@
 # run on afterwards (tools/cloud/vm.sh stop NAME). One run at a time: a second one is refused.
 # After a run that was killed hard its daemons and routes stay, and the next run stops at once:
 # then stop n0, n1 and n2.
+# --parts can also name the parts row-* (tools/lab/native-suite-window.sh), which run only so: 10 to 30
+# minutes each, emulated.
 # HFS_NATIVE_SOON, HFS_NATIVE_HOLD, HFS_NATIVE_FRAMES as for the lab's driver.
 # Exit: 0 every part that was asked for held, 1 one failed, 4 one is inconclusive or did not run,
 # 2 refused, 3 all held but the undo in a VM failed, 130 interrupted.
 set -euo pipefail
 TOP=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 readonly TOP VM=$TOP/tools/cloud/vm.sh VMS_DIR=${HFS_VMS:-$HOME/hfs-vms}
-export HFS_NATIVE_SOON=${HFS_NATIVE_SOON:-300} HFS_NATIVE_LIMIT=${HFS_NATIVE_LIMIT:-28800}
+export HFS_NATIVE_SOON=${HFS_NATIVE_SOON:-300} HFS_NATIVE_LIMIT=${HFS_NATIVE_LIMIT:-28800} HFS_NATIVE_ROW=${HFS_NATIVE_ROW:-3600}
 PARTS_ONLY='' OUT=''
 # shellcheck source=tools/cloud/suite-vms.sh
 source "$TOP/tools/cloud/suite-vms.sh"
@@ -55,6 +57,13 @@ vms_up
 BUILD=$(mktemp -d "${TMPDIR:-/tmp}/native-suite.XXXX")
 trap 'rm -r "$BUILD"' EXIT
 build "$BUILD"
+ROWS_DIR=''
+if [[ ",$PARTS_ONLY" == *,row-* ]]; then
+	ROWS_DIR=$BUILD/rows
+	mkdir "$ROWS_DIR"
+	CGO_ENABLED=0 go -C "$TOP" test -c "${SAME[@]}" -ldflags="-s -w" -o "$ROWS_DIR/rows.test" ./internal/daemoncli
+	CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go -C "$TOP" test -c "${SAME[@]}" -ldflags="-s -w" -o "$ROWS_DIR/daemon-with-client" ./internal/daemoncli
+fi
 RUN_NAME_HERE=$(free_run)
 OUT=${OUT:-$VMS_DIR/native-suite/$RUN_NAME_HERE}
 readonly OUT RUN_NAME_HERE
@@ -67,6 +76,7 @@ source "$TOP/tools/lab/native-suite-window.sh"
 
 # on N COMMAND: a guest is a VM of this machine.
 on() { on_n "$@"; }
+row_way() { echo "$TOP/tools/cloud/native-suite-way.sh"; }
 # in_guest: the lab's guests have the pools hfsdata0 to hfsdata2, each of these VMs hfsdata0.
 # shellcheck disable=SC2016 # $N is the guest script's
 in_guest() {
@@ -102,7 +112,7 @@ on_end() {
 suite() {
 	local c rc
 	fence_parse plan --run "$RUN_NAME_HERE" --bin "$BUILD/homelabfs" --guest-bin "$BUILD/homelabfs.freebsd" --tool "$BUILD/hfs-native" \
-		--guest-tool "$BUILD/hfs-native.freebsd" --evidence "$OUT" --private "$VMS_DIR/native-suite/$RUN_NAME_HERE.private"
+		--guest-tool "$BUILD/hfs-native.freebsd" --evidence "$OUT" --private "$VMS_DIR/native-suite/$RUN_NAME_HERE.private" ${ROWS_DIR:+--rows "$ROWS_DIR"}
 	fence_plan
 	fence_parse window --run "$RUN_NAME_HERE" --evidence "$OUT" --private "$PRIV" --apply ${PARTS_ONLY:+--parts "$PARTS_ONLY"}
 	# mixed-versions.sh has a part of its own.

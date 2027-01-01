@@ -236,7 +236,12 @@ const (
 
 func (x *takeoverVMs) cuts(m, way int) {
 	x.t.Helper()
-	rules := []string{"deny ip from any to 10.77.0.0/24", "deny ip from 10.77.0.0/24 to any"}
+	var rules []string
+	for other := range x.configs { // by address, as the ssh of the lab comes over the same wire
+		if other != m {
+			rules = append(rules, "deny ip from any to "+x.addresses[other], "deny ip from "+x.addresses[other]+" to any")
+		}
+	}
 	if way == etcdOff {
 		rules = nil
 		for _, endpoint := range x.configs[m].AllOriginEtcdEndpoints {
@@ -244,7 +249,7 @@ func (x *takeoverVMs) cuts(m, way int) {
 			if err != nil {
 				x.t.Fatal(err)
 			}
-			rules = append(rules, "deny tcp from any to "+hostFromVM+" dst-port "+port)
+			rules = append(rules, "deny tcp from any to "+etcdFromVM()+" dst-port "+port)
 		}
 	}
 	script := "kldstat -q -m ipfw || { kenv net.inet.ip.fw.default_to_accept=1 && kldload ipfw; }"
@@ -640,9 +645,7 @@ func TestLabRowSlowReplicaThreeVMs(t *testing.T) {
 	}
 	before := [3]int{memory(0), memory(1), memory(2)}
 	peak := before
-	if err := x.fences.SlowDisk(t.Context(), x.names[2], rowSlowDisk); err != nil {
-		t.Fatal(err)
-	}
+	x.slows(2, rowSlowDisk)
 	began, most := time.Now(), uint64(0)
 	for time.Since(began) < 4*time.Minute {
 		x.goesOn(1, 4)
@@ -655,9 +658,7 @@ func TestLabRowSlowReplicaThreeVMs(t *testing.T) {
 	if most < rowBehind {
 		t.Errorf("the slow disk did not make C lag")
 	}
-	if err := x.fences.SlowDisk(t.Context(), x.names[2], 0); err != nil {
-		t.Fatal(err)
-	}
+	x.slows(2, 0)
 	for _, m := range []int{1, 2} {
 		x.goesOn(m, vmFiles)
 		x.rowsGoOn(m, 3)

@@ -2,6 +2,7 @@
 # native-suite-host.sh (task 205): what the native suite needs on f3
 # (docs/lab/Native-suite.md), read-only. Runs as root, always on stdin:
 #     ssh f3 'doas -n /bin/sh -s -- facts' < tools/lab/native-suite-host.sh
+# `facts rows` asks for more room, for a window with the parts row-*.
 # fence-host.sh looks at Rocky, the processes and hfs-test0; this adds the
 # other two guests, room on the disk, and the memory for three guests, which
 # vms.sh start-lab asks for only when Rocky is down already.
@@ -61,7 +62,8 @@ memory() {
 	if [ "$mib" -ge "$NEED" ]; then ok "$mib MiB for three guests once Rocky is down"; else bad "$mib MiB once Rocky is down, start-lab wants $NEED"; fi
 }
 
-[ "$*" = facts ] || { echo "REFUSED action: $*" >&2; exit 2; }
+[ "$*" != 'facts rows' ] || MINFREE=20 # the pool of a row can grow to 4 GiB in each guest
+[ "$*" = facts ] || [ "$*" = 'facts rows' ] || { echo "REFUSED action: $*" >&2; exit 2; }
 guests
 room
 memory
