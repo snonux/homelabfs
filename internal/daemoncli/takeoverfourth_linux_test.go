@@ -317,3 +317,72 @@ func TestFourTakeoverDaemonsForm(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 }
+
+// D stays away over two takeovers. Nobody waits for it: the volume takes more changes behind the second one than A has room for without its
+// checkpoints. D then keeps no activation that leads to the authority of now. It has nothing that anybody needs, so it comes back with its ID on an
+// empty disk, by the files of takeover-base --new-disk.
+func TestTheFourthNodeMissesTwoTakeovers(t *testing.T) {
+	ofFour(t)
+	l := newWholeLabWith(t, nil)
+	p := l.p
+	l.secondDisk()
+	p.write(1, 2, 3)
+	l.stopOne(3)
+	second, files := l.comesBackBeside(3)
+	for _, name := range files {
+		l.brings(name)
+	}
+	p.startsOnCopy(0)
+	p.await("A with the base", func() bool { return l.follows(second) })
+	for _, m := range []int{1, 2} {
+		p.await("the copy of daemon "+itoa(m)+" at A", func() bool { return p.behind(m, 0) == 0 })
+	}
+	l.mu.Lock()
+	l.at, l.lost = 0, l.node(1)
+	l.mu.Unlock()
+	l.stopOne(1)
+	var attempt string
+	p.await("a command that is taken", func() bool {
+		r, _, err := l.give(0, "takeover-start", "--volume", l.configs[0].VolumeID, "--lost-node", l.configs[1].NodeID, "--authority", hexHash(second))
+		attempt = r.Attempt
+		return err == nil && attempt != ""
+	})
+	l.approvesEach(attempt)
+	if c := l.isOver(); c.State != "FINISHED" {
+		t.Fatalf("%+v", c)
+	}
+	writes := func(name string, n int) {
+		t.Helper()
+		p.await("the first write", func() bool { return l.serves[2].node.Replication().FirstWriteWait() == nil })
+		var file fsapi.ObjectID
+		p.await("a client of A", func() bool {
+			r, err := p.call(0, clientRoot, createCommand(p.root(0), name))
+			if err == nil {
+				file = r.Attr.Object
+			}
+			return err == nil
+		})
+		for i := range n {
+			p.must(0, fsapi.Command{Operation: fsapi.Write, Object: file, Data: []byte("write " + itoa(i))})
+		}
+	}
+	writes("without D", 100)
+
+	_, third, _ := l.serves[2].node.Replication().InstalledAuthority()
+	l.losesDisk(3)
+	r, _, err := l.give(2, "takeover-base", "--volume", l.configs[2].VolumeID, "--new-disk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.bringsNewDisk(2, 3, len(r.Files))
+	l.mu.Lock()
+	l.rig.Boot(l.node(3), 66, true)
+	l.mu.Unlock()
+	l.boots(3, l.configs[3].AllOriginTakeoverGuestLaunch)
+	p.startsOnCopy(3)
+	p.await("D under the authority of now", func() bool {
+		_, has, ok := l.serves[3].node.Replication().InstalledAuthority()
+		return ok && has == third
+	})
+	writes("with D", 10)
+}

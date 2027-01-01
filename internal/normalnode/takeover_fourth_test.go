@@ -107,6 +107,40 @@ func TestTheFourthNodeServesOnlyWithTheSecondDisk(t *testing.T) {
 	}
 }
 
+// What B and C confirmed of D's journal is all that D's clients rest on. So a disk with such a word and without the frames is no witness, whether
+// nothing of D is here or too little. The survey itself cannot see that: a frame of A also names frames of D that D had alone.
+func TestAWordAboutTheFourthNodeStays(t *testing.T) {
+	u := newUnopened(t)
+	u.auth.Admitted = append(slices.Clone(u.auth.Admitted), id(5))
+	s := record.OriginStream{Origin: id(5), Journal: id(222)}
+	if got := withoutCopy(u.auth, u.c.self.Node, map[record.UUID]bool{id(2): true, id(3): true, id(4): true}); len(got) != 0 {
+		t.Errorf("without a word nothing of D has to be here: %+v", got)
+	}
+	d := planDisk{words: map[record.OriginStream][]record.NormalRef{s: {{Stream: s, Sequence: 3}}}}
+	u.c.compareWords(t.Context(), u.auth, &d)
+	if !slices.ContainsFunc(d.streams, func(p planStream) bool { return p.stream == s && p.err != nil }) {
+		t.Errorf("%+v", d.streams)
+	}
+}
+
+// Behind a takeover D had no right. If it stayed away, the next survey knows no launch of it, and still nobody waits for its word.
+func TestNobodyWaitsForTheFourthNodeBehindATakeover(t *testing.T) {
+	a := newFenceWorldOf(t, 2, 3, 4, 5).host(2).auth
+	launch := func(n byte) record.Launch { return record.Launch{Node: id(n), Incarnation: id(n + 90)} }
+	for _, c := range []struct {
+		gone []record.Launch
+		want []record.UUID
+	}{{nil, []record.UUID{id(5)}}, {[]record.Launch{launch(5), launch(2)}, []record.UUID{id(5), id(2)}}, {[]record.Launch{launch(4)}, []record.UUID{id(5)}}} {
+		if got := goneOf(a, c.gone); !slices.Equal(got, c.want) {
+			t.Errorf("behind %v nobody waits for %v, want %v", c.gone, got, c.want)
+		}
+	}
+	a.Admitted = a.Admitted[:3]
+	if got := goneOf(a, nil); len(got) != 0 {
+		t.Errorf("of three nodes: %v", got)
+	}
+}
+
 func TestWhichCopiesATakeoverKnows(t *testing.T) {
 	four := newFenceWorldOf(t, 2, 3, 4, 5).host(2).auth
 	if err := takeover.KnowsCopies(four); err != nil {

@@ -258,6 +258,11 @@ func (i install) records() []Finding {
 	_, err = fencebroker.ReadWithCopy(store, copied)
 	out := []Finding{{"records: readable", nil}, {"records: same allowlist in store and copy", err}}
 	allow, err := codec.DecodeAllowlist(store[fencebroker.AllowlistPath])
+	for _, t := range allow.Targets {
+		if err == nil && !slices.Contains(codec.EnrolledNames, t.Name) {
+			err = fmt.Errorf("%s is no guest of this host", t.Name)
+		}
+	}
 	out = append(out, Finding{"records: allowlist", err})
 	if err != nil {
 		return out
