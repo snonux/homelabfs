@@ -11,7 +11,7 @@ import (
 // FormationLinks identifies the original launches' READY sessions for
 // first formation. Compare registrations, even if an ID gets reused.
 // The value is only a change detector. It grants no serving rights.
-type FormationLinks struct{ peers [2]*session }
+type FormationLinks struct{ peers [3]*session }
 
 func (s RestartSessions) FormationLinks(m FormationManifest) (FormationLinks, bool) {
 	r := s.Node.repl
@@ -19,7 +19,7 @@ func (s RestartSessions) FormationLinks(m FormationManifest) (FormationLinks, bo
 	defer r.mu.Unlock()
 	var links FormationLinks
 	if r.formationScopeLocked() != nil || m.Authority != r.hash || m.Supersedes != nil ||
-		len(m.Members) != 3 || r.excluded.Load() != nil {
+		len(m.Members) != len(r.authority.Admitted) || r.excluded.Load() != nil {
 		return links, false
 	}
 	count := 0
@@ -35,7 +35,11 @@ func (s RestartSessions) FormationLinks(m FormationManifest) (FormationLinks, bo
 			}
 		}
 	}
-	return links, count == 2 && r.local == r.authority.Sequencer || count == 1 && r.local != r.authority.Sequencer
+	need := 1 // that with A
+	if r.local == r.authority.Sequencer {
+		need = len(m.Members) - 1
+	}
+	return links, count == need
 }
 
 // RepeatFormation rechecks the same completed first formation on the
