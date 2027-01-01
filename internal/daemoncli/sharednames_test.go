@@ -536,12 +536,13 @@ func (s *sharedStats) said(t *testing.T, clients []*sharedClient) {
 
 // sharedRaw is a mount as NFS calls without a kernel. Each change, and each look at a name, is one call.
 type sharedRaw struct {
-	x *labMounts
-	m int
+	rpc   *rpcClient
+	root  []byte
+	limit time.Duration // of the cluster, for a call that is to come again
 }
 
 func (r *sharedRaw) does(c sharedCall) sharedAnswer {
-	dir := r.x.root
+	dir := r.root
 	word := func(attr []byte, n int) uint32 { return binary.BigEndian.Uint32(attr[4*n:]) }
 	shows := func(attr []byte) sharedAnswer {
 		a := sharedAnswer{Code: "ok", Kind: "file", Mode: uint16(word(attr, 1)), Nlink: uint64(word(attr, 2)), Size: int64(word(attr, 6)), File: binary.BigEndian.Uint64(attr[52:])} //nolint:gosec // small
@@ -633,11 +634,11 @@ func (r *sharedRaw) does(c sharedCall) sharedAnswer {
 
 // calls is one NFS call, again for as long as the daemon says that it is to come again.
 func (r *sharedRaw) calls(proc uint32, args []byte) ([]byte, sharedAnswer) {
-	for end := time.Now().Add(max(r.x.limit, time.Minute)); ; time.Sleep(20 * time.Millisecond) {
-		_ = r.x.rpc[r.m].conn.SetDeadline(time.Now().Add(30 * time.Second))
-		body, err := r.x.rpc[r.m].call(100003, 3, proc, args)
+	for end := time.Now().Add(max(r.limit, time.Minute)); ; time.Sleep(20 * time.Millisecond) {
+		_ = r.rpc.conn.SetDeadline(time.Now().Add(30 * time.Second))
+		body, err := r.rpc.call(100003, 3, proc, args)
 		if err != nil || len(body) < 4 {
-			return nil, sharedAnswer{Code: "error", Text: fmt.Sprintf("procedure %d at daemon %d: %v", proc, r.m, err)}
+			return nil, sharedAnswer{Code: "error", Text: fmt.Sprintf("procedure %d: %v", proc, err)}
 		}
 		st := binary.BigEndian.Uint32(body)
 		if comesAgain(st) && time.Now().Before(end) {
@@ -766,12 +767,13 @@ func TestClientsShareNames(t *testing.T) {
 	run.all.said(t, clients)
 }
 
-// The same with the volume mounted at A and at C, as NFS calls without a kernel. With an export no client goes inside a daemon, and B has none.
+// The same with the volume mounted at A and at C, as NFS calls without a kernel. With an export no client goes inside a daemon, and B has none
+// here (TestThreeMountsShareNames).
 func TestMountsShareNames(t *testing.T) {
 	x := startLabMounts(t, withLabRetirement)
 	var clients []*sharedClient
 	for _, m := range []int{2, 0} {
-		clients = append(clients, sharedAt("mount", m, 0, false, (&sharedRaw{x: x, m: m}).does))
+		clients = append(clients, sharedAt("mount", m, 0, false, (&sharedRaw{rpc: x.rpc[m], root: x.root, limit: x.limit}).does))
 	}
 	run := newSharedRun(t, uuidN(7))
 	run.does(12, clients)
