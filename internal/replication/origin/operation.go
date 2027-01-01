@@ -246,6 +246,10 @@ func (o *Origin) choose(ctx context.Context, op *operation, choice uint8, prepar
 	if choice == choiceDecline {
 		op.state = Declined
 	}
+	if o.uncovered(op) {
+		o.waits(op, frame) // SecondDisk sends it
+		return nil
+	}
 	if err := o.cfg.Peer.Data(ctx, o.m, frame); err != nil {
 		return err
 	}

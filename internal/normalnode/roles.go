@@ -232,6 +232,8 @@ type roleState struct {
 	keptRuns atomic.Pointer[record.Hash]
 	// evidence is that authority too, once the store has its evidence, and the start that this names. keptRuns waits for that start.
 	evidence atomic.Pointer[namedStart]
+	// catchUp is the service of this node, nil without one (second_disk.go).
+	catchUp atomic.Pointer[CatchUp]
 }
 
 // boundOrigin is this node's origin for one installed authority, bound to

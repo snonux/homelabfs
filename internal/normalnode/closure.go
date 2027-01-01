@@ -404,6 +404,9 @@ func (s *roleState) buildOrigin(a record.NormalAuthority, hash record.Hash, sess
 			cfg.Source, cfg.Next = source, next
 		}
 	}
+	if s.local != a.Sequencer {
+		cfg.Covered = s.secondDisk(a, cfg.Stream)
+	}
 	o, err := origin.New(cfg)
 	if err != nil {
 		return err

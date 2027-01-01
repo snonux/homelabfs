@@ -2,13 +2,13 @@
 
 > **What:** the order in which a fourth node is built, each slice useful or at least safe alone, and what each one leaves closed. Tasks `n15` and `nr3`.
 > **When:** before work on a cluster of four nodes, `authority-first --d`, `ADMIT` or `PLACEMENT`.
-> **Sections:** What a fourth node is; The order; Slice 1; Slice 2; How a node is taken in; What a takeover needs of D; Open. The text decides; the rules of a move are in [Takeover part 17](../spec/Takeover/17-moving-a-replica.md).
+> **Sections:** What a fourth node is; The order; Slice 1; Slice 2; Slice 3a; How a node is taken in; What a takeover needs of D; Open. The text decides; the rules of a move are in [Takeover part 17](../spec/Takeover/17-moving-a-replica.md).
 
 *Decided 2027-01-01 under the owner's delegation, the safest default each time; the owner may override.* It is not said yet whether this belongs to the first version, so nothing else waits for it. A node that is dead, or a machine that is to be replaced, **needs none of this:** the new one takes over the ID ([Takeover part 24](../spec/Takeover/24-a-new-disk.md)).
 
 ## What a fourth node is
 
-The roles: **A** sequencer, **B** its partner, **C** the third node, **D** the fourth. The volume keeps *three* copies, at A, B and C. D is admitted, so its clients read and write, and it keeps no copy. A write of D is acknowledged by the same rule as one of C: it is on D's own disk and in A's memory. From there it goes to the three copies.
+The roles: **A** sequencer, **B** its partner, **C** the third node, **D** the fourth. The volume keeps *three* copies, at A, B and C. D is admitted, so its clients read and write, and it keeps no copy. A write of D is acknowledged once it is on D's own disk, in A's memory, **and on the disk of B or C** ([slice 3a](#slice-3a)). From there it goes to the other copies.
 
 So D brings clients on a fourth machine, and no more safety. More safety against the loss of a machine comes only with the last slice, when a copy can move to D.
 
@@ -20,7 +20,8 @@ Each slice is merged alone. Until its own slice comes, each thing refuses four n
 | --- | --- | --- |
 | 1 | **Built.** The core with four nodes, and the commands that make a first authority of them | - |
 | 2 | **Built.** The ordered formation, and the registration in etcd | - |
-| 3 | A takeover of four nodes, and by it a D or a C that starts again with its data | `all_origin_takeover` in `checkFourthKeys`; `COPIES` in `takeover-plan` and in the controller's look |
+| 3a | **Built.** A write of D counts only once B or C has it on its disk | - |
+| 3b | A takeover of four nodes, and by it a D or a C that starts again with its data | `all_origin_takeover` in `checkFourthKeys`; `COPIES` in `takeover-plan` and in the controller's look |
 | 4 | The lab mount at D | the other keys of `checkFourthKeys`; `Authorizer.Install` with a frontend |
 | 5 | `ADMIT`: D is taken into a volume that has three nodes and runs | there is no command |
 | 6 | `PLACEMENT`: a copy moves from C to D | there is no command |
@@ -41,6 +42,18 @@ Each slice is merged alone. Until its own slice comes, each thing refuses four n
 - **No return by the ordered port.** With three nodes C comes back by it without a takeover ([part 20](../spec/Takeover/20-return-above-a-floor.md)). A seals the history of C's old launch there, and that seal accounts for each slot of the volume: those of C, and under narrow conditions those of B. With four there are two nodes that write and keep no right of the pair, so each slot of the other one would be a contradiction. A trial showed it: A refused, and the returning node stayed out. Since a failed return is final, A now takes no such return, for C or for D (`restartScopeLocked`). The node that starts again writes its first note of a return, waits with the reason `exclusion`, and says nothing of the fourth node as the cause.
 - *Decided:* not to extend that seal. It is the way of volumes without a takeover, and the two exclude each other. Where a takeover is possible, a node that starts again gets its right by an attempt, also if A and B are healthy ([part 23](../spec/Takeover/23-a-new-partner.md)). So slice 3 gives it to D and C.
 
+## Slice 3a
+
+D alone keeps no copy of the volume. By the rule of C a write of D could be on D's disk and in A's memory only, and then a takeover without D would lose it. So D waits for one disk more:
+
+- **D sends its choice (COMMIT or DECLINE) to A only once B or C has confirmed it,** by a receiver checkpoint, which is a frame in that node's own journal. The fragment with the data lies before the choice in D's journal, and a copy has no gaps, so it is there too. A selects no slot without the choice. So every choice of D that was ever selected is on the disk of B or C (`origin/covered.go`, `normalnode/second_disk.go`).
+- **The price is small while B is there.** D delivers at once when it has chosen, and B confirms at once. Without B the confirmation is C's, with its next tick, so a write of D then takes about a second. It also takes up to some seconds after a session begins, since no node confirms on a new one sooner. A write of D costs B one frame more in its own journal.
+- **D needs a second node besides A.** While it has no READY session with B or C it asks for no slot, and its clients hear `UNAVAILABLE`, as when A is away. *What stays open:* if both break away after A gave D a slot, or the sessions live and no frame gets through, the slot is open until one is back, and the writes of all nodes wait for it. With C's rule they would not. That is the price of the rule; the cure, an A that hands D's frames on to B, is not built.
+- A node that answers nothing does not hold up the other one: D's dials run beside its deliveries (`delivery/dial.go`, only at a node that keeps no copy).
+- *What is in the way of it:* a full disk at B and at C. Then neither takes a frame of D. Its writes wait until one has room.
+- It is no key. Every node that keeps no copy does it, if its catch-up service runs and knows the other nodes (the mesh). By the ordered port without a takeover it knows A alone, and there the rule of C stays. **No takeover may build on the rule there:** slice 3b has to refuse to serve at such a node with the takeover key, and not only to leave the rule out.
+- B's checkpoints come with each write of D, not once a second. A keeps 512 of them in memory for its copy of B's journal. If D writes more than that, then B writes once and its disk is lost before the next delivery, within a second, A's copy of B's journal stays behind that write.
+
 ## How a node is taken in
 
 Two ways were compared for slice 5.
@@ -52,10 +65,18 @@ Two ways were compared for slice 5.
 
 ## What a takeover needs of D
 
-*Read, not built (slice 3).* An acknowledged write of D can be on D's disk and in A's memory alone. If A is lost, the survey has to have D's journal up to its end, or that write is gone. So D is asked for its promise, its stop and its report like a node of the pair. D has no copies, so it never leads, and is never A or B of the successor. B and C are replicas: they bring themselves what their copies of D's journal lack, and both keep D's report.
+*Decided, not built (slice 3b).* Nothing. Two ways were compared.
 
-- **If D is away in a takeover, the attempt waits.** It is not passed over: nobody can know what D alone had. A person can say that D is gone for good; then it is a second loss, by the rules of [accepted loss](../spec/Takeover/04-rc14-rc15-rc04-accept-loss.md).
-- This is the price of a fourth node that the operator has to know: **the loss of A and D together can lose writes of D's clients,** and a takeover needs D's disk.
+1. *D is asked like a node of the pair:* for its promise, its stop and its report. Then a takeover cannot go on without D, each step has three nodes to ask in place of two, and the loss of A and D together loses writes of D's clients.
+2. *D waits for a second disk before its write counts* ([slice 3a](#slice-3a)). Then B and C have every choice of D that was ever selected.
+
+**Chosen: the second.** What follows from it:
+
+- **D is excluded like the lost A,** if it lives too: the fence broker stops its guest (C3), and no report of it is waited for. D's clients have a pause, and D comes back as A does, as a node behind a takeover.
+- **Both B and C have to be read,** or A and the one that is left. Either alone may be the one that did not confirm.
+- **A slot of D without a choice at B and C** was never selected: it has no effect, and no client was told of it. If it lies at or below the highest slot that is selected, then a disk lost something, and the attempt waits with a contradiction.
+- With `--owner-stays` the lost node is B, and B may be the one that confirmed. Then A, which lives, has the frame in its memory and has to bring it to its own disk before it promises. It does so for a write of B today (`takeover_selected_owner.go`), and not yet for one of D.
+- **The loss of A and D together loses nothing** that was acknowledged.
 
 ## Open
 

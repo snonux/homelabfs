@@ -92,6 +92,9 @@ type CatchUp struct {
 	views     viewRuns                   // rebuilds of the view at one slot (replica_view.go)
 	starts    atomic.Pointer[startRound] // that of round, for the carrier (run_starts.go)
 
+	delivers atomic.Pointer[asyncDelivery] // that of round, for the origin (second_disk.go)
+	urged    chan struct{}                 // has room for one: confirm runs before the next step
+
 	lateCopies lateCopies // behind the stop of a takeover (takeover_late_copies.go)
 
 	// mu guards round, lost, wasUnknown, begun and beginning. An ingest holds it shared, so the end of a round waits
@@ -222,7 +225,7 @@ func newCatchUp(repl *Replication, carrier *SessionCarrier, o CatchUpOptions) (*
 	if o.Interval == 0 {
 		o.Interval = defaultDeliveryInterval
 	}
-	c := &CatchUp{o: o, late: clientPassLimit, self: repl.local, repl: repl, roles: repl.roles.cfg, journals: journals, done: make(chan struct{}), trims: map[record.OriginStream]*RetentionObservation{}, releases: map[record.OriginStream]releaseState{}}
+	c := &CatchUp{o: o, late: clientPassLimit, self: repl.local, repl: repl, roles: repl.roles.cfg, journals: journals, done: make(chan struct{}), urged: make(chan struct{}, 1), trims: map[record.OriginStream]*RetentionObservation{}, releases: map[record.OriginStream]releaseState{}}
 	c.transport = newCatchUpTransport(carrier, o.Dial, c.ingestSent, o.Report)
 	c.transport.passes = c.passes
 	c.transport.catchUp, c.transport.own = c, &journals.frames
@@ -230,6 +233,7 @@ func newCatchUp(repl *Replication, carrier *SessionCarrier, o CatchUpOptions) (*
 	carrier.tells.Store(&tell)
 	heard := takeStart(c.heardStart)
 	carrier.starts.Store(&heard)
+	repl.roles.catchUp.Store(c)
 	if !o.Returns {
 		repl.joinMesh()
 	}
@@ -273,10 +277,15 @@ func (c *CatchUp) run(ctx context.Context) {
 	for {
 		c.step(ctx)
 		c.askRoom(ctx)
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
+		for ticked := false; !ticked; {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				ticked = true
+			case <-c.urged:
+				c.confirm(ctx)
+			}
 		}
 	}
 }
@@ -415,7 +424,11 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 	}
 	c.forgetOthers(a)
 	r.replicas = c.receivers(a, r.volume)
-	r.delivery, err = newAsyncDelivery(c.self, DeliveryOptions{Volume: r.volume.Volume, Replicas: r.replicas, Held: r.held(), Dial: c.transport.dial,
+	patience := time.Duration(0)
+	if !c.o.Returns && keepsNoCopy(a, r.volume.Volume, c.self.Node) {
+		patience = spareDialPatience
+	}
+	r.delivery, err = newAsyncDelivery(c.self, DeliveryOptions{DialPatience: patience, Volume: r.volume.Volume, Replicas: r.replicas, Held: r.held(), Dial: c.transport.dial,
 		Credits: c.roles.Budget, Interval: c.o.Interval, PassTimeout: max(cmp.Or(c.o.pass, defaultCatchUpPass), c.o.Interval)})
 	if err != nil {
 		return err
@@ -429,6 +442,7 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.round = r
+	c.delivers.Store(r.delivery)
 	c.setStarts(r.starts)
 	return nil
 }
@@ -688,7 +702,11 @@ func (c *CatchUp) ingestSent(ctx context.Context, from record.UUID, frame []byte
 	if c.round == nil || c.round.receiver == nil {
 		return receiver.Reply{}, fmt.Errorf("%w: no receiver runs", ErrNotReady)
 	}
-	return c.ingestLate(ctx, c.round, from, frame)
+	reply, err := c.ingestLate(ctx, c.round, from, frame)
+	if err == nil {
+		c.tookChoice(c.round, frame, reply)
+	}
+	return reply, err
 }
 
 // DeliveryObservation returns the last finished delivery pass of the current
