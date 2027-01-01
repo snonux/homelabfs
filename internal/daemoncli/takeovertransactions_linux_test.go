@@ -30,7 +30,13 @@ func withTransactionsInstead(_ int, c *Config) {
 
 func newTxnLab(t *testing.T, more ...func(*serveOptions)) *txnLab {
 	t.Helper()
-	l := newWholeLabWith(t, withTransactionsInstead, append([]func(*serveOptions){trimsSoon, patient}, more...)...)
+	return newTxnLabWith(t, func(*Config) {}, more...)
+}
+
+// newTxnLabWith changes each config too.
+func newTxnLabWith(t *testing.T, set func(*Config), more ...func(*serveOptions)) *txnLab {
+	t.Helper()
+	l := newWholeLabWith(t, func(m int, c *Config) { withTransactionsInstead(m, c); set(c) }, append([]func(*serveOptions){trimsSoon, patient}, more...)...)
 	x := &txnCluster{catchUpCluster: l.catchUpCluster, session: txnSession}
 	x.waitsLonger()
 	x.register()

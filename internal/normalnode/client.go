@@ -152,6 +152,7 @@ type clientCall struct {
 	command fsapi.Command
 	doubt   *doubt     // where to note what stays in doubt, or nil
 	only    fsapi.UUID // the one session on which it may begin a change, or zero (LabMount.answer)
+	names   bool       // a new object has the ID of its operation (record.NormalAuthority.NamesObjects)
 }
 
 // reserved reports that only a lab export may dispatch.
@@ -418,7 +419,7 @@ func (c *Client) admit(ctx context.Context, r *fsapi.Request, command fsapi.Comm
 	if job.id.Valid() && (read || command.Operation == fsapi.Sync || finds(command.Operation)) {
 		return fsapi.Unsupported
 	}
-	call := clientCall{r, command.Clone(), job.doubt, job.only}
+	call := clientCall{request: r, command: command.Clone(), doubt: job.doubt, only: job.only}
 	job.clientCall = call
 	c.mu.Lock() // orders the call before Close
 	defer c.mu.Unlock()

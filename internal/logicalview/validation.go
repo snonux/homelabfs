@@ -101,6 +101,11 @@ func (s *Store) validateStage(ctx context.Context, g Stage) error {
 		if op.ID != g.Claim {
 			return fsapi.Stale
 		}
+		if s.config.namesObjects() {
+			if err := CheckObjectNames(op); err != nil {
+				return err
+			}
+		}
 		for _, c := range op.Objects {
 			if c.Before != 0 {
 				continue

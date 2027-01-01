@@ -185,6 +185,11 @@ func EncodeImage(image Image, limits Limits) ([]byte, error) {
 }
 
 func encodeImage(image Image, limits Limits) ([]byte, error) {
+	return encodeImageAs(image, limits, func(w imageWire) any { return withFloor(w, image.ReceiptFloor) })
+}
+
+// encodeImageAs is encodeImage in the version that as gives the catalog.
+func encodeImageAs(image Image, limits Limits, as func(imageWire) any) ([]byte, error) {
 	copyImage := image
 	copyImage.Objects = slices.Clone(image.Objects)
 	copyImage.Entries = slices.Clone(image.Entries)
@@ -225,7 +230,7 @@ func encodeImage(image Image, limits Limits) ([]byte, error) {
 	for _, p := range image.Payloads {
 		w.Payloads = append(w.Payloads, payloadWire{toID(p.Object), p.Size, hex.EncodeToString(p.SHA256[:])})
 	}
-	raw, err := jsonBytes(withFloor(w, image.ReceiptFloor))
+	raw, err := jsonBytes(as(w))
 	if err != nil {
 		return nil, err
 	}
