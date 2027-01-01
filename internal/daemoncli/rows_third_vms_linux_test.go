@@ -9,7 +9,8 @@ import (
 
 // D01 and F05, for the third node of a volume that decides transactions (hb5, docs/spec/Takeover/25-a-third-node-given-up.md). The disk of C fails
 // within a write of its own: its pool stands still, its daemon hangs, and every write of every node waits. One command at A, with --owner-stays, gives C
-// up. A and B run on in their launches, the clients of B go on, and each transaction keeps its answer. C comes back on a new disk, with a third copy of
+// up. The broker cannot stop a guest that hangs, so somebody
+// switches it off at its host. A and B run on in their launches, the clients of B go on, and each transaction keeps its answer. C comes back on a new disk, with a third copy of
 // all. Then A loses its power, and C leads the takeover from that disk.
 func TestLabRowThirdGivenUpThreeVMs(t *testing.T) {
 	s := &vmSnapshots{}
@@ -42,7 +43,12 @@ func TestLabRowThirdGivenUpThreeVMs(t *testing.T) {
 	x.until("a plan of A without a block", x.unblocked)
 	began := time.Now()
 	attempt := x.begins(" --owner-stays")
+	x.hangs = func() { // it does not follow the power button, as its kernel waits for the disk
+		t.Logf("the broker could not stop the guest of C in %v, and somebody switches it off", time.Since(began).Round(time.Second))
+		x.host("cut", 2)
+	}
 	x.finishes(attempt, func() { x.quiet("A and B are stopped", 1) })
+	x.hangs = nil
 	asks.goesOnBehind(3)
 	asks.again(0)
 	asks.shows(1)

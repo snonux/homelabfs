@@ -118,6 +118,8 @@ var ownerStaysWarning = `takeover-start --owner-stays: before it begins, know th
     is back with its disk: only a takeover at C with A as the lost node can finish then (with --cold if
     B was started again). Without that disk nothing can.
     With all_origin_transactions a B that was started again needs the file of takeover-journals from A's disk too.
+  - See to it that the guest of the lost node is off. One that hangs, as with a disk that fails, does not follow
+    the stop of the fence broker, and A and the other node stay stopped until somebody switches it off.
 ` + strings.Replace(takeoverPair, "the node of A too", "the lost node too", 1) + takeoverOwnerWarns
 
 var errTakeoverRefused = errors.New("the command is refused, and nothing was written")

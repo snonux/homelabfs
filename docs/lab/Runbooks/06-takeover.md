@@ -140,6 +140,7 @@ Stop and report if A or C ends between steps 3 and 5: [what is left then](../../
 The same command gives C up, when it is gone and writes stand still because of it ([Takeover part 25](../../spec/Takeover/25-a-third-node-given-up.md)). In VMs: `tools/cloud/rows.sh ThirdGivenUp`. Take the volume with transactions. The table above holds with B and C exchanged, and with these differences:
 
 - *Step 1:* C's daemon ends by SIGKILL in the middle of its clients' writes. Writes of B that go on are right, until 48 MiB later; if they stop at once, `replication-lag` at A says `WAITING(slot-holder)` with C's ID. Write down which of the two it was.
+- *Before step 3:* C's guest is off, or runs and answers. One that hangs, as with a disk that fails, cannot be stopped by the broker, and [who may end it hard is not decided](#4-the-rows): then this row waits.
 - *Step 3:* `--lost-node C`. `LOST_NODE_NEVER_JOINED`: C did not run under this authority, and has to come back first. The target of the approval is **C's guest**. A's and B's daemons are not started again.
 - *Step 7:* C comes back with `takeover-base`. Once do it on a new disk: steps 2 and 7 to 9 of the next section.
 - *Step 8:* the command is given at C.

@@ -5,6 +5,7 @@ package takeover
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -61,8 +62,12 @@ func TestReviewThirdTheNodeThatWasGivenUpIsNeeded(t *testing.T) {
 			}
 		}
 		s := w.sit(launch(nodeA, lifeA), newDisk(t, 1, vfs.Lose, vfs.Lose))
-		if _, err := s.Start(t.Context(), cmd); err != nil {
+		if _, err := s.Start(t.Context(), cmd); !slices.Equal(names(err), []string{BlockJoinsClosed}) { // that attempt may still go on, and only the next one that names it may use the node
 			t.Errorf("node %d is lost: %v", lost, names(err))
+		}
+		cmd.Supersedes = []record.UUID{{1}}
+		if _, err := s.Start(t.Context(), cmd); slices.Contains(names(err), BlockJoinsClosed) {
+			t.Errorf("node %d is lost, and the attempt is named: %v", lost, names(err))
 		}
 	}
 }

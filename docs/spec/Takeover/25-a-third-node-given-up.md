@@ -19,7 +19,7 @@ The way back was a takeover with A as the lost node: it stops a healthy A, and i
 
 ## What is built
 
-The command, its steps and its survey are those of [part 23](23-a-new-partner.md), with C's node as `--lost-node`: `takeover-start --owner-stays` at the A that runs. The pair of the attempt is then A and B. A and B stay in the launch that they have, and B's clients wait over it and go on.
+The command, its steps and its survey are those of [part 23](23-a-new-partner.md), with C's node as `--lost-node`: `takeover-start --owner-stays` at the A that runs. The pair of the attempt is then A and B. A and B stay in the launch that they have, and B's clients wait over it and go on, those of a mount too, if B has one: from the second authority on, or [with A's](../../design/Lab-mount-without-C.md).
 
 | | The lost node is B (part 23) | It is C (this part) |
 | --- | --- | --- |
@@ -38,7 +38,8 @@ For the last case A brings its copy of C's journal up to its own last selection 
 
 - **B was the partner and stays it.** `V1` gives it new roles in the same process. What it had in memory of A's work goes into its report, as at a takeover that it leads, though A has all of it: no rule has to tell which B it is.
 - **B may have been started again** under this authority. It then has no memory of A's work, and for a takeover that *loses* A this is `OWN_LAUNCH_OVER`. Here A lives and lacks nothing, so it is no block.
-- **A later launch of C can be up,** or C can hang with a dead disk. Its last words do not matter: the broker proves the end of each launch of it, as always.
+- **A later launch of C can be up.** Its last words do not matter: the broker proves the end of each launch of it, as always.
+- **A guest that hangs with its disk has to be switched off by hand.** The broker presses the power button, and a kernel that waits for a dead disk does not follow: the stop ends `UNKNOWN` after 120 s, and `C3` asks for another approval, for as long as the guest runs. A and B are stopped meanwhile. Once the guest is off at its host, the next approval goes through. This is the rule of every takeover (*a guest that cannot be stopped leaves it waiting*), but here it is the usual case.
 
 ## A node that never joined
 
@@ -48,7 +49,7 @@ That happens to a C that was given up, never came back, and is to be given up on
 
 ## The return
 
-C comes back as [a node that comes back](21-a-node-that-comes-back.md) does: its guest with a grant of the broker, and the files of `takeover-base` from A or B. On its disk of before it takes them over what it has. If the disk is gone: [a new one](24-a-new-disk.md#for-the-operator), with `takeover-base --new-disk`. That is what brings a third copy back **on a volume with transactions**, where `disk-fill` refuses: first give C up, then give it the new disk.
+With transactions C needs a build that reads version 4, as A and B have. C comes back as [a node that comes back](21-a-node-that-comes-back.md) does: its guest with a grant of the broker, and the files of `takeover-base` from A or B. On its disk of before it takes them over what it has. If the disk is gone: [a new one](24-a-new-disk.md#for-the-operator), with `takeover-base --new-disk`. That is what brings a third copy back **on a volume with transactions**, where `disk-fill` refuses: first give C up, then give it the new disk.
 
 From then on C **only keeps copies**, as every node that came back does: it serves no client until the next takeover takes it into the pair. Its clients move to B's mount.
 
@@ -56,18 +57,20 @@ From then on C **only keeps copies**, as every node that came back does: it serv
 
 | What | Then |
 | --- | --- |
+| C dies between `D1` and `D3`, and `D5` says `frame N is not in A's memory` | The [known wait of part 23](23-a-new-partner.md#what-the-owner-looks-at-first). So give the command once C is really down |
 | C's node starts again too early | It stays out (`JOINS_CLOSED`), and comes back behind the end with `takeover-base` |
+| B is lost too, and C is back with its disk | At A: `--owner-stays --lost-node B --supersede ATTEMPT`, with `--stops-recorded`. The attempt before closed the joins for C, and the promise of this one opens them |
 | B starts again, before `I4` | The attempt ends by the name of B's launch. The command again, with `--supersede ATTEMPT`, and `--stops-recorded` once the broker has the stop of B's guest |
-| The daemon of A ends, before `I4` | No attempt with `--owner-stays` is possible any more. A is the lost node then, and a takeover without it needs B and C, with C's disk. So **give C up only if its disk is gone or it cannot be had soon** |
+| The daemon of A ends, before `I4` | No attempt with `--owner-stays` is possible any more. A is the lost node then, and a takeover without it needs B and C, with C's disk: start C's node, and give `takeover-start --stops-recorded --supersede ATTEMPT --node-gone A` at C, which passes over its `JOINS_CLOSED`. With `--cold` only if B was started again too. So **give C up only if its disk is gone or it cannot be had soon** |
 | A ends, and C's disk is gone for good | The volume does not open again by a command, since a takeover needs the disks of two nodes beside the lost one. What is left is [accepted loss](04-rc14-rc15-rc04-accept-loss.md) or a restored snapshot set. Before the attempt it was the same |
 | One of the two ends between `I4` and the first write behind `V1` | As in [part 23](23-a-new-partner.md#if-something-else-fails-meanwhile) |
 
 ## For the operator
 
 1. *Does it stand still because of C?* `replication-lag` at A says `WAITING(slot-holder): node C …`, or `WAITING(start)` with a full view. If C only lost its network for a while, wait for it: it ends by itself.
-2. See to it that C is down, or know that the broker will stop its guest.
+2. **See to it that C's guest is off at its host.** One that runs and answers the broker can stop; one that hangs it cannot, and then A and B, which could still read before, serve nothing until somebody switches it off. Do that before the command.
 3. `takeover-plan` at A with C's node as the lost one. No block may stand there.
-4. At A: `homelabfs takeover-start --config FILE --volume UUID --lost-node C --authority HASH --owner-stays`. If C was started again under this authority, add `--stops-recorded` [as at any takeover](22-nodes-that-start-again-under-a-mount.md), once the broker has recorded those stops. Do not stop the daemons of A and B until it is over.
+4. At A: `homelabfs takeover-start --config FILE --volume UUID --lost-node C --authority HASH --owner-stays`. If B or C was started again under this authority, add `--stops-recorded` [as at any takeover](22-nodes-that-start-again-under-a-mount.md), once the broker has recorded those stops. Do not stop the daemons of A and B until it is over.
 5. Write the approval that `replication-lag` at A asks for.
 6. Behind `FINISHED` writes go on with two copies. Bring C back soon, before the next loss: `takeover-base` at A, its files to C, then C's daemon. On a new disk by [part 24](24-a-new-disk.md#for-the-operator), step 2 on.
 

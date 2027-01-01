@@ -143,7 +143,9 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 		if c.cfg.Close == nil || c.cfg.Close.Survey == nil { // such an attempt ends before there is a successor to serve
 			f.Blocks = slices.DeleteFunc(slices.Clone(f.Blocks), func(b Line) bool { return b.Name == BlockCannotServe })
 		}
-		if cmd.Cold {
+		// An attempt that gave this node up closed the joins for it, and the promise of this one, which names that attempt, opens them: then another
+		// node is the lost one. A takeover gives its launch no right from its record either: that is on its own disk, where the survey reads it.
+		if cmd.Cold || len(cmd.Supersedes) != 0 {
 			f.Blocks = slices.DeleteFunc(slices.Clone(f.Blocks), func(b Line) bool { return b.Name == BlockJoinsClosed })
 		}
 		l.node(cmd, f)

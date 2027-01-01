@@ -97,7 +97,8 @@ func (c *Controller) fences(ctx context.Context, l *lines, cmd Command, own reco
 func (c *Controller) ranOnce(ctx context.Context, l *lines, lost record.UUID, s seen) {
 	joined, err := c.cfg.Close.Exclusion.Domains(ctx, s.authority, s.pair)
 	switch {
-	case err != nil: // and Look says the same
+	case err != nil: // Look asks once more, and may be lucky
+		l.add(BlockDiscovery, "see to what that node cannot read, and give the command again", "whether node %s ever joined this authority is not known now: %v", lost, err)
 	case !slices.ContainsFunc(joined, func(d fence.Domain) bool { return d.Launch.Node == lost }):
 		l.add(BlockNeverJoined, "bring that node to this authority once (takeover-base; with --new-disk if its disk is gone), on any host that is enrolled as its guest. After that it can be given up again",
 			"no launch of node %s ever joined this authority, so there is no end to prove, and a new authority would have nothing new to stand on", lost)

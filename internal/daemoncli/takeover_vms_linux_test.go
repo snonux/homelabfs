@@ -63,6 +63,7 @@ type takeoverVMs struct {
 	restartFlags   string                           // of a daemon that is started again
 	earlier        [3]string                        // what the launches of the daemon before the present one said: the writes of their clients count for good
 	said           syncBuffer                       // by the fence host
+	hangs          func()                           // called when the broker could not stop the guest, before the next approval; or nil
 	sees           func(step string, confirmed int) // each look at the attempt: its step, and what x.at had confirmed before
 }
 
@@ -820,6 +821,12 @@ func (x *takeoverVMs) finishes(attempt string, wait func()) {
 	x.comesTo(attempt, "the end", func(c *admin.TakeoverController) bool {
 		if a := c.Approval; a != nil && !did[a.File] { // one for each guest that the broker is asked about
 			did[a.File] = true
+			if a.Number > 8 {
+				x.t.Fatalf("approval %d, and the broker still proves no end: %+v", a.Number, c)
+			}
+			if x.hangs != nil && a.Number == 2 {
+				x.hangs()
+			}
 			x.approves(*a, attempt)
 		}
 		return c.Over
