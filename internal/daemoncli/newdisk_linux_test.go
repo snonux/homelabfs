@@ -285,10 +285,11 @@ func TestTheFilesAloneAreNoDiskOfTheThirdNode(t *testing.T) {
 }
 
 // C loses its disk in the middle of an attempt of its own, behind each kind of step that A or B keep something of: nothing (D2), an answer, the promise,
-// C's report, its recovery. The new disk names the attempt by --supersede and goes on, also when that one is lost as well. From I2 on etcd may have
-// the authority of the attempt already: no new disk of C is filled then, and nothing is written.
+// C's report, its recovery. The new disk names the attempt by --supersede and goes on, also when that one is lost as well. Once B has the
+// manifest of I2, etcd may have the authority of the attempt already: no new disk of C is filled then, and nothing is written. I2 asks the node with the
+// lower ID first, and the IDs are random here. If that is C and B was not asked yet, nothing can have been committed, and the fill goes on.
 func TestTheDiskIsLostInAnAttempt(t *testing.T) {
-	for _, steps := range [][]string{{"D2"}, {"D4"}, {"C1"}, {"C3", "S2"}, {"S5", "M3"}, {"M4"}, {"I1", "C2"}, {"I2"}, {"I4"}} {
+	for _, steps := range [][]string{{"D2"}, {"D4"}, {"C1"}, {"C3", "S2"}, {"S5", "M3"}, {"M4"}, {"I1", "C2"}, {"I2 at B"}, {"I2 at C"}, {"I4"}} {
 		t.Run(strings.Join(steps, " and "), func(t *testing.T) {
 			besideTheBarrier(t)
 			c := newColdLab(t)
@@ -299,7 +300,8 @@ func TestTheDiskIsLostInAnAttempt(t *testing.T) {
 			c.goesDown(2)
 			attempt, start := "", byte(42)
 			for _, step := range steps {
-				dead := c.risesUntil(2, start, step)
+				id, at, _ := strings.Cut(step, " at ")
+				dead := c.risesUntilAt(2, start, id, map[string]fsapi.UUID{"B": l.node(1), "C": l.node(2)}[at])
 				start++
 				c.leads(2)
 				next, stopped := l.lostIn(c, attempt, dead)
@@ -313,7 +315,8 @@ func TestTheDiskIsLostInAnAttempt(t *testing.T) {
 				}
 				b := l.diskOf(1)
 				out, err := l.fills(l.diskOf(0), b, "--new-disk", "--confirm")
-				if step == "I2" || step == "I4" {
+				b1, c1 := l.node(1), l.node(2)
+				if step == "I4" || step == "I2 at B" || step == "I2 at C" && bytes.Compare(b1[:], c1[:]) < 0 {
 					if !errors.Is(err, diskfill.ErrRefused) || !strings.Contains(err.Error(), "came to its I2") {
 						t.Fatalf("%v\n%s", err, out)
 					}
