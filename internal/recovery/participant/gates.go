@@ -98,6 +98,30 @@ func (s *Store) Held(authority record.Hash) error {
 	return g.Held(authority)
 }
 
+// answersOfOne is what one attempt stores, one for each step (isStep).
+const answersOfOne = 4
+
+// TakesAttempt is Takes, and ErrFull too if this Store has no room for all answers of one attempt against authority, so that none begins that would
+// stop behind its first ones. Once this node answered one against it or stopped for it, only a full Store counts: that attempt goes on.
+func (s *Store) TakesAttempt(authority record.Hash) error {
+	if err := s.Takes(); err != nil {
+		return err
+	}
+	s.shown.Lock()
+	defer s.shown.Unlock()
+	n := s.damaged
+	for _, t := range s.traces {
+		if t.answered[authority] || t.stopped[authority] {
+			return nil
+		}
+		n += len(t.steps)
+	}
+	if n+answersOfOne > maxAnswers {
+		return fmt.Errorf("%w: it has %d, and no room for the %d of one attempt", ErrFull, n, answersOfOne)
+	}
+	return nil
+}
+
 // Takes is why this Store can store no answer any more, or nil: a write ended uncertainly, it is closed, or it is
 // full. Held names none of them beside an answer that is there. It waits for no answer that is being stored.
 func (s *Store) Takes() error {

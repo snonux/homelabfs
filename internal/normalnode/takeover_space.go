@@ -105,6 +105,9 @@ func (n *Node) planDiskWithRoom(ctx context.Context, a record.NormalAuthority, h
 	room, spaces := n.takeover.roomForSuccessor(), n.takeover.spaces(ctx, n.journalSpace()) // first, as they take the least time
 	d := n.planDiskFrom(ctx, a, hash, &n.takeover.looks.kept)
 	d.room, d.spaces = room, spaces
+	if s := n.takeover.successors; s != nil {
+		d.authorities = s.authorities()
+	}
 	d.runs = n.planRuns(ctx, a, hash, &d)
 	if n.repl == nil || n.repl.roles == nil {
 		return d
