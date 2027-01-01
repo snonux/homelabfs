@@ -7,7 +7,7 @@
 # It is no lab run: the VMs share one host, are emulated without KVM, and the mesh, the
 # outsider and the backup are made here. HELD is never a PASS of a row.
 #
-# Parts: mesh outsiders tunnel-loss routes-moved interface-key locked-key replay family-six. mesh always runs.
+# Parts: mesh outsiders tunnel-loss routes-moved stateful interface-key locked-key replay family-six. mesh always runs.
 # Files, VMs, ports, lock and exit status as for tools/cloud/native-suite.sh; the evidence is in
 # HFS_VMS/security-suite/RUN, the run's keys beside it in RUN.private, and each run leaves its
 # dataset hfsdata0/sec-DATE-rN on every VM. A FINDING in the verdict is a weakness of the
@@ -16,7 +16,7 @@ set -euo pipefail
 TOP=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 readonly TOP VM=$TOP/tools/cloud/vm.sh VMS_DIR=${HFS_VMS:-$HOME/hfs-vms}
 export HFS_NATIVE_SOON=${HFS_NATIVE_SOON:-300} HFS_NATIVE_LIMIT=${HFS_NATIVE_LIMIT:-28800} HFS_NATIVE_FRAMES=${HFS_NATIVE_FRAMES:-200}
-readonly ALL=(mesh outsiders tunnel-loss routes-moved interface-key locked-key replay family-six)
+readonly ALL=(mesh outsiders tunnel-loss routes-moved stateful interface-key locked-key replay family-six)
 PARTS_ONLY='' OUT=''
 # shellcheck source=tools/cloud/suite-vms.sh
 source "$TOP/tools/cloud/suite-vms.sh"
@@ -158,6 +158,26 @@ part_routes_moved() {
 	stage home && detours off && act 2 via tunnel && all_well && halt
 }
 
+# The host's other rules keep state, as f3's do (docs/lab/Runbooks/05-mesh.md). With the block lines alone (the control) an
+# open connection leaves wg0; with the runbook's pass lines, or with the host's own rules bound to wg0, nothing does.
+part_stateful() {
+	all guard off && all wire6 on && fresh "$FRAMES" || return 1
+	kept 4 blocks && kept 4 lines && kept 4 narrow && all family 6 && kept 6 blocks && kept 6 lines && kept 6 narrow && all family 4 && all wire6 off && all guard off
+}
+kept() { # FAMILY RULES: the daemons start behind the rules; then the routes between n0 and n1 move, and wg0 of n1 goes
+	local l=v$1-$2 six=()
+	[ "$1" = 4 ] || six=(6)
+	all guard "$2" && stage "$l" && begin 0 1 2 && authority 0 1 2 && all_well && all states "$C" "$l" || return 1
+	act 0 watch "$l-moved" && act 1 watch "$l-moved" && act 0 detour on 1 "${six[@]}" && act 1 detour on 0 "${six[@]}" && stage "$l-moved" && kept_hold "$2" || return 1
+	act 0 unwatch "$C" "$l-moved" && act 1 unwatch "$C" "$l-moved" && stage "$l-moved-back" || return 1
+	act 0 detour off 1 "${six[@]}" && act 1 detour off 0 "${six[@]}" && all_well && all states "$C" "$l-moved-back" || return 1
+	act 0 watch "$l-gone" && act 1 watch "$l-gone" && act 1 tunnel gone && stage "$l-gone" && kept_hold "$2" || return 1
+	act 0 unwatch "$C" "$l-gone" && act 1 unwatch "$C" "$l-gone" && stage "$l-gone-back" && act 1 tunnel again && all_well && all states "$C" "$l-gone-back" && halt
+}
+kept_hold() { # RULES: the control only has to leak
+	if [ "$1" = blocks ]; then nap 30; else nap "$HOLD" && awaits 0 unready && awaits 1 unready; fi
+}
+
 # The daemons keep to wg0 by themselves (all_origin_replication_interface), and no filter is on. They act at once,
 # so a stage in which the way goes begins before that.
 part_interface_key() {
@@ -233,7 +253,7 @@ after_part() {
 	for n in 0 1 2; do
 		for p in daemon observe; do in_guest "$n" 150 tool end -name "$p"; done
 		case $C in mesh) ;; *) in_guest "$n" 300 tool inspect -part "$C" ;; esac
-		case $C in family-six | interface-key) in_guest "$n" 60 family 4 ;; esac
+		case $C in family-six | interface-key | stateful) in_guest "$n" 60 family 4 ;; esac
 	done >>"$D/after.log" 2>&1
 	for n in 0 1 2; do
 		fetch "$n" "$C" || say "NOTE n$n: no record of part $C"

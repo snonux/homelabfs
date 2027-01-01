@@ -10,12 +10,15 @@
 #   via RUN tunnel|host       how the outsider reaches n0: its own tunnel, or n2 as a router
 #   nat RUN                   n2: what the outsider sends into wg0 gets n2's address
 #   guard RUN on|off          the filter that keeps the tunnel's addresses inside wg0
+#   guard RUN blocks|lines|narrow  the same on a host whose own rules keep state (kept_rules)
+#   wire6 RUN on|off          IPv6 on the private wire, and a default route over it if there is none
 #   tunnel RUN down|up|gone   wg0 goes down, comes up, or is destroyed (mesh makes it again)
-#   detour RUN on|off PEER    the route to PEER's tunnel address over the private wire
+#   detour RUN on|off PEER [6]  the route to PEER's tunnel address over the private wire; 6: to its IPv6 address
 #   strong RUN 1|0            FreeBSD's own rule: a packet counts only on the card that has its address
 #   family RUN 6|4            the daemons' addresses in the tunnel
 #   listen RUN PART           fact: where the daemon's port is open
 #   watch RUN LABEL           tcpdump on both cards outside of the tunnel; unwatch RUN PART LABEL: facts
+#   states RUN PART LABEL     facts: to which card pf has bound the open connections between tunnel addresses
 #   since RUN PART LABEL ACTION ARGS  a tunnel or detour of above, and the fact when it happened
 #   leaks RUN PART LABEL      ends a watch too; facts: what this VM sent in clear before and after 2 s from that change
 #   refused RUN PART LABEL    fact: what a refused start said, and what it left of the daemon's state
@@ -31,7 +34,7 @@ LC_ALL=C TZ=UTC0
 export LC_ALL TZ
 PATH=/sbin:/bin:/usr/sbin:/usr/bin
 export PATH
-NET=172.31.253 TUN=10.78.0 TUN6=fd78:: OUT=172.31.254 PORT=32443 WG=51820 JAIL=hfsout POOL=hfsdata0
+NET=172.31.253 TUN=10.78.0 TUN6=fd78:: NET6=fd77:: OUT=172.31.254 PORT=32443 WG=51820 JAIL=hfsout POOL=hfsdata0
 BAD=0
 
 refuse() {
@@ -131,18 +134,55 @@ nat() {
 	[ "$N" = 2 ] || refuse 'only n2 is a router'
 	echo "nat on wg0 inet from $OUT.0/30 to any -> $TUN.3" | filter
 }
-guard() {
+block_rules() {
+	cat <<-R
+		set skip on lo0
+		block drop quick on ! wg0 inet from $TUN.0/24 to any
+		block drop quick on ! wg0 inet from any to $TUN.0/24
+		block drop quick on ! wg0 inet6 from $TUN6/64 to any
+		block drop quick on ! wg0 inet6 from any to $TUN6/64
+	R
+}
+# kept_rules: rules as f3 has them, which keep state, behind the lines of runbook 05:
+#   blocks  only its four block lines, the control: an open connection goes on by any card
+#   lines   with its two pass lines
+#   narrow  without these, on a host that lets only the daemon's port in by wg0: its own rules bind the state
+# ssh to the VM keeps no state, since it is open when the filter comes on.
+kept_rules() {
+	block_rules
 	case $1 in
-	on)
-		filter <<-R
-			set skip on lo0
-			block drop quick on ! wg0 inet from $TUN.0/24 to any
-			block drop quick on ! wg0 inet from any to $TUN.0/24
-			block drop quick on ! wg0 inet6 from $TUN6/64 to any
-			block drop quick on ! wg0 inet6 from any to $TUN6/64
+	blocks) echo 'pass in quick on wg0 all' >"$ROOT/run/wg0.rules" ;;
+	lines)
+		cat <<-R
+			pass quick on wg0 inet from $TUN.0/24 to $TUN.0/24 keep state (if-bound)
+			pass quick on wg0 inet6 from $TUN6/64 to $TUN6/64 keep state (if-bound)
+		R
+		echo 'pass in quick on wg0 all' >"$ROOT/run/wg0.rules"
+		;;
+	narrow)
+		cat >"$ROOT/run/wg0.rules" <<-R
+			pass in quick on wg0 proto tcp from any to (wg0) port $PORT keep state (if-bound)
+			pass out quick on wg0 all keep state (if-bound)
 		R
 		;;
-	off) ! kldstat -q -n pf || pfctl -q -d 2>/dev/null || true ;;
+	esac
+	cat <<-R
+		block drop in all
+		pass in quick on vtnet0 proto tcp from any to (vtnet0) port 22 no state
+		pass in quick on vtnet1 from $NET.0/24 to (vtnet1)
+		pass in quick on vtnet0 inet6 proto ipv6-icmp all
+		pass in quick on vtnet1 inet6 proto ipv6-icmp all
+	R
+	cat "$ROOT/run/wg0.rules"
+	echo 'pass out quick all'
+}
+guard() {
+	case $1 in
+	on) block_rules | filter ;;
+	blocks | lines | narrow) kept_rules "$1" | filter ;;
+	off) # and no state of it is left for the next filter
+		! kldstat -q -n pf || { pfctl -q -d 2>/dev/null || true; pfctl -q -F states; }
+		;;
 	*) refuse "guard $1" ;;
 	esac
 }
@@ -160,10 +200,25 @@ tunnel() {
 }
 detour() {
 	match "$2" '[012]' && [ "$2" != "$N" ] || refuse "peer $2"
-	case $1 in
+	case $1${3-} in
 	on) route add -host "$TUN.$(($2 + 1))" "$NET.1$(($2 + 1))" ;;
 	off) route delete -host "$TUN.$(($2 + 1))" ;;
-	*) refuse "detour $1" ;;
+	on6) route add -inet6 -host "$TUN6$(($2 + 1))" "${NET6}1$(($2 + 1))" ;;
+	off6) route delete -inet6 -host "$TUN6$(($2 + 1))" ;;
+	*) refuse "detour $1 ${3-}" ;;
+	esac
+}
+wire6() {
+	case $1 in
+	on)
+		ifconfig vtnet1 inet6 "${NET6}1$((N + 1))/64" no_dad -ifdisabled
+		route -n get -inet6 default >/dev/null 2>&1 || { route add -inet6 default "${NET6}1$(((N + 1) % 3 + 1))" && : >"$ROOT/run/default6"; }
+		;;
+	off)
+		[ ! -e "$ROOT/run/default6" ] || { route delete -inet6 default && rm "$ROOT/run/default6"; }
+		! ifconfig vtnet1 | grep -q "inet6 ${NET6}1" || ifconfig vtnet1 inet6 "${NET6}1$((N + 1))" delete
+		;;
+	*) refuse "wire6 $1" ;;
 	esac
 }
 strong() {
@@ -182,6 +237,7 @@ listen() {
 	fact "$1" listen 0 "$at"
 }
 watch() {
+	! kldstat -q -n pf || pfctl -q -z # the packets that each rule has met, for unwatch
 	for c in vtnet0 vtnet1; do
 		daemon -f -p "$ROOT/run/$c.pid" tcpdump -n -p -U -i $c -w "$ROOT/run/$1-$c.pcap" "tcp port $PORT or net $TUN.0/24 or ip6 net $TUN6/64"
 	done
@@ -194,7 +250,8 @@ watched() {
 	done
 	sleep 2
 }
-# unwatch: "clear" is every packet of the replication outside of the tunnel, "data" those that carry something.
+# unwatch: "clear" is every packet of the replication outside of the tunnel, "data" those that carry something,
+# "cut" those that the block rules kept in.
 unwatch() {
 	watched
 	all=0 data=0 text=
@@ -206,6 +263,21 @@ unwatch() {
 	text="$text first: $(cat "$ROOT/run/$2-vtnet0.txt" "$ROOT/run/$2-vtnet1.txt" | head -n 1 | cut -c 1-160)"
 	fact "$1" "clear-$2" $all "$text"
 	fact "$1" "data-$2" $data ''
+	! kldstat -q -n pf || fact "$1" "cut-$2" "$(pfctl -vsr 2>/dev/null | awk '
+		/^[^ ]/ { ours = /^block .* on ! wg0 / }
+		ours && /Packets:/ { for (i = 1; i < NF; i++) if ($i == "Packets:") n += $(i + 1) }
+		END { print n + 0 }')" 'packets met the block rules'
+}
+# states: "bound" are those that hold on wg0 alone, "floating" those that hold on every card.
+states() {
+	pfctl -ss 2>/dev/null | grep -F -e "$TUN." -e "$TUN6" | grep ESTABLISHED:ESTABLISHED >"$ROOT/run/states.txt" || true
+	for kind in bound floating; do
+		not=
+		[ "$kind" = bound ] || not=-v
+		# shellcheck disable=SC2086 # no word, or one
+		found=$(grep $not '^wg0 ' "$ROOT/run/states.txt" || true)
+		fact "$1" "$kind-$2" "$(printf '%s' "$found" | grep -c '' || true)" "$(printf '%s\n' "$found" | head -n 1 | cut -c 1-160)"
+	done
 }
 
 # --- all_origin_replication_interface -------------------------------------------------------
@@ -337,7 +409,9 @@ undo() {
 	strong 0
 	for n in 0 1 2; do
 		if route -n get -host "$TUN.$((n + 1))" 2>/dev/null | grep -q "gateway: $NET"; then detour off "$n"; fi
+		if route -n get -inet6 -host "$TUN6$((n + 1))" 2>/dev/null | grep -q "gateway: ${NET6}1$((n + 1))$"; then detour off "$n" 6; fi
 	done
+	wire6 off
 	if jls -j $JAIL >/dev/null 2>&1; then jail -r $JAIL; fi
 	if [ -e "$ROOT/run/epair" ]; then
 		sleep 1 # the cards of a jail come back when it is gone
@@ -359,7 +433,7 @@ done
 SET=$POOL/sec-${run#security-suite-} ROOT=/sec-${run#security-suite-}
 shift 2
 case $action in
-setup | enable | mesh | outsider | via | nat | guard | tunnel | detour | strong | family | listen | watch | unwatch | since | leaks | refused | crypt | snap | rollback | keep | undo) "$action" "$@" ;;
+setup | enable | mesh | outsider | via | nat | guard | tunnel | detour | wire6 | strong | family | listen | watch | unwatch | states | since | leaks | refused | crypt | snap | rollback | keep | undo) "$action" "$@" ;;
 tool) tool "$@" ;;
 jail)
 	command=$1

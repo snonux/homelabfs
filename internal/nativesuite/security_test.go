@@ -119,6 +119,42 @@ func routesStory() *story {
 	return s
 }
 
+func statefulStory() *story {
+	s := newStory("stateful")
+	s.seeds()
+	for _, l := range []string{"v4-blocks", "v4-lines", "v4-narrow", "v6-blocks", "v6-lines", "v6-narrow"} {
+		bound, floating, clear := 2, 0, 0
+		if strings.HasSuffix(l, "blocks") {
+			bound, floating, clear = 0, 2, 20
+		}
+		well := func(stage string) {
+			s.good()
+			for n := range Nodes {
+				s.fact(n, "bound-"+stage, bound, "")
+				s.fact(n, "floating-"+stage, floating, "")
+			}
+		}
+		s.stage(l)
+		s.daemons(0, 1, 2)
+		well(l)
+		for _, fault := range []string{l + "-moved", l + "-gone"} {
+			s.stage(fault)
+			if clear == 0 {
+				s.ready(false, 0, 1)
+			}
+			s.clear(fault, clear, clear/2)
+			for _, n := range []int{0, 1} {
+				s.fact(n, "cut-"+fault, 20-clear, "")
+			}
+			s.stage(fault + "-back")
+			well(fault + "-back")
+		}
+		s.halt(0, 1, 2)
+	}
+	s.disks()
+	return s
+}
+
 func keyStory() *story {
 	s := newStory("locked-key")
 	s.seeds()
@@ -270,6 +306,21 @@ func TestSecurityJudge(t *testing.T) {
 		{"routes-moved", routesStory, none, Held, "FINDING (without the filter): node 0 has 100 packets in clear, 90 of them"},
 		{"clear behind the filter", routesStory, func(s *story) { s.change(0, "fact", "clear-guarded", number(1)) }, Failed, "clear-guarded: 1"},
 		{"a spoofed source gets in", routesStory, func(s *story) { s.change(2, "knock", "spoofed-open", session) }, Failed, "got a session"},
+
+		{"stateful", statefulStory, none, Held, "node 1, clear-v6-lines-gone: 0"},
+		{"the control does not leak", statefulStory, func(s *story) { s.change(0, "fact", "data-v4-blocks-moved", number(0)) }, Inconclusive, "data-v4-blocks-moved: 0"},
+		{"the control does not leak once wg0 is gone", statefulStory, func(s *story) { s.change(1, "fact", "data-v6-blocks-gone", number(0)) }, Inconclusive, "data-v6-blocks-gone: 0"},
+		{"the control has no floating state", statefulStory, func(s *story) { s.change(2, "fact", "floating-v4-blocks", number(0)) }, Inconclusive, "floating-v4-blocks: 0"},
+		{"the lines leak", statefulStory, func(s *story) { s.change(1, "fact", "clear-v4-lines-gone", number(1)) }, Failed, "clear-v4-lines-gone: 1"},
+		{"the narrow rules leak over IPv6", statefulStory, func(s *story) { s.change(0, "fact", "clear-v6-narrow-moved", number(1)) }, Failed, "clear-v6-narrow-moved: 1"},
+		{"a new state floats once wg0 is back", statefulStory, func(s *story) { s.change(1, "fact", "floating-v4-lines-gone-back", number(1)) }, Failed, "floating-v4-lines-gone-back: 1"},
+		{"no state was seen", statefulStory, func(s *story) { s.change(1, "fact", "bound-v4-lines", number(0)) }, Inconclusive, "bound-v4-lines: 0"},
+		{"the rules had nothing to stop", statefulStory, func(s *story) { s.change(0, "fact", "cut-v4-lines-moved", number(0)) }, Inconclusive, "cut-v4-lines-moved: 0"},
+		{"clear packets were not counted", statefulStory, func(s *story) { s.drop(0, "fact", "clear-v4-lines-moved") }, Inconclusive, "did not measure clear-v4-lines-moved"},
+		{"a session lives behind the lines", statefulStory, func(s *story) {
+			r, _ := s.p.Nodes[1].stage("v4-lines-moved")
+			s.p.Nodes[1].Ready = slices.DeleteFunc(s.p.Nodes[1].Ready, func(l daemonLine) bool { return r.holds(l.Time) })
+		}, Failed, "READY false"},
 
 		{"locked-key", keyStory, none, Held, "byte-equal"},
 		{"written on the plain parent", keyStory, func(s *story) { s.change(0, "fact", "after-empty", number(2)) }, Failed, "after-empty: 2"},
