@@ -7,6 +7,7 @@ package daemoncli
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -54,9 +55,13 @@ func (l *wholeLab) withoutC(more ...string) []string {
 // givesCUp is the one command at A, with what its status asks a person for.
 func (l *wholeLab) givesCUp(more ...string) record.Hash {
 	l.t.Helper()
-	var attempt string
+	var attempt, said string
 	l.p.await("the start of the attempt", func() bool {
 		r, _, err := l.give(0, "takeover-start", l.withoutC(append(more, "--owner-stays")...)...)
+		if now := fmt.Sprintf("%v %+v", err, r.Refused); err != nil && now != said {
+			said = now
+			l.t.Log(said)
+		}
 		for _, x := range r.Refused {
 			if !strings.HasPrefix(x.Name, "WAITING(") {
 				l.t.Fatalf("%+v", x)
