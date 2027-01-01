@@ -205,9 +205,20 @@ func TestShowAsAnotherUser(t *testing.T) {
 	defer s.close()
 	empty := t.TempDir()
 	missing := filepath.Join(empty, "none")
+	// A copy in a place that the other user can reach: under a umask of 077 nobody else may run the test program itself.
+	top, err := os.MkdirTemp("/tmp", "hfs-show-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(top) })
+	program := filepath.Join(top, "show")
+	self, err := os.ReadFile("/proc/self/exe")
+	if err := errors.Join(err, os.WriteFile(program, self, 0o700), os.Chmod(top, 0o755), os.Chmod(program, 0o755)); err != nil { //nolint:gosec // another user runs it
+		t.Fatal(err)
+	}
 	for _, dirs := range [][2]string{{s.dir, s.copyDir}, {missing, s.copyDir}, {s.dir, missing}, {empty, empty}} {
 		before := s.files() + tree(t, empty)
-		run := exec.CommandContext(t.Context(), "/proc/self/exe", "-test.run", "^TestShowAsAnotherUser$")
+		run := exec.CommandContext(t.Context(), program, "-test.run", "^TestShowAsAnotherUser$")
 		run.Dir = "/"
 		run.Env = append(os.Environ(), showAs+"="+dirs[0]+":"+dirs[1])
 		if os.Getuid() == 0 {

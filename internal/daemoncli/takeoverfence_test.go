@@ -119,7 +119,8 @@ func TestWhatTheFenceKeysName(t *testing.T) {
 			return os.WriteFile(filepath.Join(c.AllOriginTakeoverFenceDir, fenceApprovals), nil, 0o600)
 		}},
 		"others read what is approved": {fenceDirField, func(c Config, _ string) error {
-			return os.Mkdir(filepath.Join(c.AllOriginTakeoverFenceDir, fenceApprovals), 0o755)
+			approvals := filepath.Join(c.AllOriginTakeoverFenceDir, fenceApprovals)
+			return errors.Join(os.Mkdir(approvals, 0o755), os.Chmod(approvals, 0o755)) // whatever the umask
 		}},
 	} {
 		c, allowlist := place()
