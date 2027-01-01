@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -655,6 +656,17 @@ func (x *takeoverVMs) ready() {
 	x.opened()
 	x.goesOn(1, 2*vmFiles)
 	x.goesOn(2, 2*vmFiles)
+	if most := os.Getenv("HFS_TAKEOVER_WRITES"); most != "" { // that many in all before the loss, to see how the length of a takeover grows
+		want, err := strconv.Atoi(most)
+		if err != nil {
+			x.t.Fatal(err)
+		}
+		all := func() int { return len(x.writes(1, "done")) + len(x.writes(2, "done")) }
+		for all() < want {
+			x.goesOn(1, vmFiles)
+		}
+		x.t.Logf("%d writes are confirmed", all())
+	}
 	x.holdsAll()
 	x.newGuests()
 	x.t.Log("C holds what both clients wrote, and nothing blocks a takeover")

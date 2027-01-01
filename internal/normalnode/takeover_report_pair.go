@@ -133,6 +133,10 @@ func (r *nodeReport) both(ctx context.Context, said func(other record.Launch) (r
 	if err != nil {
 		return out, err
 	}
+	if b := r.memory().disk.surveyed(d, out.sets, says); b != nil {
+		b.disk = d
+		return *b, nil
+	}
 	word := survey.SaidOf(says)
 	if word.Start, err = r.startOf(says.Start); err != nil {
 		return out, err
@@ -145,7 +149,9 @@ func (r *nodeReport) both(ctx context.Context, said func(other record.Launch) (r
 	if err = out.Check(r.authority, r.promise); err != nil {
 		return out, err
 	}
-	out.digest, err = survey.Digest(r.authority, out.Both, own.Set, other)
+	if out.digest, err = survey.Digest(r.authority, out.Both, own.Set, other); err == nil {
+		r.memory().disk.keeps(own, out, says)
+	}
 	return out, err
 }
 

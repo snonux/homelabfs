@@ -89,6 +89,7 @@ func (r *nodeReport) forward(ctx context.Context, frames [][]byte) (Forwarded, e
 type reportMemory struct {
 	synced map[string]bool
 	look   *reportLook // nil: none, or a write did not end well
+	disk   *reportKept // nil: none
 
 	parts    transfers
 	choice   *keptChoice                                   // nil: none

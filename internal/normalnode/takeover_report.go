@@ -113,8 +113,9 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 	hash := p.PredecessorAuthority
 	self := record.Launch{Node: id.Node, Incarnation: id.Incarnation}
 	r := &nodeReport{authority: a, promise: p, self: self, current: c.roles.Journal, journals: c.journals, seals: reportSeals{n.takeover.root, p.Transition},
-		look: func(ctx context.Context) planDisk { return n.planDisk(ctx, a, hash) }, now: time.Now, remembers: &n.takeover.reports,
+		now: time.Now, remembers: &n.takeover.reports,
 		settings: settingsOf(c.roles), roles: n.repl.roles, base: n.repl.roles.succeeds(hash), successors: n.takeover.successors, noSuccessor: n.takeover.noSuccessor, server: n.takeover.serving(), handed: &n.takeover.handed}
+	r.look = r.looksAt(n, hash)
 	if n.takeover.successors != nil {
 		r.ahead = n.preparation(c.journals, c.roles.Journal)
 	}
@@ -266,6 +267,9 @@ func (r *nodeReport) standing(ctx context.Context) (*reportDisk, SealedReport, e
 		return nil, SealedReport{}, err
 	}
 	d, err := r.read(ctx)
+	if had := r.memory().disk.confirmed(d); err == nil && had != nil {
+		return d, had.own, nil
+	}
 	switch {
 	case err != nil:
 		return nil, SealedReport{}, err

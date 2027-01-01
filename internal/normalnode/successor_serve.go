@@ -367,6 +367,7 @@ func (v *successorServer) inherits(ctx context.Context, r *serveRun, p record.Tr
 		return nil, err
 	}
 	defer done()
+	defer func() { report.memory().disk = nil }() // the node goes on to serve, and nobody asks for it again
 	k, gone, err := report.inherits(ctx, r.s)
 	if err != nil {
 		return nil, err

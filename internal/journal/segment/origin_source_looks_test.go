@@ -2,7 +2,10 @@ package segment
 
 import (
 	"context"
+	"errors"
 	"io/fs"
+	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -133,5 +136,97 @@ func TestEachBackInReadsNoOther(t *testing.T) {
 	writeRaw(t, sim, OriginDirectory(stream)+"/"+originName(3), []byte("damaged"))
 	if at, err := s.EachBackIn(t.Context(), 1, 5, func([]byte, record.NormalRef) (bool, error) { return true, nil }); err == nil || at != 3 {
 		t.Fatal(at, err)
+	}
+}
+
+// A look that holds what it verified gives each frame once from memory, as many as there is room for, and nothing of a file that changed since. What is
+// read again, or behind LetGo, is read from the disk.
+func TestALookHoldsWhatItVerified(t *testing.T) {
+	for _, hold := range []int64{0, 700, 1 << 20} {
+		b := keepAll(t)
+		stream := ownDisk(t, b, 7, "", nil)
+		counts := &opensLeft{Backend: b, left: 1 << 30}
+		l := &OriginLooks{Age: time.Hour, Hold: hold}
+		reads := func(s *OriginSource) (n int, all [][]byte) {
+			t.Helper()
+			before := counts.opened
+			if _, err := s.EachBack(t.Context(), func(raw []byte, _ record.NormalRef) (bool, error) { all = append(all, raw); return true, nil }); err != nil {
+				t.Fatal(err)
+			}
+			return counts.opened - before, all
+		}
+		s, _, err := l.Look(t.Context(), counts, stream, rollLimit(3))
+		if err != nil {
+			t.Fatal(err)
+		}
+		first, had := reads(s)
+		again, all := reads(s)
+		if !reflect.DeepEqual(had, all) || len(all) != 7 || again != 7 {
+			t.Fatalf("%d and %d frames, %d opens", len(had), len(all), again)
+		}
+		switch {
+		case hold == 0 && first != 7, hold == 700 && (first == 0 || first == 7), hold == 1<<20 && first != 0:
+			t.Fatalf("with room for %d bytes the first reader opened %d files", hold, first)
+		}
+		l = &OriginLooks{Age: time.Hour, Hold: hold}
+		if s, _, err = l.Look(t.Context(), counts, stream, rollLimit(3)); err != nil {
+			t.Fatal(err)
+		}
+		if l.LetGo(); len(l.holds) != 0 {
+			t.Fatal("something is held")
+		}
+		if n, _ := reads(s); n != 7 {
+			t.Fatalf("behind LetGo a reader opened %d files", n)
+		}
+	}
+}
+
+// StillSealed hears of each change of a seal and of a cut end that leaves the names and the sizes as they were.
+func TestStillSealed(t *testing.T) {
+	half := secondSeal(t)[:60]
+	for _, cut := range []bool{false, true} {
+		b := keepAll(t)
+		name, frames, files := "", uint64(6), []string{originSealName(0), originSealName(1)}
+		if cut {
+			name, frames = originSealName(1), 4
+		}
+		stream := ownDisk(t, b, frames, name, half)
+		l := &OriginLooks{Age: time.Hour}
+		if !l.StillSealed(t.Context()) {
+			t.Fatal("no stream")
+		}
+		s, end, err := l.Look(t.Context(), b, stream, rollLimit(4))
+		if err != nil || (end != nil) != cut {
+			t.Fatal(end, err)
+		}
+		if raw, err := s.Raw(t.Context(), 3); err != nil || !reflect.DeepEqual(raw, func() []byte { raw, _ := s.readFrame(t.Context(), 3); return raw }()) {
+			t.Fatal(err)
+		}
+		if !l.StillSealed(t.Context()) {
+			t.Fatalf("cut %t: nothing changed", cut)
+		}
+		for _, file := range files {
+			at := int64(50) // of the sum
+			flip := func() {
+				f, err := b.Open(t.Context(), OriginDirectory(stream)+"/"+file, os.O_RDWR, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				was := make([]byte, 1)
+				if _, err = f.ReadAt(t.Context(), was, at); err == nil {
+					was[0] ^= 1
+					_, err = f.WriteAt(t.Context(), was, at)
+				}
+				if err = errors.Join(err, f.Close()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if flip(); l.StillSealed(t.Context()) {
+				t.Errorf("cut %t: %s is another one", cut, file)
+			}
+			if flip(); !l.StillSealed(t.Context()) {
+				t.Errorf("cut %t: %s is as it was", cut, file)
+			}
+		}
 	}
 }
