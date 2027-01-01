@@ -3,6 +3,8 @@ package canary
 import (
 	"strconv"
 	"strings"
+
+	"git.buetow.org/homelabfs/internal/admin"
 )
 
 const (
@@ -35,7 +37,7 @@ func (b *builder) restores() error {
 		b.add(Step{Name: "look-" + p.Name, At: p.Name, Does: "the machine has nothing of this exercise", Seen: `if [ "$(cat ` + own + `/.canary 2>/dev/null)" = ` + mark + " ]; then echo yes; else echo no; fi",
 			Script: "[ ! -e " + own + " ] || { echo '" + own + " is there already' >&2; exit 1; }; mkdir -p -m 700 " + new + "; echo " + mark + " >" + new + "/.canary; mv " + new + " " + own})
 	}
-	b.add(Step{Name: "store-is-bare", At: k.Store.Name, Does: "the store is FreeBSD, has no HomelabFS and is no node", Script: `[ "$(uname -s)" = FreeBSD ]; [ "$(id -u)" = 0 ]; [ ! -e ` + shelfProgram + ` ] || { echo "HomelabFS is installed here" >&2; exit 1; }; ! pgrep -x homelabfs || exit 1`})
+	b.add(Step{Name: "store-is-bare", At: k.Store.Name, Does: "the store is FreeBSD, has no HomelabFS and is no node", Script: `[ "$(uname -s)" = FreeBSD ]; [ "$(id -u)" = 0 ]; [ ! -e ` + shelfProgram + ` ] || { echo "HomelabFS is installed here. If an earlier attempt left it: pkg delete homelabfs-lab" >&2; exit 1; }; ! pgrep -x homelabfs || exit 1`})
 	not := "! pgrep -x homelabfs >&2 || { echo 'a daemon runs here' >&2; exit 1; }"
 	for _, n := range b.Nodes {
 		not += "; [ ! -e " + b.config(n) + " ] || { echo 'this is a node' >&2; exit 1; }"
@@ -144,7 +146,7 @@ func (b *builder) forgets(set string) {
 		Script: "cd " + sealer + "; [ -s release ] || " + k.Sealer.Program + " snapshot release-request --mode DISCARD --closure ${closure} --set " + set + " --expected-authority-sha256 ${authority} --set-dir " + sealer + "/set --signer ${signer} --out " + sealer + "/release >&2; cat release"})
 	request := r.Ask + "/release" + b.nth()
 	b.add(Step{Name: "release", At: a.Name, Does: "the recovery administrator sends it", From: "release",
-		Script: put(request) + "; chown " + r.User + " " + request + "; chroot -u " + r.User + " -g " + r.User + " / " + b.Program + " recovery --socket " + r.Dir + "/recovery.sock --daemon-uid 0 --request " + request})
+		Script: put(request) + "; chown " + r.User + " " + request + "; chroot -u " + r.User + " -g " + r.User + " / " + b.Program + " recovery --socket " + r.Dir + "/" + admin.RecoverySocket + " --daemon-uid 0 --request " + request})
 	b.add(Step{Name: "forgotten", At: a.Name, Does: "A keeps nothing for the set any more", Until: true, Check: "forgotten", Script: b.Program + " snapshot status --config " + b.config(a) + " --set " + set})
 	b.add(Step{Name: "goes-on", At: b.Client.Name, Does: "clients notice nothing", Script: "timeout 120 python3 " + b.Client.Dir + "/write.py " + b.Client.Dir + "/a/forgotten" + b.nth()})
 }

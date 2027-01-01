@@ -57,8 +57,11 @@ func (r *Runner) Report() (rep Report, err error) {
 			} else {
 				c.Shows, c.NotShown = p.Shows, p.NotShown
 			}
-			if i := slices.IndexFunc(x.Steps, func(d Done) bool { return d.Name == "owner-lives" }); i >= 0 && x.Steps[i].Said == "ended" {
-				c.Why = "the daemon of the owner ended by itself behind the cut, so what it would have confirmed later nobody saw"
+			if i := slices.IndexFunc(x.Steps, func(d Done) bool { return d.Name == "owner-lives" }); i >= 0 && x.Steps[i].Said != "runs" {
+				c.Why = "nobody saw what the daemon of the owner would have confirmed later: it had ended by itself behind the cut"
+				if x.Steps[i].Said == "unseen" {
+					c.Why = "nobody saw what the daemon of the owner would have confirmed later: its guest was stopped before this tool had looked"
+				}
 			}
 			rep.Cases = append(rep.Cases, c)
 		}

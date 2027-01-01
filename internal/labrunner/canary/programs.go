@@ -53,7 +53,7 @@ print("WHOLE", n)
 
 // holderProgram is the client of a node that is fenced: it has a file open and locked, another one mapped, and never opens them again. Each second
 // it writes a number into both, and says so once the node confirmed it. It reads the open file past its own cache. What fails it says and goes on.
-const holderProgram = `import errno, fcntl, mmap, os, sys, time
+const holderProgram = `import errno, fcntl, mmap, os, signal, sys, time
 d = sys.argv[1]
 os.mkdir(d)
 def say(*a):
@@ -76,12 +76,8 @@ def store(n):
     page[:16] = b"%015d\n" % n
     page.flush()
 def read(n):
-    global seen
     os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
-    got = int(os.pread(fd, 16, 0))
-    assert got >= seen, (got, seen)
-    seen = got
-seen = 0
+    return int(os.pread(fd, 16, 0))
 # One process for each: a hard mount holds the one whose call gets no answer, and not the two others.
 for what, f in (("WRITE", write), ("STORE", store), ("READ", read)):
     if os.fork() == 0:
@@ -89,14 +85,15 @@ for what, f in (("WRITE", write), ("STORE", store), ("READ", read)):
         while True:
             say("SENT" + what, n)
             try:
-                f(n)
-                say(what, n)
+                got = f(n)
+                say(what, n, *([] if got is None else [got]))
             except OSError as e:
                 say("FAIL" + what, n, errno.errorcode.get(e.errno, e.errno))
             n += 1
             time.sleep(1)
 for _ in range(3):
-    os.wait()
+    if os.WTERMSIG(os.wait()[1]) == signal.SIGBUS: # so a mapped page says that its node did not take it
+        say("FAILSTORE", 0, "SIGBUS")
 `
 
 // holderCheck looks through another node at what the holder left. Arguments: the directory there, what the holder said, and three files with a time.
@@ -117,6 +114,14 @@ for what in ("WRITE", "STORE", "READ"):
 for what, mark in (("WRITE", stopped), ("STORE", stopped), ("READ", over)):
     late = [l for l in said if l[0] == what and float(l[-1]) > mark]
     assert not late, ("confirmed behind the stop", late[:3])
+wrote, asked = 0, 0
+for l in said:
+    if l[0] == "WRITE":
+        wrote = int(l[1])
+    elif l[0] == "SENTREAD":
+        asked = wrote
+    elif l[0] == "READ":
+        assert int(l[2]) >= asked, ("a read of less than was confirmed before it was sent", asked, l)
 for name, what in (("open", "WRITE"), ("mapped", "STORE")):
     done = [int(l[1]) for l in said if l[0] == what]
     sent = [int(l[1]) for l in said if l[0] == "SENT" + what]

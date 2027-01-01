@@ -77,7 +77,7 @@ func (b *builder) fences() {
 		b.add(Step{Name: "holder-goes-" + strings.ToLower(what), At: at, Does: "wait until A confirmed some", Until: true, Check: "up", Script: lives(said) + atLeast("^"+what+" ", 5, said)})
 	}
 	b.unblocked("plan-before")
-	b.add(Step{Name: "attempt-before", At: c.Name, Does: "which attempt C knows from before", Check: "attempt-before", Script: b.status(c)})
+	b.add(Step{Name: "attempt-before", At: c.Name, Does: "which attempt C knows from before, and the daemon of A as C knows it", Until: true, Check: "attempt-before", Script: b.status(c)})
 	b.add(Step{Name: "launch-before", At: a.Name, Does: "which launch of A's guest this is: the only one that may be stopped", Check: "launch", Script: "cat " + a.Launch})
 	b.add(Step{Name: "mark-cut", At: at, Does: "the time, by the clock of both clients", Script: "[ -s " + dir + "/cut" + b.nth() + " ] || date +%s.%N >" + dir + "/cut" + b.nth()})
 	b.add(Step{Name: "holder-lives", At: at, Does: "A still confirms to its client, right before the cut", Until: true, Check: "up",
@@ -90,7 +90,7 @@ func (b *builder) fences() {
 	b.add(Step{Name: "quiet", At: at, Does: "for 20 seconds no client has a write confirmed", Judge: true,
 		Script: "cd " + dir + "; n() { cat writer" + b.nth() + ".said holder" + b.nth() + ".said | grep -cE '^(ROUND|WRITE|STORE) '; }; b=$(n); sleep 20; [ \"$(n)\" = \"$b\" ]"})
 	b.add(Step{Name: "owner-lives", At: a.Name, Does: "whether the daemon of A runs on, cut off as it is: it may end by itself", Check: "owner",
-		Script: "if " + b.runs(a) + " && " + b.status(a) + " | grep -q replication_lag; then echo runs; else echo ended; fi"})
+		Script: "if ! grep -q ${launch_a} " + a.Launch + "; then echo unseen; elif " + b.runs(a) + " && " + b.status(a) + " | grep -q replication_lag; then echo runs; else echo ended; fi"})
 	b.add(Step{Name: "approved", At: c.Name, Does: "wait for the end of the takeover", Until: true, Limit: b.Limits.Recover, Check: "finished", Script: b.status(c),
 		Person: "approve what the status asks for, and carry the questions to the fence broker and its answers back (docs/lab/Runbooks/06-takeover.md, section 3, steps 4 to 6)"})
 	b.add(Step{Name: "mark-over", At: at, Does: "the time once more", Script: "[ -s " + dir + "/over" + b.nth() + " ] || date +%s.%N >" + dir + "/over" + b.nth()})
@@ -98,11 +98,11 @@ func (b *builder) fences() {
 	b.add(Step{Name: "writer-goes-on", At: at, Does: "the client of C goes on, on the same mount", Until: true, Check: "up", Script: lives(dir+"/writer"+b.nth()+".said") + `[ "$(grep -c '^ROUND ' ` + dir + "/writer" + b.nth() + `.said)" -ge $((${rounds} + 5)) ] && echo up`})
 	b.endsWriter()
 	b.add(Step{Name: "holder-whole", At: at, Does: "what the client of A was told of is there, and nothing was told too late", Judge: true,
-		Script: `[ "$(pgrep -c -g $(cat ` + said + `.pid))" -ge 4 ] || { echo "the client of A had ended" >&2; exit 1; }; ` + b.holderWhole()})
+		Script: `[ $(($(pgrep -c -g $(cat ` + said + `.pid)) + $(grep -c '^FAILSTORE 0 SIGBUS ' ` + said + `))) -ge 4 ] || { echo "the client of A had ended" >&2; exit 1; }; ` + b.holderWhole()})
 	b.add(Step{Name: "holder-ends", At: at, Does: "end the program that hangs at the dead server, and give up its mount: no server is left that it could be ended with in order",
 		Script: "p=$(cat " + said + ".pid); ! grep -qs holder.py /proc/$p/cmdline || kill -KILL -$p; ! " + mounted(dir+"/a") + " || umount -f -l " + dir + "/a"})
-	b.add(Step{Name: "a-runs", At: a.Name, Does: "wait for the guest of A in a new launch, without the filter and without a daemon", Until: true, Limit: b.Limits.Return, Check: "up",
-		Script: `[ -s ` + a.Launch + ` ] && ! grep -q ${launch_a} ` + a.Launch + " && ! pgrep -x homelabfs >/dev/null && ! ipfw list >/dev/null 2>&1 && echo up",
+	b.add(Step{Name: "a-runs", At: a.Name, Does: "wait for the guest of A in a new launch, without the filter of this tool and without a daemon", Until: true, Limit: b.Limits.Return, Check: "up",
+		Script: `[ -s ` + a.Launch + ` ] && ! grep -q ${launch_a} ` + a.Launch + " && ! pgrep -x homelabfs >/dev/null && ! ipfw list 2>/dev/null | grep -q " + cutRule + " && echo up",
 		Person: "give the grant and start the guest of " + a.Name + " again (the same runbook, \"After it, A comes back\", steps 1 to 4). Do not start its daemon"})
 	b.joins()
 	b.shows = strings.TrimSpace(b.shows)

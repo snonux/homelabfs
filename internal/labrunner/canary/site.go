@@ -301,7 +301,15 @@ func (s Site) checkLogin(login []string) error {
 	if len(login) == 0 {
 		return errors.New("there is none")
 	}
+	if path.Base(login[0]) == "ssh" {
+		if i := slices.Index(login, "-F"); i < 0 || i+1 >= len(login) || !path.IsAbs(login[i+1]) {
+			return errors.New("ssh needs -F and the whole path of its configuration, which files names: another one could lead to another machine")
+		}
+	}
 	for _, arg := range login[1:] {
+		if strings.HasPrefix(arg, "-i") || strings.HasPrefix(strings.ToLower(arg), "-oidentity") {
+			return errors.New("the key belongs into the configuration of ssh: this tool reads what files names, and no private key")
+		}
 		if i := strings.IndexByte(arg, '/'); i >= 0 && !slices.ContainsFunc(s.Files, func(f powercycle.File) bool { return f.Path == arg[i:] }) {
 			return fmt.Errorf("files does not name %s, and a changed one could lead to another machine", arg[i:])
 		}

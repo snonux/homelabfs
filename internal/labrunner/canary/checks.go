@@ -225,14 +225,20 @@ func attemptBefore(r *Runner, out []byte) (map[string]string, error) {
 	if c.Attempt == "" {
 		c.Attempt = none
 	}
-	values := map[string]string{"attempt_before": c.Attempt, "incarnation_a": none}
+	values := map[string]string{"attempt_before": c.Attempt}
 	lag, err := lagOf(out)
+	if err != nil {
+		return nil, err
+	}
 	for _, e := range lag.Entries {
 		if e.ReplicaNode == r.Site.Nodes[0].ID && e.ReplicaIncarnation != "" {
 			values["incarnation_a"] = e.ReplicaIncarnation
 		}
 	}
-	return values, err
+	if values["incarnation_a"] == "" {
+		return nil, errors.New("it does not say in which launch A is")
+	}
+	return values, nil
 }
 
 func attemptNew(r *Runner, out []byte) (map[string]string, error) {
@@ -342,7 +348,7 @@ func launchOfA(r *Runner, out []byte) (map[string]string, error) {
 }
 
 func owner(_ *Runner, out []byte) (map[string]string, error) {
-	if is := strings.TrimSpace(string(out)); is != "runs" && is != "ended" {
+	if is := strings.TrimSpace(string(out)); is != "runs" && is != "ended" && is != "unseen" {
 		return nil, fmt.Errorf("it says %q", is)
 	}
 	return nil, nil

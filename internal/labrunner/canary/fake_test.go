@@ -39,18 +39,20 @@ func uuid(t testing.TB, n int) string {
 func testSite(t testing.TB) Site {
 	t.Helper()
 	dir := t.TempDir()
+	conf := powercycle.File{Path: "/opt/hfs/ssh.conf", SHA256: strings.Repeat("ef", 32)}
+	login := func(name string) []string { return []string{"/usr/bin/ssh", "-F", conf.Path, name} }
 	s := Site{Version: 1, Disposable: true, Run: uuid(t, 1), Cluster: uuid(t, 2), Volume: uuid(t, 3), Generation: uuid(t, 4), RunK: 7, StateDir: dir + "/state",
 		Program: "/opt/hfs/homelabfs", SHA256: strings.Repeat("ab", 32), Port: 7600, NFSPort: 12049, NewGuests: true,
-		Client: Client{Name: "client", Address: "192.0.2.20", Login: []string{"/usr/bin/ssh", "client"}, Dir: dir + "/client"},
+		Client: Client{Name: "client", Address: "192.0.2.20", Login: login("client"), Dir: dir + "/client"},
 		Etcd: Etcd{Endpoints: []string{"https://192.0.2.30:2379", "https://192.0.2.31:2379"}, CA: "/opt/hfs/ca.pem", DaemonCert: "/opt/hfs/d.pem", DaemonKey: "/opt/hfs/d.key", ControllerCert: "/opt/hfs/c.pem",
 			ControllerKey: "/opt/hfs/c.key", OperatorCert: "/opt/hfs/o.pem", OperatorKey: "/opt/hfs/o.key"},
 		Limits: Limits{Command: 30, Settle: 30, Recover: 30, Return: 30}}
 	for i, name := range []string{"n-a", "n-b", "n-c"} {
-		s.Nodes = append(s.Nodes, Node{Name: name, ID: uuid(t, 10+i), Address: fmt.Sprintf("192.0.2.1%d", i), Login: []string{"/usr/bin/ssh", name}, Pool: "hfsdata0", Dir: "/hfsdata0/canary",
+		s.Nodes = append(s.Nodes, Node{Name: name, ID: uuid(t, 10+i), Address: fmt.Sprintf("192.0.2.1%d", i), Login: login(name), Pool: "hfsdata0", Dir: "/hfsdata0/canary",
 			FenceDir: "/hfsdata0/canary/fence", Launch: "/hfsdata0/canary/launch"})
 	}
 	place := func(name string) Place {
-		return Place{Name: name, Login: []string{"/usr/bin/ssh", name}, Dir: "/var/" + name}
+		return Place{Name: name, Login: login(name), Dir: "/var/" + name}
 	}
 	s.Keep = &Keep{Sealer: place("sealer"), Store: place("store"), Recovery: Recovery{User: "hfsrec", UID: 1100, Dir: "/var/run/hfsrec", Ask: "/var/ask/hfsrec"}}
 	s.Keep.Sealer.Program = "/opt/hfs/homelabfs"
@@ -73,7 +75,7 @@ func testSite(t testing.TB) Site {
 		return m
 	}
 	harness := powercycle.File{Path: "/opt/hfs/hfs-lab", SHA256: strings.Repeat("cd", 32)}
-	s.Files = []powercycle.File{harness}
+	s.Files = []powercycle.File{harness, conf}
 	guests := map[string]map[string][]string{}
 	for _, n := range s.Nodes {
 		guests[n.Name] = echo("observe", "start")
@@ -415,11 +417,10 @@ func (w *world) realClient() (volume string) {
 	bin := top + "/bin"
 	last, table := "#!/bin/sh\nfor at; do :; done\n", top+"/mounts"
 	for name, text := range map[string]string{
-		"mount":      last + "rmdir $at && ln -s " + volume + " $at && echo \"server $at nfs\" >>" + table + "\n",
-		"mount.nfs":  last,
-		"umount":     last + "rm $at && mkdir $at && sed -i \"\\\\| $at |d\" " + table + "\n",
-		"mountpoint": last,
-		"sleep":      last + "exec /bin/sleep $(python3 -c \"print(min(3, $at))\")\n",
+		"mount":     last + "rmdir $at && ln -s " + volume + " $at && echo \"server $at nfs\" >>" + table + "\n",
+		"mount.nfs": last,
+		"umount":    last + "rm $at && mkdir $at && sed -i \"\\\\| $at |d\" " + table + "\n",
+		"sleep":     last + "exec /bin/sleep $(python3 -c \"print(min(3, $at))\")\n",
 	} {
 		if err := errors.Join(os.MkdirAll(bin, 0o700), os.MkdirAll(volume, 0o700), os.WriteFile(filepath.Join(bin, name), []byte(text), 0o700), os.WriteFile(table, nil, 0o600)); err != nil { //nolint:gosec // a program of the test
 			w.t.Fatal(err)
