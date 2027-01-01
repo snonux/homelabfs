@@ -28,6 +28,7 @@ var sites = map[string]struct {
 	"internal/daemoncli/admin.go":                          {1, "admin-VOLUME.sock in control_dir: configSockets, checked by every command that binds or dials (withSockets)"},
 	"internal/daemoncli/w1keys.go":                         {1, "replication-admin.sock in control_dir: configSockets"},
 	"internal/daemoncli/journal_control.go":                {1, "reads names in control_dir, binds and dials nothing"},
+	"internal/daemoncli/version_gate_takeover.go":          {1, "knows the names of dead sockets in control_dir, binds and dials nothing"},
 	"internal/csicommand/config.go":                        {2, "--endpoint: Check in parseEndpoint"},
 	"internal/csicommand/service.go":                       {1, "binds the parsed --endpoint"},
 	"internal/csicommand/launch.go":                        {1, "an argument for kubelet's registrar, which binds it"},
