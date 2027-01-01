@@ -56,7 +56,7 @@ Status: 2027-01-01. **All five steps are built**, for a volume with both keys (`
 
    **What the limit is now.** The view takes no change while A has 32,768 answers (512 bytes each) that it must keep (`NO_SPACE`, `replication-lag` shows it). While all nodes are there, that is a few dozen. While one is away it says nothing, so each answer stays;
    but then the bounds of [part 18](18-one-node-away.md) come first, after some 2,700 slots. A node that is there, and one of whose calls never ends, holds the answers
-   up too, and then no other bound comes first. From 2,688 slots on A reports `WAITING(answers)` with the node and the slot; if that node is not away, a restart of its daemon ends it. It holds nothing else up: what B's memory roles gave up
+   up too, and then no other bound comes first. From 2,688 slots on A reports `WAITING(answers)` with the node and the slot; if that node is not away, a new session of it with A (a short cut of its network) or a takeover ends it. Its daemon must not be started again for that: with transactions it would be no member of this authority any more ([part 18](18-one-node-away.md)). It holds nothing else up: what B's memory roles gave up
    counts as soon as B keeps the start. The view also takes no more objects at a time than the next one has room for in its baseline; objects that ended do not count. Its memory (64 or 512 KiB) is full long before that, at over 1 KiB for an object.
 
    *Left:* a request of C that A had taken in, whose session ended before its turn, and that comes behind a later one can hear `ESTALE` in place of "not yet". It had no effect, and the file is fine (only read, never seen). `Stale` stays, as A says it

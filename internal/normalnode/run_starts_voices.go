@@ -209,7 +209,7 @@ func (c *CatchUp) dropAnswers(ctx context.Context, s *startRound, a record.Norma
 	for _, node := range a.Admitted {
 		var err error
 		if node == waits && s.retired-floor > cmp.Or(c.roles.runs.starts.lateSlots, answersLate) {
-			err = fmt.Errorf("WAITING(answers): A keeps the answers of each change since slot %d for this node. If it is not away, one of its calls never ended: restart its daemon before the ledger is full", floor)
+			err = fmt.Errorf("WAITING(answers): A keeps the answers of each change since slot %d for this node. If it is away, that ends once it is back. If it is there, one of its calls never ended: a new session with A (a short cut of its network) or a takeover ends that, and a restart of its daemon does not", floor)
 		}
 		c.o.Report("answers of changes", node, err)
 	}
