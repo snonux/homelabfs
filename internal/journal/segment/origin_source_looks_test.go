@@ -1,8 +1,10 @@
 package segment
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"reflect"
@@ -228,5 +230,89 @@ func TestStillSealed(t *testing.T) {
 				t.Errorf("cut %t: %s is as it was", cut, file)
 			}
 		}
+	}
+}
+
+// With anchors too: whatever file changes in its place, a look that goes on is still one only if a new look finds the stream whole. What nobody can hold against
+// anything, the sum in the seal of an instance whose frames are partly gone, is seen by neither.
+func TestStillSealedWithAnchors(t *testing.T) {
+	for name, trim := range map[string]func(f *anchorFixture){
+		"nothing is gone":    func(*anchorFixture) {},
+		"an instance is cut": func(f *anchorFixture) { f.unlinkFrames(t, 1, 2) },
+		"the second run is":  func(f *anchorFixture) { f.unlinkFrames(t, 1, 7); f.unlink(t, originSealName(0), originSealName(1)) },
+		"all below is trimmed": func(f *anchorFixture) {
+			f.unlinkFrames(t, 1, 12)
+			f.unlink(t, originSealName(0), originSealName(1), originSealName(2), originSealName(3))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newAnchorFixture(t)
+			f.twoAnchors(t)
+			trim(f)
+			l := &OriginLooks{Age: time.Hour}
+			s, _, err := l.Look(t.Context(), f.sim, f.stream, f.limit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			first, next := s.bounds()
+			had := map[uint64][]byte{}
+			still := func() bool {
+				for n := first; n < next; n++ {
+					raw, err := s.Raw(t.Context(), n)
+					if had[n] == nil {
+						had[n] = raw
+					}
+					if err != nil || !bytes.Equal(raw, had[n]) {
+						return false
+					}
+				}
+				return l.StillSealed(t.Context())
+			}
+			if !still() || len(had) != 3 {
+				t.Fatalf("nothing changed, %d frames", len(had))
+			}
+			d, err := f.sim.OpenDir(t.Context(), OriginDirectory(f.stream))
+			if err != nil {
+				t.Fatal(err)
+			}
+			files, err := d.ReadDir(t.Context(), 64)
+			if err != nil && !errors.Is(err, io.EOF) {
+				t.Fatal(err)
+			}
+			unseen := 0
+			for _, e := range files {
+				raw := f.read(t, e.Name)
+				for _, at := range []int{9, 20, len(raw) / 2, len(raw) - 1} {
+					bad := bytes.Clone(raw)
+					bad[at] ^= 1
+					overwrite(t, f.sim, OriginDirectory(f.stream)+"/"+e.Name, bad)
+					_, _, fresh := LookAtOriginSource(t.Context(), f.sim, f.stream, f.limit)
+					if goesOn := still(); goesOn && fresh != nil {
+						t.Errorf("%s, byte %d: it goes on, and a new look says: %v", e.Name, at, fresh)
+					} else if goesOn {
+						unseen++
+					}
+				}
+				overwrite(t, f.sim, OriginDirectory(f.stream)+"/"+e.Name, raw)
+				if !still() {
+					t.Fatalf("%s is as it was", e.Name)
+				}
+			}
+			if t.Logf("%d files, %d changes that nobody can see", len(files), unseen); unseen > 4 {
+				t.Error("too many")
+			}
+		})
+	}
+}
+
+func overwrite(t *testing.T, b Backend, name string, raw []byte) {
+	t.Helper()
+	f, err := b.Open(t.Context(), name, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteAt(t.Context(), raw, 0)
+	if err = errors.Join(err, f.Close()); err != nil {
+		t.Fatal(err)
 	}
 }

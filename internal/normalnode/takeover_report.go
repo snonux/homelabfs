@@ -102,7 +102,10 @@ func (n *Node) reportFor(ctx context.Context, p record.TransitionPromise) (r *no
 		return nil, nil, err
 	}
 	r, err = n.newReport(ctx, a, p, served)
-	return r, n.takeover.reporting.Unlock, err
+	return r, func() {
+		n.takeover.letsGo(keptIdle)
+		n.takeover.reporting.Unlock()
+	}, err
 }
 
 func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record.TransitionPromise, served bool) (*nodeReport, error) {

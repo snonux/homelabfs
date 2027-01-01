@@ -198,7 +198,7 @@ func (k *planKept) begins(authority record.Hash, installs uint64) {
 	for stream, s := range k.streams {
 		s.forgetOld(k.clock())
 		if len(s.spans) == 0 {
-			delete(k.streams, stream)
+			k.drops(stream)
 		}
 	}
 }
@@ -232,15 +232,21 @@ func (k *planKept) of(s *planStream) *keptStream {
 	src := weak.Make(s.src)
 	had := k.streams[s.stream]
 	if had == nil || had.src != src || had.own != s.own {
-		if had != nil {
-			for _, raw := range had.frames {
-				k.took -= int64(len(raw))
-			}
-		}
+		k.drops(s.stream)
 		had = &keptStream{src: src, own: s.own, span: cmp.Or(k.span, keptSpan)}
 		k.streams[s.stream] = had
 	}
 	return had
+}
+
+// drops forgets all of a stream.
+func (k *planKept) drops(stream record.OriginStream) {
+	if had := k.streams[stream]; had != nil {
+		for _, raw := range had.frames {
+			k.took -= int64(len(raw))
+		}
+		delete(k.streams, stream)
+	}
 }
 
 // keeps takes the bytes of a frame of work that a look read, as long as there is room, and of any other one the sum.

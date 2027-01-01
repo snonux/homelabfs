@@ -5,6 +5,8 @@ import (
 	"os"
 	"slices"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -233,4 +235,43 @@ func TestAskWithLittleMemory(t *testing.T) {
 			r.memory().choice = nil
 		}
 	}
+}
+
+// Without an ask what is kept goes after a while, and an ask in between keeps it.
+func TestWhatIsKeptGoesWithoutAnAsk(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &takeoverStart{}
+		has := func() bool {
+			s.reporting.Lock()
+			defer s.reporting.Unlock()
+			return s.reports.disk != nil || s.reports.choice != nil
+		}
+		ask := func() {
+			s.reporting.Lock()
+			defer s.reporting.Unlock()
+			s.reports.disk, s.reports.choice = &reportKept{}, &keptChoice{}
+			s.letsGo(keptIdle)
+		}
+		for range 2 {
+			ask()
+			time.Sleep(keptIdle - time.Second)
+			ask()
+			time.Sleep(keptIdle - time.Second)
+			if !has() {
+				t.Fatal("it went although the node was asked")
+			}
+			if time.Sleep(2 * time.Second); has() {
+				t.Fatal("it stays")
+			}
+		}
+		ask()
+		s.reporting.Lock() // an ask that takes longer than that
+		time.Sleep(2 * keptIdle)
+		s.letsGo(keptIdle)
+		s.reporting.Unlock()
+		if synctest.Wait(); !has() {
+			t.Fatal("it went in an ask")
+		}
+		time.Sleep(keptIdle + time.Second)
+	})
 }

@@ -127,19 +127,14 @@ func (l *OriginLooks) Look(ctx context.Context, backend Backend, stream record.O
 }
 
 // StillSealed is whether every stream is verified, and its seals and its cut end are on the disk with the same bytes as then. With that and
-// the same bytes in every frame (OriginSource.Raw) another look from the first frame on would say what this one said. It reads no frame.
-// A stream with an anchor is never still: what lies below that is read by a look alone.
+// the same bytes in every frame from its first one on (OriginSource.Raw) another look would say what this one said. It reads only the frames below an
+// anchor, and those that the anchors name, as a look does.
 func (l *OriginLooks) StillSealed(ctx context.Context) bool {
 	for _, k := range l.streams {
 		if k.source == nil {
 			return false
 		}
-		layout, err := k.source.discover(ctx)
-		if err != nil {
-			return false
-		}
-		p, err := k.source.plan(ctx, layout, false)
-		if err != nil || len(p.anchors) > 0 || !slices.Equal(p.top, k.source.sealed) {
+		if !k.source.planStands(ctx) {
 			return false
 		}
 		if k.end == nil {
@@ -155,6 +150,31 @@ func (l *OriginLooks) StillSealed(ctx context.Context) bool {
 		}
 	}
 	return true
+}
+
+// planStands is whether the seals and anchors make the plan that s was verified by, with the same frames below its first one.
+func (s *OriginSource) planStands(ctx context.Context) bool {
+	again := &OriginSource{backend: s.backend, stream: s.stream, limit: s.limit, instances: s.instances, maxAnchors: s.maxAnchors, roll: s.roll}
+	layout, err := again.discover(ctx)
+	if err != nil {
+		return false
+	}
+	p, err := again.plan(ctx, layout, false)
+	if err != nil || p.base != s.base || p.first != s.first || !slices.Equal(p.top, s.sealed) || !slices.Equal(p.lower, s.lower) || !slices.Equal(p.anchors, s.anchors) {
+		return false
+	}
+	return again.verifyLower(ctx, p) == nil && again.verifyBases(ctx, p, layout.highFrame) == nil
+}
+
+// Verified are the sources of the streams that are verified to their end.
+func (l *OriginLooks) Verified() map[record.OriginStream]*OriginSource {
+	out := map[record.OriginStream]*OriginSource{}
+	for stream, k := range l.streams {
+		if k.source != nil {
+			out[stream] = k.source
+		}
+	}
+	return out
 }
 
 // Raw reads the file of frame n, and does not look at what it says: for a caller that knows which bytes it has to have.

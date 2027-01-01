@@ -7,7 +7,7 @@ package normalnode
 // If all are the same, it goes on from what the ask before made of them, and decodes only the frames that are new. If one is another one, or
 // cannot be read, all that is kept goes, and the ask reads the disk as the first one did: that look says what is wrong.
 //
-// An hour (keptFor), another attempt and another launch end it too, and the server at V1 begins anew.
+// An hour (keptFor), ten minutes without an ask (keptIdle), another attempt and another launch end it too, and the server at V1 begins anew.
 
 import (
 	"bytes"
@@ -19,6 +19,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
 )
 
@@ -53,10 +54,40 @@ func (r *nodeReport) keepsLook(ctx context.Context) *planKept {
 	return &m.disk.kept
 }
 
-// unchanged reads every file that the looks before read, and is whether all have the same bytes still.
+// keptIdle is how long the memory stays without an ask. It can be 0.7 GiB, and nobody says that an attempt has come to an end before V1.
+// The controller asks again within a minute.
+const keptIdle = 10 * time.Minute
+
+// letsGo is for the end of an ask, under reporting: what the node keeps of its disk goes once no other one came for that long.
+func (t *takeoverStart) letsGo(after time.Duration) {
+	m := &t.reports
+	if m.asked = time.Now(); m.disk == nil && m.choice == nil {
+		return
+	}
+	if m.idle != nil {
+		m.idle.Reset(after)
+		return
+	}
+	m.idle = time.AfterFunc(after, func() {
+		t.reporting.Lock()
+		defer t.reporting.Unlock()
+		if time.Since(m.asked) >= after { // else an ask came in between, and the timer runs again
+			m.disk, m.choice = nil, nil
+		}
+	})
+}
+
+// unchanged reads every file that the looks before read, and is whether all have the same bytes still. A journal that nobody has open was held against its seals,
+// so each of its frames has to be among those.
 func (k *planKept) unchanged(ctx context.Context) bool {
 	if !k.looks.StillSealed(ctx) {
 		return false
+	}
+	verified := k.looks.Verified()
+	for stream, src := range verified {
+		if s := k.streams[stream]; s == nil || !s.isOf(src) || !s.hasAll(ctx, src) {
+			return false
+		}
 	}
 	for _, s := range k.streams {
 		src := s.src.Value()
@@ -80,6 +111,21 @@ func (k *planKept) unchanged(ctx context.Context) bool {
 		}
 	}
 	return true
+}
+
+// hasAll is whether every frame of src is in a span.
+func (k *keptStream) hasAll(ctx context.Context, src *segment.OriginSource) bool {
+	first, next, err := src.BoundsWithin(ctx)
+	if err != nil {
+		return false
+	}
+	for _, f := range k.spans {
+		if f.last+1 != next {
+			return false
+		}
+		next = f.first
+	}
+	return next <= max(first, 1)
 }
 
 // eachBack hands the frames of s to do, the last one first: those of work that the look has in memory, and all others from the disk.

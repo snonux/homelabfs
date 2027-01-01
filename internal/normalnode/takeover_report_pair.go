@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"reflect"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -36,8 +37,9 @@ var (
 // from it decides by Both.Attempt, and by no word of his own. It is for a caller in this process, and goes through the door as an
 // ask of L1 does: from has to be the controller of the attempt, the place has to be free, and the end of the daemon waits.
 //
-// It keeps no result, as that is all frames of both disks. So if its work lasts longer than one ask, each call is an ErrDoorBusy, for good.
-// Whoever wants to call it in a daemon with long journals has to change that first.
+// Nobody may change what it gives: the node keeps the same memory for its next ask (reportKept). If the first look and the survey last longer than one
+// ask, each call is an ErrDoorBusy, for good, as far as no ask of the controller left them. Whoever wants to call it in a daemon with long journals has
+// to change that first. Only tests do today.
 func (n *Node) SurveyedPair(ctx context.Context, from record.Launch, p record.TransitionPromise, agreed record.Hash) (survey.Both, error) {
 	return throughDoor(ctx, n, from, p, record.ReportSelect, func(ctx context.Context, r *nodeReport) (survey.Both, error) {
 		b, err := r.pair(ctx, agreed)
@@ -133,13 +135,13 @@ func (r *nodeReport) both(ctx context.Context, said func(other record.Launch) (r
 	if err != nil {
 		return out, err
 	}
-	if b := r.memory().disk.surveyed(d, out.sets, says); b != nil {
-		b.disk = d
-		return *b, nil
-	}
 	word := survey.SaidOf(says)
 	if word.Start, err = r.startOf(says.Start); err != nil {
 		return out, err
+	}
+	if b := r.memory().disk.surveyed(d, out.sets, says); b != nil && reflect.DeepEqual(b.Start, word.Start) {
+		b.disk = d
+		return *b, nil
 	}
 	out.Start = word.Start
 	if out.Disks, out.Reports, err = survey.Pair(r.authority, d.disk, own.Set, other, word); err != nil {
