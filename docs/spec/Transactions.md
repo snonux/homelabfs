@@ -70,6 +70,7 @@ column.
 | [19. The disk of the lost node](Transactions/19-the-disk-of-the-lost-node.md) | the journals of the lost node as a file, for a second node that was started again: a cold start with transactions (r15) |
 | [20. The trim in a daemon](Transactions/20-the-trim-in-a-daemon.md) | what the daemons survey, how much of the journals is left, what bounds the rest (r15) |
 | [21. The command](Transactions/21-the-command.md) | `homelabfs transaction` at A: numbers that make asking again safe, one session for all, the answers (r15) |
+| [22. The room of removed files](Transactions/22-removed-files.md) | files that end with their last name beside transactions: the authority, the IDs of new objects, the images of a start (r15) |
 
 ## Section map
 

@@ -169,7 +169,7 @@ func (c *closure) below(start *origintxn.Start, images []storage.Snapshot) (*bel
 // equalFiles compares files apart from their receipts: those of a start have the epoch in which it
 // was proven, and the view may have dropped its own (logicalview.Store.raiseFloors).
 func equalFiles(a, b []storage.Snapshot) (bool, error) {
-	if len(a) != 1 || len(b) != 1 { // a closure has one volume
+	if len(a) != 1 || len(b) != 1 || a[0].Image.NamelessEnd != b[0].Image.NamelessEnd { // a closure has one volume
 		return false, nil
 	}
 	var hashes [2]record.Hash

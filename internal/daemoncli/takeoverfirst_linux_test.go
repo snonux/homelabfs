@@ -180,11 +180,16 @@ func TestTakeoverFirstSaysTheNamelessEnd(t *testing.T) {
 
 // The same with all_origin_transactions, which each node's own identity file says. The three form, decide a transaction, and lose A.
 func TestThreeTakeoverDaemonsWithTransactionsForm(t *testing.T) {
-	for _, on := range []int{1, 3} {
+	for _, k := range []struct {
+		on       int
+		nameless bool // all_origin_nameless_end too
+	}{{on: 1}, {on: 3}, {on: 3, nameless: true}} {
+		on := k.on
 		x := newTakeoverFirst(t, func(m int, c *Config, _ *serveOptions) {
 			if m < on {
 				withTransactionsInstead(m, c)
 			}
+			c.AllOriginNamelessEnd = k.nameless
 		})
 		if on == 1 {
 			for m, c := range x.configs {
@@ -195,7 +200,7 @@ func TestThreeTakeoverDaemonsWithTransactionsForm(t *testing.T) {
 		}
 		x.saysAll("no authority is installed", 0, 1, 2)
 		x.build()
-		if x.auth().ManifestSHA256 != record.RunsManifest() {
+		if x.auth().ManifestSHA256 != map[bool]record.Hash{false: record.RunsManifest(), true: record.RunsNamelessManifest()}[k.nameless] {
 			t.Fatal("the authority does not say it")
 		}
 		x.registers()

@@ -86,6 +86,7 @@ nor start anything. The site's check, `rc.conf`, configuration and volume stay.
   [look at the claim](spec/CSI-records.md#lost-claim-answers). The supervisor stays the
   old one until the next stop and start. A package from before 2026-12-27 cannot do this: its
   supervisor finds no program after the upgrade, and the guest gets `NFS3ERR_IO`.
+- **Three nodes:** one after the other and with one takeover, [in this order](Upgrade.md). The package does not do it by itself.
 - **Removal:** stop first. After `pkg delete` the export still runs, but its script is
   gone; install the same version again and stop it.
 - Keep pkg's `HANDLE_RC_SCRIPTS` at its default, NO. With YES pkg itself stops the
