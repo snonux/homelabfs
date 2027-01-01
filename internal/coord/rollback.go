@@ -23,8 +23,14 @@ const TriggerRollback Trigger = 6
 // supersedes, and nine more, and etcd takes 128 of them in one transaction.
 const MaxEndedGenerations = 48
 
-// maxRolledBack leaves one place in the lineage of the new authority for what it begins with.
-const maxRolledBack = MaxClosureMembers - 1
+// maxLineage is the most authorities that a stored attempt or activation names. They are no operations of the transaction, so only the size of the
+// value bounds them: 67 bytes each. A takeover names one of each member, up to MaxClosureMembers. A build from before 2027-01-02 reads 32, and
+// refuses an activation with more, so it starts no node behind such a rollback.
+const maxLineage = 1600
+
+// MaxRolledBack is how many authorities one rollback can end: it leaves one place in the lineage of the new one for what that begins with. The
+// three disks of a volume have up to 1,537 together: 512 each beside the first one (normalnode.maxSuccessorsEver), if they have no other in common.
+const MaxRolledBack = maxLineage - 1
 
 var (
 	// ErrLossHold means that a rollback has this closure, from its L2 to its L7. Nothing was written. It is an ErrConflict too:
@@ -252,8 +258,8 @@ func (c *Client) rollbackRecords(req RollbackRequest) (Loss, Attempt, error) {
 	if slices.Contains(req.Ended, req.History.Generation) {
 		return l, a, fmt.Errorf("%w: %s", ErrGenerationUsed, req.History.Generation)
 	}
-	if len(req.Predecessors) > maxRolledBack { // not in validate: what is stored has to stay readable, so that another rollback can supersede it
-		return l, a, fmt.Errorf("the plan ends %d authorities, and L7 can commit a lineage with %d of them", len(req.Predecessors), maxRolledBack)
+	if len(req.Predecessors) > MaxRolledBack { // not in validate: what is stored has to stay readable, so that another rollback can supersede it
+		return l, a, fmt.Errorf("the plan ends %d authorities, and L7 can commit a lineage with %d of them", len(req.Predecessors), MaxRolledBack)
 	}
 	return l, a, errors.Join(a.validate(), l.validate(a))
 }
@@ -538,7 +544,7 @@ func (c *Client) CommitRollback(ctx context.Context, req RollbackCommit) (Rollba
 	if c.capability != Operator || !req.Transition.Valid() || !validHash(req.Authority) || slices.Contains(req.Lineage, req.Authority) {
 		return Rollback{}, ErrDenied
 	}
-	if err := validHashes(req.Lineage); err != nil {
+	if err := validHashes(req.Lineage, maxLineage); err != nil {
 		return Rollback{}, err
 	}
 	r, s, err := c.lookRollback(ctx, req.Transition)
@@ -562,8 +568,8 @@ func (c *Client) CommitRollback(ctx context.Context, req RollbackCommit) (Rollba
 	w.add(c.prefix+"policy", policy, maxValueBytes)
 	w.add(c.grantKey(r.Loss.Volume), Grant{Format: 1, Cluster: c.cluster, Volume: r.Loss.Volume, Owner: x.Sequencer.Node, Incarnation: x.Sequencer.Incarnation,
 		History: reserved.History, PolicyRevision: s.Revision}, maxClosureKeyBytes)
-	w.add(c.activationKey(r.Loss.Volume), x, maxClosureKeyBytes)
-	w.add(c.committedKey(req.Transition), x, maxClosureKeyBytes)
+	w.add(c.activationKey(r.Loss.Volume), x, maxActivationBytes)
+	w.add(c.committedKey(req.Transition), x, maxActivationBytes)
 	if w.err != nil {
 		return Rollback{}, w.err
 	}

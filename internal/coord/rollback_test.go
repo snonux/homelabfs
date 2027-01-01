@@ -543,10 +543,8 @@ func testRollbackLargest(t *testing.T, f fixture) {
 	for i := byte(0); len(q.Supersedes) < MaxClosureMembers; i++ {
 		q.Supersedes = append(q.Supersedes, id(200+i))
 	}
-	for i := byte(0); len(q.Predecessors) < maxRolledBack; i++ {
-		if h := hash(0x10 + i); !slices.Contains(q.Predecessors, h) {
-			q.Predecessors = append(q.Predecessors, h)
-		}
+	for i := 0; len(q.Predecessors) < MaxRolledBack; i++ {
+		q.Predecessors = append(q.Predecessors, fmt.Sprintf("%064x", i+1))
 	}
 	slices.Sort(q.Predecessors)
 	before := at(t, f)
