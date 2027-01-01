@@ -4,13 +4,10 @@
 // reply and every visible namespace snapshot against an external
 // anchored-ID/result oracle that computes the expected state independently.
 //
-// Today the suite runs against the in-process Fake (and planted defective
-// fakes that it must refute). Native FUSE multi-mount and FreeBSD VM targets are
-// the W8 gate: multi-mount process identity is not implemented
-// (docs/spec/FUSE-adapter.md:24-30). CrossMountPOSIX separately checks that
-// ordinary cross-mount rename/link reports EXDEV between two given mounts;
-// today it runs on a plain local baseline only, and the Linux FUSE matrix run
-// is W8 (task u15).
+// It runs against the in-process Fake (and planted defective fakes that it must
+// refute), and as a MountSuite against one real volume that is mounted twice
+// (u15). CrossMountPOSIX separately checks that ordinary cross-mount rename and
+// link reports EXDEV between two given mounts.
 package txconformance
 
 import (

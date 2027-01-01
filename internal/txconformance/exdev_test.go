@@ -12,10 +12,8 @@ import (
 
 // crossMountDirs returns two existing directories on distinct mounts. An
 // operator can name two HomelabFS mounts through
-// HOMELABFS_TXCONF_EXDEV_DIRS="dirA:dirB". Nothing sets it today: the Linux
-// FUSE matrix does not run these cases. Running them there needs two
-// simultaneous mounts in tools/ci and moved to W8 (task u15; orchestrator
-// decision 2026-12-13 under the owner's delegation). Without the variable this
+// HOMELABFS_TXCONF_EXDEV_DIRS="dirA:dirB". No script sets it: over two real mounts
+// of a volume these cases run by cmd/hfs-mount-ops (task u15). Without the variable this
 // is a plain cross-filesystem baseline (the temporary directory against
 // /dev/shm) that involves no FUSE, and it skips when both share a filesystem.
 func crossMountDirs(t *testing.T) (string, string) {

@@ -48,9 +48,9 @@ func TestSuiteRefutesPlantedFakes(t *testing.T) {
 		mustFail []string
 	}{
 		{txconformance.BugNonAtomic, []string{"delayed-apply/held-commit-invisible", "closure-recovery/crash-after-decision"}},
-		{txconformance.BugReexecuteDuplicates, []string{"duplicates/same-id-retry"}},
+		{txconformance.BugReexecuteDuplicates, []string{"duplicates/same-id-retry", "duplicates/retry-after-back"}},
 		{txconformance.BugNoAliasInvalidation, []string{"cache/alias-write-coherence", "cache/mmap-across-restart"}},
-		{txconformance.BugSkipPermissions, []string{"negatives/permissions"}},
+		{txconformance.BugSkipPermissions, []string{"negatives/permissions", "negatives/another-user", "negatives/read-only-views"}},
 		{txconformance.BugPrematureReclaim, []string{"hardlink/open-unlink"}},
 		{txconformance.BugWrongRejectionCode, []string{"negatives/rejections"}},
 	}

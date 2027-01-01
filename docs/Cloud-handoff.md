@@ -101,6 +101,7 @@ tools/cloud/vm.sh ssh n0 'zpool list'
   (2026-12-27).
 - `tools/cloud/takeover.sh` starts the same `n0` to `n2` under a fence host and proves a
   takeover: A dies under load, C goes on with B (`TestLabTakeoverThreeVMs`), and six more, also cold starts.
+- `tools/cloud/transactions.sh` starts them the same way and runs the transaction cases beside two mounts of `r0` (task u15).
 - `tools/cloud/rows.sh` runs [failure rows](lab/Native-suite.md#8-rows-in-vms) on them with clients that write (task 205).
 - FreeBSD programs: `GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/homelabfs`.
 

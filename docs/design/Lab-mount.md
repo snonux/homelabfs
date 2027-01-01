@@ -374,7 +374,7 @@ Tests: `TestAHandleOfAnotherGenerationIsStale` and its neighbours (the front end
 | One READ or WRITE | 16 KiB |
 | Clients | one address, or [two](#two-guests); 4 connections, or 8 |
 | Locks | none (`nolock`) |
-| `df` | not supported |
+| `df` | not supported, so a FreeBSD guest cannot mount: it asks for the room while mounting (FSSTAT). Linux goes on without |
 | CREATE | an exclusive one is not supported; Linux then uses a guarded one |
 | Times "now" (`touch`) | for the owner and root; others who may write: not supported |
 | Restart of a node | C, with its own key ([above](#node-c-comes-back)), or a node that comes back [behind a takeover](#over-a-takeover), as a keeper of copies, or B and C [before one](../spec/Takeover/22-nodes-that-start-again-under-a-mount.md), to serve behind it; any other stays out, its data is on its disk, but not served |

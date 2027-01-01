@@ -58,6 +58,9 @@ func runCase(factory Factory, c Case) Result {
 			return fmt.Errorf("setup: %w", err)
 		}
 		if err := c.Run(env); err != nil {
+			if b, ok := env.Target.(interface{ Broken() error }); ok {
+				err = errors.Join(err, b.Broken())
+			}
 			return err
 		}
 		return env.Check()
@@ -71,7 +74,7 @@ func runCase(factory Factory, c Case) Result {
 	return result
 }
 
-// waitBudget bounds every completion wait. A held completion is checked
+// waitBudget bounds every completion wait, unless the target is a Slow one. A held completion is checked
 // without waiting.
 const waitBudget = 2 * time.Second
 
@@ -82,6 +85,15 @@ type Env struct {
 	fixture Fixture
 	session fsapi.SessionRequest
 	next    uint64
+	budget  time.Duration
+}
+
+// Slow is a target that says how long one completion may take.
+type Slow interface{ Budget() time.Duration }
+
+// Narrow is a target that cannot be asked everything. Says returns ErrSkip, wrapped with the reason, for a request that it has no words for.
+type Narrow interface {
+	Says(fsapi.TransactionSpec, fsapi.Cred) error
 }
 
 func newEnv(factory Factory, fx Fixture) (*Env, error) {
@@ -104,8 +116,11 @@ func newEnv(factory Factory, fx Fixture) (*Env, error) {
 	if err != nil {
 		return nil, err
 	}
-	env := &Env{Target: target, Oracle: oracle, fixture: fx, session: session}
-	out, err := wait(target.RegisterSession(session))
+	env := &Env{Target: target, Oracle: oracle, fixture: fx, session: session, budget: waitBudget}
+	if slow, ok := target.(Slow); ok {
+		env.budget = slow.Budget()
+	}
+	out, err := wait(env, target.RegisterSession(session))
 	if err != nil {
 		return nil, err
 	}
@@ -115,12 +130,12 @@ func newEnv(factory Factory, fx Fixture) (*Env, error) {
 	return env, nil
 }
 
-func wait[T fsapi.Reply[T]](c *fsapi.Completion[T]) (T, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), waitBudget)
+func wait[T fsapi.Reply[T]](e *Env, c *fsapi.Completion[T]) (T, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), e.budget)
 	defer cancel()
 	out, err := c.Wait(ctx)
 	if err != nil {
-		return out, fmt.Errorf("no completion within %s: %w", waitBudget, err)
+		return out, fmt.Errorf("no completion within %s: %w", e.budget, err)
 	}
 	return out, nil
 }
@@ -145,6 +160,9 @@ func (e *Env) Aliases() (AliasOps, error) {
 
 // Session returns the case's anchored session request.
 func (e *Env) Session() fsapi.SessionRequest { return e.session }
+
+// Rooted is a target whose requests may have all rights, whatever a file's mode says. AllRights is ErrSkip then, wrapped with the reason.
+type Rooted interface{ AllRights() error }
 
 // Path is shorthand for a VolumePath.
 func Path(volume fsapi.UUID, path string) VolumePath { return VolumePath{volume, path} }
@@ -180,6 +198,11 @@ func (e *Env) endpoint(p VolumePath, readOnly bool) fsapi.Endpoint {
 
 // Submit sends one request without waiting.
 func (e *Env) Submit(spec fsapi.TransactionSpec, cred fsapi.Cred) (*fsapi.Completion[fsapi.TransactionOutcome], fsapi.OriginalRequest, error) {
+	if narrow, ok := e.Target.(Narrow); ok {
+		if err := narrow.Says(spec, cred); err != nil {
+			return nil, fsapi.OriginalRequest{}, err
+		}
+	}
 	original, err := fsapi.NewOriginalRequest(spec)
 	if err != nil {
 		return nil, original, err
@@ -194,7 +217,7 @@ func (e *Env) Submit(spec fsapi.TransactionSpec, cred fsapi.Cred) (*fsapi.Comple
 
 // Await waits for a submitted request and has the oracle check the reply.
 func (e *Env) Await(c *fsapi.Completion[fsapi.TransactionOutcome], original fsapi.OriginalRequest) (fsapi.TransactionOutcome, error) {
-	out, err := wait(c)
+	out, err := wait(e, c)
 	if err != nil {
 		return out, err
 	}
@@ -229,7 +252,7 @@ func (e *Env) identity(spec fsapi.TransactionSpec, call func(fsapi.IdentityReque
 	if err != nil {
 		return fsapi.TransactionOutcome{}, err
 	}
-	out, err := wait(call(request))
+	out, err := wait(e, call(request))
 	if err != nil {
 		return out, err
 	}
