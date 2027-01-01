@@ -1,8 +1,8 @@
 package normalnode
 
 // A snapshot set of a volume with transactions (or3; docs/spec/Transactions/24-a-set-with-transactions.md). No published checkpoint can hold a
-// transaction. What takes its place is a start inside the authority (run_starts.go): every node proves it of its own disk, keeps it whole with
-// its files, and A notes that all have it. So each dataset of the set that has a control directory brings the files of the cut.
+// transaction. What takes its place is a start inside the authority (run_starts.go): A and B prove it of their own disks and keep it whole with
+// its files, and so does each other node that is there. So their datasets with a control directory bring the files of the cut.
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
 	"git.buetow.org/homelabfs/internal/snapshot/barrier"
 )
 
@@ -27,8 +28,8 @@ func (r *Replication) snapshotStop(first bool) error {
 	return fmt.Errorf("a snapshot of the volume holds all changes up; nothing was done, and the same can be asked again: %w", fsapi.Unavailable)
 }
 
-// runCapturer captures for the snapshot barrier of one install with transactions, whose gate the barrier holds: it waits until all nodes
-// agree on the start at the last slot. Nothing is published, and the barrier names the digest of the start as its checkpoint.
+// runCapturer captures for the snapshot barrier of one install with transactions, whose gate the barrier holds: it waits until B and each node
+// that has a session with A found the start at the last slot too. A node that is away is in no one's way, as for a checkpoint. Nothing is published, and the barrier names the digest of the start as its checkpoint.
 type runCapturer struct {
 	n          *Node
 	generation uint64
@@ -37,7 +38,7 @@ type runCapturer struct {
 // Capture implements barrier.Capturer. It ends with ctx at the latest, and the barrier asks again until its own time for the cut is over.
 func (c runCapturer) Capture(ctx context.Context, id record.UUID) (out barrier.Capture, err error) {
 	r := c.n.repl
-	_, hash, generation, ok := r.installedAt()
+	a, hash, generation, ok := r.installedAt()
 	if !ok || generation != c.generation {
 		return out, ErrSnapshotAuthority
 	}
@@ -46,6 +47,7 @@ func (c runCapturer) Capture(ctx context.Context, id record.UUID) (out barrier.C
 	if err != nil {
 		return out, err
 	}
+	lacks := []record.UUID{a.Sequencer.Node}
 	for {
 		if err := r.SnapshotCurrent(c.generation); err != nil {
 			return out, err
@@ -53,33 +55,63 @@ func (c runCapturer) Capture(ctx context.Context, id record.UUID) (out barrier.C
 		if !r.snapshot.held(holdBarrier) {
 			return out, errors.New("normalnode: the gate opened before the cut of the set was taken")
 		}
-		agreed, ok, err := starts.store.AgreedOf(hash)
+		round := starts.round.Load()
+		if round != nil && round.hash != hash {
+			round = nil
+		}
+		kept, err := starts.store.KeptIn(hash)
 		if err != nil {
 			return out, err
 		}
-		if ok && agreed.Serial == at.Slot.Serial {
-			start, _, ok, err := starts.store.LoadDigest(ctx, agreed.Digest) // whole, as it is read back
-			if err != nil || !ok {
-				return out, errors.Join(fmt.Errorf("normalnode: the start %x of the set cannot be read back", agreed.Digest[:4]), err)
+		if n := len(kept); n > 0 && kept[n-1].Serial > at.Slot.Serial {
+			return out, fmt.Errorf("normalnode: a start at slot %d is kept, and the last slot is %d: %w", kept[n-1].Serial, at.Slot.Serial, fsapi.Stale)
+		} else if n > 0 && kept[n-1].Serial == at.Slot.Serial {
+			if lacks = r.lackStart(a, round, at.Slot.Serial); len(lacks) == 0 {
+				return cutAt(ctx, starts.store, kept[n-1].Digest, at)
 			}
-			if out, err = barrier.FromStart(start.Checkpoint); err == nil && start.Checkpoint.Manifest.Cut != at {
-				err = fmt.Errorf("normalnode: the start of slot %d is at another cut than the last one: %w", at.Slot.Serial, fsapi.Stale)
-			}
-			return out, err
 		}
-		if ok && agreed.Serial > at.Slot.Serial {
-			return out, fmt.Errorf("normalnode: all nodes agree on a start at slot %d, and the last slot is %d: %w", agreed.Serial, at.Slot.Serial, fsapi.Stale)
-		}
-		round := starts.round.Load()
-		if round != nil && round.hash == hash {
+		if round != nil {
 			round.wanted.Store(at.Slot.Serial)
 		}
 		select {
 		case <-ctx.Done():
-			return out, fmt.Errorf("normalnode: WAITING(start): not every node has the start at slot %d yet, which the set needs of each: %w", at.Slot.Serial, ctx.Err())
+			return out, fmt.Errorf("normalnode: WAITING(start): nodes %v do not have the start at slot %d yet, which the set needs of them: %w", lacks, at.Slot.Serial, ctx.Err())
 		case <-time.After(drainPoll):
 		}
 	}
+}
+
+// cutAt reads the start back whole.
+func cutAt(ctx context.Context, store *keepstore.Starts, digest record.Hash, at record.SelectedRef) (out barrier.Capture, err error) {
+	start, _, ok, err := store.LoadDigest(ctx, digest)
+	if err != nil || !ok {
+		return out, errors.Join(fmt.Errorf("normalnode: the start %x of the set cannot be read back", digest[:4]), err)
+	}
+	if start.Checkpoint.Manifest.Cut != at {
+		return out, fmt.Errorf("normalnode: the start of slot %d is at another cut than the last one: %w", at.Slot.Serial, fsapi.Stale)
+	}
+	return barrier.FromStart(start.Checkpoint)
+}
+
+// lackStart are the nodes that A still waits for, which has the start at serial: B, and who else has a session with A. s is nil between two rounds of the catch-up.
+func (r *Replication) lackStart(a record.NormalAuthority, s *startRound, serial uint64) (lacks []record.UUID) {
+	for _, node := range a.Admitted {
+		if node == a.Sequencer.Node || s != nil && s.has(node, serial) {
+			continue
+		}
+		if _, there := r.SessionWith(node); there || node == a.OwnerPartner.Node {
+			lacks = append(lacks, node)
+		}
+	}
+	return lacks
+}
+
+// has is whether node said that its start at serial is that of A.
+func (s *startRound) has(node record.UUID, serial uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.voices[node]
+	return v != nil && !v.differs() && v.at >= serial
 }
 
 // last is the last slot at the closed gate, of a transaction or of a write. A Sync can come behind the drain, and is waited for.

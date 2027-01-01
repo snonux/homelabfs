@@ -94,7 +94,7 @@ func TestARestoredViewHasTheSetAndNothingAfterIt(t *testing.T) {
 	limits.Ledger = ledgerLimit
 	target, in := set.toCheck()
 	before := readTree(t, target)
-	v, out, err := rollback.Check(t.Context(), in, nil, limits)
+	v, out, err := rollback.Check(t.Context(), in, set.controls(in), limits)
 	if err != nil {
 		t.Fatal(err)
 	}

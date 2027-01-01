@@ -58,22 +58,21 @@ func (w *startsWorld) captures(n *Node, in SnapshotInstall) (barrier.Capture, er
 	return out.Capture, out.error
 }
 
-// A set of a volume with transactions is cut at a start that every node has: the last slot, of a write or of a transaction. Until the gate
-// opens again no transaction and no write gets a slot, and both are told to come again.
+// A set of a volume with transactions is cut at a start that every node there has: the last slot, of a write or of a transaction. Until the gate
+// opens again no transaction and no write gets a slot.
 func TestASnapshotSetIsCutAtAStartOfAllNodes(t *testing.T) {
 	w := gatedStarts(t, 690, func(_ int, c *startsConfig) { c.frames, c.pause = 1000, time.Hour }) // none is due but for the set
 	w.serve()
-	service := func() fsapi.TransactionService { return w.closure().runs.service }
 	refused := func(when string) {
 		t.Helper()
 		out, ok := ask(w.powerWorld, w.rename(9, script[1][0], script[1][1]))
 		if !ok || out.Claimed || out.Code != fsapi.AuthorityUnavailable {
 			t.Fatalf("%s: a transaction at a closed gate: %+v %v", when, out, ok)
 		}
-		if w.toldBusy("late") {
+		if w.turnedAway("late") {
 			return
 		}
-		t.Fatalf("%s: a write at a closed gate was not told to come again", when)
+		t.Fatalf("%s: A took a write at a closed gate", when)
 	}
 	n, in, gate := w.admit()
 	if err := n.SnapshotConflict(); !errors.Is(err, errNothingPublished) {
@@ -129,9 +128,6 @@ func TestASnapshotSetIsCutAtAStartOfAllNodes(t *testing.T) {
 			t.Fatal("dark")
 		}
 	}
-	if service().Err() != nil {
-		t.Fatal(service().Err())
-	}
 	w.after(3)
 }
 
@@ -176,11 +172,12 @@ func TestACutWaitsForEachNodesStart(t *testing.T) {
 	}
 }
 
-// toldBusy: C's request for name got BUSY and no effect.
-func (w *startsWorld) toldBusy(name string) bool {
+// turnedAway: A did not take C's request for name, and C's client has no effect of it. That C is told to come again is in the daemon's tests.
+func (w *startsWorld) turnedAway(name string) bool {
 	w.t.Helper()
-	s, effect := w.toldC(w.asksOfC(name))
-	return !effect && s.Denied != nil && s.Denied.State == replyBusy
+	operation := w.asksOfC(name)
+	_, effect := w.toldC(operation)
+	return !effect && !w.closure().machine.InUse(operation)
 }
 
 // A barrier that outlived an install cuts nothing of the next one.

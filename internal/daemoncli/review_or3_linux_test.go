@@ -51,7 +51,7 @@ func rv3Rolls(l *snapshotLab, id byte, in ...int) *rolling {
 	l.stop()
 	limits := serveViewLimits
 	limits.Ledger = ledgerLimit
-	v, out, err := rollback.Check(t.Context(), input, nil, limits)
+	v, out, err := rollback.Check(t.Context(), input, set.controls(input), limits)
 	if err != nil {
 		t.Fatal("check: ", err)
 	}

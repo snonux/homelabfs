@@ -1,7 +1,7 @@
 package nextview
 
 // The view that a rollback begins with for a volume with transactions (docs/spec/Transactions/24-a-set-with-transactions.md): the files of
-// a start inside an authority, which every node had at the cut of the set.
+// a start inside an authority, which its pair had at the cut of the set.
 
 import (
 	"fmt"

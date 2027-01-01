@@ -181,7 +181,6 @@ func TestAVolumeWithTransactionsGoesBackToASet(t *testing.T) {
 	x.has(1, 2)
 	s.takes(0xd7)
 	s.moved("file 2", "moved 2")
-	x.floors()
 	s.takenOver()
 	s.x.firstRead(2)
 	s.x.x.at = 1
@@ -196,10 +195,10 @@ func TestAVolumeWithTransactionsGoesBackToASet(t *testing.T) {
 // More changes than a view holds, so the nodes agree on starts under the authority of the rollback, and then A is lost.
 func TestATakeoverFarBehindARollbackWithTransactions(t *testing.T) {
 	x, s := goneBack(t, 0x73)
+	s.makes(1, 2) // before a change nobody has a cut to read at
 	last := s.x.changes("file 1", 200)
 	delete(s.want, "file 1")
 	s.want[last] = true
-	x.floors()
 	s.takenOver()
 	s.x.firstRead(2)
 	s.x.x.at = 1
@@ -209,9 +208,10 @@ func TestATakeoverFarBehindARollbackWithTransactions(t *testing.T) {
 	s.takes(0xd9)
 }
 
-// A set is taken before the first change under the authority of a rollback, or behind the first write that its B makes: its names are those of the set before.
+// A set behind the one change under the authority of a rollback has the names of the set before, and that one.
 func TestASetRightBehindARollback(t *testing.T) {
 	_, s := goneBack(t, 0x75)
+	s.makes(1, 2)
 	s.takes(0xda)
 	on, _ := s.auth.Runs()
 	if !on || !record.RestoredAuthority(s.auth) {

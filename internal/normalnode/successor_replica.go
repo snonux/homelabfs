@@ -16,7 +16,6 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
-	"git.buetow.org/homelabfs/internal/recovery/takeover"
 )
 
 // ErrKeepsCopies: this launch came behind a takeover, and only keeps copies under this authority.

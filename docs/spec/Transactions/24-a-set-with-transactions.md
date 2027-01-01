@@ -13,8 +13,9 @@ One volume, as everywhere with these keys. The sets themselves are in [Snapshots
    (`CUT`) names the digest of that start where it names a checkpoint else. Its format did not change.
 
 2. **The cut** (`normalnode/run_snapshot.go`). The barrier closes the gate. No new transaction and no write is let in: a transaction gets `AuthorityUnavailable`, not claimed, so the same one can be
-   asked again behind the set. What was let in before goes through to its last slot. Then A makes a start at that slot, also if none is due, and the set waits until **all three** nodes have it
-   whole. A node that is away ends the set as `INCOMPLETE`, as it does without transactions. No transaction is open at such a start, so a set never holds half of one.
+   asked again behind the set. What was let in before goes through to its last slot. Then A makes a start at that slot, also if none is due, and the set waits until B has it too, and each other node
+   that has a session with A. *Decided:* a node that is away holds no set up, as it holds no checkpoint up; it only ends the set as `INCOMPLETE` once it was away for so long that no
+   start is made any more ([part 18](18-one-node-away.md), item 5). Who finds another digest than A ends the set. No transaction is open at such a start, so a set never holds half of one.
 
 3. **The trim** ([part 20](20-the-trim-in-a-daemon.md)) goes on behind a set. What a set is restored from is in its own ZFS snapshots, so nothing in the running volume waits for it. While the gate is closed
    no later start can be made, so nothing at the cut can go before the snapshots are there.
@@ -35,4 +36,4 @@ One volume, as everywhere with these keys. The sets themselves are in [Snapshots
 6. **A takeover beside a set** goes as without transactions: the next sequencer ends the set as `INCOMPLETE` before its first write, and then takes sets of its own.
 
 7. **What is still refused:** more than one volume; a set of a volume that began without transactions, to go on with them, and the other way round; a new disk (`disk-fill`) for a node of a volume that was rolled back
-   ([Takeover, part 24](../Takeover/24-a-new-disk.md)). A set with no change before it has no start and ends as `INCOMPLETE`.
+   ([Takeover, part 24](../Takeover/24-a-new-disk.md)). A set before the first change of an authority is refused, as without transactions: there is no cut to take.

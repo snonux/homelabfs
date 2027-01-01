@@ -86,7 +86,7 @@ func atTheCut(v *nextview.View, r restore.Result) (*nextview.View, restore.Resul
 const startsIn = "transactions/starts"
 
 // checkStart is Check for a set of an authority with transactions: the start that the record of the cut names, from any received control
-// directory. Each node had it, as the barrier waited for that.
+// directory. At least A and B had it, as the barrier waited for that.
 func checkStart(ctx context.Context, in restore.Input, controls map[record.UUID]keepstore.Backend, limits logicalview.Limits) (*nextview.View, restore.Result, error) {
 	none := restore.Result{}
 	l := limits.WithDefaults()
@@ -116,7 +116,7 @@ func checkStart(ctx context.Context, in restore.Input, controls map[record.UUID]
 		if err != nil {
 			return nil, none, err
 		}
-		if err := logicalview.CheckBaseline(limits, []storage.Snapshot{v.Inherited().Files}, nil); err != nil {
+		if err := logicalview.CheckBaseline(logicalview.Config{Authority: in.CheckpointInputs.Authority, NamelessEnd: v.Inherited().NamelessEnd, Limits: limits, Baseline: []storage.Snapshot{v.Inherited().Files}}); err != nil {
 			return nil, none, fmt.Errorf("rollback: the files of the set have no room in a view with these limits: %w", err)
 		}
 		return atTheCut(v, result)
