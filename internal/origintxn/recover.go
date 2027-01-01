@@ -154,7 +154,8 @@ type RecoverInput struct {
 	Lost []record.Hash
 	// LostPartners are the predecessors whose owner partner's disk never comes back, while their sequencer reported itself in the launch
 	// that they name and went on. The disk of every other admitted node is a whole one under one takeover, and the copy for B's node has
-	// what these disks have of B's journal. The caller vouches for all of that (lost_partner.go).
+	// what these disks have of B's journal. The caller vouches for all of that (lost_partner.go):
+	// no witness here names the launch that reported, so nothing here can see that the sequencer was started again.
 	LostPartners []record.Hash
 
 	skipped []record.NormalAuthority // the predecessors up to Start

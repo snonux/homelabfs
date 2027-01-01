@@ -1,8 +1,8 @@
 # Runbook 06: a takeover on the lab (T16)
 
-> **What:** the last step of `ad5` (T16): the guest of A dies or is cut off on a real host, a person approves, and B and C go on; the rows F01, F02, F04, R01 and R09 of the [test matrix](../../Integration-tests.md).
+> **What:** the last step of `ad5` (T16): the guest of A dies or is cut off on a real host, a person approves, and B and C go on; the rows F01, F02, F04, R01 and R09, and a part of F05, of the [test matrix](../../Integration-tests.md).
 > **When:** not yet: some things are missing. What to do today is section 1; the rest is the frame for the sheet that has to be written then; for an agent that has only this repository.
-> **Sections:** State: blocked; 1, what can be done today; 2, the order from nothing to a first takeover; 3, one takeover; 4, the rows; Limits and stop rules; The way back; Evidence and report.
+> **Sections:** State: blocked; 1, what can be done today; 2, the order from nothing to a first takeover; 3, one takeover; 4, the rows; 5, a new partner beside an A that runs; Limits and stop rules; The way back; Evidence and report.
 > This summary is not normative; the text below decides, and for the protocol the [specs](../../spec/Takeover/19-the-successor.md) decide.
 
 Read [01, before every run](01-before-every-run.md) first. It is not repeated here.
@@ -114,6 +114,26 @@ Begin with R01, then F01. F02 last: it can leave a guest that hangs.
 
 **How to pause a guest (F02) and how to end one hard (R01, R09) is not decided.** No rule here [allows a hard stop](../Native-suite.md#2-a-hard-node-loss-and-what-replaces-it) of a guest. Until a reviewed sheet decides it, R01 is done with the daemon alone
 (SIGKILL of our own process), and a clean stop of a guest is neither R01 nor R09. For the pause: a signal to its process is what the broker's host has to survive, and nobody has tried it there.
+
+## 5. A new partner beside an A that runs
+
+B is lost, A and C are well (a part of F05 and R03). The command goes to A, and A's guest and daemon run on ([Takeover part 23](../../spec/Takeover/23-a-new-partner.md)). Sections 1 and 2 hold as they are, with the same blocks. In VMs: `tools/cloud/rows.sh NewPartner`, and `NewPartnerTransactions` with `all_origin_transactions`.
+
+Do it on two volumes, one after the other: one with the keys of section 2, and one with `all_origin_transactions` in place of `all_origin_checkpoints` and `all_origin_retirement`, on all three nodes from the first start on ([the key](../../spec/Transactions/17-the-key.md)). On the second one also ask for transactions at A while B is lost:
+`homelabfs transaction --config FILE --volume UUID --number N rename /FROM /TO`, each from the name that the one before left. **An answer `unknown`, `pending`, or `refused` with `"claimed":false`: the same command with the same number again, never a new number.** Write down each number with its answer.
+
+| Step | Do | Must show |
+|---|---|---|
+| 1 | B's daemon ends by SIGKILL, with its clients in the middle of writes (a hard end of its guest is not decided, section 4) | With transactions all writing stops, also C's. Without them it stops only if a write of B's own was open |
+| 2 | At A: `takeover-plan` with B's node as `--lost-node` | No block. `OLDER_BUILD`: C needs the build of A, before anything else |
+| 3 | At A: `takeover-start --config FILE --volume UUID --lost-node B --authority HASH --owner-stays` | JSON with `attempt`. **From now on never start A's or C's daemon or guest again.** With A's launch the attempt is over, and then only B's disk opens the volume |
+| 4 | The approval and the broker, as steps 4 to 6 of section 3, with the status read at A. The target is **B's guest** | A status that says `WAITING(restart)` at A meanwhile is right, and no reason to start A: read its whole text |
+| 5 | Wait for `FINISHED` in the status of A | A's guest has the launch of before. C's clients go on without a new mount |
+| 6 | With transactions: each number again at A, with the same words | The same answer as in the list. One that was under way may say `aborted`, which is final |
+| 7 | B comes back as A does in section 3, with `takeover-base` from A or C, **and with the build of A and C**: an older one cannot read what the base has | B is no member of the pair; its copies fill |
+| 8 | Then the takeover of section 3, with A as the lost node and the command at B | Every confirmed write and every answer is there. With transactions ask each number again, now at C, which is the A of this authority |
+
+Stop and report if A or C ends between steps 3 and 5: [what is left then](../../spec/Takeover/23-a-new-partner.md#if-something-else-fails-meanwhile).
 
 ## Limits and stop rules
 

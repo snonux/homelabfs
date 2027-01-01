@@ -9,7 +9,8 @@ import (
 )
 
 // The disk of B never comes back, and A lives (docs/spec/Takeover/23-a-new-partner.md, "With transactions"; RecoverInput.LostPartners). A
-// sent B nothing of its own work that was not durable in A's journal first, and it alone selects and answers. So what B had in memory
+// sent B nothing of its own work that decides anything and was not durable in A's journal first (the data of a write may go ahead of its sync; without the
+// choice it decides nothing), and it alone selects and answers. So what B had in memory
 // was never more than A's journal has, and A, which reported itself, is the memory holder of all others and its own witness. What can be missing
 // is the end of B's own journal: a slot of B's is decided by its choice if any disk has that, has no effect if A never selected it, and waits
 // if A did.

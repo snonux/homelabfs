@@ -114,6 +114,7 @@ var ownerStaysWarning = `takeover-start --owner-stays: before it begins, know th
     present launch of A, and the volume then stays closed until the node of B is back with
     its disk: only a takeover at C with A as the lost node can finish then (with --cold if B was started
     again). Without the disk of B nothing can.
+    With all_origin_transactions a B that was started again needs the file of takeover-journals from A's disk too.
 ` + strings.Replace(takeoverPair, "the node of A too", "the node of B too", 1) + takeoverOwnerWarns
 
 var errTakeoverRefused = errors.New("the command is refused, and nothing was written")
