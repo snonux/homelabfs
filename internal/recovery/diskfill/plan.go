@@ -17,6 +17,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/normalnode"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/recovery/rollback"
@@ -55,6 +56,9 @@ type Plan struct {
 	Journals []Journal
 	Joins    []participant.Join
 	Launches []record.UUID // starts of the node that its disk does not know
+	later    cluster.Later // the same, if the node keeps them as a chain
+	// NoStarts: a disk is named for its starts, and this one has them all.
+	NoStarts bool
 	// Silent are starts of the node that no disk has a frame of under the authority of now. No grant names one.
 	Silent []record.UUID
 	// Sets are snapshot sets that A or B knows and this disk does not: its own snapshots of them are gone or were never made.
@@ -81,7 +85,7 @@ type Plan struct {
 
 // Empty is whether the disk has everything.
 func (p Plan) Empty() bool {
-	return !p.Begun && !p.untold && len(p.Files) == 0 && p.Promise == "" && len(p.Joins) == 0 && len(p.Launches) == 0 && !slices.ContainsFunc(p.Journals, func(j Journal) bool { return j.Ends > j.Has })
+	return !p.Begun && !p.untold && len(p.Files) == 0 && p.Promise == "" && len(p.Joins) == 0 && len(p.Launches) == 0 && len(p.later.Starts) == 0 && !slices.ContainsFunc(p.Journals, func(j Journal) bool { return j.Ends > j.Has })
 }
 
 // Plan reads all the disks whole and changes nothing. Its error says why the disk cannot be filled from them.
@@ -168,7 +172,7 @@ func (h *Held) Plan(ctx context.Context) (p Plan, err error) {
 // is gone. A new disk goes on all the same (docs/spec/Takeover/24-a-new-disk.md, "A disk that is lost within a takeover"), and the caller is told of them.
 // For an older one there can be a newer disk of this node, which would be the one to fill, so that is refused.
 func (h *Held) later() (open []record.UUID, untold bool, err error) {
-	mine, err := h.disks[0].attempts(h.hash)
+	mine, _, err := h.disks[0].attempts(h.hash)
 	if err != nil {
 		return nil, false, err
 	}
@@ -180,51 +184,104 @@ func (h *Held) later() (open []record.UUID, untold bool, err error) {
 	for _, id := range open {
 		mine = append(mine, id.String())
 	}
-	for i, d := range h.disks[1:] {
-		theirs, err := d.attempts(h.hash)
+	for _, d := range h.disks[1:3] {
+		theirs, _, err := d.attempts(h.hash)
 		if err != nil {
 			return nil, false, err
 		}
 		for _, a := range theirs {
 			switch {
 			case slices.Contains(mine, a):
-			case i < 2 && h.in.NewDisk:
+			case h.in.NewDisk:
 				id, err := fsapi.ParseUUID(a)
 				if err != nil {
 					return nil, false, refused("%s has an answer to the takeover %s: %w", d.name, a, err)
 				}
 				open, untold = append(open, id), true
-			case i < 2:
+			default:
 				return nil, false, refused("%s knows a takeover %s that this disk does not know. This node may have answered it on a newer disk. If there is one, fill that. "+
 					"If it is gone for good, give the node a new, empty one (--new-disk)", d.name, a)
-			default:
-				return nil, false, refused("%s knows a takeover or a promise %s that this disk does not know. So it is the one that this node ran on last: fill that one, and name this one by --own", d.name, a)
 			}
 		}
-		if i < 2 {
-			continue
-		}
-		promises, err := files(d.dir, promise.Directory)
+	}
+	for _, d := range h.ofThisNode() {
+		said, err := d.said(h.hash)
 		if err != nil {
-			return nil, false, refused("%s: %w", d.name, err)
+			return nil, false, err
 		}
-		for _, f := range promises {
-			if !here(filepath.Join(h.in.Control, f)) {
-				return nil, false, refused("%s has the promise %s, and this disk does not. So it is the one that this node ran on last: fill that one, and name this one by --own", d.name, f)
+		for _, f := range said {
+			if same, err := sameFile(filepath.Join(d.dir, f), filepath.Join(h.in.Control, f)); err != nil {
+				return nil, false, refused("%s: %w", d.name, err)
+			} else if same {
+				continue
 			}
+			if d.name == nameStarts {
+				return nil, false, refused("%s has %s, and this disk does not. What this node promised or answered to a takeover there can rest on its damaged journals, so it does not come back from an older disk. "+
+					"Do not leave --starts out because of this: without it nothing here would know of that word", d.name, f)
+			}
+			return nil, false, refused("%s has %s, a promise or an answer to a takeover, and this disk does not. So it is the one that this node ran on last: fill that one, and name this one by --own", d.name, f)
 		}
 	}
 	slices.SortFunc(open, func(x, y record.UUID) int { return bytes.Compare(x[:], y[:]) })
 	return slices.Compact(open), untold, nil
 }
 
-func here(name string) bool { _, err := os.Lstat(name); return err == nil }
+// ofThisNode are the other disks of the node itself.
+func (h *Held) ofThisNode() []disk {
+	out := slices.Clone(h.disks[3:])
+	if h.last != nil {
+		out = append(out, *h.last)
+	}
+	return out
+}
 
-// attempts lists the takeovers against the authority that a node answered.
-func (d disk) attempts(authority record.Hash) (out []string, err error) {
-	all, err := files(d.dir, participant.Directory)
+// said lists the files with what the node gave away to takeovers of the authority: its promises, its answers, and the reports that it sealed. Each is
+// written once. A takeover has several answers, so its name alone does not say how far the node went with it.
+func (d disk) said(authority record.Hash) ([]string, error) {
+	out, err := files(d.dir, promise.Directory)
 	if err != nil {
 		return nil, refused("%s: %w", d.name, err)
+	}
+	counts, others, err := d.attempts(authority)
+	if err != nil {
+		return nil, err
+	}
+	for _, top := range []string{participant.Directory, normalnode.ReportSealDirectory} {
+		all, err := files(d.dir, top)
+		if err != nil {
+			return nil, refused("%s: %w", d.name, err)
+		}
+		for _, f := range all {
+			if a := filepath.Base(filepath.Dir(f)); slices.Contains(counts, a) || !slices.Contains(others, a) {
+				out = append(out, f)
+			}
+		}
+	}
+	return slices.DeleteFunc(out, func(f string) bool {
+		// A counter is what the node read in etcd by itself, and it reads it again. Nobody was given anything.
+		return strings.HasSuffix(f, ".tmp") || strings.HasSuffix(f, promise.CounterSuffix)
+	}), nil
+}
+
+func sameFile(x, y string) (bool, error) {
+	a, err := os.ReadFile(x)
+	if err != nil {
+		return false, err
+	}
+	b, err := os.ReadFile(y)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return bytes.Equal(a, b), err
+}
+
+func here(name string) bool { _, err := os.Lstat(name); return err == nil }
+
+// attempts lists the takeovers against the authority that a node answered, and the others.
+func (d disk) attempts(authority record.Hash) (out, others []string, err error) {
+	all, err := files(d.dir, participant.Directory)
+	if err != nil {
+		return nil, nil, refused("%s: %w", d.name, err)
 	}
 	for _, f := range all {
 		if strings.HasSuffix(f, ".tmp") {
@@ -232,18 +289,20 @@ func (d disk) attempts(authority record.Hash) (out []string, err error) {
 		}
 		raw, err := os.ReadFile(filepath.Join(d.dir, f))
 		if err != nil {
-			return nil, refused("%s: %w", d.name, err)
+			return nil, nil, refused("%s: %w", d.name, err)
 		}
 		a, err := participant.DecodeAnswer(raw)
 		if err != nil {
-			return nil, refused("%s has an answer to a takeover that cannot be read, %s: %w", d.name, f, err)
+			return nil, nil, refused("%s has an answer to a takeover that cannot be read, %s: %w", d.name, f, err)
 		}
 		if slices.ContainsFunc(a.Results, func(r participant.Result) bool { return r.Predecessor == authority }) {
 			out = append(out, filepath.Base(filepath.Dir(f)))
+		} else {
+			others = append(others, filepath.Base(filepath.Dir(f)))
 		}
 	}
 	slices.Sort(out)
-	return slices.Compact(out), nil
+	return slices.Compact(out), others, nil
 }
 
 // files lists the files below dir/top, each from dir on. Without top there are none.
@@ -505,10 +564,13 @@ func (w *walk) named(ctx context.Context) (unseen []record.NormalRef, err error)
 	return unseen, nil
 }
 
+// all are the disks with that of --starts, whose journals nobody reads.
+func (h *Held) all() []disk { return append(slices.Clone(h.disks[:3]), h.ofThisNode()...) }
+
 // joins are the join records under the authority that this disk lacks.
 func (h *Held) joins() (out []participant.Join, err error) {
 	seen := map[record.Launch]participant.Join{}
-	for i, d := range h.disks {
+	for i, d := range h.all() {
 		all, err := h.joinsOf(d)
 		if err != nil {
 			return nil, refused("%s: %w", d.name, err)
@@ -565,7 +627,10 @@ func (h *Held) launches(ctx context.Context, w *walk, p *Plan) error {
 			return fmt.Errorf("%w: A granted a write to launch %s of this node (frame %d of its journal %s), and none of the disks has a journal of that launch", ErrMissing, id, ref.Sequence, ref.Stream.Journal)
 		}
 	}
-	for _, d := range h.disks {
+	for _, id := range h.marked {
+		known[id] = true
+	}
+	for _, d := range h.all() {
 		joins, err := h.joinsOf(d)
 		if err != nil {
 			return refused("%s: %w", d.name, err)
@@ -596,15 +661,64 @@ func (h *Held) launches(ctx context.Context, w *walk, p *Plan) error {
 	byBytes := func(x, y record.UUID) int { return bytes.Compare(x[:], y[:]) }
 	slices.SortFunc(p.Launches, byBytes)
 	slices.SortFunc(p.Silent, byBytes)
-	if len(p.Launches) == 0 {
-		return nil
-	}
-	if ordered, err := cluster.OrdersLaunches(ctx, h.disks[0].control); err != nil {
+	p.NoStarts = h.last != nil && len(p.Launches) == 0
+	ordered, err := cluster.OrdersLaunches(ctx, h.disks[0].control)
+	if err != nil {
 		return err
-	} else if ordered {
-		return refused("this node keeps its starts as a chain (--ordered), and the other disks know starts that this one lacks (%s)", p.Launches)
+	}
+	if ordered {
+		return h.chain(ctx, p)
+	}
+	for _, d := range h.ofThisNode() {
+		if other, err := cluster.OrdersLaunches(ctx, d.control); err != nil {
+			return err
+		} else if other {
+			return refused("%s keeps the starts of this node as a chain (--ordered), and this disk does not: it is from within the first start, and no start would go on here", d.name)
+		}
 	}
 	return nil
+}
+
+// chain finds the missing starts of a node that keeps them as a chain. Only another disk of the node knows their order, and only if its chain is the one
+// of this disk and goes on. Every start that anybody knows has to be there.
+func (h *Held) chain(ctx context.Context, p *Plan) error {
+	var reasons error
+	for _, d := range h.ofThisNode() {
+		later, err := cluster.LaterLaunches(ctx, h.disks[0].control, d.control, cluster.Identity{Cluster: h.in.Cluster, Node: h.in.Node})
+		if err != nil {
+			reasons = errors.Join(reasons, fmt.Errorf("%s: %w", d.name, err))
+			continue
+		}
+		lacks := slices.DeleteFunc(slices.Clone(p.Launches), func(id record.UUID) bool {
+			return slices.ContainsFunc(later.Starts, func(l cluster.Identity) bool { return l.Incarnation == id })
+		})
+		if len(lacks) > 0 {
+			reasons = errors.Join(reasons, fmt.Errorf("%s does not know the starts %s", d.name, lacks))
+			continue
+		}
+		p.later = later
+		return nil
+	}
+	if len(p.Launches) == 0 { // each start has its record. Has each its place, too?
+		l, err := cluster.LaterLaunches(ctx, h.disks[0].control, h.disks[0].control, cluster.Identity{Cluster: h.in.Cluster, Node: h.in.Node})
+		switch {
+		case err == nil && len(l.Starts) == 0:
+			return nil
+		case p.Begun:
+			return refused("the fill that was stopped began to bring the starts of another disk, and none that is named now has them all. Name it again, by --own or --starts. "+
+				"If it is gone, begin anew with the same older disk as it was before the fill%s", because(errors.Join(reasons, err)))
+		default:
+			return refused("the starts of this disk are no whole chain (--ordered), and no start goes on there. The last one was perhaps cut off. Take another older disk%s", because(errors.Join(reasons, err)))
+		}
+	}
+	return refused("this node keeps its starts as a chain (--ordered), and this disk lacks some that other disks know (%s). Name the disk that it ran on last by --own, or by --starts if its journals are damaged%s", p.Launches, because(reasons))
+}
+
+func because(err error) string {
+	if err == nil {
+		return ""
+	}
+	return ": " + err.Error()
 }
 
 func launchesOf(d disk) (out []record.UUID, err error) {

@@ -83,6 +83,7 @@ func TestWhatANewDiskDoesNotGet(t *testing.T) {
 		"frames are here":              {func(w *world, in *Input) { w.has("older", stream(nodeA), w.frames(stream(nodeA), 1, 1)...) }, "no new disk"},
 		"the journals are not mounted": {func(w *world, in *Input) { w.ok(os.Remove(filepath.Join(in.Control, journalName))) }, "mount its dataset"},
 		"with another disk of its own": {func(w *world, in *Input) { in.Own = []string{w.dirs["c"]} }, "without --new-disk"},
+		"with the damaged disk of it":  {func(w *world, in *Input) { in.Starts = w.dirs["c"] }, "takes no --starts"},
 		"an ordinary fill began": {func(w *world, in *Input) {
 			w.put("older", cluster.FillBegunName, []byte(`{"format":"homelabfs.disk-fill/1"}`))
 		}, "no new disk"},

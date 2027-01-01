@@ -40,6 +40,8 @@ type Input struct {
 	Node, Cluster record.UUID
 	A, B          string   // pictures of the disks of A and B from after the stop of Node
 	Own           []string // other disks of Node itself
+	// Starts is the one that Node ran on last, if its journals are damaged. Only its starts, and what it promised or answered, are read.
+	Starts string
 	// NewDisk: the disk of Node is gone, and Control is a new one, with its node.json and an empty normal-journal. It gets the files of the
 	// authority from the disk of A too.
 	NewDisk bool
@@ -74,7 +76,9 @@ type Held struct {
 	stopped   []*cluster.Stopped // of Node, and of its other disks
 	lock      io.Closer
 	disks     []disk           // the first is Input.Control
+	last      *disk            // Input.Starts, without its journals
 	floors    map[floor]uint64 // see earlier
+	marked    []record.UUID    // the same
 	brings    []string         // the files that a new disk gets from A's, by their paths there
 
 	step func(string) error // of a test: it runs behind each write
@@ -131,12 +135,19 @@ func Hold(ctx context.Context, in Input) (_ *Held, retErr error) {
 			return nil, err
 		}
 	}
+	if in.Starts != "" {
+		if err := h.openStarts(ctx, in.Starts); err != nil {
+			return nil, err
+		}
+	}
 	return h, h.differ()
 }
 
 const (
 	nameA = "the disk of A"
 	nameB = "the disk of B"
+
+	nameStarts = "the disk of --starts"
 )
 
 func ownName(i int) string {
@@ -160,6 +171,9 @@ func (h *Held) agree(ctx context.Context) error {
 		if i > 0 || !h.in.NewDisk || here(h.in.Authority) {
 			all = append(all, one{name: ownName(i), dir: dir})
 		}
+	}
+	if h.in.Starts != "" {
+		all = append(all, one{name: nameStarts, dir: h.in.Starts})
 	}
 	var now normalnode.AuthorityOnDisk
 	var says string
@@ -210,6 +224,9 @@ func (h *Held) mayBeOnANewDisk(base, name string) bool {
 
 // isNew refuses a disk on which this node ran: that one is filled as it is. Only an earlier fill of the new disk can have begun.
 func (h *Held) isNew() error {
+	if h.in.Starts != "" {
+		return refused("a new disk takes no --starts: that is for an older disk of this node, whose last one is damaged")
+	}
 	if len(h.in.Own) > 0 {
 		return refused("a new disk takes no other disk of this node by --own. If one is left, put that in the place of the last one and fill it, without --new-disk")
 	}
@@ -293,6 +310,19 @@ func (h *Held) open(ctx context.Context, name, dir string, node record.UUID) (er
 	return nil
 }
 
+// openStarts takes the disk of --starts, of which nothing in normal-journal counts.
+func (h *Held) openStarts(ctx context.Context, dir string) (err error) {
+	if err := h.hold(nameStarts, dir); err != nil {
+		return err
+	}
+	if here(filepath.Join(dir, cluster.FillBegunName)) {
+		return refused("%s: %w", nameStarts, cluster.ErrFilling)
+	}
+	h.last = &disk{name: nameStarts, dir: dir, node: h.in.Node}
+	h.last.control, err = vfs.NewOS(ctx, dir)
+	return err
+}
+
 // differ wants each disk to be another one, both its directories.
 func (h *Held) differ() error {
 	for i, d := range h.disks {
@@ -319,6 +349,9 @@ func (h *Held) Close() (err error) {
 	}
 	for _, d := range h.disks {
 		err = errors.Join(err, d.close())
+	}
+	if h.last != nil {
+		err = errors.Join(err, h.last.close())
 	}
 	for _, s := range h.stopped {
 		err = errors.Join(err, s.Close())

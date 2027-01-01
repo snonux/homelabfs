@@ -166,3 +166,40 @@ func TestTheDiskFromBeforeAMistakeIsFilled(t *testing.T) {
 	c.rises(2, 43)
 	l.comesBack(c)
 }
+
+// C's own journal ends in the middle of a frame that the others have whole, and C was started on it. An older disk takes its place. It learns of
+// that start from the damaged one, of which no journal is read, and comes back with every file.
+func TestTheDiskFromBeforeADamageIsFilled(t *testing.T) {
+	c, l, older := olderLab(t)
+	frames, err := filepath.Glob(filepath.Join(l.configs[2].ControlDir, "normal-journal/origin-v3/*/*/*/*/*/*/*/s*.hfsn"))
+	if err != nil || len(frames) < 20 {
+		t.Fatalf("%d frames, %v", len(frames), err)
+	}
+	for i, name := range frames[len(frames)-10:] { // the last ones of C are perhaps nowhere else
+		if i > 0 {
+			err = os.Remove(name)
+		} else if info, e := os.Stat(name); e != nil {
+			err = e
+		} else {
+			err = os.Truncate(name, info.Size()/2)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.rises(2, 42)
+	l.refusedFor(c, takeover.BlockDiscovery, "was cut off at frame")
+	started := launchOf(l.serves[2]).Incarnation.String()
+	c.goesDown(2)
+	damaged := l.configs[2].ControlDir
+	l.isOn(older)
+	if out, err := l.fills(l.diskOf(0), l.diskOf(1), "--own", damaged); !errors.Is(err, diskfill.ErrRefused) {
+		t.Fatalf("with the damaged disk as --own: %v: %s", err, out)
+	}
+	l.filled("--starts", damaged)
+	if _, err := os.Stat(filepath.Join(older, "incarnations", started+".json")); err != nil {
+		t.Error(err)
+	}
+	c.rises(2, 43)
+	l.comesBack(c)
+}
