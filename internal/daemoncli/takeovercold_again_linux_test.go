@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -93,9 +94,12 @@ func (l *coldAgain) goesOver(m int, more ...string) {
 	attempt, told := "", ""
 	l.p.await("the start of the attempt", func() bool {
 		r, _, err := l.give(m, "takeover-start", append(l.named2(), more...)...)
-		if now := fmt.Sprintf("%+v", r.Refused); err != nil && now != told {
+		if now := fmt.Sprintf("%+v, %v", r.Refused, err); err != nil && now != told {
 			l.t.Log(now)
 			told = now
+		}
+		if err != nil {
+			time.Sleep(50 * time.Millisecond) // each try is in the audit, which is not endless
 		}
 		attempt = r.Attempt
 		return err == nil

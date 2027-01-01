@@ -75,14 +75,19 @@ func (r *labRoute) toC(a record.NormalAuthority) (*carrierLink, error) {
 	if len(a.Admitted) != 3 || !slices.Equal(a.Admitted, a.Volumes[0].Replicas) {
 		return nil, ErrNotReady
 	}
-	s := r.c.carrier
-	var link *carrierLink
-	s.mu.Lock()
 	for _, node := range a.Admitted {
 		if node != a.Sequencer.Node && node != a.OwnerPartner.Node {
-			link = s.links[node]
+			return r.to(node)
 		}
 	}
+	return nil, ErrNotReady
+}
+
+// to returns A's READY session with node.
+func (r *labRoute) to(node record.UUID) (*carrierLink, error) {
+	s := r.c.carrier
+	s.mu.Lock()
+	link := s.links[node]
 	s.mu.Unlock()
 	if link == nil || !r.live(link) {
 		return nil, ErrNotReady

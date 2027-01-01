@@ -305,11 +305,13 @@ func (a *Attempt) keptAt(ctx context.Context, node record.UUID) ([]transition.Ev
 	if err != nil {
 		return nil, err
 	}
-	refs, err := way.Keep(ctx, s, it)
-	if err != nil {
+	// The frames first: the report names them, and if the disk of the reporter is lost in between, a report that is kept would name what nobody has any more
+	// (docs/spec/Takeover/24-a-new-disk.md, "A disk that is lost within a takeover").
+	if err := way.Bring(ctx, s, other, it); err != nil {
 		return nil, err
 	}
-	if err := way.Bring(ctx, s, other, it); err != nil {
+	refs, err := way.Keep(ctx, s, it)
+	if err != nil {
 		return nil, err
 	}
 	if a.survey.kept == nil {

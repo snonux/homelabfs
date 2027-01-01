@@ -45,12 +45,14 @@
 - [docs/design/Restart-after-kill.md](design/Restart-after-kill.md) (M): Design (mc5, off): the guest waits, gets no IO, after a kill of its daemon.
 - [docs/design/Core-client-io.md](design/Core-client-io.md) (M): Distributed client reads and writes, M1 plan, refusals and remaining work (9d5).
 - [docs/design/Lab-mount.md](design/Lab-mount.md) (M): A shared volume mounted by a kernel at A and C (9d5, off): key, caches, limits.
+- [docs/design/Lab-mount-without-C.md](design/Lab-mount-without-C.md) (S): B serves too; A goes on without C (9d5, off).
 - [docs/design/Core-client-ledger.md](design/Core-client-ledger.md) (S): 9d5 slice 6c3 (built, off): A's permanent ledger of operation IDs and objects, its cost, what the next authority takes over; links, largest write.
 - [docs/design/Core-client-release.md](design/Core-client-release.md) (M): 9d5 slice 6c2 (built, off): when A's memory role forgets a published slot, and what it still answers about it.
 - [docs/design/Core-client-retirement.md](design/Core-client-retirement.md) (M): Design (9d5, slice 6c): how A frees finished mutations: proof, late frames, ID ledger, checkpoints, limits, sub-slices.
 - [docs/design/Core-client-receipts.md](design/Core-client-receipts.md) (M): 9d5 slice 6c6 (off): how a volume gets past 460 mutations: the receipt floor, formats, bounds, cost; the space of files without a name (tg5).
 - [docs/design/Takeover-in-the-daemon.md](design/Takeover-in-the-daemon.md) (M): Design (ad5, partly built, off): a new sequencer after A is lost, in the real daemon: steps, crashes, safety, restarts.
 - [docs/design/Rollback-in-the-daemon.md](design/Rollback-in-the-daemon.md) (M): or3 (built, off): a volume goes back to a snapshot set.
+- [docs/design/Fourth-node.md](design/Fourth-node.md) (S): n15/nr3 (slice 1 built): a fourth node, and the order in which it is built.
 - [docs/design/Fill-an-older-disk.md](design/Fill-an-older-disk.md) (M): cb5 (built, off): a node back on an older disk, by `disk-fill`.
 - [docs/design/Torn-tail-repair.md](design/Torn-tail-repair.md) (M): 9c5 (built): when half a frame at the journal's end may be cut, by an offline operator command; conditions, proof, steps, tests.
 - [docs/design/Emergency-EW1b-plan.md](design/Emergency-EW1b-plan.md) (M): Plan for EW1b (e65): emergency wiring into the daemon, off by default; commits, rules, crash points, lab E02-E04 needs, open questions.

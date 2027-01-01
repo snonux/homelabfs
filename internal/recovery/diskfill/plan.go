@@ -81,6 +81,8 @@ type Plan struct {
 	A, B record.UUID
 	// Successor: a takeover made that. The node comes back by its start alone then.
 	Successor bool
+	// Unserved: the node is the partner of an authority that never served (never.go), and B is the third node.
+	Unserved bool
 }
 
 // Empty is whether the disk has everything.
@@ -96,7 +98,7 @@ func (h *Held) Plan(ctx context.Context) (p Plan, err error) {
 			p.Files = append(p.Files, filepath.Base(name))
 		}
 	}
-	p.A, p.B = h.authority.Sequencer.Node, h.authority.OwnerPartner.Node
+	p.A, p.B, p.Unserved = h.disks[1].node, h.disks[2].node, h.unserved
 	if _, err := os.Lstat(filepath.Join(h.in.Control, cluster.FillBegunName)); err == nil {
 		p.Begun = true
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -146,6 +148,11 @@ func (h *Held) Plan(ctx context.Context) (p Plan, err error) {
 		}
 		return p, refused("node %s has the manifest of a takeover that this node took part in (frame %d of its journal %s): that one came to its I2, and its recovery, frame %d of journal %s, is on none of these disks. Etcd may have its authority already. "+
 			"See docs/spec/Takeover/24-a-new-disk.md, A disk that is lost within a takeover", m.by.Stream.Origin, m.by.Sequence, m.by.Stream.Journal, m.ref.Sequence, m.ref.Stream.Journal)
+	}
+	if h.unserved {
+		if err := w.prepared(); err != nil {
+			return p, err
+		}
 	}
 	if p.Unseen, err = w.named(ctx); err != nil {
 		return p, err
@@ -335,6 +342,7 @@ type walk struct {
 	// manifests are the recoveries of the node that an attempt at its I2 names.
 	manifests []named
 	missing   uint64 // the bytes that the last read found missing
+	opened    bool   // the launch that the authority names for the sequencer has a frame (never.go)
 }
 
 func (w *walk) inOrder() (out []*Journal) {
@@ -495,6 +503,9 @@ func tooOld(f floor, had, ends uint64) error {
 func (w *walk) frame(f record.NamedFrame) error {
 	if k := f.Ref.Kind; k >= record.TxnSessionKind && k <= record.TxnCompleteKind {
 		return fmt.Errorf("frame %d is of a transaction, for which this is not built", f.Ref.Sequence)
+	}
+	if err := w.idle(f.Ref); err != nil {
+		return err
 	}
 	if f.Ref.Stream.Origin == w.h.in.Node && f.Ref.Creator.Node == w.h.in.Node {
 		w.wrote[f.Ref.Creator.Incarnation] = true

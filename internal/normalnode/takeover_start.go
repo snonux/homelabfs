@@ -141,7 +141,9 @@ type takeoverStart struct {
 	known record.Hash
 
 	filled    map[string][]record.UUID // cluster.FilledAttempts at the start, which no daemon changes
+	unserved  map[string]bool          // cluster.FilledUnserved, the same
 	filledErr error
+	opened    record.Hash // under this authority opensOwn has done its work; Node.installMu guards it
 
 	streams map[record.Hash][]record.TransitionPromise // what streamPromises read, by the authority
 	unread  unreadStreams                              // the last look of it that could not read all
@@ -162,7 +164,8 @@ type takeoverStart struct {
 	successors       *SuccessorFiles  // nil: noSuccessor says why
 	noSuccessor      error
 	space            SpaceSource      // of the control directory
-	besideSpace      SpaceSource      // of the directory of the authority file; both are only for a look at the disk
+	besideSpace      SpaceSource      // of the directory of the authority file
+	fenceSpace       SpaceSource      // of FenceOptions.Dir, nil without one; all three are only for a look at the disk
 	handed           *handedOver      // under reporting: what server was given, nil for nothing
 	serves           *successorServer // Node.SuccessorServer, guarded by mu; nil until somebody asks for one
 	server           SuccessorServer  // what V1 asks, guarded by mu: serves, but in a test
@@ -198,7 +201,13 @@ func (n *Node) startTakeover(ctx context.Context, controlDir string, clusterID r
 	n.services = append(n.services, root)
 	t := &takeoverStart{pause: o.Pause, barred: o.Barred, held: Held{Reason: HeldNoAuthority, Since: time.Now(), Floor: FloorUnknown}, etcd: map[record.UUID]etcdSays{}, started: time.Now(), root: root,
 		isEmergency: o.IsEmergency, emergencyChanged: o.EmergencyChanged, frontEnd: o.FrontEnd, space: root.Space, besideSpace: spaceBeside(authorityFile)}
+	if o.Fence != nil && o.Fence.Dir != "" {
+		t.fenceSpace = spaceOf(o.Fence.Dir)
+	}
 	t.filled, t.filledErr = cluster.FilledAttempts(controlDir)
+	if t.filledErr == nil {
+		t.unserved, t.filledErr = cluster.FilledUnserved(controlDir)
+	}
 	t.successors, t.noSuccessor = NewSuccessorFiles(authorityFile, n.lifetime.Identity().Node)
 	if t.pause <= 0 {
 		t.pause = startupPause

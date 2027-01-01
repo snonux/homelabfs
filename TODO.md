@@ -60,7 +60,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 - State: Started, large parts on `main`, off by default. Three daemons pass a restart, a rejoin with data and reads and writes in tests with real connections. With `all_origin_nfs_lab` three normal programs on one Linux machine serve the M1 test client in both directions, also after B stopped; three FreeBSD VMs do the same, so [the M1 plan](docs/design/Core-client-io.md#m1-for-one-disposable-volume) is done.
   A stock Linux kernel mounts the volume in VMs, and node C comes back with its data after a power cut under load, again and again, and ends the change that it had open, at whatever step ([Lab mount](docs/design/Lab-mount.md)). With retirement beside the mount the volume goes on after 63 or 255 changes, [for some thousands](docs/design/Lab-mount.md#a-volume-that-goes-on), also [with that return](docs/design/Lab-mount.md#on-a-volume-that-goes-on).
-- Next: a return of A or B, which needs `ad5`. Also open, from the audit (D1): **A takes no write of its own clients** (slice 3 of [the client path](docs/design/Core-client-io.md#remaining-slices)); the mount at A hands each call to C, so without C nobody writes at A. And B has no mount. Two guests [mount the volume](docs/design/Lab-mount.md#two-guests), each from its own address.
+- Next: a return of A or B, which needs `ad5`. From the audit (D1): A takes no write of its own clients, by choice. With `all_origin_nfs_lab_partner` (off) B has a mount too, and clients at A and B [go on without C](docs/design/Lab-mount-without-C.md); if C dies within a write, they wait for a new partner set. Two guests [mount the volume](docs/design/Lab-mount.md#two-guests), each from its own address.
 
 ### hb5: Resync: a node that fell behind starts from a snapshot and catches up
 
@@ -191,14 +191,14 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/n15.md) · needs `205`
 
 - State: **If B is lost, C becomes the partner of the A that runs** (`takeover-start --owner-stays`, [Takeover part 23](docs/spec/Takeover/23-a-new-partner.md), off by default, 2026-12-31; with transactions on the volume too since 2027-01-01), by the steps of a takeover and with its pause. That is all that three nodes need. A move to a fourth node is not wired: A can stop its new grants and answer `I6` (`Replication.Quiesce`), and nobody asks it. The conditions are in the last table of [Takeover part 17](docs/spec/Takeover/17-moving-a-replica.md#conditions-for-n15); N1, N2, N7 and N8 are kept, the last three in the library.
-- Next: The move to a fourth node, with `nr3`: N3 to N6 and N9, and the [places that know three nodes only](docs/spec/Takeover/17-moving-a-replica.md#where-the-code-knows-three-nodes-only). Judged 2027-01-01: weeks of work, not before 2027-01-05. A dead node does not need it.
+- Next: A fourth node, in the [slices of its design page](docs/design/Fourth-node.md), with `nr3`: slice 1 is built (`authority-first --d`, 2027-01-01), next is slice 2. Behind them N3 to N6 and N9, and the [places that know three nodes only](docs/spec/Takeover/17-moving-a-replica.md#where-the-code-knows-three-nodes-only). Judged 2027-01-01: weeks of work, not before 2027-01-05. A dead node does not need it.
 
 ### nr3: Admit a new node and change a replica set
 
 [notes](docs/todo-notes/nr3.md) · needs `n15`
 
 - State: Specified and modelled ([part 3](docs/spec/Takeover/03-fr3-promotion-and-admission.md#joint-node-and-replica-set-admission-nr3), and [part 17](docs/spec/Takeover/17-moving-a-replica.md) beside the rules of a takeover). An unwired controller and its simulations exist (`internal/recovery/placement`); no daemon calls them. **A dead disk is replaced without them** (2027-01-01, off by default): the node keeps its ID and comes back on a new, empty disk, by `takeover-base --new-disk` or `disk-fill --new-disk` ([part 24](docs/spec/Takeover/24-a-new-disk.md)).
-- Next: A fourth node with an ID of its own: conditions N1 to N9 of part 17, with `n15`. Smaller, of part 24: C that loses its disk in the middle of `S2` while B still lacks frames of it, or in the last steps of a takeover, from `I2` to just behind `V1` (the volume stays closed; at every other step it is repaired), the third node on a volume with transactions, and a new guest or host, which needs a new store of the broker. N2, N7 and N8 are kept in the unwired code since 2026-12-27; the table there says what the wiring still owes them.
+- Next: A fourth node with an ID of its own, by the [slices](docs/design/Fourth-node.md) (1 is built), with `n15`; conditions N1 to N9 of part 17. Smaller, of part 24: the third node on a volume with transactions, and a new guest or host, which needs a new store of the broker. N2, N7 and N8 are kept in the unwired code since 2026-12-27; the table there says what the wiring still owes them.
 
 ### o15: Security: event log, recovery level for admins, tests SEC01, 03, 09, 10
 
@@ -228,7 +228,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 - State: The barrier is built (`9b5`, `cb5`), and the check of a set (nothing calls it). The rollback is built and reviewed, off by default (R1 to R6 of [the design](docs/design/Rollback-in-the-daemon.md)): with `all_origin_restored` three new daemons begin with the files of a set, by `rollback-check`, `-state`, `-plan`, `-approve`, `-run`, `-shut`, `-retire` and `-install`. Shown in three VMs with real ZFS and a Linux client, also behind an older etcd ([seen](docs/design/Rollback-in-the-daemon.md#seen-in-vms)).
 - Also: `snapshot pack`, `seal` and `key` [make a set to keep](docs/spec/Backup-policy/06-pack-and-seal.md) out of a held one, and the rollback takes it.
-- Next: Nothing that is ready. A set with transactions is refused. `8r3` is only a check.
+- Next: Nothing that is ready. A set with transactions is refused. `8r3` is only a check. Small, and with a review of its own: a rollback when the disk of the partner is gone and no takeover is possible (`nr3`, last note), and `rollback-state` at a node with a new disk, which can refuse for the name in an old promise ([part 24](docs/spec/Takeover/24-a-new-disk.md#what-it-does-not-cover)).
 
 ### nv3: Snapshot, restore and recovery bundle for the canary
 

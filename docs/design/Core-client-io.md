@@ -544,7 +544,7 @@ A orders, retains and publishes. C admits calls for both endpoints and commits t
 
 ## Remaining slices
 
-Beyond M1, slice 3 needs A's loopback and B's memory role, slice 4 needs barrier retirement and recovery, slice 5 needs mounted handles and references, and slice 7 needs FUSE with G-08. Slice 2b covers READDIR with kind and revision, UNLINK, RMDIR and RENAME.
+Beyond M1, slice 3 (A as an origin; not built, as [B can take the calls of A's clients](Lab-mount-without-C.md)) needs A's loopback and B's memory role, slice 4 needs barrier retirement and recovery, slice 5 needs mounted handles and references, and slice 7 needs FUSE with G-08. Slice 2b covers READDIR with kind and revision, UNLINK, RMDIR and RENAME.
 
 1. *Serving data after restart* still needs 6c, then `ad5` with 6e.
    **For 6c:** `internal/logicalview/store.go`, `Store.Retire`, keeps every ID and object for good (6c3); and `internal/daemoncli/clientio.go`, `clientTrust`, refuses `BackingInstalled`, `BackingDurable` and `Retirement`, which a retirement needs in that order.

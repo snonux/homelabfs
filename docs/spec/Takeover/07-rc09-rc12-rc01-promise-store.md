@@ -292,7 +292,8 @@ or gated: a volume that was never written has no takeover, and a person decides.
 
 Nobody may read the field as the proof of a stop or a close, or as the end of the
 selected cut: only the survey finds that. The sender's certificate can be older than
-another node's. So the bytes are built once and stored before they are sent
+another node's. A survey takes no end of a journal from it, [also not from the first
+frame](24-a-new-disk.md#a-disk-that-is-lost-within-a-takeover) that stands there under a successor if the sender has no certificate. So the bytes are built once and stored before they are sent
 ([bytes first](08-rc01-close-and-notes.md#t2-bytes-first)).
 
 *Before:* the 3.0 codec demanded at least one entry; RC02

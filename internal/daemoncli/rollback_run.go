@@ -234,7 +234,7 @@ func waitingLaunch(ctx context.Context, c Config, o rollback.Order) (record.Laun
 	case a.RecoveryGeneration.String() != c.AllOriginPromiseGeneration || len(a.Volumes) != 1 || a.Volumes[0].Volume.String() != c.VolumeID:
 		return record.Launch{}, fmt.Errorf("%w: the order is for generation %s, and the configuration for %s and volume %s", fsapi.Stale, a.RecoveryGeneration, c.AllOriginPromiseGeneration, c.VolumeID)
 	}
-	m, err := firstRegistry(ctx, c)
+	m, err := firstRegistry(ctx, c, 3)
 	if err != nil {
 		return record.Launch{}, err
 	}

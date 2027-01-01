@@ -96,7 +96,7 @@ func TestWhatTheFenceKeysName(t *testing.T) {
 	s := &replicationServe{log: slog.New(slog.DiscardHandler)}
 	c, _ := place()
 	f, err := s.openTakeoverFence(t.Context(), c)
-	if err != nil || f.broker == nil || f.orders == nil || f.options().Guest != rig.Guest(node).Target || string(f.options().Allowlist) != string(rig.Allowlist) {
+	if err != nil || f.broker == nil || f.orders == nil || f.options().Dir != c.AllOriginTakeoverFenceDir || f.options().Guest != rig.Guest(node).Target || string(f.options().Allowlist) != string(rig.Allowlist) {
 		t.Fatalf("%+v, %v", f, err)
 	}
 	if got := debug.SetMemoryLimit(-1); got > 1<<50 || got < 256<<20 {
