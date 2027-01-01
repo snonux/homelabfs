@@ -104,8 +104,8 @@ func checkW1Keys(c Config, statusOnly bool) error {
 		return fmt.Errorf("all_origin_checkpoints requires all_origin_client_io")
 	case c.AllOriginRetirement && !c.AllOriginCheckpoints:
 		return fmt.Errorf("all_origin_retirement requires all_origin_checkpoints")
-	case c.AllOriginNamelessEnd && !c.AllOriginRetirement:
-		return fmt.Errorf("all_origin_nameless_end requires all_origin_retirement")
+	case c.AllOriginNamelessEnd && !c.AllOriginRetirement && !c.AllOriginTransactions: // either brings the permanent ledger
+		return fmt.Errorf("all_origin_nameless_end requires all_origin_retirement or all_origin_transactions")
 	case c.AllOriginPromiseGeneration != "" && !c.AllOriginPromises:
 		return fmt.Errorf("all_origin_promise_generation requires all_origin_promises")
 	case etcd && !c.AllOriginPromises:

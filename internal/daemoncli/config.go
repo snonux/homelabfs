@@ -168,7 +168,7 @@ type Config struct {
 	AllOriginRetirement bool `json:"all_origin_retirement,omitempty"`
 	// AllOriginNamelessEnd lets a file end with its last name in A's view, in the slot that
 	// takes it, and a removed name leave no trace (tg5; docs/spec/Configuration.md); needs
-	// AllOriginRetirement. It is fixed when the volume begins. Absent, both stay.
+	// AllOriginRetirement or AllOriginTransactions. It is fixed when the volume begins. Absent, both stay.
 	AllOriginNamelessEnd bool `json:"all_origin_nameless_end,omitempty"`
 	// AllOriginReplicationInterface names the interface that the replication has to go by, that of
 	// WireGuard: no connection by another way, and an open one ends when its way changes (pr3,
