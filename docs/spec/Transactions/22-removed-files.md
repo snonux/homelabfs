@@ -38,4 +38,5 @@ Status: 2027-01-01. Built, off by default. *Decided under the owner's delegation
    (`TestTransactionsGiveBackTheRoomOfRemovedFiles`); the same over a takeover, with old answers as before (`TestATakeoverKeepsTheRoomOfRemovedFiles`); a mount at C that goes on over a takeover
    (`TestAMountWithTransactionsGoesOnOverATakeover`, the way "deaf"); an authority made by `authority-first` with both keys (`TestThreeTakeoverDaemonsWithTransactionsForm`). With simulated disks: power cuts at random places
    against a history without any (`TestNamelessTransactionRandomCrashSchedules`), and by the reviewer random clients, transactions, starts and takeovers, where each replay has the files of the live view (`review_nameless_txn_*_test.go`).
-   Not run yet: three VMs, and with `-race`.
+   In three VMs on 2027-01-01: `TestLabTakeoverMountTransactionsThreeVMs` with both keys passes, over a takeover of 10.6 min (emulated). The client did 13 rounds, so this shows that the
+   keys go together under a real client, and not yet that it goes on where the volume was full before. Not run yet: with `-race`.
