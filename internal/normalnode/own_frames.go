@@ -6,7 +6,8 @@ package normalnode
 // and the releases of trims between them, and the first frame if a takeover or the receiver opened the journal. So
 //   - right before each DURABLE, on the same connection, A gets every receiver checkpoint
 //     that it did not get yet, as the PROGRESS that a push would send later, and every release
-//     likewise. A release as PROGRESS says nothing of a copy: it is only kept (takeProgress);
+//     likewise, and the opening if the receiver wrote it here: the session may be older than that, and its manifest
+//     names none then. Both say nothing of a copy as PROGRESS: they are only kept (takeProgress);
 //   - this node's manifest names the first frame of its journal, with its hash. An opening is
 //     the same for everybody, so A builds it and takes it only if the hash fits.
 
@@ -19,11 +20,11 @@ import (
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
-// keptOwn is how many receiver checkpoints and releases of its own a node keeps to send them. They all may
+// keptOwn is how many receiver checkpoints, releases and openings of its own a node keeps to send them. They all may
 // go in one burst, beside a push, and the inbox of the peer must have room for both (maxInbox).
 const keptOwn = 64
 
-// releaseTries is in how many sessions one launch gets the same release. A build that does not know a release as PROGRESS
+// releaseTries is in how many sessions one launch gets the same release or opening. A build that does not know it as PROGRESS
 // ends the session over it, and would never come to the delivery that brings it.
 const releaseTries = 5
 
@@ -36,7 +37,7 @@ type sentFrame struct {
 type ownJournals struct {
 	mu          sync.Mutex
 	first       map[record.OriginStream]record.NormalRef
-	checkpoints []sentFrame // and releases, those that not every replica has, in order, keptOwn at most
+	checkpoints []sentFrame // and releases and the opening, those that not every replica has, in order, keptOwn at most
 }
 
 // begins takes a frame that is synced, as it is what a manifest may name: the creator's word
@@ -57,7 +58,7 @@ func (o *ownJournals) begins(ref record.NormalRef) {
 // oldest goes: A has it, or gets it with a delivery.
 func (o *ownJournals) wrote(ref record.NormalRef, frame []byte) {
 	o.begins(ref)
-	if ref.Kind != record.NormalFrontierKind && ref.Kind != record.NormalSourceReleaseKind {
+	if ref.Kind != record.NormalFrontierKind && !onlyKept(ref.Kind) {
 		return
 	}
 	o.mu.Lock()
@@ -68,14 +69,15 @@ func (o *ownJournals) wrote(ref record.NormalRef, frame []byte) {
 	o.checkpoints = append(o.checkpoints, sentFrame{ref, slices.Clone(frame)})
 }
 
-// isReleaseOf says whether frame is a release that from wrote into a journal of its own.
-func isReleaseOf(from record.Launch, frame []byte) bool {
-	r, err := record.DecodeNormal(frame)
-	if err != nil || r.Creator != from || r.Stream.Origin != from.Node {
-		return false
-	}
-	_, ok := r.Payload.(record.SourceRelease)
-	return ok
+// onlyKept are the kinds that go as PROGRESS only to fill a copy. They confirm nothing.
+func onlyKept(k uint16) bool {
+	return k == record.NormalSourceReleaseKind || k == record.NormalOpen
+}
+
+// isOnlyKept says whether frame is one of those, and from wrote it into a journal of its own.
+func isOnlyKept(from record.Launch, frame []byte) bool {
+	ref, err := record.NormalReference(frame)
+	return err == nil && ref.Creator == from && ref.Stream.Origin == from.Node && onlyKept(ref.Kind)
 }
 
 // drop lets go of what every replica has of s, and of other journals.
@@ -132,7 +134,7 @@ type told struct {
 	upTo    uint64                         // the last checkpoint in stream that was sent
 	latest  map[record.OriginStream]uint64 // on session: the last one of each copy
 	durable bool                           // on session: a DURABLE went out
-	tries   map[uint64]int                 // in stream: the releases that were sent, and how often
+	tries   map[uint64]int                 // in stream: the releases and the opening that were sent, and how often
 }
 
 func (t *catchUpTransport) toldTo(node record.UUID) *told {
@@ -197,7 +199,7 @@ func (d *told) writes(s record.OriginStream) {
 	}
 }
 
-// triesRelease counts one more try to send the release at this place, if there is one left.
+// triesRelease counts one more try to send the release or opening at this place, if there is one left.
 func (d *told) triesRelease(at uint64) bool {
 	if d.tries[at] >= releaseTries {
 		return false
@@ -209,7 +211,7 @@ func (d *told) triesRelease(at uint64) bool {
 	return true
 }
 
-// sendOwn sends the receiver checkpoints and releases that l's peer did not get, in order, each once on a
+// sendOwn sends the receiver checkpoints, releases and the opening that l's peer did not get, in order, each once on a
 // session: the same one twice would ask for a new start. It needs d.mu.
 func (t *catchUpTransport) sendOwn(ctx context.Context, l carrierLink, d *told) error {
 	d.on(l)
@@ -225,7 +227,7 @@ func (t *catchUpTransport) sendOwn(ctx context.Context, l carrierLink, d *told) 
 		if err != nil {
 			return err
 		}
-		if f.ref.Kind == record.NormalSourceReleaseKind && !d.triesRelease(f.ref.Sequence) {
+		if onlyKept(f.ref.Kind) && !d.triesRelease(f.ref.Sequence) {
 			continue
 		}
 		if err := t.carrier.send(ctx, l, transport.Progress, transport.Control, f.frame); err != nil {

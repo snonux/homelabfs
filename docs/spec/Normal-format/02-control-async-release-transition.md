@@ -101,8 +101,8 @@ tag 11 `FormationVote` after them, bb5 tags 12 and 13, 9d5 tags 14â€“17; tags 1â
   sender's own journal (`Through` 1), if this launch wrote it. Older nodes ignore it.
   A node that names its own takes a `NormalFrontier` as PROGRESS that is older than one it has,
   and the `NormalBarrier` of a barrier whose session ended, on a later one before its `Cancel`.
-  Since 2027-01-01 the writer's own `SourceRelease` goes as PROGRESS too. It confirms nothing; the peer only keeps it to fill
-  its copy. A build before that ends the session over it, so one launch gets the same one in at most five sessions.
+  Since 2027-01-01 the writer's own `SourceRelease` and `OriginOpen` go as PROGRESS too. They confirm nothing; the peer only keeps them to fill
+  its copy. A build before that ends the session over one, so one launch gets the same one in at most five sessions.
 - `SessionReady`: `Local` differs from `Peer`. `CheckSessionReady(ready, local,
   peer)` checks the "valid only when" rule against the exact manifest frames:
   both hashes, the same authority, closure and session in opposite directions,

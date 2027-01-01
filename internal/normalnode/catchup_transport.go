@@ -99,7 +99,7 @@ func newCatchUpTransport(carrier *SessionCarrier, dialer BulkDialer, ingest inge
 		told: map[record.UUID]*told{}, pushed: map[record.UUID]*pushedSession{}, last: map[record.UUID]record.OriginStream{}, served: map[record.UUID]*bulkReader{}, takes: map[record.UUID]record.Launch{}, out: map[record.UUID]*bulkPeer{}, dials: map[record.UUID]chan struct{}{}}
 	t.ctx, t.cancel = context.WithCancel(context.Background())
 	take := takeProgress(func(from record.Launch, session record.UUID, frame []byte) error {
-		if !isReleaseOf(from, frame) { // which confirms nothing
+		if !isOnlyKept(from, frame) { // which confirms nothing
 			if err := t.table.take(from, session, frame); err != nil {
 				return err
 			}

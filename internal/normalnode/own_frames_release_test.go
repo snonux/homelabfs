@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/replication/receiver"
 )
 
 // The release of a trim stands between the frames of the writes like a receiver checkpoint. Until 2027-01-01 only a delivery brought it, so a node that
@@ -112,7 +113,7 @@ func TestWhatPassesForARelease(t *testing.T) {
 		"a checkpoint":                {b, p.cks[0].Frame, false},
 		"a release that is cut short": {b, release[:len(release)-1], false},
 	} {
-		if got := isReleaseOf(x.from, x.frame); got != x.want {
+		if got := isOnlyKept(x.from, x.frame); got != x.want {
 			t.Errorf("%s: %v", what, got)
 		}
 	}
@@ -140,5 +141,50 @@ func TestAGapOverARelease(t *testing.T) {
 	w.hears(release)
 	if err := w.fill(w.covered()); err != nil || w.end() != w.covered().Through {
 		t.Fatalf("%v, the copy ends at %d of %d", err, w.end(), w.covered().Through)
+	}
+}
+
+// The receiver of B opens B's journal within a running session, as on a new volume. No manifest names frame 1 then, so it goes before the DURABLE too.
+func TestAnOpeningBehindTheSessionGoesBeforeADurable(t *testing.T) {
+	p := newTellingPair(t, 9114, 0)
+	s, b := p.stream(roleB, "own"), p.w.nodes[roleB].launch
+	raw, err := record.EncodeNormal(receiver.OpeningOf(s, b, catchUpLimits))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, err := record.NormalReference(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.tr[roleB].own.wrote(ref, raw)
+	p.write(2)
+	if _, named := p.carriers[roleC].begins(b.Node); named {
+		t.Fatal("the manifest names it")
+	}
+	p.tr[roleB].tellBefore(t.Context(), p.link())
+	p.keeps(1, 2, 3)
+}
+
+// Releases among checkpoints, one of them with no try left: each checkpoint comes once, pushes between them or not, and none asks for a new start.
+func TestReleasesAmongCheckpoints(t *testing.T) {
+	p := newTellingPair(t, 9115, 2)
+	b := p.tr[roleB]
+	p.releases(4)
+	p.cks = append(p.cks, p.cks[1]) // its place
+	p.write(1)
+	d := b.toldTo(p.w.nodes[roleC].launch.Node)
+	d.on(p.link())
+	d.writes(p.stream(roleB, "own"))
+	d.tries = map[uint64]int{4: releaseTries}
+	for range 3 {
+		b.tellBefore(t.Context(), p.link())
+		b.push(t.Context(), p.cks[len(p.cks)-1:])
+	}
+	p.keeps(2, 3, 5)
+	table := p.tr[roleC].table
+	table.mu.Lock()
+	defer table.mu.Unlock()
+	if e := table.latest[p.w.nodes[roleB].launch][p.stream(roleC, "c")]; e.restart != 0 || e.sequence != 5 {
+		t.Fatalf("%+v", e)
 	}
 }

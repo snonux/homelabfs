@@ -370,7 +370,7 @@ func TestTrimEachKind(t *testing.T) {
 				w.svc[roleB].step(t.Context())
 				time.Sleep(time.Millisecond)
 			}
-			if !slices.ContainsFunc(w.svc[roleB].journals.frames.kept(), func(f sentFrame) bool { return isReleaseOf(w.svc[roleB].self, f.frame) }) {
+			if !slices.ContainsFunc(w.svc[roleB].journals.frames.kept(), func(f sentFrame) bool { return isOnlyKept(w.svc[roleB].self, f.frame) }) {
 				t.Error("the release is not among what goes before a DURABLE (own_frames.go)")
 			}
 			if anchors, frames, _ := w.layout(s); anchors != 0 || frames < before {
