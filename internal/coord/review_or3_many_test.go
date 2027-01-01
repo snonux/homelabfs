@@ -73,3 +73,22 @@ func TestReviewManyATakeoverHasNoMoreThanBefore(t *testing.T) {
 		}
 	}
 }
+
+// A plan that begins again behind 32 others reads the attempts of all of them at once, each with every authority that it ended.
+func TestReviewManyBeginsAgainBehindLargeOnes(t *testing.T) {
+	f := startEtcd(t).fixture(t)
+	registered(t, f)
+	var earlier []byte
+	for n := range byte(MaxClosureMembers + 1) {
+		q := planned(t, f, 41+n, 101+n, earlier...)
+		q.History.Configuration[1] = 7 // planned has n+100, which a byte does not hold here
+		for i := 0; len(q.Predecessors) < MaxRolledBack; i++ {
+			q.Predecessors = append(q.Predecessors, fmt.Sprintf("%064x", i+1))
+		}
+		slices.Sort(q.Predecessors)
+		if _, err := f.both.BeginRollback(t.Context(), q); err != nil {
+			t.Fatalf("behind %d others: %v", n, err)
+		}
+		earlier = append(earlier, 41+n)
+	}
+}

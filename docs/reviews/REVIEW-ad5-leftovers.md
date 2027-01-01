@@ -132,3 +132,17 @@ and the author's tests, which I did not repeat.
 **Cured by the author:** all five. 9: the client sends up to 1 MiB + 256 KiB. 10: a rollback ends up to 1,599 authorities, more than the 1,537 that three disks can
 have with only the first one in common, and the build compares that; so no warning is needed. 11: a paper takes 256 MiB. 12: each look opens the store of a
 generation once. 13: corrected, and the design says that the three new daemons need the new build before `L2`.
+
+**Second look** at b053c2c3c. **PASS.** All five are cured, and the three red tests are green. One new finding, which can wait:
+
+| # | Severity | Finding | Due | Cure |
+| --- | --- | --- | --- | --- |
+| 14 | Low | **A rollback that begins again behind 20 others can be refused.** The plan and `L2` read the attempts of all superseded ones in one reply, and 32 are allowed. With 1,599 predecessors in each, 20 came to 2,181,004 bytes of 2,097,152 (`MaxCallRecvMsgSize`). It says `ErrUnavailable`, and the volume is held by the last of them. `TestReviewManyBeginsAgainBehindLargeOnes`, a real etcd: red | with the next change here | Let the client receive 8 MiB. With that the test is green |
+
+- **`L7` fits:** 1,600 hashes are 107 KB. With a policy of 1 MiB that leaves some 45 KB of the new limit, and etcd's own is higher.
+- **One store for several calls** does what fresh ones did. The same generation again finds its retirement and writes nothing. Each generation has its own store, and no store needs to
+  see what another wrote. A failed write poisons the store, but the loop ends at it, and the next call opens anew. The look behind the loop opens anew too, so it still reads the
+  disk. `TestReviewManyRetiresTwoGenerations` ends it behind each write, with two generations in turn: green.
+- **767 predecessors** with 64 promises are retired in 0.14 s. The bounds and the texts agree with each other.
+
+Ran: `TestReviewMany*` in the three packages and three older tests of `olddir`. Not checked: as above.

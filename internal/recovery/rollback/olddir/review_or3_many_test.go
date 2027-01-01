@@ -97,3 +97,72 @@ func promised(t *testing.T, d Dir, a record.NormalAuthority, hash record.Hash, n
 		}
 	}
 }
+
+// Predecessors of two generations, one after the other, and an end behind each write: the next call goes on and gives the same answer.
+func TestReviewManyRetiresTwoGenerations(t *testing.T) {
+	var want rollback.Answer
+	for end := 0; ; end++ {
+		d := small(t)
+		o := order(t, d, 40)
+		s, err := rollback.DecodeStart(o.Start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loss, err := record.DecodeNormal(s.Loss)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := loss.Payload.(record.NormalLossRecovery)
+		p.Predecessors, s.Predecessors = nil, nil
+		for i, generation := range []byte{3, 9, 3, 9} {
+			a, _, _ := authority(t, generation)
+			if i > 1 {
+				a.FenceLineage = []record.Hash{{0xee}}
+			}
+			raw, err := record.EncodeNormalAuthority(a)
+			h, bad := record.NormalAuthorityHash(a)
+			if err := errors.Join(err, bad); err != nil {
+				t.Fatal(err)
+			}
+			s.Predecessors, p.Predecessors = append(s.Predecessors, raw), append(p.Predecessors, h)
+		}
+		slices.SortFunc(p.Predecessors, func(a, b record.Hash) int { return slices.Compare(a[:], b[:]) })
+		loss.Payload = p
+		if s.Loss, err = record.EncodeNormal(loss); err != nil {
+			t.Fatal(err)
+		}
+		if o.Start, err = s.Encode(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := do(t, d, o, nil); err != nil {
+			t.Fatal(err)
+		}
+		o.Step = rollback.StepRetire
+		n := 0
+		a, err := do(t, d, o, func(string) error {
+			if n++; n == end {
+				return errCrash
+			}
+			return nil
+		})
+		if errors.Is(err, errCrash) {
+			a, err = do(t, d, o, nil)
+		}
+		if end == 0 {
+			want = a
+		}
+		want.Order, a.Order = record.Hash{}, record.Hash{} // each directory has its own launch, so its own order
+		if err != nil || a != want || a.What == (record.Hash{}) {
+			t.Fatalf("end %d: %+v, want %+v: %v", end, a, want, err)
+		}
+		if got, err := state(t, d); err != nil || len(got.Shut) == 0 {
+			t.Fatalf("end %d: %+v, %v", end, got.Shut, err)
+		}
+		if n < end {
+			if end != 8 { // the kept record: 3, and the loop says 4 times that a volume is retired
+				t.Errorf("%d writes were cut", end-1)
+			}
+			return
+		}
+	}
+}
