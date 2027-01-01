@@ -25,16 +25,18 @@ func labRetireOptions() serveOptions {
 	return opts
 }
 
-// untilRoom repeats a call as a kernel does that is told to come again later.
+// untilRoom repeats a call as a kernel does that is told to come again later. Beside transactions, which have no producer of checkpoints, a full
+// view may also say with -race that there is no room (comesAgain).
 func (x *labMounts) untilRoom(what string, call func() uint32) (later int) {
 	x.t.Helper()
-	for end := time.Now().Add(2 * time.Minute); ; later++ {
+	for end := time.Now().Add(max(x.limit, 2*time.Minute)); ; later++ {
 		st := call()
 		if st == 0 {
 			return later
 		}
-		if st != nfsJukebox || time.Now().After(end) {
-			x.t.Fatalf("%s: %d after %d answers to come again: %+v", what, st, later, x.checkpoints(0))
+		o, producer := x.serves[0].node.CheckpointObservation()
+		if again := st == nfsJukebox || !producer && comesAgain(st); !again || time.Now().After(end) {
+			x.t.Fatalf("%s: %d after %d answers to come again: %+v", what, st, later, o)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
