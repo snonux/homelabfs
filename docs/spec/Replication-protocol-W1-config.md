@@ -263,8 +263,6 @@ sequencer and verifier from the node's role state.
 
 ## Ordered first launch
 
-The text says three nodes. A [fourth node](../design/Fourth-node.md) without a copy does all that C does, and A needs its vote too.
-
 On each of the three disposable nodes prepare a separate empty directory
 owned by the daemon uid with mode 0700. Use the same fresh canonical UUID
 as its basename on each node. Keep it outside the volume, mount and control
@@ -283,7 +281,7 @@ authority, recovery generation, volume history and P3 counter. Refuse any promis
    `<node>.receipt.json`. Distribute the receipts the same way. Publish
    each complete file atomically, mode 0600, one link, daemon uid. Never
    replace a record. A foreign or incomplete record stops the exchange.
-3. B and C vote over their normal sessions. A commits with both votes and
+3. B and C vote over their normal sessions, as does a [fourth node](../design/Fourth-node.md), which goes through each step as C does. A commits with all votes and
    sends its own vote. Every member needs all receipts and its required
    live votes. A new session requires another PREPARED vote. After local
    commit the same launches can repeat delivery if a session changes
