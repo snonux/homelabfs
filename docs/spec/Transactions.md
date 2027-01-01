@@ -36,6 +36,9 @@ and regular-file hard links, across independent volume groups.
 
 <!-- end of kept text -->
 
+**Since then (2027-01-01):** transactions within one volume, asked for at A, are built, off by default
+([the key](Transactions/17-the-key.md)). Those over two volumes and from another node are not (`8w3`).
+
 ## Parts
 
 Split on 2026-12-17 (task v55) from this file at commit `ef4ac25b`. The parts

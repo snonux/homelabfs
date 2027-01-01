@@ -36,6 +36,10 @@ Do not encode them by weakening the v1 owner/reporter role rules in
 
 <!-- end of kept text -->
 
+**Since then (2027-01-01):** the line "Distributed runtime remains unimplemented" above is history. Three daemons run this
+contract, off by default and in VMs only ([the client path](../design/Core-client-io.md)). Not built: a client's write at
+A itself, and an origin outside the replicas ([state](../reviews/REVIEW-mz3-first-pass.md)).
+
 ## Parts
 
 Split on 2026-12-17 (task v55) from this file at commit `3f20c935`. The parts

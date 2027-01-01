@@ -9,7 +9,8 @@
 > This summary is not normative; the text below decides.
 
 All-origin release frontier (`cz3`, 2026-10-31): the selected
-[normal protocol](spec/Replication-protocol.md) remains unimplemented/unproven.
+[normal protocol](spec/Replication-protocol.md) is built in part, off by default, and unproven on real hosts
+([what is left](reviews/REVIEW-mz3-first-pass.md), 2027-01-01).
 Before normal publication, require `dz3` models for conflicting origins, outside-
 placement durable coverage, delayed receipts/unobserved RAM loss and read cuts;
 `ez3` successor representations preserving v1 bytes; bounded committed logical
