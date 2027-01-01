@@ -51,11 +51,11 @@ func (l *wholeLab) withoutC(more ...string) []string {
 }
 
 // givesCUp is the one command at A, with what its status asks a person for.
-func (l *wholeLab) givesCUp() record.Hash {
+func (l *wholeLab) givesCUp(more ...string) record.Hash {
 	l.t.Helper()
 	var attempt string
 	l.p.await("the start of the attempt", func() bool {
-		r, _, err := l.give(0, "takeover-start", l.withoutC("--owner-stays")...)
+		r, _, err := l.give(0, "takeover-start", l.withoutC(append(more, "--owner-stays")...)...)
 		for _, x := range r.Refused {
 			if !strings.HasPrefix(x.Name, "WAITING(") {
 				l.t.Fatalf("%+v", x)

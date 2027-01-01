@@ -50,6 +50,8 @@ That happens to a C that was given up, never came back, and is to be given up on
 
 C comes back as [a node that comes back](21-a-node-that-comes-back.md) does: its guest with a grant of the broker, and the files of `takeover-base` from A or B. On its disk of before it takes them over what it has. If the disk is gone: [a new one](24-a-new-disk.md#for-the-operator), with `takeover-base --new-disk`. That is what brings a third copy back **on a volume with transactions**, where `disk-fill` refuses: first give C up, then give it the new disk.
 
+From then on C **only keeps copies**, as every node that came back does: it serves no client until the next takeover takes it into the pair. Its clients move to B's mount.
+
 ## If something else fails meanwhile
 
 | What | Then |
@@ -65,7 +67,7 @@ C comes back as [a node that comes back](21-a-node-that-comes-back.md) does: its
 1. *Does it stand still because of C?* `replication-lag` at A says `WAITING(slot-holder): node C …`, or `WAITING(start)` with a full view. If C only lost its network for a while, wait for it: it ends by itself.
 2. See to it that C is down, or know that the broker will stop its guest.
 3. `takeover-plan` at A with C's node as the lost one. No block may stand there.
-4. At A: `homelabfs takeover-start --config FILE --volume UUID --lost-node C --authority HASH --owner-stays`. Do not stop the daemons of A and B until it is over.
+4. At A: `homelabfs takeover-start --config FILE --volume UUID --lost-node C --authority HASH --owner-stays`. If C was started again under this authority, add `--stops-recorded` [as at any takeover](22-nodes-that-start-again-under-a-mount.md), once the broker has recorded those stops. Do not stop the daemons of A and B until it is over.
 5. Write the approval that `replication-lag` at A asks for.
 6. Behind `FINISHED` writes go on with two copies. Bring C back soon, before the next loss: `takeover-base` at A, its files to C, then C's daemon. On a new disk by [part 24](24-a-new-disk.md#for-the-operator), step 2 on.
 

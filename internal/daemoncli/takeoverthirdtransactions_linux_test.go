@@ -50,6 +50,7 @@ func TestTransactionsGoOnWithoutC(t *testing.T) {
 	for name, c := range map[string]struct {
 		goes    func(l *txnLab, mark string)
 		newDisk bool
+		more    []string
 	}{
 		"disk": { // it is gone in the middle of a write of its own
 			func(l *txnLab, mark string) {
@@ -62,13 +63,13 @@ func TestTransactionsGoOnWithoutC(t *testing.T) {
 				if err := os.Remove(mark); err != nil {
 					l.t.Fatal(err)
 				}
-			}, true,
+			}, true, nil,
 		},
 		"long": {func(l *txnLab, _ string) {
 			l.stopOne(2)
 			body := l.writesUntilFull("three")
 			l.x.shows(1, "three", body[:100]) // as much as it reads
-		}, false},
+		}, false, nil},
 		"again": {func(l *txnLab, _ string) {
 			c := &coldLab{wholeLab: l.wholeLab}
 			c.goesDown(2)
@@ -76,7 +77,7 @@ func TestTransactionsGoOnWithoutC(t *testing.T) {
 			c.rises(2, 42)
 			c.joined2(2)
 			l.stopOne(2)
-		}, true},
+		}, true, []string{"--stops-recorded"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			mark := filepath.Join(t.TempDir(), "cut")
@@ -89,7 +90,7 @@ func TestTransactionsGoOnWithoutC(t *testing.T) {
 			first := l.moves("one", "three")
 			none := x.rename("nothing", "elsewhere")
 			c.goes(l, mark)
-			second := l.givesCUp()
+			second := l.givesCUp(c.more...)
 			p.ends()
 			p.await("the first write", func() bool { return l.serves[0].node.Replication().FirstWriteWait() == nil })
 			if now := [2]record.Launch{launchOf(l.serves[0]), launchOf(l.serves[1])}; now != was {
@@ -110,7 +111,6 @@ func TestTransactionsGoOnWithoutC(t *testing.T) {
 				l.comesBackTo(2, second)
 			}
 			name = l.changesAt(1, name, 100)
-			name = l.changesAt(2, name, 20)
 			for _, of := range []int{0, 1} {
 				p.await("the copy of daemon "+itoa(of)+" at C", func() bool { return p.behind(of, 2) == 0 })
 			}
@@ -124,9 +124,9 @@ func TestTransactionsGoOnWithoutC(t *testing.T) {
 			x.register()
 			l.repeats(1, "one", "three", first)
 			l.repeats(number, name, "of A that stayed", last)
-			x.shows(2, "of A that stayed", "19 C")
+			x.shows(2, "of A that stayed", "99B")
 			l.moves("of A that stayed", "at last")
-			x.shows(1, "at last", "19 C")
+			x.shows(1, "at last", "99B")
 		})
 	}
 }
