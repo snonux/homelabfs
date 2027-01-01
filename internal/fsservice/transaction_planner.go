@@ -254,6 +254,7 @@ type closureCatalog struct {
 	combined  storage.Image
 	roots     map[fsapi.UUID]fsapi.ObjectID
 	positions map[fsapi.UUID]fsapi.Position
+	ends      bool // a removed name leaves no trace (storage.Image.NamelessEnd)
 }
 
 func newClosureCatalog(images []storage.Image) closureCatalog {
@@ -261,6 +262,7 @@ func newClosureCatalog(images []storage.Image) closureCatalog {
 		roots: map[fsapi.UUID]fsapi.ObjectID{}, positions: map[fsapi.UUID]fsapi.Position{}}
 	for _, image := range images {
 		c.roots[image.Volume], c.positions[image.Volume] = image.Root, image.Position
+		c.ends = c.ends || image.NamelessEnd
 		c.combined.Objects = append(c.combined.Objects, image.Objects...)
 		c.combined.Entries = append(c.combined.Entries, image.Entries...)
 	}
@@ -337,6 +339,9 @@ func (p *transactionPlanner) resolve(a *activeTransaction, claim fsapi.UUID, r r
 	}
 	if link && object.Attr.Kind != fsapi.Regular {
 		return none, fsapi.UnsupportedOperation
+	}
+	if catalog.ends && (r.SourceName != nil && r.SourceParent == nil || r.DestinationName != nil && r.DestinationParent == nil) {
+		return none, fsapi.UnsupportedOperation // a name that came again begins at revision 1 again: only its directory tells the two apart
 	}
 	if staleExpectation(r, object, source, destination) {
 		return none, fsapi.RevisionConflict

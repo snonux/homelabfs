@@ -371,6 +371,9 @@ func newFirstAuthority(c Config, m cluster.Config, launches [3]record.Launch) (r
 		Volumes: []record.NormalVolume{{Volume: volume, Epoch: 1, Replicas: ids}}}
 	if c.AllOriginTransactions {
 		a.ManifestSHA256 = record.RunsManifest()
+		if c.AllOriginNamelessEnd {
+			a.ManifestSHA256 = record.RunsNamelessManifest()
+		}
 	}
 	for _, dst := range []*fsapi.UUID{&a.Registry, &a.Closure, &a.Volumes[0].Generation, &a.Volumes[0].Configuration} {
 		id, err := freshID()
