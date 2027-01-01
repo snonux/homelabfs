@@ -76,19 +76,27 @@ func newBench(t *testing.T) *bench {
 	return b
 }
 
-// waiter gives each call of the node 5 ms.
+// waiter gives each call of the node 5 ms to wait for its answer. On a loaded machine they can be over before the ask lies there; nothing was
+// asked then, so it asks again with more time, as a node does.
 type waiter struct{ exclusion.Broker }
 
+func patient[T any](ctx context.Context, call func(context.Context) (T, error)) (T, error) {
+	for limit := 5 * time.Millisecond; ; limit *= 2 {
+		short, cancel := context.WithTimeout(ctx, limit)
+		got, err := call(short)
+		cancel()
+		if ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, exclusion.ErrStillAsked) {
+			return got, err
+		}
+	}
+}
+
 func (w waiter) Submit(ctx context.Context, raw []byte) (exclusion.Result, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Millisecond)
-	defer cancel()
-	return w.Broker.Submit(ctx, raw)
+	return patient(ctx, func(ctx context.Context) (exclusion.Result, error) { return w.Broker.Submit(ctx, raw) })
 }
 
 func (w waiter) RecordedStop(ctx context.Context, q codec.StopQuestion) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Millisecond)
-	defer cancel()
-	return w.Broker.RecordedStop(ctx, q)
+	return patient(ctx, func(ctx context.Context) ([]byte, error) { return w.Broker.RecordedStop(ctx, q) })
 }
 
 func (b *bench) plan(run, attempt record.UUID) fencebroker.Plan {
