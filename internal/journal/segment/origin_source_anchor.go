@@ -501,9 +501,12 @@ func (s *OriginSource) readFrame(ctx context.Context, n uint64) ([]byte, error) 
 
 // readNamed is readFrame for a caller that wants the name of the frame too, or what it says.
 func (s *OriginSource) readNamed(ctx context.Context, n uint64) ([]byte, record.NamedFrame, error) {
-	data, err := s.readFile(ctx, originName(n), 200, record.MaxFrame)
-	if err != nil {
-		return nil, record.NamedFrame{}, err
+	data := s.held.take(n)
+	if data == nil {
+		var err error
+		if data, err = s.readFile(ctx, originName(n), 200, record.MaxFrame); err != nil {
+			return nil, record.NamedFrame{}, err
+		}
 	}
 	f, err := record.DecodeNamed(data)
 	if err != nil {
