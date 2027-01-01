@@ -206,7 +206,7 @@ func TestTakeoverPlanRefusals(t *testing.T) {
 	l.blocks("a policy only", 1, l.named(), nameless, normalnode.BlockNoGrant, normalnode.BlockNoActivation)
 	l.register(policy)
 	for _, m := range []int{1, 2} {
-		l.becomes("registered", m, nameless) // no write needs the session between B and C, nor a copy of B's stream at C
+		l.becomes("registered", m, nameless)                                            // no write needs the session between B and C, nor a copy of B's stream at C
 		eventually(t, "the last certificate in the copy of A's journal", func() error { // it comes behind the last write
 			if s := l.plan(m, l.named()...).Found.Slots; s.Selected < 6 {
 				return fmt.Errorf("%+v", s)

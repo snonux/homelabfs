@@ -93,11 +93,18 @@ func (l *txnLab) takenOver(attempt string) {
 	l.p.ends()
 	l.p.await("the first write", func() bool { return l.serves[1].node.Replication().FirstWriteWait() == nil })
 	l.p.await("the gate of C to open", func() bool { return l.serves[2].etcdGate.keeper.Status().State == etcdgate.Open })
-	l.p.await("the first read", func() bool { // C's node makes the first write of the authority by itself, and before it nobody reads (Takeover, part 19)
-		_, err := l.x.call(2, clientRoot, fsapi.Command{Operation: fsapi.Getattr, Object: l.x.root(2)})
+	l.firstRead(2)
+	l.x.at = 1
+}
+
+// firstRead waits until daemon m, the B of a successor, reads: its node makes the first write of the authority by itself, and before it nobody
+// reads (Takeover, part 19).
+func (l *txnLab) firstRead(m int) {
+	l.t.Helper()
+	l.p.await("the first read", func() bool {
+		_, err := l.x.call(m, clientRoot, fsapi.Command{Operation: fsapi.Getattr, Object: l.x.root(m)})
 		return err == nil
 	})
-	l.x.at = 1
 }
 
 // A is lost behind transactions and writes. One command at C brings the volume back with B. The successor has each transaction, answers
