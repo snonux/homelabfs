@@ -80,7 +80,7 @@ func verifyStart(ctx context.Context, in Input, nodes []record.UUID) (record.Clo
 			held = held || ok
 		}
 		if !held {
-			return none, refuse(ReasonStream, "no restored journal holds frame %d of stream %s, where the set was cut", sc.Through, sc.Stream.Origin)
+			return none, refuse(ReasonStream, "no restored journal holds stream %s up to frame %d, where the set was cut", sc.Stream.Origin, sc.Through)
 		}
 	}
 	return m, nil

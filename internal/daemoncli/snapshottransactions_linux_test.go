@@ -19,6 +19,7 @@ import (
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/rollback"
+	"git.buetow.org/homelabfs/internal/recovery/rollback/olddir"
 )
 
 // txnSets is a volume with snapshot sets and transactions. Its want holds the names behind the moves too.
@@ -216,5 +217,75 @@ func TestASetRightBehindARollback(t *testing.T) {
 	on, _ := s.auth.Runs()
 	if !on || !record.RestoredAuthority(s.auth) {
 		t.Fatalf("%+v", s.auth)
+	}
+}
+
+// alsoWithTransactions has the other tests of a lab run with transactions.
+func alsoWithTransactions(t *testing.T) {
+	t.Helper()
+	before := labTransactions
+	labTransactions = true
+	t.Cleanup(func() { labTransactions = before })
+}
+
+func TestARollbackByItsCommandsWithTransactions(t *testing.T) {
+	alsoWithTransactions(t)
+	TestARollbackByItsCommands(t)
+}
+
+func TestARollbackOfAPackedSetWithTransactions(t *testing.T) {
+	alsoWithTransactions(t)
+	TestARollbackOfAPackedSet(t)
+}
+
+func TestTheFilesOfAClosedVolumeWithTransactions(t *testing.T) {
+	alsoWithTransactions(t)
+	TestTheFilesOfAClosedVolumeGoIntoANewOne(t)
+}
+
+// The old directory of a node has starts too, and they name authorities and launches as journals do. A damaged one, or one that is gone, gives no statement.
+func TestNoStatementOverADamagedStart(t *testing.T) {
+	alsoWithTransactions(t)
+	x := newRolling(t)
+	x.unlocked(1)
+	starts := filepath.Join(x.configs[1].ControlDir, "transactions", "starts")
+	stated := func() error { _, err := x.at(1, "rollback-state"); return err }
+	if err := stated(); err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]bool{}
+	if err := filepath.WalkDir(starts, func(name string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		whole, err := os.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		kind := filepath.Base(filepath.Dir(name))
+		if kind == "parts" && !strings.HasPrefix(string(whole), "HFSNOBJ") || kind == "agreed" || kinds[kind] {
+			return nil // what a part with the files says is in no statement
+		}
+		kinds[kind] = true
+		raw := slices.Clone(whole)
+		raw[len(raw)/2] ^= 1
+		if err := os.WriteFile(name, raw, 0o600); err != nil {
+			return err
+		}
+		if err := stated(); !errors.Is(err, olddir.ErrUnread) {
+			t.Errorf("%s with damage: %v", name, err)
+		}
+		if err := os.Remove(name); err != nil {
+			return err
+		}
+		if err := stated(); kind == "parts" && !errors.Is(err, olddir.ErrUnread) {
+			t.Errorf("%s is gone: %v", name, err)
+		}
+		return os.WriteFile(name, whole, 0o600)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !kinds["parts"] || !kinds["digests"] {
+		t.Fatalf("looked at %v", kinds)
 	}
 }

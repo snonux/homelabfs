@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -595,6 +596,57 @@ func TestLabRollbackThreeVMs(t *testing.T) {
 	x.host("cut", 0)
 	x.finishes(x.begins(""), func() {})
 	r.write(r.c, "k9")
+	r.a = r.c // nobody mounts at A any more
+	r.same()
+}
+
+// moves has the program at node m move the file from to the name to, as transaction number of this authority.
+func (r *vmRollback) moves(m int, number uint64, from, to string) {
+	t := r.t
+	t.Helper()
+	words := []string{admin.TransactRename, "/" + from, "/" + to}
+	out := r.on(m, nil, r.program()+"transaction --config "+r.dir+"/config.json --volume "+r.configs[m].VolumeID+" --number "+strconv.FormatUint(number, 10)+" "+strings.Join(words, " "))
+	if got, err := answerOf(number, words, out, nil); err != nil || got.State != admin.TransactionCommitted {
+		t.Fatalf("%s to %s at %s: %+v, %v", from, to, r.names[m], got, err)
+	}
+	r.files[to] = r.files[from]
+	delete(r.files, from)
+}
+
+// The same with all_origin_transactions (or3; docs/spec/Transactions/24-a-set-with-transactions.md): the last change before the set is a transaction, so
+// what the set holds is a start and no checkpoint. Another one follows behind the set and is gone with the rollback. The new volume decides its own,
+// also behind a takeover.
+func TestLabRollbackTransactionsThreeVMs(t *testing.T) {
+	r, inSet := newVMRollbackWith(t, func(c *Config) { withTransactionsInstead(0, c) }, func(*vmRollback, int) {}, func(r *vmRollback) { r.moves(0, 1, "a1", "moved") })
+	x := r.x
+	if on, _ := r.e.auth.Runs(); !on {
+		t.Fatal("the volume has no transactions")
+	}
+	r.moves(0, 2, "moved", "behind-the-set")
+	r.same()
+	r.holds()
+	r.stops()
+	origin := r.dir
+	r.fresh(0x61)
+	r.rolls("first", "")
+	r.serves(inSet)
+	r.kept(origin)
+	r.staysShut(r.old[0])
+	r.write(r.a, "k5")
+	r.moves(0, 1, "moved", "moved-again")
+	r.write(r.c, "k6")
+	r.same()
+	t.Log("the volume went back to the set, and goes on with transactions")
+
+	x.newGuests()
+	t.Log("A loses its power")
+	r.on(3, nil, "umount -f -l "+r.a)
+	x.gone[0] = true
+	x.host("cut", 0)
+	x.finishes(x.begins(""), func() {})
+	r.write(r.c, "k7")
+	r.moves(1, 2, "moved-again", "behind-the-takeover")
+	r.write(r.c, "k8")
 	r.a = r.c // nobody mounts at A any more
 	r.same()
 }

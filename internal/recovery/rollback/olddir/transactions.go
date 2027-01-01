@@ -22,10 +22,17 @@ func (r *reader) transactions(name string) error {
 			return unread(name, err)
 		}
 		dir, base := path.Dir(in), path.Base(in)
+		read := func() ([]byte, error) {
+			raw, err := r.read(&r.files, as, name)
+			if err == nil && !keepstore.Holds(base, raw) {
+				err = unread(name, errors.New("it has other bytes than its name says"))
+			}
+			return raw, err
+		}
 		_, kept := strings.CutSuffix(base, keepstore.Suffix)
 		switch {
 		case dir == "starts/parts" && strings.HasSuffix(base, keepstore.PartSuffix):
-			raw, err := r.read(&r.files, as, name)
+			raw, err := read()
 			if err != nil {
 				return err
 			}
@@ -39,7 +46,7 @@ func (r *reader) transactions(name string) error {
 			r.named.value(m)
 			checkpoints[base] = true
 		case dir == "starts/digests" && kept:
-			raw, err := r.read(&r.files, as, name)
+			raw, err := read()
 			if err != nil {
 				return err
 			}
@@ -49,7 +56,7 @@ func (r *reader) transactions(name string) error {
 			}
 			named[part] = name
 		case dir == "takeovers" && kept:
-			raw, err := r.read(&r.files, as, name)
+			raw, err := read()
 			if err != nil {
 				return err
 			}

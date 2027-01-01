@@ -2,11 +2,14 @@ package keepstore
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"path"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
@@ -67,6 +70,15 @@ const (
 	Suffix     = suffix
 	PartSuffix = hashSuffix
 )
+
+// Holds is whether raw are the bytes that the name of a record or of a part says.
+func Holds(name string, raw []byte) bool {
+	if _, kept := strings.CutSuffix(name, suffix); kept {
+		sum := sha256.Sum256(raw)
+		return len(name) > digits && hex.EncodeToString(sum[:]) == digestOf(name)
+	}
+	return nameOf(name, raw) == name
+}
 
 // CheckpointOf takes the record of a start, and gives the name of the part with its frame.
 func CheckpointOf(raw []byte) (string, error) {
