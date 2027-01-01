@@ -52,7 +52,9 @@ type CatchUpOptions struct {
 	// BelowStarts, if not zero, is the pause between two passes of the trim below the agreed starts of a volume with
 	// transactions (retention_start.go). It needs those, and excludes Retention.
 	BelowStarts time.Duration
-	Space       SpaceSource
+	// Snapshots is this node's book of the snapshot sets, nil without one. BelowStarts lets a record of a set go that the book has.
+	Snapshots SnapshotRecords
+	Space     SpaceSource
 	// Returns: the node that is neither A nor B can come back with its data (9d5, Takeover part
 	// 20). It sends its stream to A and keeps no copy, and there is no mesh: A must be the only
 	// one that knows it, and nothing that others confirmed may lie on its disk. Every node of

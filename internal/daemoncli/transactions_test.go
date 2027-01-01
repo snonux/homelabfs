@@ -22,6 +22,7 @@ type txnCluster struct {
 	number      uint64
 	at          int                     // the daemon that is A
 	replacement fsapi.ReplacementPolicy // of each rename; zero is NoReplace
+	generation  []string                // more flags of the command (commands)
 }
 
 // tells logs why the sessions of each daemon ended, and what the daemons said.

@@ -187,7 +187,7 @@ func (n *Node) EarlierAnswer(ctx context.Context, operation record.UUID) (nextvi
 var errBeforeRollback = errors.New("normalnode: the snapshot set of the rollback has no answer for this ID; what became of it is not known here")
 
 func (r *Replication) earlierAnswer(ctx context.Context, operation record.UUID) (nextview.Answer, bool, error) {
-	hash, ok := r.installedHash()
+	of, hash, ok := r.installed()
 	k := r.roles.succeeds(hash)
 	if !ok || k == nil {
 		return nextview.Answer{}, false, fmt.Errorf("%w: no authority that came of a takeover", ErrNotReady)
@@ -196,7 +196,11 @@ func (r *Replication) earlierAnswer(ctx context.Context, operation record.UUID) 
 		if k.rolled != nil {
 			return nextview.Answer{}, false, errBeforeRollback
 		}
-		return k.runs.answer(operation)
+		a, ok, err := k.runs.answer(operation)
+		if err == nil && !ok && wentBack(of) {
+			err = errBeforeRollback
+		}
+		return a, ok, err
 	}
 	a, ok, err := k.view.Answer(ctx, operation)
 	if err == nil && !ok && (k.restored || k.view.RolledBack()) {

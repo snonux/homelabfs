@@ -604,13 +604,23 @@ func TestLabRollbackThreeVMs(t *testing.T) {
 func (r *vmRollback) moves(m int, number uint64, from, to string) {
 	t := r.t
 	t.Helper()
-	words := []string{admin.TransactRename, "/" + from, "/" + to}
-	out := r.on(m, nil, r.program()+"transaction --config "+r.dir+"/config.json --volume "+r.configs[m].VolumeID+" --number "+strconv.FormatUint(number, 10)+" "+strings.Join(words, " "))
-	if got, err := answerOf(number, words, out, nil); err != nil || got.State != admin.TransactionCommitted {
+	got, err := r.transacts(m, number, r.configs[m].AllOriginPromiseGeneration, from, to)
+	if err != nil || got.State != admin.TransactionCommitted {
 		t.Fatalf("%s to %s at %s: %+v, %v", from, to, r.names[m], got, err)
 	}
 	r.files[to] = r.files[from]
 	delete(r.files, from)
+}
+
+// transacts runs that command for the recovery generation of, or without one.
+func (r *vmRollback) transacts(m int, number uint64, of, from, to string) (admin.Transaction, error) {
+	words := []string{admin.TransactRename, "/" + from, "/" + to}
+	args := " --number " + strconv.FormatUint(number, 10)
+	if of != "" {
+		args += " --generation " + of
+	}
+	out, end := r.try(m, nil, r.program()+"transaction --config "+r.dir+"/config.json --volume "+r.configs[m].VolumeID+args+" "+strings.Join(words, " "))
+	return answerOf(number, words, out, end)
 }
 
 // The same with all_origin_transactions (or3; docs/spec/Transactions/24-a-set-with-transactions.md): the last change before the set is a transaction, so
@@ -633,6 +643,11 @@ func TestLabRollbackTransactionsThreeVMs(t *testing.T) {
 	r.kept(origin)
 	r.staysShut(r.old[0])
 	r.write(r.a, "k5")
+	// The first command of before the rollback once more, which the set has: it must not touch the new file of that name.
+	r.write(r.c, "a1")
+	if got, err := r.transacts(0, 1, "", "a1", "moved"); err != nil || got.Reason != admin.TransactionRolledBack || got.Generation != r.configs[0].AllOriginPromiseGeneration {
+		t.Fatalf("a command of before the rollback: %+v, %v", got, err)
+	}
 	r.moves(0, 1, "moved", "moved-again")
 	r.write(r.c, "k6")
 	r.same()

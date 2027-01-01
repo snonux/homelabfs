@@ -1,6 +1,7 @@
 package keepstore
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -18,7 +19,7 @@ import (
 
 // ReadStart reads the start digest from a directory of Starts that nobody uses, as one in a received snapshot. It makes, locks and syncs
 // nothing. Each byte is held against the name of its file and all of them against digest, which has to come from elsewhere. So nothing else
-// in the directory matters, and ok is false if the start is not there.
+// in the directory matters, and ok is false if the start is not there. If it is not and something is damaged, the error says that.
 func ReadStart(ctx context.Context, b Backend, dir string, digest record.Hash, limits StartLimits) (start *origintxn.Start, images []storage.Snapshot, ok bool, retErr error) {
 	if limits.Bytes == 0 {
 		limits.Bytes = 1 << 30
@@ -33,6 +34,7 @@ func ReadStart(ctx context.Context, b Backend, dir string, digest record.Hash, l
 		return nil, nil, false, fmt.Errorf("keepstore: %w", err)
 	}
 	defer func() { retErr = errors.Join(retErr, d.Close()) }()
+	var damaged error
 	for {
 		entries, err := d.ReadDir(ctx, 256)
 		for _, e := range entries {
@@ -41,7 +43,10 @@ func ReadStart(ctx context.Context, b Backend, dir string, digest record.Hash, l
 			}
 			n, err := s.noteIn(ctx, e.Name)
 			if err != nil {
-				return nil, nil, false, fmt.Errorf("keepstore: %w", err)
+				if damaged = cmp.Or(damaged, fmt.Errorf("keepstore: %w", err)); ctx.Err() != nil {
+					return nil, nil, false, damaged
+				}
+				continue
 			}
 			if n.digest != digest {
 				continue
@@ -57,7 +62,7 @@ func ReadStart(ctx context.Context, b Backend, dir string, digest record.Hash, l
 			return start, images, true, nil
 		}
 		if errors.Is(err, io.EOF) || err == nil && len(entries) == 0 {
-			return nil, nil, false, nil
+			return nil, nil, false, damaged
 		}
 		if err != nil {
 			return nil, nil, false, fmt.Errorf("keepstore: %w", err)

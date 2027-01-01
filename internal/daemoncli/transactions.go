@@ -50,6 +50,9 @@ const trimPause = 5 * time.Second
 func (s *replicationServe) withTrim(c Config, o *normalnode.CatchUpOptions) {
 	if c.AllOriginTransactions && o.Retention == nil {
 		o.BelowStarts = cmp.Or(s.opts.trimPause, trimPause)
+		if s.snapshot != nil {
+			o.Snapshots = s.snapshot.book
+		}
 	}
 }
 

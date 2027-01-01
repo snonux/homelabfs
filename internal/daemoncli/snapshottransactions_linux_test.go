@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/rollback"
@@ -207,6 +208,48 @@ func TestATakeoverFarBehindARollbackWithTransactions(t *testing.T) {
 	x.has(2)
 	s.moved(last, "behind the takeover "+strconv.Itoa(1))
 	s.takes(0xd9)
+}
+
+// Behind a rollback, and behind a takeover after it, the command does nothing under a number of which nobody said that it is of now: it may be done
+// already, as its first rename is in the set. With the generation, which the answer names, the numbers begin again at 1.
+func TestTheTransactionCommandBehindARollback(t *testing.T) {
+	s := newTxnSets(t)
+	s.makes(3, 1, 2)
+	c := s.x.x
+	c.did(0, admin.TransactionCommitted, "", 1, "rename", "/file 0", "/moved 0")
+	c.file(1, "file 0", "a new one")
+	s.want["moved 0"] = true
+	x := rollingOf(s.snapshotLab, func(*snapshotLab) {})
+	x.ready(0x85)
+	s.snapshotLab = x.snapshotLab
+	s.makes(1, 2)
+	generation := s.auth.RecoveryGeneration.String()
+	refuses := func(m int) {
+		t.Helper()
+		for _, of := range [][]string{nil, {"--generation", uuidN(0x99).String()}} {
+			c.generation = of
+			for _, words := range [][]string{{"rename", "/file 0", "/again"}, {"link", "/file 0", "/again"}, {"status"}, {"cancel"}, {"retire"}} {
+				want := admin.Transaction{Number: 1, State: admin.TransactionUnknown, Reason: admin.TransactionRolledBack, Generation: generation}
+				if got, err := c.commands(m, 1, words...); got != want || err == nil || !strings.Contains(err.Error(), "--generation "+generation) {
+					t.Fatalf("%v %v: %+v, %v", of, words, got, err)
+				}
+			}
+		}
+		c.generation = []string{"--generation", generation}
+	}
+	refuses(0)
+	c.did(0, admin.TransactionRefused, "never_asked", 1, "status")
+	first := c.did(0, admin.TransactionCommitted, "", 1, "rename", "/file 1", "/moved 1")
+	delete(s.want, "file 1")
+	s.want["moved 1"] = true
+	x.has(1, 2)
+	c.shows(2, "file 0", "a new one")
+	s.takenOver()
+	refuses(1)
+	if again := c.did(1, admin.TransactionCommitted, "", 1, "rename", "/file 1", "/moved 1"); again != first {
+		t.Fatalf("%+v, and it was %+v", again, first)
+	}
+	x.has(2)
 }
 
 // A set behind the one change under the authority of a rollback has the names of the set before, and that one.

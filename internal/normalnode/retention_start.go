@@ -48,7 +48,7 @@ func (o *CatchUpOptions) belowStarts(runs *runsConfig) error {
 	case o.BelowStarts < 0 || o.Retention != nil || runs == nil || runs.starts == nil:
 		return errors.New("normalnode: a trim below the agreed starts needs transactions and no other way to trim")
 	}
-	o.Retention = &CatchUpRetention{Leases: &startLeaser{starts: runs.starts.store, survey: nothingElse, holds: noHolds{}}, Interval: o.BelowStarts}
+	o.Retention = &CatchUpRetention{Leases: &startLeaser{starts: runs.starts.store, survey: nothingElse, holds: noHolds{}}, Interval: o.BelowStarts, Records: o.Snapshots}
 	return nil
 }
 
