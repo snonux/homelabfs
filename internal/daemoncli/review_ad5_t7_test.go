@@ -35,7 +35,7 @@ func TestReviewT7IdentitiesInventNoSetting(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if a, err := identifiedAuthority(files, true); err == nil || !strings.Contains(err.Error(), "all_origin_nameless_end") {
+	if a, err := identifiedAuthority(files[:], true); err == nil || !strings.Contains(err.Error(), "all_origin_nameless_end") {
 		t.Fatalf("%x, %v", a.ManifestSHA256[:4], err)
 	}
 }
