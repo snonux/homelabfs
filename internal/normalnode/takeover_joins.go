@@ -461,7 +461,9 @@ func (n *Node) lostIn(a record.NormalAuthority, authority record.Hash, attempt r
 		}
 	}
 	switch third, ok := takeover.Third(a); {
-	case by == transition.TriggerThird && ok:
+	case by == transition.TriggerThird && !ok:
+		return record.UUID{}, fmt.Errorf("attempt %s gives up the third node, and the authority has %d nodes", attempt, len(a.Admitted))
+	case by == transition.TriggerThird:
 		return third, nil
 	case by.Stays(), self == a.Sequencer.Node: // that one promises only an attempt that it leads itself
 		return a.OwnerPartner.Node, nil

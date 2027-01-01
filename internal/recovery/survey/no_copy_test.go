@@ -32,7 +32,7 @@ func goneWorld(t testing.TB, seed uint64, gone, last, steps int, second bool) *h
 		does(nB+h.r.IntN(nO), 5)
 	}
 	does(last, steps)
-	if gone == nB { // fillsPartner: A brings its own copies up to the last choice that it selected, from its memory
+	if gone == nB { // fillsLost: A brings its own copies up to the last choice that it selected, from its memory
 		h.sync(nA)
 		for _, w := range h.writes {
 			for w.origin != nA && w.origin != nC && (w != h.writes[len(h.writes)-1] || steps >= 4) && uint64(len(h.nodes[nA].copies[w.origin])) < w.choice {

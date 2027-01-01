@@ -53,7 +53,7 @@ D alone keeps no copy of the volume. By the rule of C a write of D could be on D
 - A node that answers nothing does not hold up the other one: D's dials run beside its deliveries (`delivery/dial.go`, only at a node that keeps no copy).
 - *What is in the way of it:* a full disk at B and at C. Then neither takes a frame of D. Its writes wait until one has room.
 - It is no key. Every node that keeps no copy does it, if its catch-up service runs and knows the other nodes (the mesh). By the ordered port without a takeover it knows A alone, and there the rule of C stays. **No takeover may build on the rule there,** so with the keys of a takeover such a node does not serve at all (`errNoSecondDisk`).
-- B's checkpoints come with each write of D, not once a second. A keeps 512 of them in memory for its copy of B's journal. If D writes more than that, then B writes once and its disk is lost before the next delivery, within a second, A's copy of B's journal stays behind that write.
+- B's checkpoints come with each write of D, not once a second. They go to D alone at once, and B keeps its last 64 to tell A of them before its next DURABLE (`keptOwn`). If D writes more than that within a delivery, then B writes once and its disk is lost before the next delivery, within a second, A's copy of B's journal stays behind that write, and `--owner-stays` is refused for good.
 
 ## Slice 3b
 
@@ -114,6 +114,6 @@ Two ways were compared for slice 5.
 ## Open
 
 - Whether D's journal on its own disk may be trimmed by the rule of the three copies. It looks so by the code (`retention.Trim` takes the replicas), and is not shown.
-- A new, empty disk for A, B or C of such a volume (`takeover-base --new-disk`) is not tried. For D it is shown.
+- A new, empty disk for A, B or C of such a volume (`takeover-base --new-disk`) is not tried. For D it is shown. For a C that is the third node already there is no command at all: `disk-fill` refuses four nodes, `--owner-stays` gives up B only, and a takeover that loses A needs C's disk.
 - *For slice 3c:* if B or C comes back on an empty disk under the same authority, a join record of D can be at one node only.
 - What is left that holds three: [the list](../spec/Takeover/17-moving-a-replica.md#where-the-code-knows-three-nodes-only).
