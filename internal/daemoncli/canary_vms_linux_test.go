@@ -319,7 +319,7 @@ func (x *vmCanary) nothingLeft() {
 			x.t.Errorf("%s has %s", x.names[m], out)
 		}
 	}
-	x.on(3, nil, "! grep "+x.dir+" /proc/mounts && ! pgrep -fa "+x.dir+"/c")
+	x.on(3, nil, "! grep "+x.dir+" /proc/mounts && ! pgrep -fa '[/]"+x.dir[1:]+"/c'") // which does not name the shell that asks
 }
 
 // A volume is deployed, a set of it is kept and brought back on a machine that never knew it, its owner is cut off below a client with open and
