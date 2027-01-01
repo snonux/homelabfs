@@ -27,9 +27,9 @@ type TransactionsOptions struct {
 	PartnerPin int64
 }
 
-// transactionsDir is the directory in the control directory that has what a node keeps for
+// TransactionsDirectory is the directory in the control directory that has what a node keeps for
 // transactions beside its journals: the starts, and what each takeover began from.
-const transactionsDir = "transactions"
+const TransactionsDirectory = "transactions"
 
 // errNoTransactions: this node takes no transactions now.
 var errNoTransactions = fmt.Errorf("normalnode: this node takes no transactions, which only the node that orders the writes does, with the setting for them: %w", fsapi.Unsupported)
@@ -52,7 +52,7 @@ func (n *Node) startTransactions(ctx context.Context, controlDir string, c Repli
 	if _, err := sharedJournals(c); err != nil {
 		return c, err
 	}
-	dir := filepath.Join(controlDir, transactionsDir)
+	dir := filepath.Join(controlDir, TransactionsDirectory)
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return c, err
 	}
