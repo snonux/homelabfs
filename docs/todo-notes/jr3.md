@@ -26,5 +26,6 @@ task database until 2026-12-27, oldest first. An older note can be outdated by a
   - The times of a call are taken in the test, before it is given and behind its answer, so no clocks of two machines are compared. A call without an answer may have been done or not, also later.
   - Without VMs: `TestClientsShareNames`, `TestMountsShareNames`, `TestThreeMountsShareNames` (half a minute each).
   - The oracle has a new field, `ObjectUnknown`: a kernel does not say which file it renamed or removed.
-  - To see that the oracle would find a fault, each history without a call in doubt is also given to it with its last look at a name made wrong. It refuses 4 to 8 of 11 or 12. In the others another order explains even that, or there are too many orders to try.
+  - To see that the oracle would find a fault, each history without a call in doubt is also given to it with its last look at a name made wrong. It refuses 3 to 8 of 11 to 14. In the others another order explains even that, or there are too many orders to try.
+  - Seen in VMs: with C cut off in the middle of calls one call of a program at A ended as an error, as the [design](../design/Lab-mount-without-C.md) says, and the history was right with it done or not. No other program got one.
   - Left: A has no calls of its own (by design), so its mount shows only what B or C does for it. Transactions are not in these histories.

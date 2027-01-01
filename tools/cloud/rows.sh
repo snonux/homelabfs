@@ -17,8 +17,8 @@
 #                                                      (HFS_ROWS_FULL_SPEED=1: its clients write without a pause)
 #   FullDisk BrokenDisk SlowPair                       22, 20 and 28 minutes, the disk of each node in turn
 #   DamagedJournal                                     50 minutes, with a whole takeover
-#   SharedNames                                        clients at two nodes at the same names, with a whole takeover
-#   SharedMounts                                       programs in three mounts at the same names, with a whole takeover
+#   SharedNames                                        15 minutes, clients at two nodes at the same names, with a whole takeover
+#   SharedMounts                                       20 minutes, programs in three mounts at the same names, with a whole takeover
 # As for takeover.sh the VMs must be off before and are off afterwards; what is missing is made. etcd
 # runs on this machine. Each test leaves its folder /hfsdata0/m1-TIME on every VM.
 #
