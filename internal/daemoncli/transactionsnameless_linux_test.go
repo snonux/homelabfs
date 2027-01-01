@@ -6,6 +6,7 @@ package daemoncli
 // the small view of a lab volume, which without the rule is full for good after some 45 files that were removed or replaced.
 
 import (
+	"bytes"
 	"errors"
 	"strings"
 	"testing"
@@ -88,6 +89,13 @@ func TestTransactionsGiveBackTheRoomOfRemovedFiles(t *testing.T) {
 	ended := append(s.saves(1, 20, "document"), s.saves(2, 20, "document")...)
 	if len(ended) != 39 {
 		t.Fatalf("%d documents ended", len(ended))
+	}
+	// Each has the ID of the operation that made it, and those of one daemon are one row (part 23).
+	for i, file := range ended[1:] {
+		a, b := ended[i].Allocation, file.Allocation
+		if same := [10]byte(a[:]) == [10]byte(b[:]); same != (i != 19) || same && bytes.Compare(a[:], b[:]) >= 0 {
+			t.Errorf("document %d is %v, and the next one %v", i, a, b)
+		}
 	}
 	s.gone(ended, 1, 2)
 	s.shows(2, "document", "document 19"+strings.Repeat(" ", 89))

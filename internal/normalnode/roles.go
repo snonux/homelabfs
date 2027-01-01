@@ -208,6 +208,8 @@ type roleState struct {
 	// producer writes checkpoints beside the clients (client_checkpoint.go), or nil. A full
 	// view and the status ask it how its last pass ended.
 	producer atomic.Pointer[checkpointer]
+	// ids are those of this node's operations on a volume with transactions.
+	ids operationIDs
 
 	mu      sync.Mutex
 	closure *closure             // A's closure state of the last built authority
