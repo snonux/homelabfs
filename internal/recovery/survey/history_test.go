@@ -102,6 +102,7 @@ type history struct {
 	last   *record.SelectedRef
 	lives  [nodes]record.Launch // the launch of each node now
 	over   []record.Launch      // and those before (returns_test.go)
+	opens  bool                 // the promise names a first frame, as under a successor whose leader has no certificate
 }
 
 func newHistory(t testing.TB, seed uint64) *history { return newHistoryOf(t, seed, authority()) }
@@ -316,8 +317,12 @@ func (h *history) judge() {
 }
 
 func (h *history) promise() record.TransitionPromise {
+	kind := uint16(record.NormalPromiseKind)
+	if h.opens {
+		kind = record.NormalOpen
+	}
 	return record.TransitionPromise{Transition: uid(0x70), PredecessorAuthority: h.hash, RegistryRevision: 2, Epoch: 8, Term: 1,
-		Exclusions: []record.NormalRef{{Stream: streamOf(nB), Sequence: 1, Creator: launchOf(nB), Kind: record.NormalPromiseKind}}}
+		Exclusions: []record.NormalRef{{Stream: streamOf(nB), Sequence: 1, Creator: launchOf(nB), Kind: kind}}}
 }
 
 // disk is n's disk as its reader hands it in. B lives: the histories in which A had clients of its own say it by themselves
