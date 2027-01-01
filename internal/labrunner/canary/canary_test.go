@@ -591,9 +591,9 @@ func TestTheManifestOfAPowerOff(t *testing.T) {
 // The client is real here, and only the nodes are not: a holder that gets no answer is a stopped one.
 func TestTheClientOfATakeover(t *testing.T) {
 	for what, x := range map[string]struct {
-		holds, serves bool // the holder gets no answer behind the cut; the writer gets one behind the end
-		want          string
-	}{"as it should": {true, true, ""}, "A confirms behind the stop": {false, true, "quiet"}} {
+		holds, kills bool // the holder gets no answer behind the cut; one of its processes ends
+		want         string
+	}{"as it should": {true, false, ""}, "A confirms behind the stop": {false, false, "quiet"}, "the client of A ended": {true, true, "holder-whole"}} {
 		t.Run(what, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
@@ -626,6 +626,12 @@ func TestTheClientOfATakeover(t *testing.T) {
 					}
 				case "approved":
 					signal("-CONT", "writer")
+				case "holder-whole":
+					if x.kills {
+						if out, err := exec.Command("/bin/sh", "-ec", "p=$(cat "+w.s.Client.Dir+"/holder-1.said.pid); k=$(pgrep -g $p | tail -n 1); kill -KILL $k; kill -CONT $p; while [ -e /proc/$k ]; do sleep 0.1; done").CombinedOutput(); err != nil { //nolint:gosec // as above
+							t.Errorf("%v %s", err, out)
+						}
+					}
 				}
 				return nil
 			}
