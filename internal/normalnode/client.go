@@ -157,6 +157,7 @@ type clientCall struct {
 	doubt   *doubt     // where to note what stays in doubt, or nil
 	only    fsapi.UUID // the one session on which it may begin a change, or zero (LabMount.answer)
 	names   bool       // a new object has the ID of its operation (record.NormalAuthority.NamesObjects)
+	row     bool       // the operation has the next ID of this node's row (operationIDs)
 }
 
 // reserved reports that only a lab export may dispatch.
