@@ -93,3 +93,6 @@ and 2 is said where it matters.
 - **The merge:** `takeover_start.go` and parts 19 and 21 have both sides whole. The new `disk-fill` of a partner goes through `FilesForANewDisk` as before, and wants no older base.
 
 Ran: the new test (red), and `TestReviewOver*` of `internal/normalnode` (green). Nothing of the author's again, no race run, no VMs.
+
+**Cured by the author:** 7, `Store.TakesAttempt`: room for the 4 answers of an attempt is asked only while this node answered none against the authority
+and stopped for none; from then on only a full store blocks. 8: part 21 is corrected.

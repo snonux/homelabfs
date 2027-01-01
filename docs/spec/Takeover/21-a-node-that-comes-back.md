@@ -53,8 +53,8 @@ Until 2027-01-02 nothing ever went, and with 16 authorities beside the installed
 - **The authorities stay**, as an older set of snapshots and a rollback read them. Those that are over and the present one take no place from the next takeover. The
   bound of 16 is for those that could still be activated and for damaged ones: attempts that ended behind `I3` since the last takeover. In all there are at most 512.
 - **What ends it at last,** each refused by the plan and `D1`, before anything is stopped: the line of authorities in the kept activation takes 256 (64 before, and the
-  65th takeover would have failed behind `I4`; a build from before 2027-01-02 cannot read more than 64), the answer store takes 4,096 answers, some 17 for each
-  attempt, so about 240 takeovers, and an authority 4,096 fences. The join records take 1,024 authorities, which the other bounds stay below.
+  65th takeover would have failed behind `I4`; a build from before 2027-01-02 cannot read more than 64), the answer store takes 4,096 answers, 4 for each
+  attempt, and an authority 4,096 fences. The line comes first, unless attempts fail often. The join records take 1,024 authorities, which the other bounds stay below.
 - **A rollback ends at most 31 authorities** (*open*, [or3](../../todo-notes/or3.md)), those of all nodes and of ended attempts too. Behind about 30 takeovers a volume
   cannot go back to a set of snapshots any more. The plan of a takeover says so from 24 on, as `WHETHER_A_ROLLBACK_IS_POSSIBLE`; it is no block.
 
