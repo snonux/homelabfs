@@ -149,7 +149,8 @@ func (n *Node) lacksForRuns() error {
 	case n.repl.snapshot != nil:
 		return fmt.Errorf("%w: transactions beside the snapshot barrier", ErrServeNotBuilt)
 	}
-	if err := roles.secondErr(); err != nil {
+	_, installed, _, _ := n.repl.installedAt()
+	if err := roles.secondErrBehind(installed); err != nil {
 		return fmt.Errorf("%w: %w", ErrServeNotBuilt, err)
 	}
 	return nil

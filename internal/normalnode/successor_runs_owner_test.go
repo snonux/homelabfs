@@ -447,3 +447,111 @@ func TestTakeoversBehindAnOwnerThatStayed(t *testing.T) {
 		})
 	}
 }
+
+// over is a whole change, from S5 to V1 at A and C.
+func (m *staying) stepsOver(x *choosingRuns) {
+	m.t.Helper()
+	if err := errors.Join(x.toS5(), x.toM4()); err != nil {
+		m.t.Fatal(err)
+	}
+	asks, err := x.toI3()
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	if _, err := x.serves(asks); err != nil {
+		m.t.Fatal(err)
+	}
+}
+
+// An A that stayed in its process can stay once more: nothing of the view that it gave up stands in the way of the next plan.
+func TestAnOwnerWithTransactionsCanStayAgain(t *testing.T) {
+	m, rng := newStaying(t, 9860), rand.New(rand.NewPCG(3, 53))
+	if !m.begin() {
+		t.Fatal("dark")
+	}
+	m.worksOn(rng, 10)
+	x := m.attempt(rng, false)
+	roles := m.nodes[roleA].r.roles
+	roles.cfg.runs.takeovers = oneTakeover{}
+	n := &Node{client: &Client{}, repl: m.nodes[roleA].r}
+	old := m.closure().hash
+	m.stepsOver(x)
+	if !m.work(3) {
+		t.Fatal("does not go on")
+	}
+	if !roles.gone[old] {
+		t.Fatal("the view of before published nothing, so this shows nothing")
+	}
+	if err := n.lacksForRuns(); err != nil {
+		t.Fatal(err)
+	}
+	m.nodes[roleA].r.roles.inherited.Store(nil) // without the word of a takeover that view stands in the way
+	if err := n.lacksForRuns(); !errors.Is(err, errGone) {
+		t.Fatal(err)
+	}
+}
+
+// inARun is an attempt beside an A that has given a run something, and the view reserved for it.
+func inARun(t *testing.T) (*staying, *choosingRuns) {
+	t.Helper()
+	for seed := range uint64(12) {
+		for at := 9; at < 140; at += 11 {
+			m, rng := newStaying(t, 9860+seed), rand.New(rand.NewPCG(seed, 53))
+			m.cutB(at)
+			if m.begin() {
+				m.worksOn(rng, 8)
+			}
+			if x := m.attempt(rng, false); x != nil {
+				if _, _, ok := m.closure().runs.service.Reserved(); ok && m.nodes[roleA].r.roles.cfg.room.run.Load() > 0 {
+					return m, x
+				}
+			}
+		}
+	}
+	t.Fatal("no run has the view")
+	return nil, nil
+}
+
+// What a run held of the room on A's disk goes with it, also if the successor has nothing to finish.
+func TestTheRoomOfARunGoesWithItsAuthority(t *testing.T) {
+	m, _ := inARun(t)
+	room := m.nodes[roleA].r.roles.cfg.room
+	held := room.run.Load()
+	m.nodes[roleA].r.roles.resetFor(record.Hash{}, &succession{hash: record.Hash{1}, before: []record.Hash{m.closure().hash}, runs: &inheritedRuns{start: &runStart{}}})
+	if left := room.run.Load(); left != 0 {
+		t.Fatalf("%d bytes are held, and %d were", left, held)
+	}
+}
+
+// Somebody reads at A as the successor begins there. That passes, and nobody is told to start A again, which would end the change for good.
+func TestAReaderAtAnOwnerThatStays(t *testing.T) {
+	m, x := inARun(t)
+	old := m.closure()
+	if err := errors.Join(x.toS5(), x.toM4()); err != nil {
+		t.Fatal(err)
+	}
+	asks, err := x.toI3()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := old.view.PinVersion(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := m.nodes[roleA].r
+	_, err = x.serves(asks)
+	var wait *restartWait
+	if !errors.Is(err, errHeld) || errors.As(err, &wait) || !strings.Contains(err.Error(), "This passes") || r.RestartWait() != nil {
+		t.Fatalf("%v; %v", err, r.RestartWait())
+	}
+	reader.Release()
+	for _, role := range []int{roleA, roleB} {
+		if err := m.nodes[role].r.Install(m.authority); err != nil {
+			t.Fatalf("the next try at %d: %v", role, err)
+		}
+	}
+	m.net.open(roleA, roleB)
+	if !m.work(3) {
+		t.Fatal("does not go on")
+	}
+}

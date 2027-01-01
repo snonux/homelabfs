@@ -32,6 +32,7 @@ type closure struct {
 	spent          bool         // its Machine gave out a slot, as far as release knows (errSpent)
 	gaveRun        func() bool  // Machine.GaveRun, or it has to finish one (Machine.Unfinished)
 	restart        *restartWait // why the released closure is held for good, or nil (roleState.reset)
+	passes         bool         // the released closure waits for its last reader only (stillRead)
 	view           *logicalview.Store
 	planner        *fsservice.LogicalPlanner
 	permissions    fsservice.UnixPermissions
@@ -517,8 +518,11 @@ func (c *closure) releaseUnder(succeeded bool) bool {
 	c.runs.letTrim()
 	// Under the lock and behind the fence: this Machine gives out nothing more.
 	c.spent = c.spent || c.machine != nil && c.machine.Spent()
-	if succeeded && c.machine != nil && c.machine.Abandon() != nil {
-		return false // the budget is that of the next Machine too
+	if succeeded && c.machine != nil {
+		if c.machine.Abandon() != nil {
+			return false // the budget is that of the next Machine too
+		}
+		c.runs.leaves()
 	}
 	if c.view != nil {
 		end := c.view.Close
@@ -596,7 +600,11 @@ func (s *roleState) resetFor(keep record.Hash, next *succession) {
 			s.gone[c.hash] = true
 		}
 		if !closed {
-			c.restart = c.runs.reserved(c.hash) // after release, which has the stream lock
+			if c.passes = next.replaces(c.hash); c.passes {
+				c.restart = nil
+			} else {
+				c.restart = c.runs.reserved(c.hash) // after release, which has the stream lock
+			}
 			kept = append(kept, c)
 		}
 	}
@@ -624,6 +632,15 @@ func (s *roleState) keepsOwnOrigin(keep record.Hash) bool {
 // errHeld refuses a new closure while a released one is still held.
 var errHeld = fmt.Errorf("normalnode: A's released closure still retains published claims; retirement is RC/W: %w", fsapi.Busy)
 
+// stillRead is an errHeld that passes: the view of an authority with a successor here closes with its last reader (releaseUnder).
+type stillRead struct{}
+
+func (stillRead) Error() string {
+	return "normalnode: somebody still reads or pins a file of the authority before, whose view closes with the last of them. This passes, and the node must not be started again for it"
+}
+
+func (stillRead) Unwrap() error { return errHeld }
+
 // heldErr reports whether a released closure is still held. One whose view a transaction
 // keeps says so (restartWait): a retirement gives the others back, and nothing gives that one.
 func (s *roleState) heldErr() error {
@@ -632,6 +649,9 @@ func (s *roleState) heldErr() error {
 	for _, c := range s.held {
 		if c.restart != nil {
 			return c.restart
+		}
+		if c.passes {
+			return stillRead{}
 		}
 	}
 	if len(s.held) > 0 {
@@ -672,10 +692,7 @@ func (s *roleState) spentErr(hash record.Hash) error {
 	return nil
 }
 
-// secondErr reports why A builds no view now, under no authority that a takeover brought. An exit does not ask it (heldErr).
-func (s *roleState) secondErr() error { return s.secondErrUnder(record.Hash{}) }
-
-// secondErrUnder is secondErr for the authority hash.
+// secondErrUnder reports why A builds no view now under the authority hash, zero for one that no takeover brought. An exit does not ask it (heldErr).
 func (s *roleState) secondErrUnder(hash record.Hash) error {
 	if err := s.heldErr(); err != nil {
 		return err
@@ -685,6 +702,23 @@ func (s *roleState) secondErrUnder(hash record.Hash) error {
 	next := s.succeeds(hash)
 	for old := range s.gone {
 		if !next.replaces(old) {
+			return errGone
+		}
+	}
+	return nil
+}
+
+// secondErrBehind is secondErrUnder for the one that a takeover would make behind the authority hash, which is installed: that one begins
+// at what every authority of its line published, so an A that stayed once can stay again.
+func (s *roleState) secondErrBehind(hash record.Hash) error {
+	if err := s.heldErr(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.succeeds(hash)
+	for old := range s.gone {
+		if old != hash && !now.replaces(old) {
 			return errGone
 		}
 	}

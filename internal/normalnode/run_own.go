@@ -339,7 +339,7 @@ func (w *ownWait) Error() string {
 	}
 	return fmt.Sprintf("WAITING(restart): slot %d of authority %x is open for a write of A's own, and %s. "+
 		"Only that origin could choose for it, so A grants nothing more under this authority, to itself or to another node, and this never ends by itself. "+
-		"Start the node again: a new authority then decides the slot from the disks",
+		notIfItStays+"Start the node again: a new authority then decides the slot from the disks",
 		w.slot.Serial, w.authority[:6], why)
 }
 

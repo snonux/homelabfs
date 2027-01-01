@@ -48,8 +48,8 @@ func TestNoSecondMachineUnderASpentAuthority(t *testing.T) {
 func TestAnUnusedMachineSpendsNothing(t *testing.T) {
 	g := newGateWorld(t)
 	g.a.roles.reset(record.Hash{})
-	if len(g.a.roles.spent) != 0 || g.a.roles.secondErr() != nil {
-		t.Fatalf("spent %v, %v", g.a.roles.spent, g.a.roles.secondErr())
+	if len(g.a.roles.spent) != 0 || g.a.roles.secondErrUnder(record.Hash{}) != nil {
+		t.Fatalf("spent %v, %v", g.a.roles.spent, g.a.roles.secondErrUnder(record.Hash{}))
 	}
 }
 
