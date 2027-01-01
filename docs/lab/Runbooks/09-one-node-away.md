@@ -28,6 +28,7 @@ One manifest for each node, and only once the node before is `NODE_WHOLE`: the r
 | client `observe` | from `/proc/mounts` alone. Anything that asks the server hangs in the takeover |
 | client `start` | mounts at the node that is the **third** one in this manifest, and not where it was |
 | `takeover` | `homelabfs takeover-start --config FILE --volume UUID --lost-node UUID --authority HASH --stops-recorded`, and `--owner-stays` too if the partner goes. The hash is `found.authority` of `takeover-plan`, asked today |
+| `plan` | `takeover-plan` with the same three names, at all three nodes; if the third one goes, at that node alone |
 | `join` | as there, but `takeover-base` is asked at a node that serves now: at the third one of this manifest |
 | guest `start` | as there. For a guest of which `hfs-fence grant` says that it needs one it does nothing, and a person starts it |
 

@@ -1,0 +1,22 @@
+# Review: one node away, and several volumes (mv3), 2027-01-01
+
+> **What:** the independent review of `hfs-lab node-down` and `node-up` and of manifests with several volumes (commit `ad0363960`), and what became of each finding.
+> **Result of the first look:** no path that loses a confirmed write; nine findings, two of them serious. The code decides, and [the page](../One-node-away.md) says what it does now.
+
+The reviewer had an own work tree, wrote nine tests against the fake cluster, and changed single lines of the code: seven changes were seen by no test. A search of the author over 126 such changes found five more.
+
+| # | Finding | Now |
+|---|---|---|
+| 1 | What stands against the third node, as a mark on its disk or a base that is not there, was not looked for. It would have shown in the takeover, with the daemon stopped and the volume closed, and no way back | Its status is judged like that of the others, and both nodes that stay are asked for a plan, before the first effect and right before the first stop. `TestNoNodeGoesIfTheThirdCannotTakeItsPart` |
+| 2 | The guest of the third node was stopped although another node had gone away behind the stop of its daemon | The two others have to run and serve right before that stop, and *unknown* is not enough. `TestNoGuestStopsWhileAnotherNodeIsAway` |
+| 3 | A daemon that ended late, by a stop of an earlier call, with a client back in between: the run never went on | It goes on to the takeover, as not clean. `TestAStopThatComesLate` |
+| 4 | `NODE_WHOLE` although the new partner was ill, as it was still judged as the third node; and nobody asked whether the node that came back could have a part in the next takeover | Judged by the role of now, and a plan at that node. `TestTheClusterIsNotWholeWithAnIllNode` |
+| 5 | A second volume that could not go held the first one, stopped already | All volumes are looked at once more before the first stop. `TestNoVolumeStopsIfAnotherCannotFollow` |
+| 6 | The daemon was stopped with no time left for its takeover | The time is asked for before the first effect and before the first stop, and a manifest with too few `seconds` is refused. `TestNoStopWithoutTheTimeForTheTakeover` |
+| 7 | `drained` promised more than it holds while other clients write | Said as it is, on the page and in the code |
+| 8 | The page did not say that the guest that came back needs the inventory and the enrolment before the next takeover | Under "The next node" |
+| 9 | A power-off that the build before began could not be read, with a strange error | Refused by the version of its state, and the error says what to do |
+
+For the changes that no test saw there is `TestWhereItEnds`, `TestTheReportIsOfAllVolumes`, and more lines in the tables.
+
+**Found by the first run in VMs, and by no test or reader:** behind a takeover the third node was refused as if there had been none. The harness went by the manifest version, and a takeover of this kind raises only the epoch. `takeover-plan` now says it itself (`found.taken_over`).

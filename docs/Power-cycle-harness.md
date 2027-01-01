@@ -21,7 +21,7 @@ hfs-lab power-on     -manifest FILE -sha256 HASH     [-remaining 90s] [-again NA
 hfs-lab power-status -manifest FILE                  where the run is, and what runs; changes nothing. "complete" only once the last look of STOPPED or SERVING has passed
 ```
 
-It runs on a machine that is **not** one of the cluster, and keeps its state there (`state_dir`). One manifest is one run: one power-off and the start behind it.
+It runs on a machine that is **not** one of the cluster, and keeps its state there (`state_dir`). One manifest is one run: one power-off and the start behind it. The build that began a run also ends it: another one may refuse its state file.
 Behind it other nodes have the roles, so the next power-off needs a new manifest with a new `run`.
 
 | Phase | What is done, and what must be so before the next one |
