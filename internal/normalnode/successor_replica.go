@@ -108,7 +108,7 @@ func (n *Node) follows(ctx context.Context, etcd ActivationReader, c AuthorityCh
 		t.opened = c.Hash
 	}
 	// The promise of a later attempt closed it. A try that cannot end well is none, as each one throws away the look at this disk that runs, and then a
-	// takeover never gets one. A node that answered does not come here (refuseStoppedGates), but one on a new disk has the promise alone (disk-fill).
+	// takeover never gets one. One on a new disk has the promise alone, without the answer (disk-fill).
 	if err := n.promises.Shut(a); err != nil {
 		return err
 	}
