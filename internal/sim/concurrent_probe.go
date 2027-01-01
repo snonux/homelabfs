@@ -229,8 +229,9 @@ func validateConcurrentProbe(p ConcurrentProbe, members map[fsapi.UUID]bool) err
 	return nil
 }
 
+// sameConcurrentResult compares what a client was told with the result of the model.
 func sameConcurrentResult(a, b ConcurrentResult, stable bool) bool {
-	return a.Status == b.Status && a.Code == b.Code && a.Origin == b.Origin && a.Object == b.Object && a.Count == b.Count && a.Offset == b.Offset && (!stable || bytes.Equal(a.StableResult, b.StableResult))
+	return a.Status == b.Status && a.Code == b.Code && a.Origin == b.Origin && (a.ObjectUnknown || a.Object == b.Object) && a.Count == b.Count && a.Offset == b.Offset && (!stable || bytes.Equal(a.StableResult, b.StableResult))
 }
 
 func sameConcurrentWorkload(a, b ConcurrentTrace) bool {

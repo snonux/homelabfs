@@ -271,8 +271,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/jr3.md) · needs `205`, `br3`
 
-- State: Each row of R and F has a test in VMs ([run sheet](docs/lab/Native-suite.md#8-rows-in-vms)), and `tools/cloud/takeover_times.py` gives the time of each part. They ran one by one, on several commits.
-- Next: All of them on one commit (`tools/cloud/rows.sh` and `takeover.sh`), and the times from that. With it one history of clients at B and C that change the same names, given to `sim.CheckConcurrentHistory` (audit, D5): the rows judge each client alone. Then the lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md).
+- State: Each row of R and F has a test in VMs ([run sheet](docs/lab/Native-suite.md#8-rows-in-vms)), and `tools/cloud/takeover_times.py` gives the time of each part. They ran one by one, on several commits. Clients at B and C, and mounts at all three nodes, change the same names, and `sim.CheckConcurrentHistory` judges each history of all of them (audit, D5).
+- Next: All of them on one commit (`tools/cloud/rows.sh` and `takeover.sh`), and the times from that. Then the lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md).
 
 ### aw3: Transactions
 
