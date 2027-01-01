@@ -52,7 +52,8 @@ func (s *txnCluster) starts9g() (n int) {
 	return n
 }
 
-// Renames that fit, one behind the other, beside a client that writes one byte again and again, and alone. How many go in fifteen seconds?
+// Renames that fit, one behind the other, beside a client that writes one byte again and again, and alone. How many go in fifteen seconds? With the race
+// detector, and other tests beside it, that says little of the product: there ten of them have to go in the end.
 func TestReview9gRenamesNearTheBrim(t *testing.T) {
 	s, file := nearlyFull9g(t, 3)
 	at, pause, again := "f1", 250*time.Millisecond, 20*time.Millisecond
@@ -79,7 +80,7 @@ func TestReview9gRenamesNearTheBrim(t *testing.T) {
 			done <- n
 		}()
 		went, refused, longest := 0, map[string]int{}, time.Duration(0)
-		for began := time.Now(); time.Since(began) < 15*time.Second; {
+		for began := time.Now(); time.Since(began) < 15*time.Second || proofRace && went < 10 && time.Since(began) < 5*time.Minute; {
 			s.number++
 			to := "g" + itoa(int(s.number%10))
 			q, asked := s.request(s.number, at, to), time.Now()
@@ -102,7 +103,7 @@ func TestReview9gRenamesNearTheBrim(t *testing.T) {
 		n := <-done
 		t.Logf("writes beside %v: %d renames went, the longest took %v, refused %v; %d writes went, %d not; starts %d", writes, went, longest, refused, n[0], n[1], s.starts9g())
 		if went < 10 {
-			t.Errorf("writes beside %v: only %d renames, which all fit, in 15 s", writes, went)
+			t.Errorf("writes beside %v: only %d renames, which all fit, in the time", writes, went)
 		}
 	}
 	s.stop()

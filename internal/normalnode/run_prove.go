@@ -50,8 +50,9 @@ type startProver struct {
 	first fsservice.TransactionRecovery
 	// frames are those of the streams of a, each durable on this node's disk, with a journal for each
 	// admitted node, if only an empty one. An end that is not durable yet must not be among them. Those
-	// below the frame at the cut of start may be left out; start is nil for none.
-	frames func(ctx context.Context, a record.NormalAuthority, start *origintxn.Start) (streamFrames, error)
+	// below the frame at the cut of start may be left out; start is nil for none. Of each stream a reader may
+	// stop behind what it has of the slots up to through; 0: it does not.
+	frames func(ctx context.Context, a record.NormalAuthority, start *origintxn.Start, through uint64) (streamFrames, error)
 	// slots and frameLimit are maxStartSlots and maxStartFrames if they are zero. Only tests set them.
 	slots, frameLimit uint64
 }
@@ -81,7 +82,7 @@ func (p *startProver) make(ctx context.Context, a record.NormalAuthority, base r
 		return out, nil, err
 	}
 	out.Base = base
-	in, own, err := p.evidence(ctx, a, hash, base)
+	in, own, err := p.evidence(ctx, a, hash, base, 0)
 	if err != nil {
 		return out, nil, err
 	}
@@ -150,7 +151,7 @@ func (p *startProver) prove(ctx context.Context, a record.NormalAuthority, want 
 		}
 		return kept, want.differs(kept)
 	}
-	in, _, err := p.evidence(ctx, a, hash, want.Base)
+	in, _, err := p.evidence(ctx, a, hash, want.Base, want.Serial)
 	if err != nil {
 		return record.Hash{}, err
 	}
@@ -172,8 +173,8 @@ func (m madeStart) differs(own record.Hash) error {
 }
 
 // evidence is what a prefix of a is read from: the start base, or the first baseline if it is zero,
-// what a began from, and its own frames here.
-func (p *startProver) evidence(ctx context.Context, a record.NormalAuthority, hash, base record.Hash) (in fsservice.TransactionRecovery, own streamFrames, err error) {
+// what a began from, and its own frames here, through as in frames.
+func (p *startProver) evidence(ctx context.Context, a record.NormalAuthority, hash, base record.Hash, through uint64) (in fsservice.TransactionRecovery, own streamFrames, err error) {
 	in = p.first
 	var start *origintxn.Start
 	if base != (record.Hash{}) {
@@ -186,7 +187,7 @@ func (p *startProver) evidence(ctx context.Context, a record.NormalAuthority, ha
 		}
 		start, in.Images = s, images
 	}
-	if own, err = p.frames(ctx, a, start); err != nil {
+	if own, err = p.frames(ctx, a, start, through); err != nil {
 		return in, own, err
 	}
 	t, ok, err := p.takeovers.Load(ctx, hash)

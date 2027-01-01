@@ -36,8 +36,8 @@ func TestReview6dStartsOfOrdinaryWritesInARow(t *testing.T) {
 		}
 		p := w.provers(newTakeoverDisks(w))
 		full := p[1].frames
-		p[1].frames = func(ctx context.Context, a record.NormalAuthority, start *origintxn.Start) (streamFrames, error) { // trimmed at its last start
-			all, err := full(ctx, a, start)
+		p[1].frames = func(ctx context.Context, a record.NormalAuthority, start *origintxn.Start, through uint64) (streamFrames, error) { // trimmed at its last start
+			all, err := full(ctx, a, start, through)
 			own := all.journals
 			s, _, ok, errL := p[1].starts.Load(ctx)
 			if ok && s.Checkpoint.Manifest.Authority == review6bHash(t, a) {

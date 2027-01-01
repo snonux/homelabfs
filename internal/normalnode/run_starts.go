@@ -352,8 +352,8 @@ func (c *CatchUp) startProver(ctx context.Context, r *catchUpRound, a record.Nor
 	}
 	p.first = fsservice.TransactionRecovery{Evidence: origintxn.RecoverInput{Baseline: baseline, OwnWrites: runs.ownWrites, OthersWrites: runs.othersWrites},
 		Images: []storage.Snapshot{image}, Limits: limits, MaxBytes: c.roles.Limits.WithDefaults().MaxSnapshotBytes, WithoutReceipts: c.roles.Limits.Ledger > 0}
-	p.frames = func(ctx context.Context, a record.NormalAuthority, start *origintxn.Start) (streamFrames, error) {
-		return r.framesOf(ctx, a, r.starts.hash, start, cmp.Or(runs.starts.bytes, startBytes))
+	p.frames = func(ctx context.Context, a record.NormalAuthority, start *origintxn.Start, through uint64) (streamFrames, error) {
+		return r.framesOf(ctx, a, r.starts.hash, start, cmp.Or(runs.starts.bytes, startBytes), through)
 	}
 	return p, nil
 }
@@ -368,7 +368,8 @@ func (noTakeovers) Load(context.Context, record.Hash) (t origintxn.Takeover, ok 
 // framesOf reads the streams of a that this node has, its own ones and its copies, each from the
 // frame at the cut of start on, and up to limit bytes of each. All that a source hands out is
 // durable here. The bound falls at the same frame on every node, since the streams are the same.
-func (r *catchUpRound) framesOf(ctx context.Context, a record.NormalAuthority, hash record.Hash, start *origintxn.Start, limit int) (out streamFrames, err error) {
+// through is that of framesBehind.
+func (r *catchUpRound) framesOf(ctx context.Context, a record.NormalAuthority, hash record.Hash, start *origintxn.Start, limit int, through uint64) (out streamFrames, err error) {
 	if r.unknown != nil {
 		return out, fmt.Errorf("not every earlier journal of this node is known: %w", r.unknown)
 	}
@@ -387,7 +388,7 @@ func (r *catchUpRound) framesOf(ctx context.Context, a record.NormalAuthority, h
 		if start != nil && start.Checkpoint.Manifest.Authority == hash {
 			below = start.Checkpoint.Manifest.Cut.Slot.Serial
 		}
-		frames, end, upTo, err := framesBehind(ctx, src, hash, start.At(stream), below, limit)
+		frames, end, upTo, err := framesBehind(ctx, src, hash, start.At(stream), below, limit, through)
 		if err != nil {
 			return fmt.Errorf("journal %s of node %s: %w", stream.Journal, stream.Origin, err)
 		}
@@ -425,13 +426,18 @@ func (r *catchUpRound) framesOf(ctx context.Context, a record.NormalAuthority, h
 // all of the stream's frames of the slots up to upTo are among them: a stream goes from slot to slot, and the
 // last slot that it speaks of may be cut. The checkpoints of the copies name no slot, and a node that writes nothing
 // itself has only those. So the stream is read on, and not kept, up to a slot behind below.
-func framesBehind(ctx context.Context, src *segment.OriginSource, hash record.Hash, at *record.NormalRef, below uint64, limit int) (frames [][]byte, end, upTo uint64, err error) {
+//
+// through is the slot of a start that A made already, and the reader stops at the first frame of a later one: a node that was
+// away would else read all that came since for each start on its way back. That is a bound like the other. Nothing that the start
+// is made of lies behind it, as every frame that its slots name was written before A granted the next slot (origintxn.PrefixAt). The stream of a node that writes nothing
+// names no slot, so it is read to its end, which is little. 0: no such bound.
+func framesBehind(ctx context.Context, src *segment.OriginSource, hash record.Hash, at *record.NormalRef, below uint64, limit int, through uint64) (frames [][]byte, end, upTo uint64, err error) {
 	size, last, highest := 0, uint64(0), map[record.Hash]uint64{}
 	take := func(raw []byte, ref record.NormalRef) (bool, error) {
 		if err := raise(highest, raw); err != nil {
 			return false, err
 		}
-		if size += len(raw); end == 0 && size > limit {
+		if size += len(raw); end == 0 && (size > limit || through > 0 && highest[hash] > through) {
 			end = max(last, 1)
 		}
 		if end > 0 {

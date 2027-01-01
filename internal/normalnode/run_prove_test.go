@@ -38,7 +38,7 @@ func (w *powerWorld) provers(d *takeoverDisks) (out [3]*startProver) {
 		out[i] = &startProver{takeovers: d, starts: s, first: fsservice.TransactionRecovery{
 			Evidence: origintxn.RecoverInput{Baseline: base, OwnWrites: true, OthersWrites: true},
 			Images:   []storage.Snapshot{image}, Limits: limits, MaxBytes: a.cfg.Limits.WithDefaults().MaxSnapshotBytes,
-		}, frames: func(_ context.Context, a record.NormalAuthority, _ *origintxn.Start) (streamFrames, error) {
+		}, frames: func(_ context.Context, a record.NormalAuthority, _ *origintxn.Start, _ uint64) (streamFrames, error) {
 			own := slices.Clone(w.whileARuns().Journals)
 			for i, j := range own {
 				own[i].Frames = slices.DeleteFunc(slices.Clone(j.Frames), func(raw []byte) bool {
@@ -162,21 +162,21 @@ func TestNodesProveTheStartsOfARunningAuthority(t *testing.T) {
 	prove(2, second, five)
 	lost := *p[2]
 	lost.takeovers = noTakeovers{}
-	if _, _, err := lost.evidence(ctx, second, five.Authority, record.Hash{}); !errors.Is(err, fsapi.Unavailable) || !strings.Contains(err.Error(), "WAITING(takeover)") {
+	if _, _, err := lost.evidence(ctx, second, five.Authority, record.Hash{}, 0); !errors.Is(err, fsapi.Unavailable) || !strings.Contains(err.Error(), "WAITING(takeover)") {
 		t.Fatalf("without what the second authority began from: %v", err)
 	}
 
 	// The recovery of the second authority may have begun at a start itself: then it is proven from there.
 	x := lost
 	x.takeovers = begunAt{d, two.Digest}
-	in, _, err := x.evidence(ctx, second, four.Authority, two.Digest)
+	in, _, err := x.evidence(ctx, second, four.Authority, two.Digest, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if s, _, err := startproof.Make(ctx, in, four.Serial); err != nil || s.Digest != four.Digest {
 		t.Fatalf("behind a takeover that began at a start: %v", err)
 	}
-	if _, _, err := x.evidence(ctx, second, four.Authority, record.Hash{}); !errors.Is(err, fsapi.Unavailable) || !strings.Contains(err.Error(), "WAITING(start)") {
+	if _, _, err := x.evidence(ctx, second, four.Authority, record.Hash{}, 0); !errors.Is(err, fsapi.Unavailable) || !strings.Contains(err.Error(), "WAITING(start)") {
 		t.Fatalf("from the first baseline behind such a takeover: %v", err)
 	}
 

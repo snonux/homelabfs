@@ -63,7 +63,7 @@ func newBegunWorld(t *testing.T, seed uint64) *begunWorld {
 }
 
 // ofRunning are the journals of the authority that runs, without a look at those before, which may be trimmed.
-func (w *begunWorld) ofRunning(ctx context.Context, a record.NormalAuthority, _ *origintxn.Start) (streamFrames, error) {
+func (w *begunWorld) ofRunning(ctx context.Context, a record.NormalAuthority, _ *origintxn.Start, _ uint64) (streamFrames, error) {
 	hash, err := record.NormalAuthorityHash(a)
 	if err != nil {
 		return streamFrames{}, err

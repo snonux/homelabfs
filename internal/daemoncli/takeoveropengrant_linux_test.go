@@ -67,7 +67,10 @@ func TestAThirdNodeEndsWithItsGrant(t *testing.T) {
 				}
 				comes()
 				l.p.moves(2)
-				time.Sleep(time.Duration(try*13%120) * time.Millisecond) // C has just heard of a write
+				heard := time.Now()
+				l.p.moves(2)
+				// C has just heard of a write. It gets the grant of the next one within about the time that each of these took, whatever this machine is busy with.
+				time.Sleep(time.Since(heard) / proofWrites * time.Duration(1+try*3%7) / 8)
 				if err := os.WriteFile(mark, nil, 0o600); err != nil {
 					t.Fatal(err)
 				}
