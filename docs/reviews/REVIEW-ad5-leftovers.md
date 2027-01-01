@@ -2,7 +2,7 @@
 
 > **Summary (not normative; the text below decides).** What: the independent review of "A volume can be taken over more than 16 times, and
 > old bases go". When: before work on `successor_over.go`, on the files beside the authority file, or on any bound that counts takeovers.
-> Sections: Findings, Cured by the author, Can a base go that somebody needs, The epoch rule, Other questions, What ran, Not checked.
+> Sections: Findings, Cured by the author, Can a base go that somebody needs, The epoch rule, Other questions, What ran, Not checked, Second look.
 
 Review of 2027-01-02 of a2d99ef87 and 49f654e34, on aff7ecd94. Report and tests only, no product code changed. The tests are in
 `internal/normalnode/review_ad5_over_test.go`. Four were red and hold what should be; the fifth only measures.
@@ -75,3 +75,21 @@ It holds at each place that writes an activation.
 
 No real daemons, VMs or race run. The author's tests were not repeated. That a volume really reaches 1,000 takeovers was not tried: the tests fill the stores.
 The time on a slow disk is an estimate. How many answers one attempt stores was not counted.
+
+## Second look
+
+2027-01-02, the cures in 5d8e06174 and the merge 8cf081ea5. **PASS with one condition: finding 7 before this goes to `main`.** Findings 1, 3, 4, 5 and 6 are cured,
+and 2 is said where it matters.
+
+| # | Severity | Finding | Due | Cure |
+| --- | --- | --- | --- | --- |
+| 7 | **Medium** | **The room for 32 answers ends an attempt at `D5` that `D1` let through.** `D5` and each later look ask `Takes` again, behind the answers of `D3` and `D4` of the same attempt. At 4,064 stored answers `D1` says yes, at 4,066 `D5` says `STOPPED_HERE`: the attempt ends with both nodes stopped, and the next command is refused at `D1`. So the volume stays closed, with room for 30 answers. An attempt stores four, so a store of whole attempts alone comes to exactly 4,064. An attempt that ended and is given again meets it too. Before the cure it would have gone through. `TestReviewOverTakesAtD5WhatD1Took` in `internal/recovery/participant`: red | **before `main`** | Want the room for a whole attempt only while this node has answered none against this authority (`TakeoverFacts.Answered` is empty). Behind that only a full store is a block, as before |
+| 8 | Low, text | An attempt stores 4 answers and not "some 17": only `D3`, `D4`, `C1` and `C2` go into that store (`participant.isStep`). So it ends after about 1,000 attempts, and the line of 256 comes first | with finding 7 | Part 21, and `answersOfOne` can be 4 |
+
+- **The other new refusals do not hit `D5`.** The line and the fences are those of the present authority, which changes only behind `I4`. The number of files grows only at `I3`, where a
+  repeat finds its own file before it asks for room, and behind that the controller leaves `NO_ROOM_FOR_SUCCESSOR` out.
+- **A healthy node that starts** asks none of them: `Room` and `Takes` are only for the plan and the facts. No build on `main` ever wrote a line above 64, so 256 makes nothing unreadable.
+- **The join records:** the build checks 512 and the first one against 1,024. Right.
+- **The merge:** `takeover_start.go` and parts 19 and 21 have both sides whole. The new `disk-fill` of a partner goes through `FilesForANewDisk` as before, and wants no older base.
+
+Ran: the new test (red), and `TestReviewOver*` of `internal/normalnode` (green). Nothing of the author's again, no race run, no VMs.
