@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -168,22 +169,35 @@ func TestTheTransactionCommandGoesOnWhileAnOwnerStays(t *testing.T) {
 	stop := make(chan struct{})
 	var client, person sync.WaitGroup
 	client.Go(func() { one.changes(stop) })
-	said, asked := []admin.Transaction{}, atomic.Int64{}
-	ask := func(n int) (got admin.Transaction) {
+	type told struct {
+		from, to int
+		answer   admin.Transaction
+	}
+	said, done := []told{}, atomic.Int64{}
+	ask := func(n, from, to int) (got admin.Transaction) { // until the answer is final
 		for t.Context().Err() == nil {
-			got, err := l.x.commands(0, uint64(n), "rename", "/moved"+itoa(n-1), "/moved"+itoa(n)) //nolint:gosec // a count
-			if err == nil && got.State == admin.TransactionCommitted {
-				return got
+			var err error
+			got, err = l.x.commands(0, uint64(n), "rename", "/moved"+itoa(from), "/moved"+itoa(to)) //nolint:gosec // a count
+			if finalAnswer(got) {
+				break
 			}
 			t.Logf("%d: %+v, %v", n, got, err)
+			time.Sleep(200 * time.Millisecond) // each question is a line in the audit log, which has an end
 		}
 		return got
 	}
 	ends := make(chan struct{})
 	person.Go(func() {
-		for n := 1; ; n++ {
-			said = append(said, ask(n))
-			asked.Store(int64(n))
+		for at, taken := 0, 0; ; {
+			got := ask(len(said)+1, at, at+1)
+			said = append(said, told{at, at + 1, got})
+			if got.State == admin.TransactionCommitted {
+				at++
+				done.Add(1)
+			} else if taken++; got.State != admin.TransactionAborted || taken > 1 { // the one that was under way as B was lost
+				t.Errorf("%d: %+v", len(said), got)
+				return
+			}
 			select {
 			case <-ends:
 				return
@@ -191,22 +205,22 @@ func TestTheTransactionCommandGoesOnWhileAnOwnerStays(t *testing.T) {
 			}
 		}
 	})
-	l.p.await("transactions before", func() bool { return asked.Load() > 4 })
+	l.p.await("transactions before", func() bool { return t.Failed() || done.Load() > 4 })
 	l.stopOne(1)
 	attempt := l.ownerStaysOnce()
 	l.approves(l.waitsForAPerson(), attempt)
 	if c := l.isOver(); c.State != "FINISHED" || c.Attempt != attempt {
 		t.Fatalf("%+v", c)
 	}
-	before := asked.Load()
-	l.p.await("transactions behind it", func() bool { return t.Failed() || asked.Load() > before+3 })
+	before := done.Load()
+	l.p.await("transactions behind it", func() bool { return t.Failed() || done.Load() > before+3 })
 	close(stop)
 	client.Wait()
 	close(ends)
 	person.Wait()
 	for n, was := range said {
-		if got := ask(n + 1); got != was {
-			t.Errorf("%d: %+v, and told %+v", n+1, got, was)
+		if got := ask(n+1, was.from, was.to); got != was.answer {
+			t.Errorf("%d: %+v, and told %+v", n+1, got, was.answer)
 		}
 	}
 }
