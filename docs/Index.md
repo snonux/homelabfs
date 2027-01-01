@@ -71,7 +71,7 @@
 - [docs/spec/Static-cluster.md](spec/Static-cluster.md) (M): Static cluster membership and durable node lifetimes.
 - [docs/spec/Preferred-owner.md](spec/Preferred-owner.md) (S): Periodic preferred ownership and cooperative handoff. [2 parts](spec/Preferred-owner/), M.
 - [docs/spec/Preferred-owner-W6-wiring.md](spec/Preferred-owner-W6-wiring.md) (M): W6 placement request counters at frontend admission (off by default) and the remaining handoff slices.
-- [docs/spec/Transactions.md](spec/Transactions.md) (S): Cross-volume transactions. [22 parts](spec/Transactions/), S to M.
+- [docs/spec/Transactions.md](spec/Transactions.md) (S): Cross-volume transactions. [23 parts](spec/Transactions/), S to M.
 - [docs/spec/Volumes.md](spec/Volumes.md) (M): Volumes and replication-group boundaries.
 - [docs/spec/Public-claims.md](spec/Public-claims.md) (M): Ordinary public bindings and the durable claim ledger.
 - [docs/spec/Logical-views.md](spec/Logical-views.md) (S): Bounded committed owner RAM views.

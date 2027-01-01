@@ -31,7 +31,7 @@ Status: 2027-01-01. Built, off by default. *Decided under the owner's delegation
 
 7. **What stays.**
    - A program that has a file open gets `STALE` once a transaction, or a client at the other mount, removed or replaced it. That is the price of the rule, as [without transactions](../../design/Core-client-receipts.md#what-stays).
-   - The ledger of operations ends a volume, after about 10,900 saves by rename.
+   - The ledger of operations ends a volume, after about 10,900 saves by rename ([part 23](23-no-end-of-the-ledger.md) says what it takes to lift that).
    - A save needs room for the old and the new file at once.
 
 8. **Checked.** Three real daemons: 120 files end on a volume that took 45, and the same test without the key ends in `NO_SPACE`
