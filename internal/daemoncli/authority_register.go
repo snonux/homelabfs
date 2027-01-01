@@ -242,8 +242,13 @@ func registryVolume(m cluster.Config, a record.NormalAuthority) (cluster.Volume,
 	}
 	slices.SortFunc(admitted, func(x, y fsapi.UUID) int { return bytes.Compare(x[:], y[:]) })
 	v := a.Volumes[0]
-	if !slices.Equal(admitted, a.Admitted) || !slices.Equal(v.Replicas, a.Admitted) || len(admitted) != 3 {
-		return cluster.Volume{}, errors.New("the authority has to admit exactly the three admitted nodes of the static cluster file, each with a copy")
+	if !slices.Equal(admitted, a.Admitted) || len(admitted) != 3 && len(admitted) != 4 {
+		return cluster.Volume{}, errors.New("the authority has to admit exactly the three admitted nodes of the static cluster file, or all four of them")
+	}
+	if len(v.Replicas) != 3 || slices.ContainsFunc(append([]fsapi.UUID{a.Sequencer.Node, a.OwnerPartner.Node}, v.Replicas...), func(n fsapi.UUID) bool {
+		return !slices.Contains(admitted, n) || !slices.Contains(v.Replicas, n)
+	}) {
+		return cluster.Volume{}, errors.New("the authority has to name three of these nodes, A and B among them, for the copies of the volume")
 	}
 	volume := cluster.Volume{ID: v.Volume, History: cluster.History{Generation: a.RecoveryGeneration, Configuration: v.Configuration, Epoch: v.Epoch, CoordinatorTerm: 1}}
 	for _, node := range v.Replicas {

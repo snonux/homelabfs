@@ -202,8 +202,8 @@ New keys under the same root:
 Values use the package's canonical versioned JSON (format 1, exact
 re-encoding, unknown or duplicate fields refused). Size bounds keep every
 transaction under etcd's default 1.5 MiB request limit: an attempt value is at
-most 64 KiB, a reservation or activation value at most 8 KiB, so a 32-member
-reserve sends at most 64 KiB + 32 × 2 × 8 KiB = 576 KiB and an activation at
+most 128 KiB, a reservation or activation value of a takeover at most 8 KiB, so a 32-member
+reserve sends at most 128 KiB + 32 × 2 × 8 KiB = 640 KiB and an activation at
 most 32 × 2 × 8 KiB = 512 KiB (grant values are already far smaller).
 
 - **Attempt** (`transitions/`): `Format`, `Cluster`, `Attempt`, `Controller`
@@ -411,14 +411,15 @@ delegation, the safest default each time; the owner may override.*
 | `generations/<generation>` | the recovery generation is used, for good | `L2`: the new one create-only, each ended one if it has no key |
 | `loss-serial` | the last identity-namespace serial of the cluster | `L2` |
 
-Values are canonical JSON of format 1, at most 8 KiB. **Only the operator's role reads and writes the last four.** Both transactions also write
+Values are canonical JSON of format 1, at most 8 KiB; the attempt, the activation and `committed` name every ended authority and take up to 128 KiB, so `L7` sends at most the
+policy (1 MiB) and 256 KiB. **Only the operator's role reads and writes the last four.** Both transactions also write
 the controller's keys, so their certificate is of a user with both roles, as for `authority-register`. A node's certificates have no right there.
 
 - **`BeginRollback` (`L2`)** compares the policy, the grant, the activation and the reservation with the revisions of the plan, and that all
   it creates is absent. It writes the hold, the loss, the reservation, `transitions/<transition>` (trigger 6, and as its controller no launch
   that ever runs, so no node takes a step for it), the configuration, the serial and the generations. It refuses a generation that etcd or the plan knows (`ErrGenerationUsed`), an
-  epoch not above all of etcd, an active authority that the plan does not end, and another registry revision than the policy's. It also refuses more than 31 predecessors, as the lineage
-  of `L7` has one entry more and at most 32, and more than 48 ended generations or 32 superseded names, which keeps both transactions within etcd's 128 operations.
+  epoch not above all of etcd, an active authority that the plan does not end, and another registry revision than the policy's. It also refuses more than 1,599 predecessors, as the lineage
+  of `L7` has one entry more and at most 1,600 (a takeover's has 32; a build from before 2027-01-02 reads no more than that of either), and more than 48 ended generations or 32 superseded names, which keeps both transactions within etcd's 128 operations.
 - **It takes a reservation** only of the attempt that made the active authority, of the rollback whose hold it supersedes, or of a takeover of this one volume that `Supersedes` names; any other is `ErrRediscover`.
   Of a named takeover it compares `transitions/<attempt>` and the reservation, and its history counts as known. If that takeover still runs, its `Activate` fails behind `L2` by the hold, the policy's revision and the reservation;
   if it activated first, `L2` is an `ErrConflict`.

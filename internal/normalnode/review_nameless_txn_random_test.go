@@ -1,6 +1,7 @@
 package normalnode
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -25,6 +26,10 @@ type reviewNamelessWorld struct {
 	number uint64 // of the last transaction
 	tally  map[string]int
 	ended  map[fsapi.ObjectID]bool
+
+	rows [roles]*operationIDs // of each node's launch. Nil: the IDs of the claims are drawn.
+	past []record.UUID        // the changes of launches before that took effect
+	done []record.UUID        // the changes that took effect and were asked with an ID of rows
 }
 
 func newReviewNamelessWorld(t *testing.T, seed uint64) *reviewNamelessWorld {
@@ -70,6 +75,20 @@ func (w *reviewNamelessWorld) image() storage.Image {
 func (w *reviewNamelessWorld) write(role int, c fsapi.Command, object fsapi.ObjectID, replaced *fsapi.ObjectID) bool {
 	w.t.Helper()
 	q, p := w.net.b.claim(role, fmt.Sprint("n", w.n))
+	if ids := w.rows[role]; ids != nil {
+		id, err := ids.next()
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		q.Operation = id
+	}
+	return w.writeAs(role, q, p, c, object, replaced)
+}
+
+// writeAs is write under the operation of q.
+func (w *reviewNamelessWorld) writeAs(role int, q record.Request, p Planning, c fsapi.Command, object fsapi.ObjectID, replaced *fsapi.ObjectID) bool {
+	w.t.Helper()
+	w.net.b.claims[q.Operation] = q
 	c.Mount, p.Allocation = p.Command.Mount, fsapi.ObjectID{}
 	if creates(c.Operation) {
 		p.Allocation = fsapi.ObjectID{Home: c.Mount, Allocation: q.Operation}
@@ -97,7 +116,46 @@ func (w *reviewNamelessWorld) write(role int, c fsapi.Command, object fsapi.Obje
 	}
 	w.review6bSend(role, q, p, intent)
 	_, effect := w.toldAt(role, q.Operation)
+	if effect && w.rows[role] != nil {
+		w.done = append(w.done, q.Operation)
+	}
 	return effect
+}
+
+// launched gives each node a new row, as a launch does.
+func (w *reviewNamelessWorld) launched() {
+	w.past, w.done = append(w.past, w.done...), nil
+	for i := range w.rows {
+		w.rows[i] = new(operationIDs)
+	}
+}
+
+// oneOfEachRow looks at the start digest of each node: it names one operation of each row, and covers all of the
+// earlier lives. It returns how many it names.
+func (w *reviewNamelessWorld) oneOfEachRow(digest record.Hash) int {
+	w.t.Helper()
+	n := 0
+	for role, p := range w.p {
+		s, _, ok, err := p.starts.LoadDigest(w.t.Context(), digest)
+		if err != nil || !ok {
+			w.t.Fatalf("the start of node %d: %t, %v", role, ok, err)
+		}
+		tops := map[[10]byte]record.UUID{}
+		for _, x := range s.Checkpoint.Mixed.Identities {
+			row := [10]byte(x.Operation[:10])
+			if _, twice := tops[row]; twice {
+				w.t.Fatalf("node %d: the start names two of row %x", role, row)
+			}
+			tops[row] = x.Operation
+		}
+		for _, id := range w.past {
+			if top, ok := tops[[10]byte(id[:10])]; !ok || bytes.Compare(id[:], top[:]) > 0 {
+				w.t.Fatalf("node %d: the start does not cover %x", role, id)
+			}
+		}
+		n = len(tops)
+	}
+	return n
 }
 
 // transact is a rename or a link of a transaction, and whether it took effect. False, false: A went dark.
@@ -258,10 +316,35 @@ func reviewNamelessFiles(x storage.Image) storage.Image {
 }
 
 func TestReviewNamelessHistoriesReplayAsTheViewShowed(t *testing.T) {
+	reviewNamelessHistories(t, 2200, false)
+}
+
+// The same with IDs in rows, as the client of each node makes them. Each start names one operation of
+// each row, which covers all that took effect, and what took effect in an earlier life does not come again.
+func TestNamelessHistoriesWithIDsInRows(t *testing.T) {
+	reviewNamelessHistories(t, 2320, true)
+}
+
+func reviewNamelessHistories(t *testing.T, first uint64, rows bool) {
 	tally := map[string]int{}
 	for seed := range uint64(3) {
-		w := newReviewNamelessWorld(t, 2200+seed)
+		w := newReviewNamelessWorld(t, first+seed)
 		for life := range 3 {
+			if rows {
+				w.launched()
+				for i, id := range w.past {
+					if w.dark() || i%5 != 0 {
+						continue
+					}
+					q, p := w.net.b.claim(roleC, fmt.Sprintf("again-%d-%d", life, i))
+					q.Operation = id
+					at := w.image().Position
+					if w.writeAs(roleC, q, p, p.Command, fsapi.ObjectID{}, nil) || w.image().Position != at {
+						t.Fatalf("seed %d, life %d: %x took effect again", seed, life, id)
+					}
+					w.tally["known from before"]++
+				}
+			}
 			if w.rng.IntN(3) > 0 {
 				p := w.power[roleA]
 				p.mu.Lock()
@@ -283,6 +366,12 @@ func TestReviewNamelessHistoriesReplayAsTheViewShowed(t *testing.T) {
 						if _, err := x.prove(t.Context(), w.authority, m); err != nil {
 							t.Fatal(err)
 						}
+					}
+					if rows {
+						if n := w.oneOfEachRow(m.Digest); n > roles*(life+1) {
+							t.Fatalf("seed %d, life %d: %d rows", seed, life, n)
+						}
+						w.tally["changes of earlier lives under a start"] += len(w.past)
 					}
 					w.agree(m, w.rng.IntN(3))
 					w.tally["starts"]++
@@ -335,7 +424,11 @@ func TestReviewNamelessHistoriesReplayAsTheViewShowed(t *testing.T) {
 	}) {
 		t.Logf("%s: %d", k, tally[k])
 	}
-	for _, k := range []string{"ended by transaction", "ended by rename", "ended by unlink", "ended by rmdir", "link true", "starts", "compared with the view"} {
+	want := []string{"ended by transaction", "ended by rename", "ended by unlink", "ended by rmdir", "link true", "starts", "compared with the view"}
+	if rows {
+		want = append(want, "known from before", "changes of earlier lives under a start")
+	}
+	for _, k := range want {
 		if tally[k] == 0 {
 			t.Errorf("never: %s", k)
 		}

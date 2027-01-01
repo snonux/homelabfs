@@ -61,7 +61,7 @@ func TestLedgerAgainstTheOldMaps(t *testing.T) {
 // time of an entry and of the copy that a checkpoint takes under A's stream lock.
 func TestLedgerFitsItsRoom(t *testing.T) {
 	const limit = 32768
-	l := newLedger(Limits{Ledger: limit})
+	l := newLedger(Limits{Ledger: limit}, false)
 	long := func(n uint64) (u fsapi.UUID) {
 		for i := range u {
 			u[i] = 0xff

@@ -90,7 +90,6 @@ type planDisk struct {
 	closed        bool                   // and a promise of this node closed the authority
 	busy          bool                   // or as another look still runs: this one did not begin
 	room          error                  // why there is no room for one more file of a successor
-	authorities   int                    // that this disk has, 0 if nothing counted them
 	spaces        []spaceAt              // what is free, and what the bound of needs is made of beside the streams
 	other         *record.FactsSpace     // what the other node of the pair has; only a plan asks it
 	otherErr      error                  // why it did not say it

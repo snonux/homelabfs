@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -71,8 +70,8 @@ type TransactionHistory struct {
 	recovered   *origintxn.Recovered
 	authorities map[record.Hash]record.NormalAuthority
 	images      []storage.Snapshot
-	used        map[fsapi.UUID]bool // with WithoutReceipts, else nil
-	ends        bool                // a file ends with its last name (endsNameless)
+	used        *record.Operations // with WithoutReceipts, else nil
+	ends        bool               // a file ends with its last name (endsNameless)
 }
 
 // endsNameless is whether the authorities of in say that a file ends with its last name (all_origin_nameless_end). Each replay
@@ -81,8 +80,13 @@ type TransactionHistory struct {
 func endsNameless(in TransactionRecovery) (bool, error) {
 	on, _ := in.Evidence.Successor.NamelessEnd()
 	for _, a := range in.Evidence.Predecessors {
-		if was, _ := a.NamelessEnd(); was != on {
+		was, known := a.NamelessEnd()
+		if was != on {
 			return false, fmt.Errorf("%w: all_origin_nameless_end is %t under one authority and %t under a later one", fsapi.Stale, was, on)
+		}
+		// One that says nothing at all is of before an authority could say it. Another text is of another build.
+		if !known && a.ManifestSHA256 != (record.Hash{}) || a.NamesObjects() != in.Evidence.Successor.NamesObjects() {
+			return false, fmt.Errorf("%w: an earlier authority says something of its settings that this build does not know, or that the next one does not say", fsapi.Stale)
 		}
 	}
 	if on && !in.WithoutReceipts {
@@ -97,9 +101,12 @@ func endsNameless(in TransactionRecovery) (bool, error) {
 }
 
 // Used are the operations of all slots of the images, in ascending order, if the images have no
-// receipts (TransactionRecovery.WithoutReceipts).
+// receipts (TransactionRecovery.WithoutReceipts): the highest of each row where operations have rows (record.Operations).
 func (h *TransactionHistory) Used() []fsapi.UUID {
-	return slices.SortedFunc(maps.Keys(h.used), func(a, b fsapi.UUID) int { return bytes.Compare(a[:], b[:]) })
+	if h.used == nil {
+		return nil
+	}
+	return h.used.List()
 }
 
 // Baseline is what the successor's Order and memory roles bind, see
@@ -203,19 +210,19 @@ func (h *TransactionHistory) dropReceipts(in TransactionRecovery) error {
 	if in.Offered != nil || in.Captured != nil {
 		return fmt.Errorf("%w: images with receipts for a history without them", fsapi.Unsupported)
 	}
-	h.used = map[fsapi.UUID]bool{}
+	h.used = record.NewOperations(in.Evidence.Successor.NamesObjects())
 	if in.Evidence.Start != nil {
 		m := in.Evidence.Start.Checkpoint.Mixed
 		if !m.HasOperations() {
 			return fmt.Errorf("%w: a start without its table of operations", fsapi.Unavailable)
 		}
 		for _, i := range m.Identities {
-			h.used[i.Operation] = true
+			h.used.Add(i.Operation)
 		}
 	}
 	for i := range h.images {
 		for _, r := range h.images[i].Image.Receipts {
-			h.used[r.ID] = true
+			h.used.Add(r.ID)
 		}
 		if err := raiseToPosition(&h.images[i]); err != nil {
 			return err
@@ -233,8 +240,13 @@ func raiseToPosition(s *storage.Snapshot) (err error) {
 
 // project applies the operations of one transaction or write, each to the image of its volume.
 func (h *TransactionHistory) project(ctx context.Context, in TransactionRecovery, operations ...storage.Operation) error {
+	return h.projectUsing(ctx, in, true, operations...)
+}
+
+// projectUsing is project, and enters the operations among the used ones or not.
+func (h *TransactionHistory) projectUsing(ctx context.Context, in TransactionRecovery, enter bool, operations ...storage.Operation) error {
 	for _, op := range operations { // no image refuses an operation whose receipt it gave up
-		if h.used[op.ID] {
+		if h.used != nil && h.used.Has(op.ID) {
 			return fmt.Errorf("%w: operation %v took effect twice", fsapi.Stale, op.ID)
 		}
 		if h.ends { // nor an object that ended
@@ -250,7 +262,9 @@ func (h *TransactionHistory) project(ctx context.Context, in TransactionRecovery
 			return err
 		}
 		if h.used != nil {
-			h.used[op.ID] = true
+			if enter {
+				h.used.Add(op.ID)
+			}
 			if err := raiseToPosition(&next); err != nil {
 				return err
 			}
@@ -422,7 +436,8 @@ func (h *TransactionHistory) replay(ctx context.Context, in TransactionRecovery,
 			restorePublishedText(catalog, op.Objects)
 		}
 	}
-	return h.project(ctx, in, operations...)
+	// With rows a start names no transaction, so the history behind it does not either: each would be a row by itself.
+	return h.projectUsing(ctx, in, h.used == nil || !h.used.Rows(), operations...)
 }
 
 // The planner copies existing text from the prior image and starts new

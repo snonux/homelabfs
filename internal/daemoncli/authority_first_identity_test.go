@@ -20,14 +20,24 @@ func identify(config, dst string) []string {
 	return []string{"authority-first-identity", "--disposable-validation", "--config", config, "--output", dst}
 }
 
-func fromIdentities(files [3]string, dst string) []string {
-	return []string{"authority-first", "--disposable-validation", "--from-identities", "--a", files[0], "--b", files[1], "--c", files[2], "--output", dst}
+func fromIdentities(files []string, dst string) []string {
+	return firstFrom(append([]string{"authority-first", "--disposable-validation", "--from-identities"}, "--output", dst), files)
+}
+
+// firstFrom puts the files of the nodes, of which a fourth one is D, before the last flag of args.
+func firstFrom(args, files []string) []string {
+	var of []string
+	for m, name := range files {
+		of = append(of, []string{"--a", "--b", "--c", "--d"}[m], name)
+	}
+	return slices.Insert(args, len(args)-2, of...)
 }
 
 // identified starts three daemons and lets each write its own identity file.
-func identified(t *testing.T) (s *serveCluster, files [3]string, dst string) {
+func identified(t *testing.T) (s *serveCluster, files []string, dst string) {
 	t.Helper()
 	s, _, dst = firstDaemons(t, retentionServeOptions)
+	files = make([]string, len(s.configs))
 	for m, c := range s.configs {
 		files[m] = filepath.Join(filepath.Dir(dst), "node"+itoa(m))
 		if err := Run(t.Context(), identify(configName(c), files[m]), io.Discard, io.Discard); err != nil {
@@ -237,12 +247,13 @@ func writeIdentity(t *testing.T, name string, x any) string {
 }
 
 // threeIdentities are files as three nodes write them, without any daemon.
-func threeIdentities(t *testing.T) (ids [3]firstIdentity, files [3]string, dst string) {
+func threeIdentities(t *testing.T) (ids [3]firstIdentity, files []string, dst string) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "private")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	files = make([]string, len(ids))
 	for m := range ids {
 		ids[m] = firstIdentity{Version: 1, Cluster: uuidN(1).String(), Revision: 3, Registry: strings.Repeat("ab", 32), Volume: uuidN(7).String(), Promise: uuidN(11).String(),
 			Port: 7000, NFSLab: true, Node: uuidN(byte(m + 2)).String(), Incarnation: uuidN(byte(m + 20)).String()}
@@ -325,8 +336,8 @@ func TestFromIdentitiesReadsStrictly(t *testing.T) {
 	if err := os.Symlink(files[2], link); err != nil {
 		t.Fatal(err)
 	}
-	refuseFirst(t, fromIdentities([3]string{files[0], files[1], link}, dst), dst)
-	refuseFirst(t, fromIdentities([3]string{files[0], files[1], filepath.Dir(dst)}, dst), dst)
+	refuseFirst(t, fromIdentities([]string{files[0], files[1], link}, dst), dst)
+	refuseFirst(t, fromIdentities([]string{files[0], files[1], filepath.Dir(dst)}, dst), dst)
 	refuseFirst(t, slices.Delete(fromIdentities(files, dst), 2, 3), dst) // they are no configs
 	if err := os.Chmod(files[2], 0o644); err != nil {                    //nolint:gosec // to be refused
 		t.Fatal(err)

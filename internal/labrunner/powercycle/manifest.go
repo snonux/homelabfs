@@ -201,6 +201,18 @@ var system = []string{"/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/"}
 // hides are the programs that run another one, which files would not see.
 var hides = regexp.MustCompile(`^(a?sh|bash|dash|zsh|m?ksh|t?csh|fish|busybox|env|python[0-9.]*|perl[0-9.]*|ruby|lua|tclsh|expect|php|node|[gmn]?awk|sudo|doas|su|xargs|find|nohup|timeout|time|setsid|nice|stdbuf|script|daemon)$`)
 
+// CheckProgram is for every tool that runs the commands of a reviewed file: program is one of the system, or files names it, and it does not
+// run another one that nobody would compare.
+func CheckProgram(program string, files []File) error {
+	if hides.MatchString(filepath.Base(program)) {
+		return fmt.Errorf("%s runs what it is handed, and nobody would compare that; call the script by its own name", program)
+	}
+	if !slices.ContainsFunc(files, func(f File) bool { return f.Path == program }) && !slices.ContainsFunc(system, func(dir string) bool { return strings.HasPrefix(filepath.Clean(program), dir) }) {
+		return fmt.Errorf("files does not name %s", program)
+	}
+	return nil
+}
+
 func (m Manifest) checkFiles() (errs []error) {
 	has := map[string]bool{}
 	for _, f := range m.Files {
@@ -211,11 +223,10 @@ func (m Manifest) checkFiles() (errs []error) {
 	}
 	for _, t := range m.Targets {
 		for op, argv := range t.Commands {
-			if len(argv) != 0 && hides.MatchString(filepath.Base(argv[0])) {
-				errs = append(errs, fmt.Errorf("target %q: %s: %s runs what it is handed, and nobody would compare that; call the script by its own name", t.Name, op, argv[0]))
-			}
-			if len(argv) != 0 && !has[argv[0]] && !slices.ContainsFunc(system, func(dir string) bool { return strings.HasPrefix(filepath.Clean(argv[0]), dir) }) {
-				errs = append(errs, fmt.Errorf("target %q: %s: files does not name %s", t.Name, op, argv[0]))
+			if len(argv) != 0 {
+				if err := CheckProgram(argv[0], m.Files); err != nil {
+					errs = append(errs, fmt.Errorf("target %q: %s: %w", t.Name, op, err))
+				}
 			}
 		}
 	}
@@ -257,14 +268,15 @@ func (t Target) check() error {
 		if !slices.Contains(must, op) && (!slices.Contains(ops.may, op) || t.Kind == Daemon) {
 			errs = append(errs, fmt.Errorf("a %s has no operation %q here", t.Kind, op))
 		}
-		if err := checkCommand(argv); err != nil {
+		if err := CheckCommand(argv); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", op, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func checkCommand(argv []string) error {
+// CheckCommand refuses a command that ends something by force or names a machine of production. It finds a slip, and no script that hides one.
+func CheckCommand(argv []string) error {
 	if len(argv) == 0 || !filepath.IsAbs(argv[0]) {
 		return errors.New("a command begins with the absolute path of a program")
 	}

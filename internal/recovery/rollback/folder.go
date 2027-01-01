@@ -14,8 +14,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// maxPaper bounds each file that the commands exchange. The largest is an order with the authorities that end.
-const maxPaper = 64 << 20
+// maxPaper bounds each file that the commands exchange. The largest is an order with the authorities that end, each with all its fences.
+// A node takes as much of the same record (normalnode.maxStartBytes).
+const maxPaper = 256 << 20
 
 // ErrOther: a file is there already, with other bytes than the ones that would be written now. Nothing of a rollback is ever written over.
 var ErrOther = errors.New("rollback: this file is there with other bytes")

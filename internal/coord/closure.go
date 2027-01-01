@@ -19,8 +19,10 @@ const (
 	// MaxClosureMembers keeps reserve and activate within etcd's default 128
 	// operations per transaction branch.
 	MaxClosureMembers  = 32
-	maxAttemptBytes    = 64 << 10
+	maxAttemptBytes    = 128 << 10
 	maxClosureKeyBytes = 8 << 10
+	// An activation of a rollback names every authority which it ended, as its attempt does.
+	maxActivationBytes = 128 << 10
 )
 
 var (
@@ -250,7 +252,7 @@ func (c *Client) GetActivation(ctx context.Context, volume fsapi.UUID) (Activati
 
 func (c *Client) activation(v value, volume fsapi.UUID) (ActivationRecord, error) {
 	var a Activation
-	if err := decodeBounded(v, maxClosureKeyBytes, &a); err != nil {
+	if err := decodeBounded(v, maxActivationBytes, &a); err != nil {
 		return ActivationRecord{}, err
 	}
 	if !a.ValidFor(c.cluster, volume) {
@@ -263,7 +265,7 @@ func (c *Client) activation(v value, volume fsapi.UUID) (ActivationRecord, error
 // Only its reader knows the revision. The activation is never authority.
 func (a Activation) ValidFor(cluster, volume fsapi.UUID) bool {
 	return a.Format == 1 && a.Cluster == cluster && cluster.Valid() && a.Volume == volume && volume.Valid() &&
-		a.Attempt.Valid() && a.validateRoles() == nil && validHashes(a.Lineage) == nil
+		a.Attempt.Valid() && a.validateRoles() == nil && validHashes(a.Lineage, maxLineage) == nil
 }
 
 // Reserve atomically reserves every member of a closure against its exact
@@ -332,7 +334,7 @@ func (req ReserveRequest) validate() error {
 	if err := validVolumes(volumes); err != nil {
 		return err
 	}
-	if err := validHashes(req.Predecessors); err != nil {
+	if err := validHashes(req.Predecessors, MaxClosureMembers); err != nil {
 		return err
 	}
 	if len(req.Supersedes) > MaxClosureMembers || !strictlyAscending(req.Supersedes) || slices.Contains(req.Supersedes, req.Attempt) {
@@ -569,7 +571,11 @@ func (a Attempt) validate() error {
 	if err := validVolumes(a.Members); err != nil {
 		return err
 	}
-	if err := validHashes(a.Predecessors); err != nil {
+	most := MaxClosureMembers
+	if a.Trigger == TriggerRollback {
+		most = maxLineage // an older one of up to 32 has to stay readable
+	}
+	if err := validHashes(a.Predecessors, most); err != nil {
 		return err
 	}
 	if len(a.Supersedes) > MaxClosureMembers || !strictlyAscending(a.Supersedes) || len(a.Reserved) != len(a.Members) {
@@ -612,9 +618,9 @@ func validVolumes(volumes []fsapi.UUID) error {
 	return nil
 }
 
-func validHashes(hashes []string) error {
-	if len(hashes) == 0 || len(hashes) > MaxClosureMembers || !slices.IsSorted(hashes) {
-		return fmt.Errorf("predecessor hashes must be 1 to 32 ascending")
+func validHashes(hashes []string, most int) error {
+	if len(hashes) == 0 || len(hashes) > most || !slices.IsSorted(hashes) {
+		return fmt.Errorf("predecessor hashes must be 1 to %d ascending", most)
 	}
 	for i, h := range hashes {
 		if !validHash(h) || (i > 0 && hashes[i-1] == h) {
