@@ -233,7 +233,7 @@ func (u *upgrade) mountsAt(m int, environment string) {
 func (u *upgrade) goesBack(serves func()) {
 	t := u.t
 	t.Helper()
-	u.at, u.lost, u.next = 0, 1, 2
+	u.at, u.lost, u.next, u.leads = 0, 1, 2, 1
 	u.until("a plan of A for the loss of B without a block", u.unblocked)
 	u.restartFlags = "" // this older build refuses a volume with a takeover by name with --version-gate
 	t.Log("A gets the older build")
@@ -241,7 +241,7 @@ func (u *upgrade) goesBack(serves func()) {
 	u.copiesAt(0, 1, 2)
 	u.until("a plan of the older build at A without a block", u.unblocked)
 	u.changesOver("homelabfs.old", u.old, func() {}, serves)
-	u.at, u.lost, u.next = 1, 2, 0
+	u.at, u.lost, u.next, u.leads = 1, 2, 0, 2
 	u.until("a plan of B for the loss of C without a block", u.unblocked)
 }
 

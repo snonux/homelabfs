@@ -24,6 +24,7 @@ import (
 // own, started from configuration files, with a real etcd, and the test client
 // as a fourth program. Nothing of the daemons runs in this process.
 type labProcesses struct {
+	leads int // the node that is A: 0, but behind a takeover
 	*catchUpCluster
 	bin     string
 	daemons [3]*exec.Cmd
@@ -149,13 +150,14 @@ func (p *labProcesses) term(m int) {
 }
 
 // ended waits for the end of daemon m, which was told to stop. A that published
-// ends with "busy" (serveCluster.published); no other error may be there.
+// ends with "busy" (serveCluster.published), and so does the node that leads behind a
+// takeover (p.leads); no other error may be there.
 func (p *labProcesses) ended(m int, limit time.Duration) {
 	p.t.Helper()
 	select {
 	case err := <-p.exits[m]:
 		lines := strings.Split(strings.TrimSpace(p.logs[m].String()), "\n")
-		if last := lines[len(lines)-1]; err != nil && (m != 0 || !strings.HasPrefix(last, "homelabfs:") || !strings.HasSuffix(last, ": BUSY") || strings.Contains(last, "lab NFS")) {
+		if last := lines[len(lines)-1]; err != nil && (m != p.leads || !strings.HasPrefix(last, "homelabfs:") || !strings.HasSuffix(last, ": BUSY") || strings.Contains(last, "lab NFS")) {
 			p.t.Errorf("daemon %d: %v: %s", m, err, last)
 		}
 	case <-time.After(limit):
