@@ -50,8 +50,10 @@ func (s RestartSessions) Advertise() ([]byte, error) {
 
 // Even reinstallation of the same bytes breaks continuity. A promise
 // floor can stop the authority without changing its generation.
+// The seal of such a return rebuilds the history of one origin, and of no other but B. A fourth node is a second one that writes, so
+// with it nobody returns here: it comes back by a takeover (docs/design/Fourth-node.md).
 func (r *Replication) restartScopeLocked() bool {
-	return !r.mesh && r.formationScopeLocked() == nil
+	return !r.mesh && r.formationScopeLocked() == nil && len(r.authority.Admitted) == 3
 }
 
 // Negotiate runs before the acceptor's final confirmation. No changed

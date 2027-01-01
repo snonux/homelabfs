@@ -27,9 +27,9 @@ type orderedFirst struct {
 	etcd  *etcdMembers
 	opts  serveOptions
 	dst   string
-	files [3]string
-	other int       // this daemon runs in a process of its own; -1 is none
-	dirs  [3]string // the formation directories
+	files []string
+	other int      // this daemon runs in a process of its own; -1 is none
+	dirs  []string // the formation directories
 	child *exec.Cmd
 }
 
@@ -40,11 +40,13 @@ func newOrderedFirst(t *testing.T, edit func(m int, c *Config, o *serveOptions))
 	return x
 }
 
-func unstartedFirst(t *testing.T) *orderedFirst {
+func unstartedFirst(t *testing.T) *orderedFirst { return unstartedFirstOf(t, 3) }
+
+func unstartedFirstOf(t *testing.T, n int) *orderedFirst {
 	t.Helper()
 	testNFSLoopback, testNFSUnreservedPorts = true, true // reserved ports need root
 	t.Cleanup(func() { testNFSLoopback, testNFSUnreservedPorts = false, false })
-	x := &orderedFirst{serveCluster: newServeCluster(t), etcd: startEtcdMembers(t, 1), opts: defaultServeOptions, other: -1}
+	x := &orderedFirst{serveCluster: newServeClusterOf(t, n), files: make([]string, n), dirs: make([]string, n), etcd: startEtcdMembers(t, 1), opts: defaultServeOptions, other: -1}
 	x.published = true // the export's open handles
 	x.opts.tick, x.opts.timeout, x.opts.restartPort = 20*time.Millisecond, 4*time.Second, freePort(t)
 	x.opts.replicaBoot = func() string { return strings.Repeat("0", 31) + "7" }
@@ -85,7 +87,11 @@ func plainFirst(int, *Config, *serveOptions) {}
 func ordered(args []string) []string { return slices.Insert(slices.Clone(args), 2, "--ordered") }
 
 func (x *orderedFirst) fromConfigs() []string {
-	return []string{"authority-first", "--disposable-validation", "--a", configName(x.configs[0]), "--b", configName(x.configs[1]), "--c", configName(x.configs[2]), "--output", x.dst}
+	var names []string
+	for _, c := range x.configs {
+		names = append(names, configName(c))
+	}
+	return firstFrom([]string{"authority-first", "--disposable-validation", "--output", x.dst}, names)
 }
 
 func (x *orderedFirst) must(args []string) map[string]any {
@@ -109,11 +115,16 @@ func (x *orderedFirst) refused(args []string, why string) {
 	}
 }
 
-// form is all that an operator does after the file is built: etcd, the installs, the copies.
-func (x *orderedFirst) form() {
+func (x *orderedFirst) registers() {
 	x.t.Helper()
 	cert, key := x.etcd.pki.identity(x.t, "first", false)
 	x.must([]string{"authority-register", "--config", configName(x.configs[0]), "--authority", x.dst, "--cluster", uuidN(1).String(), "--etcd-cert", cert, "--etcd-key", key})
+}
+
+// form is all that an operator does after the file is built: etcd, the installs, the copies.
+func (x *orderedFirst) form() {
+	x.t.Helper()
+	x.registers()
 	installFirst(x.t, x.serveCluster, x.dst)
 	carryOrderedRecords(x.t, x.serveCluster, "attestation")
 	carryOrderedRecords(x.t, x.serveCluster, "receipt")
