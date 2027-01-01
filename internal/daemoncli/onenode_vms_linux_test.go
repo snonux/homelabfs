@@ -295,11 +295,12 @@ func (p *vmHarness) does(m powercycle.Manifest, end string, do func(*powercycle.
 	return rep
 }
 
-// writes begins the program of volume v anew, in a folder of its own.
+// writes begins the program of volume v anew, in a folder of its own. It rests between two rounds: an emulated machine needs longer for each takeover the
+// more was ever written, and here one comes behind the other.
 func (p *vmHarness) writes(v int, name string) {
 	p.t.Helper()
 	x := p.all[v]
-	x.on(3, nil, "cd "+x.dir+" && rm -f stop && mkdir c/"+name+" && echo "+name+" >where && : >rounds && { setsid nohup python3 rounds.py "+x.dir+"/c/"+name+" "+x.dir+"/stop >rounds 2>&1 </dev/null & }")
+	x.on(3, nil, "cd "+x.dir+" && rm -f stop && mkdir c/"+name+" && echo "+name+" >where && : >rounds && { ROUND_PAUSE="+itoa(5*len(p.all)-3)+" setsid nohup python3 rounds.py "+x.dir+"/c/"+name+" "+x.dir+"/stop >rounds 2>&1 </dev/null & }")
 	x.moreRounds(3)
 }
 
