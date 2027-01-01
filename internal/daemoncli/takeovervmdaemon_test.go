@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -78,6 +79,7 @@ func TestTakeoverVMDaemon(t *testing.T) {
 		go x.writes(ctx)
 		go x.answers(ctx)
 		go x.rows(ctx)
+		go x.shares(ctx)
 	}
 	if err := serve.run(ctx); err != nil {
 		t.Fatal(err)
@@ -143,6 +145,34 @@ func (x *vmLoad) call(ctx context.Context, c fsapi.Command) (fsapi.Result, error
 		err = r.Code
 	}
 	return r, err
+}
+
+// shares does the calls of sharednames_test.go that come in lines of JSON over the socket "ask" in dir, those of each connection one after the other,
+// and answers each with a line.
+func (x *vmLoad) shares(ctx context.Context) {
+	l, err := (&net.ListenConfig{}).Listen(ctx, "unix", x.dir+"/ask")
+	if err != nil {
+		fmt.Println("no ask:", err)
+		return
+	}
+	go func() { <-ctx.Done(); _ = l.Close() }()
+	client := &sharedNative{root: func() (fsapi.ObjectID, error) { return x.serve.node.Client().Root() }, call: x.call}
+	for {
+		conn, err := l.Accept()
+		if err != nil {
+			return
+		}
+		go func() {
+			defer func() { _ = conn.Close() }()
+			in, out := json.NewDecoder(conn), json.NewEncoder(conn)
+			for {
+				var c sharedCall
+				if in.Decode(&c) != nil || out.Encode(client.does(ctx, c)) != nil {
+					return
+				}
+			}
+		}()
+	}
 }
 
 func (x *vmLoad) writes(ctx context.Context) {

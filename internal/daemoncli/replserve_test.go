@@ -44,11 +44,6 @@ type serveCluster struct {
 	limit     time.Duration // of await and call, 0: 30 s
 }
 
-// bareServeCluster has room for n nodes, and knows nothing of them yet.
-func bareServeCluster(t *testing.T, n int) *serveCluster {
-	return &serveCluster{t: t, configs: make([]Config, n), serves: make([]*replicationServe, n), done: make([]chan error, n), cancels: make([]func(), n), logs: make([]*syncBuffer, n), copies: 3}
-}
-
 // syncBuffer is a log sink safe for the serve loops.
 type syncBuffer struct {
 	mu sync.Mutex
@@ -84,10 +79,15 @@ func freePort(t *testing.T) int {
 // (no authority installed yet) and the shared static cluster file.
 func newServeCluster(t *testing.T) *serveCluster { return newServeClusterOf(t, 3) }
 
+// placesFor has room for n nodes and nothing in it: no configuration, no daemon.
+func placesFor(t *testing.T, n int) *serveCluster {
+	return &serveCluster{t: t, configs: make([]Config, n), serves: make([]*replicationServe, n), done: make([]chan error, n), cancels: make([]func(), n), logs: make([]*syncBuffer, n), copies: 3}
+}
+
 // newServeClusterOf has n nodes, of which the first three have a copy of the volume.
 func newServeClusterOf(t *testing.T, n int) *serveCluster {
 	t.Helper()
-	s := bareServeCluster(t, n)
+	s := placesFor(t, n)
 	volume, clusterFile, port := uuidN(7), filepath.Join(t.TempDir(), "cluster.json"), freePort(t)
 	for m := range s.configs {
 		c, _ := fixtureConfig(t)

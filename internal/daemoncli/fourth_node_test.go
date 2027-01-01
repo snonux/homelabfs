@@ -133,8 +133,8 @@ func TestAuthorityFirstOfFourNodes(t *testing.T) {
 	all := args[:len(args)-2]
 	refuse("three configurations of four", "one static registry", all[:len(all)-2])
 	refuse("three files of four", "unsupported format 3", byFile[:len(byFile)-2])
-	refuse("an ordered formation", "no ordered formation", append(slices.Clone(all), "--ordered"))
-	refuse("a file of an ordered formation", "no ordered formation", append(slices.Clone(byFile), "--ordered"))
+	refuse("daemons that wait for no formation", "begins no ordered formation", append(slices.Clone(all), "--ordered"))
+	refuse("their files for an ordered formation", "unsupported format 3", append(slices.Clone(byFile), "--ordered"))
 	refuse("a node twice", "distinct nodes", append(slices.Clone(all[:len(all)-1]), all[3]))
 
 	if err := Run(t.Context(), args, io.Discard, io.Discard); err != nil {
