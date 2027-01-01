@@ -17,13 +17,15 @@ import (
 // client or journal. The definitive check holds the node lifetime lock,
 // before recording the new incarnation. Only a quiescent, already bound
 // normal control tree with a journal root is eligible for this first gate.
+// With the keys of a takeover it reads all that such a node keeps
+// (version_gate_takeover.go), but not at the first start, which forms.
 func (s *replicationServe) versionInventory(c Config) func(fsapi.UUID) error {
 	if !s.opts.versionGate {
 		return nil
 	}
 	return func(cluster fsapi.UUID) error {
-		if c.AllOriginTakeover || s.opts.orderLaunches || c.AllOriginEmergency || c.AllOriginEmergencyBootGate {
-			return errors.New("version gate requires an ordinary normal unit without emergency or takeover")
+		if s.opts.orderLaunches || c.AllOriginEmergency || c.AllOriginEmergencyBootGate {
+			return errors.New("version gate requires an ordinary normal unit without emergency or ordered launches")
 		}
 		node, err := fsapi.ParseUUID(c.NodeID)
 		if err != nil || !node.Valid() {
@@ -37,9 +39,15 @@ func (s *replicationServe) versionInventory(c Config) func(fsapi.UUID) error {
 			return err
 		}
 		reader := inventory.Reader{MatchNormalStream: true, Cluster: cluster, Node: node, Volume: volume, Caps: inventory.V1 | inventory.Normal3}
-		if err := inventoryNormal(c.ControlDir, reader); err != nil {
+		look := func() error { return inventoryNormal(c.ControlDir, reader) }
+		if c.AllOriginTakeover {
+			reader.TakesCutEnd = true // A was stopped by the broker, and its disk may end within a frame
+			look = func() error { return inventoryTakeover(c, s.opts.configFile, reader) }
+		}
+		if err := look(); err != nil {
 			return fmt.Errorf("version inventory: %w", err)
 		}
+		s.log.Info("version gate: this build reads all that the control directory has")
 		return privateDir(filepath.Join(c.ControlDir, "normal-journal"))
 	}
 }

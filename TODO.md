@@ -183,15 +183,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/m15.md) · needs `205`
 
-- State: Code done, opt-in. First pass of M03 held on three FreeBSD VMs (`tools/cloud/mixed-versions.sh`): the build of 23 December and today's in one cluster, one node after the other; later formats and another volume are refused by name and left as they are.
-- Next: An upgrade without a full stop, once a node can start twice under one authority (`9d5`), and with client I/O. Then the lab.
-
-### rr3: Format and protocol versions with clear rules
-
-[notes](docs/todo-notes/rr3.md) · needs `m15`
-
-- State: Its code is `m15`.
-- Next: Check its goal in the notes, close it with `m15`.
+- State: **Three nodes get a new build one after the other, with one pause for the clients** ([Upgrade](docs/Upgrade.md), `TestLabUpgradeThreeVMs`, 2027-01-01): B without any, C and A by one takeover. The three are never all down. `--version-gate` works on such a volume too. Later formats and another volume are refused by name and left as they are (`tools/cloud/mixed-versions.sh`).
+- Next: The lab (M03), behind T16 of `ad5`. Not possible today: an upgrade without any pause, as a C that started again gets its right only by a takeover. Not tried: with transactions, and a way back behind the takeover.
 
 ### n15: Move a volume's replica to another node: wiring
 
@@ -299,7 +292,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 ### sr3: Emergency, membership, snapshot, security and operations
 
-**lab** · [notes](docs/todo-notes/sr3.md) · needs `jr3`, `nr3`, `or3`, `pr3`, `rr3`
+**lab** · [notes](docs/todo-notes/sr3.md) · needs `jr3`, `nr3`, `or3`, `pr3`
 
 - State: Not started.
 - Next: After the tasks it needs. It also needed `lz3` and `mr3`, now in a [later version](#6-a-later-version): the emergency cases (E01 to E04, that part of M02, SEC05) and moving the preferred owner stay "not run".
@@ -370,7 +363,7 @@ before this version is done. What is merged of them stays as it is, off by defau
 
 ### rw3: Emergency mode: record formats
 
-[notes](docs/todo-notes/rw3.md) · needs `rr3`
+[notes](docs/todo-notes/rw3.md)
 
 - State: The parts EM01 to EM06 are done.
 - Next: Reader and upgrade gates on top of `m15`.
@@ -402,3 +395,4 @@ before this version is done. What is merged of them stays as it is, off by defau
 
 - `6m5` (2026-12-29): a start of 3,500 files takes 3.8 s instead of 16.5 s, and [real power cuts](docs/lab/Power-cut-starts.md#6-result) on ZFS at a start, a stop and a removal lost nothing.
 - `zb5` (2026-12-29): readers on two workers at once, several volumes and certificates, tried with a real Kubernetes in VMs ([results](docs/lab/results/20261229-csi-vms/about.txt)); subtree views stay unbuilt.
+- `rr3` (2027-01-01): every format and protocol has a version and a rule for what a reader does with another one ([Versioning](docs/spec/Versioning.md)); mixed builds run in one cluster, and a later or foreign state is refused and left as it is. The upgrade itself is `m15`.

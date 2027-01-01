@@ -176,7 +176,7 @@ func (s *roleState) strangeStarts(hash record.Hash) error {
 		return nil
 	}
 	return fmt.Errorf("normalnode: %w: the journals of this node hold nothing of it, but %s/starts in its control directory keeps a start of the earlier authority %x, up to its slot %d. Nothing was written. Bring back the journals that belong to this control directory. Only for a volume whose data may go: give it a new control directory too",
-		ErrEarlierData, transactionsDir, at.Authority[:4], at.Serial)
+		ErrEarlierData, TransactionsDirectory, at.Authority[:4], at.Serial)
 }
 
 // proved is the end of begin: the history that the evidence e proves, or the refusal, which
