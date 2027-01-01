@@ -118,8 +118,8 @@ A name that leaves no room for the successors' (75 bytes more) is refused before
 
 - **One file per authority, up to 16.** An attempt that ends between `I3` and `I4` leaves a
   successor that nobody activates; the next attempt stores its own beside it. One name for
-  all would have to replace bytes that etcd may be about to name. Nothing is removed to
-  make room: at the bound `I3` is refused by name, and an operator looks.
+  all would have to replace bytes that etcd may be about to name. None is removed to
+  make room: at the [bound](21-a-node-that-comes-back.md#what-a-takeover-leaves-behind) `I3` is refused by name.
 - **Refused before `I4` is what a start could not choose:** another cluster, registry, closure,
   recovery generation or set of volumes (or a volume of another generation), an older registry
   revision or manifest version, a [fence](../Transactions/03-sn20-schemas-sn23-phases.md) of the predecessor that is missing, an epoch that is not higher for every volume, a node that is not admitted, or

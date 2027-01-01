@@ -33,8 +33,8 @@ import (
 const (
 	successorInfix     = ".successor-"
 	successorTempInfix = ".successor-tmp-"
-	// maxSuccessorFiles bounds what attempts leave behind. A successor takes a file only
-	// once an operator's attempt came as far as I3. Nothing is removed to make room: only
+	// maxSuccessorFiles bounds what attempts leave behind that etcd could still activate (room). A successor takes a file only
+	// once an operator's attempt came as far as I3. None is removed to make room: only
 	// etcd knows which of them it will name, and here it is not asked.
 	maxSuccessorFiles = 16
 	maxFileName       = 255 // of Linux, and of UFS and ZFS on FreeBSD
@@ -251,7 +251,7 @@ func (s *SuccessorFiles) synced(err error) error {
 func (s *SuccessorFiles) sweep() error { return s.sweepOf(successorTempInfix) }
 
 // Room says whether one more successor could be stored now. A takeover asks it before it reserves
-// anything: at I3, where the file is written, every right is closed already. It reads the directory only.
+// anything: at I3, where the file is written, every right is closed already. It reads the authorities there and syncs nothing.
 func (s *SuccessorFiles) Room() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -259,16 +259,6 @@ func (s *SuccessorFiles) Room() error {
 		return fmt.Errorf("%w: an earlier sync failed; restart", ErrSuccessorUnsynced)
 	}
 	return s.room()
-}
-
-// room counts the damaged files too: they lie on the same disk.
-func (s *SuccessorFiles) room() error {
-	n := 0
-	err := s.each(successorInfix, 2*len(record.Hash{}), func(os.DirEntry) error { n++; return nil })
-	if err == nil && n >= maxSuccessorFiles {
-		err = fmt.Errorf("%w: %d beside %s", ErrSuccessorRoom, n, s.name)
-	}
-	return err
 }
 
 // each calls do for every name of this authority file with that infix and as many

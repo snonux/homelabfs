@@ -179,6 +179,7 @@ type takeoverStart struct {
 	ofLost    lateRuns // of TakeSequencerJournals, only for the loop that calls it, as the next one
 
 	ofLostFile fileState
+	cleared    clearing // DropOldBases
 
 	fence *fenceSide // TakeoverOptions.Fence, nil without it
 }
