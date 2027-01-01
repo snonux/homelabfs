@@ -309,7 +309,7 @@ func TestSecurityJudge(t *testing.T) {
 
 		{"stateful", statefulStory, none, Held, "node 1, clear-v6-lines-gone: 0"},
 		{"the control does not leak", statefulStory, func(s *story) { s.change(0, "fact", "data-v4-blocks-moved", number(0)) }, Inconclusive, "data-v4-blocks-moved: 0"},
-		{"the control does not leak once wg0 is gone", statefulStory, func(s *story) { s.change(1, "fact", "data-v6-blocks-gone", number(0)) }, Inconclusive, "data-v6-blocks-gone: 0"},
+		{"the control does not leak once wg0 is gone", statefulStory, func(s *story) { s.change(1, "fact", "clear-v6-blocks-gone", number(0)) }, Inconclusive, "clear-v6-blocks-gone: 0"},
 		{"the control has no floating state", statefulStory, func(s *story) { s.change(2, "fact", "floating-v4-blocks", number(0)) }, Inconclusive, "floating-v4-blocks: 0"},
 		{"the lines leak", statefulStory, func(s *story) { s.change(1, "fact", "clear-v4-lines-gone", number(1)) }, Failed, "clear-v4-lines-gone: 1"},
 		{"the narrow rules leak over IPv6", statefulStory, func(s *story) { s.change(0, "fact", "clear-v6-narrow-moved", number(1)) }, Failed, "clear-v6-narrow-moved: 1"},

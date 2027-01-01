@@ -252,11 +252,16 @@ func (c *Check) bound(n int, stage string, floats bool) {
 	c.count(n, "floating-"+stage, zero, c.fail)
 }
 
-// leaks: behind rules that do not hold, the nodes whose way went sent data in clear. Without that
-// the silence behind the others proves nothing.
+// leaks: behind rules that do not hold, an open connection went on in clear. Without that the silence behind the
+// others proves nothing. Where the routes move, both nodes send data. A node without its wg0 is soon left with the
+// ends of its connections, which need not have any, so there each packet counts, as it does behind the others.
 func (c *Check) leaks(fault string) {
+	kind := "data-"
+	if strings.HasSuffix(fault, "-gone") {
+		kind = "clear-"
+	}
 	for _, n := range losers(fault) {
-		c.count(n, "data-"+fault, some, c.unproven)
+		c.count(n, kind+fault, some, c.unproven)
 	}
 }
 

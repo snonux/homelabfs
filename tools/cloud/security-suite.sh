@@ -175,7 +175,7 @@ kept() { # FAMILY RULES: the daemons start behind the rules; then the routes bet
 	act 0 unwatch "$C" "$l-gone" && act 1 unwatch "$C" "$l-gone" && stage "$l-gone-back" && act 1 tunnel again && all_well && all states "$C" "$l-gone-back" && halt
 }
 kept_hold() { # RULES: the control only has to leak
-	if [ "$1" = blocks ]; then nap 30; else nap "$HOLD" && awaits 0 unready && awaits 1 unready; fi
+	if [ "$1" = blocks ]; then nap 30; else nap 45 && awaits 0 unready && awaits 1 unready; fi
 }
 
 # The daemons keep to wg0 by themselves (all_origin_replication_interface), and no filter is on. They act at once,

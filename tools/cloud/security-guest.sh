@@ -268,16 +268,19 @@ unwatch() {
 		ours && /Packets:/ { for (i = 1; i < NF; i++) if ($i == "Packets:") n += $(i + 1) }
 		END { print n + 0 }')" 'packets met the block rules'
 }
-# states: "bound" are those that hold on wg0 alone, "floating" those that hold on every card.
+# states: "bound" are the open connections of the daemon whose state holds on wg0 alone, "floating" the others. pf keeps
+# the state of a connection that ended without a word for a day, so the sockets say which ones are open.
 states() {
-	pfctl -ss 2>/dev/null | grep -F -e "$TUN." -e "$TUN6" | grep ESTABLISHED:ESTABLISHED >"$ROOT/run/states.txt" || true
+	sockstat -c -s -P tcp -p $PORT | awk '$NF == "ESTABLISHED" { gsub(/[][]/, ""); print $6, $7 }' >"$ROOT/run/open.txt"
+	pfctl -ss 2>/dev/null | awk '$2 == "tcp" { gsub(/\[/, ":"); gsub(/\]/, ""); print $3, $5, $1 }' >"$ROOT/run/states.txt"
+	awk '
+		NR == FNR { card[$1 " " $2] = $3; next }
+		{ at = card[$1 " " $2]; if (at == "wg0") { bound++; b = $0 } else { floating++; f = (at == "" ? "no state" : at) " " $0 } }
+		END { print bound + 0; print "such as " b; print floating + 0; print "such as " f }' "$ROOT/run/states.txt" "$ROOT/run/open.txt" >"$ROOT/run/$2.states"
 	for kind in bound floating; do
-		not=
-		[ "$kind" = bound ] || not=-v
-		# shellcheck disable=SC2086 # no word, or one
-		found=$(grep $not '^wg0 ' "$ROOT/run/states.txt" || true)
-		fact "$1" "$kind-$2" "$(printf '%s' "$found" | grep -c '' || true)" "$(printf '%s\n' "$found" | head -n 1 | cut -c 1-160)"
-	done
+		read -r number && read -r text || refuse 'no count of the states'
+		fact "$1" "$kind-$2" "$number" "$text"
+	done <"$ROOT/run/$2.states"
 }
 
 # --- all_origin_replication_interface -------------------------------------------------------
