@@ -47,6 +47,7 @@ type voice struct {
 	since time.Time           // since when
 	told  time.Time           // when A asked last
 	said  *record.Hash        // what it said of it. The first word stands
+	below uint64              // it needs nothing of a slot before this one any more (OrderStartProven.Below)
 }
 
 func (v *voice) heard(p record.OrderStartProven) {
@@ -138,7 +139,7 @@ func (s *startRound) question(node record.UUID, x startState, now time.Time, pat
 	i := slices.IndexFunc(x.kept, func(k keepstore.KeptStart) bool { return k.Serial > v.at })
 	if i < 0 {
 		i = len(x.kept) - 1
-		if v.noted == x.agreed.Digest && (node != s.partner || s.let >= x.kept[i].Serial) || now.Sub(v.told) < startRetry {
+		if v.noted == x.agreed.Digest && (node != s.partner && !s.answers || max(v.below, s.letOf(node)) >= x.kept[i].Serial) || now.Sub(v.told) < startRetry {
 			return nil, false
 		}
 	} else {
@@ -160,6 +161,59 @@ func (s *startRound) question(node record.UUID, x startState, now time.Time, pat
 		ask.Agreed = &x.agreed.Digest
 	}
 	return ask, late
+}
+
+// letOf is what B's word gives, which came before it had a voice here. Under s.mu.
+func (s *startRound) letOf(node record.UUID) uint64 {
+	if node != s.partner {
+		return 0
+	}
+	return s.let
+}
+
+// answered is before which slot, limit at the most, no node of a but A itself awaits an answer of A any more.
+func (s *startRound) answered(a record.NormalAuthority, limit uint64) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, node := range a.Admitted {
+		if node == a.Sequencer.Node {
+			continue
+		}
+		v := s.voices[node]
+		if v == nil {
+			return 0
+		}
+		limit = min(limit, max(v.below, s.letOf(node)))
+	}
+	return limit
+}
+
+// dropAnswers is A's: its table forgets the slots before the last start below which its view gave up what it had, as far as
+// every origin has the answers of them (docs/spec/Transactions/23-no-end-of-the-ledger.md, item 5). The view counts what is left.
+// Only the goroutine of the steps calls it, while no work runs beside them.
+func (c *CatchUp) dropAnswers(ctx context.Context, s *startRound, a record.NormalAuthority) error {
+	if !s.answers || s.retired <= s.dropped {
+		return nil
+	}
+	floor := s.answered(a, s.retired)
+	if floor <= s.dropped {
+		return nil
+	}
+	if floor = c.answeredBelow(s.hash, floor); floor <= s.dropped {
+		return nil // A's own origin waits
+	}
+	cl, err := c.repl.roles.closureFor(s.hash)
+	if err != nil {
+		return err
+	}
+	if err := cl.serial.Sequence(ctx, func(context.Context) error {
+		cl.view.Answers(cl.published.dropBelow(floor))
+		return nil
+	}); err != nil {
+		return err
+	}
+	s.dropped = floor
+	return nil
 }
 
 // pair is the last start that B keeps too, and all the last one that every node keeps, zero for none. all is due only once each
@@ -221,6 +275,9 @@ func (c *CatchUp) stepStarts(ctx context.Context, r *catchUpRound, a record.Norm
 	}
 	if s.run != nil && !s.run.over() {
 		return
+	}
+	if err := c.dropAnswers(ctx, s, a); err != nil {
+		c.o.Report("start of a recovery", record.UUID{}, err)
 	}
 	differing := s.differing()
 	for node, err := range differing {

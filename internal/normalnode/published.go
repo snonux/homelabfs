@@ -22,8 +22,8 @@ import (
 // AtLeast, learnt from a READ_REPLY or from PUBLISHED, is never refused as
 // invalid (the R11 duty in sequencer.ReadConfig). A conflicting certificate
 // at a recorded serial is refused and not sent. Entries are kept for the
-// lifetime of the sequencer launch (answers); the read server answers only for
-// what is retained.
+// lifetime of the sequencer launch, or until every origin has its answers (answers.dropBelow); a
+// reader that names an older cut passes, as the view is beyond it.
 type PublishedLog struct {
 	next sequencer.Network
 	answers
@@ -116,7 +116,12 @@ func (p *PublishedLog) finished(e logicalview.Evidence) {
 // The cut of a transaction is no slot of an origin's write: an acceptance that names its
 // serial is refused, and nothing is sent. No role of A gives one today; without this an
 // entry that has the cut alone would be answered with whatever the acceptance names.
+//
+// Of a slot that dropBelow took nothing is sent, as its origin said that it has all: the acceptance was late.
 func (p *PublishedLog) again(ctx context.Context, to record.Launch, a record.MemoryAcceptance, open bool) (bool, error) {
+	if p.over(a.Slot) {
+		return true, nil
+	}
 	if p.ofTransaction(a.Slot.Serial) {
 		return false, fmt.Errorf("normalnode: an acceptance of an ordinary write at serial %d, which is the cut of a transaction: %w", a.Slot.Serial, fsapi.Invalid)
 	}

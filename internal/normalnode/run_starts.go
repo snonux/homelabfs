@@ -103,6 +103,7 @@ func (c *startsConfig) dropOld(ctx context.Context, hash record.Hash) error {
 type startRound struct {
 	hash    record.Hash
 	partner record.UUID // B
+	answers bool        // A drops its answers below a start, and each node says before which slot it awaits none (NormalAuthority.NamesObjects)
 	run     *resyncRun  // the latest one, or nil. Of the goroutine of the steps
 	asks    *resyncRun  // of A: the latest questions to the nodes that are not B. As run
 	next    time.Time   // no try of A before it. Of that goroutine too
@@ -125,7 +126,9 @@ type startRound struct {
 	mu     sync.Mutex
 	asked  *record.OrderStart     // at a node that is not A: what A last asked for
 	voices map[record.UUID]*voice // at A: of each other node
-	let    uint64                 // B's roles hold no slot before it any more (OrderStartProven.Below)
+	// dropped is the slot before which A's answers are gone. Of the steps.
+	dropped uint64
+	let     uint64 // B's roles hold no slot before it any more (OrderStartProven.Below)
 }
 
 // driveStarts is a step's part. Its work runs beside the steps, one at a time, and at A the questions to the nodes that are not B.
@@ -253,6 +256,9 @@ func (c *CatchUp) proveStart(ctx context.Context, r *catchUpRound, a record.Norm
 		if answer.Below, err = c.forgetBelow(hash, own); err != nil {
 			return err
 		}
+		if answered := c.answeredBelow(hash, want.Serial); a.NamesObjects() && (c.self != a.OwnerPartner || answered < answer.Below) {
+			answer.Below = answered
+		}
 	}
 	return errors.Join(err, c.transport.carrier.controlTo(ctx, a.Sequencer, answer))
 }
@@ -270,6 +276,16 @@ func (c *CatchUp) forgetBelow(hash, digest record.Hash) (below uint64, err error
 		return 0, err
 	}
 	return at.Serial, nil
+}
+
+// answeredBelow is before which slot, serial at the most, no call of this node's origin awaits an answer. serial is that of a start that
+// this node keeps, so each slot before it is over. Zero where there is no origin yet: a first session with A makes it.
+func (c *CatchUp) answeredBelow(hash record.Hash, serial uint64) uint64 {
+	o, err := c.repl.Origin()
+	if err != nil {
+		return 0
+	}
+	return o.AnsweredBelow(hash, serial)
 }
 
 // take is what A asked for last, once. What failed before is not due until next.
@@ -317,6 +333,7 @@ func (c *CatchUp) heardStart(from record.UUID, authority record.Hash, payload an
 			s.let = max(s.let, p.Below)
 		}
 		if v := s.voices[from]; v != nil {
+			v.below = max(v.below, p.Below)
 			v.heard(p)
 		}
 	}

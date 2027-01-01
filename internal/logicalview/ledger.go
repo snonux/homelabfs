@@ -59,6 +59,20 @@ func (l *ledger) findObject(id fsapi.ObjectID) (int, bool) {
 	return slices.BinarySearchFunc(l.objects, id, func(e RecoveryAllocation, id fsapi.ObjectID) int { return compareObject(e.Object, id) })
 }
 
+// Answers is how many of the changes of this view A still keeps an answer for, which is what bounds them with rows (operations). The caller
+// has A's stream lock, so none is on its way from here to that table but the open one.
+func (s *Store) Answers(kept int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ledger.tops == nil {
+		return
+	}
+	if s.pending != nil || s.transaction != nil {
+		kept++
+	}
+	s.ledger.entered = kept
+}
+
 // state is 0 for an ID that was never reserved, 1 for a reserved one, 2 for one with a
 // claim in the view and 3 for a retired one.
 func (l *ledger) state(id fsapi.UUID) uint8 {
