@@ -116,7 +116,7 @@ func (x *takeoverVMs) sharedInside(m int) (clients []*sharedClient) {
 // Clients at two nodes change the same few names and files at once, and sim.CheckConcurrentHistory judges each history of all of them (task jr3, finding
 // D5 of the October audit). Here two clients are inside each of the daemons of B and C. The wire of C is cut in the middle of their calls and mended, and
 // then A loses its power in the middle of them: each call without an answer counted once or not at all, for all clients alike. Behind the takeover B has the
-// order and takes no more calls of a client inside it. A comes back, and its clients and those of C are at the same names.
+// order and takes no more calls of a client inside it, so C's clients go on alone. An A that comes back only keeps copies (OldOwnerReturns).
 //
 // The node that gives the order takes no calls of a client inside it, so clients at all three nodes are in TestLabRowSharedMountsThreeVMs.
 func TestLabRowSharedNamesThreeVMs(t *testing.T) {
@@ -133,10 +133,7 @@ func TestLabRowSharedNamesThreeVMs(t *testing.T) {
 	run.does(2, both)
 	x.diesUnder(run, both)
 	run.does(4, c)
-	x.comesBack(0)
-	a := x.sharedInside(0)
-	run.does(8, []*sharedClient{c[0], a[0], c[1], a[1]})
-	run.all.said(t, append(both, a...))
+	run.all.said(t, both)
 }
 
 // The same with programs in the mounts at A, at B and at C (key all_origin_nfs_lab_partner), made by the kernel of r0. B and C each take the calls of their
