@@ -68,7 +68,7 @@ Then in this order. The minutes are those of an emulated machine; with KVM nobod
 | 3 | `tools/cloud/mixed-versions.sh` | any | 22 min | exit 0, the parts `etcd` and `upgrade` `HELD` |
 | 4 | `tools/cloud/security-suite.sh` | any | 60 min | exit 0, each of the 8 parts `HELD`. A line `FINDING` is no fault |
 | 5 | `for v in n0 n1 n2 r0; do tools/cloud/vm.sh stop $v; done` | | 2 min | `NAME is off` four times |
-| 6 | `tools/cloud/takeover.sh` | **n0 to n2 off** | 19 tests, about 20 min each | last line `PASS, log FILE`, exit 0 |
+| 6 | `tools/cloud/takeover.sh` | **n0 to n2 off** | 21 tests, about 20 min each | last line `PASS, log FILE`, exit 0 |
 | 7 | `tools/cloud/transactions.sh` | **n0 to n2 off** | 50 min (47 measured, emulated) | last line `PASS, log FILE`, exit 0 |
 | 8 | `tools/cloud/rows.sh $ROWS` (below) | **all four off** | 8 hours | last line `PASS, log FILE`, exit 0 |
 | 9 | `MEM=3072 tools/cloud/rows.sh ThreeVolumes` | **all four off** | 62 min | the same |

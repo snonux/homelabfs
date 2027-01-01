@@ -183,8 +183,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/m15.md) · needs `205`
 
-- State: **Three nodes get a new build one after the other, with one pause for the clients** ([Upgrade](docs/Upgrade.md), `TestLabUpgradeThreeVMs`, 2027-01-01): B without any, C and A by one takeover. The three are never all down. `--version-gate` works on such a volume too. Later formats and another volume are refused by name and left as they are (`tools/cloud/mixed-versions.sh`).
-- Next: The lab (M03), behind T16 of `ad5`. Not possible today: an upgrade without any pause, as a C that started again gets its right only by a takeover. Not tried: with transactions, and a way back behind the takeover.
+- State: **Three nodes get a new build one after the other, with one pause for the clients** ([Upgrade](docs/Upgrade.md), `TestLabUpgradeThreeVMs`, 2027-01-01): B without any, C and A by one takeover. With transactions it is one pause for all three. Behind the takeover the way back to the older build is the same again, with one more pause, if that build reads all. The three are never all down. `--version-gate` works on such a volume too. Later formats and another volume are refused by name and left as they are (`tools/cloud/mixed-versions.sh`).
+- Next: The lab (M03), behind T16 of `ad5`. Not possible today: an upgrade without any pause, as a C that started again gets its right only by a takeover.
 
 ### n15: Move a volume's replica to another node: wiring
 
