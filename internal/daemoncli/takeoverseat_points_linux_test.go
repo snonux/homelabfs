@@ -48,7 +48,7 @@ func attemptPoints(m, first int) (all []string) {
 	return all
 }
 
-func nameOf(m int) string { return [...]string{"A", "B", "C"}[m] }
+func nameOf(m int) string { return [...]string{"A", "B", "C", "D"}[m] }
 
 // The list of points is the whole of what the controller does, at B and at C. Whoever adds a record or an ask to an attempt
 // finds here that the proof needs it too.

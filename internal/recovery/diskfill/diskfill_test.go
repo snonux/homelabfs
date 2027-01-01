@@ -636,7 +636,7 @@ func TestALaunchWithoutAJournal(t *testing.T) {
 	w := newWorld(t)
 	w.usual()
 	w.join("a", nodeC, 24, 1)
-	h, err := Hold(t.Context(), w.input())
+	h, err := Hold(t.Context(), Input{Control: w.dirs["older"], Authority: filepath.Join(w.dirs["older"], "authority"), Node: id(nodeC), Cluster: id(1), A: w.dirs["a"], B: w.dirs["b"], Limits: w.limits})
 	w.ok(err)
 	defer func() { w.ok(h.Close()) }()
 	p, err := h.Plan(t.Context())
@@ -877,5 +877,22 @@ func TestTheLastStartsOfADamagedDiskWereAlone(t *testing.T) {
 	}
 	if p, err := w.fill(in, nil); err != nil || !p.Empty() || !p.NoStarts {
 		t.Fatalf("again: %+v, %v", p, err)
+	}
+}
+
+// A node without a copy is admitted too: no fill knows what it wrote, so nothing is opened for writing.
+func TestNoFillOfAVolumeWithAFourthNode(t *testing.T) {
+	w := newWorld(t)
+	w.authority.Admitted = append(slices.Clone(w.authority.Admitted), id(14))
+	for _, name := range []string{"a", "b", "older"} {
+		file := filepath.Join(w.dirs[name], "authority")
+		w.ok(os.Remove(file), normalnode.InstallAuthorityFile(file, w.authority))
+	}
+	h, err := Hold(t.Context(), Input{Control: w.dirs["older"], Authority: filepath.Join(w.dirs["older"], "authority"), Node: id(nodeC), Cluster: id(1), A: w.dirs["a"], B: w.dirs["b"], Limits: w.limits})
+	if err == nil {
+		w.ok(h.Close())
+	}
+	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "admits 4 nodes") {
+		t.Fatal(err)
 	}
 }
