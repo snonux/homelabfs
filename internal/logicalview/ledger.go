@@ -20,7 +20,7 @@ type ledger struct {
 	ids     []RecoveryIdentity   // by ID
 	objects []RecoveryAllocation // by object; the baseline's own have no claim
 	tops    *record.Operations   // nil without rows
-	entered int                  // with rows: the IDs that this view entered itself
+	entered int                  // with rows: the changes of this view whose answer A keeps (Answers), and those since
 }
 
 // Bytes of one ID and one object together, for the arena: in the ledger, in the copy
@@ -152,7 +152,7 @@ func (s *Store) objects() (n int) {
 }
 
 // operations is what counts of the IDs against the limit: each one, and with rows the rows, or those that came since the
-// view was made, whichever is more. The latter is for what A has in memory for each of them (normalnode/answers.go).
+// view was made and whose answer A still keeps (Answers), whichever is more. The latter is for that memory (normalnode/answers.go).
 func (l *ledger) operations() int {
 	if l.tops == nil {
 		return len(l.ids)

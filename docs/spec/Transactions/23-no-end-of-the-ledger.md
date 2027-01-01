@@ -1,11 +1,11 @@
-# Cross-volume transactions, part 23: a volume that the ledger does not end (in work)
+# Cross-volume transactions, part 23: a volume that the ledger does not end
 
 > **What:** why a volume takes no change any more after 32,768 of them (about 10,900 saves), why a larger number is no cure, and the
 > steps that lift the limit for a volume with transactions. **When:** before changing the ledger of A's view, the table of operations
 > in a start, A's table of answers, or how a node picks the ID of an operation.
 
-Status: 2027-01-01. **Steps 1, 2, 3 and 5 are built**, for a volume with both keys (`all_origin_transactions`, `all_origin_nameless_end`), off by default. Step 4 is not. So such a volume still stops
-after 32,768 changes, but **no longer for good**: a restart of A's side or a takeover gives it as many again. Every other volume ends as item 1 says. Items 1 to 3 are measured on the code before this part, with numbers that are calculated where it says so.
+Status: 2027-01-01. **All five steps are built**, for a volume with both keys (`all_origin_transactions`, `all_origin_nameless_end`), off by default. Such a volume has no last change any more;
+32,768 is now how many changes may wait for the word of a node that is away. Every other volume ends as item 1 says. Items 1 to 3 are measured on the code before this part, with numbers that are calculated where it says so.
 
 1. **What ends it.** A remembers the ID of each change that it ever granted, so that none is done twice ([the ledger](../../design/Core-client-ledger.md)). The IDs are random, so
    each needs an entry of its own. The daemon gives the ledger room for 32,768 (`ledgerLimit`). A save is three changes: create, write, rename. When it is full every change is refused for good, deletes too,
@@ -29,9 +29,9 @@ after 32,768 changes, but **no longer for good**: a restart of A's side or a tak
    - *Gaps* cost nothing: a number that A refused is below the next good one.
    - *Objects* need no list of their own, as a new object has the ID of its operation ([part 22](22-removed-files.md), item 3).
    - *Transactions* have answers by session and number, and a session takes no number twice. So their changes and phases keep random IDs, and under both keys they are neither in the ledger nor in the table of a start.
-   - *The form is that of before:* the table of a start has the same entries, only fewer. What differs is what an entry means, so the manifest of the authority says it (`operations=2` in its text), and from this build on a node refuses a manifest that it does not know.
+   - *The form is that of before:* the table of a start has the same entries, only fewer. What differs is what an entry means, so the manifest of the authority says it (`operations=3` in its text), and from this build on a node refuses a manifest that it does not know.
      An older build does not look: its node joins, denies creates and ends the writing, as [part 22](22-removed-files.md), item 6 says. So all three nodes need this build first.
-     A volume that was made with both keys by a build of before this step (PR 191, the same day) begins anew. A recovery also refuses to go from a volume without rows to one with them.
+     The number goes up with each change of that meaning, so a volume that was made with both keys by a build of before (PR 191 or PR 210, the same day) begins anew. A recovery also refuses to go from a volume without rows to one with them.
    - *Tried first and dropped:* ranges "from a to b". The numbers that A refused made gaps, a successor could need more ranges than the view that runs, and then nothing would open the volume again (found by the review).
 
 5. **The steps,** each with its own review, all off without `all_origin_transactions`:
@@ -41,21 +41,34 @@ after 32,768 changes, but **no longer for good**: a restart of A's side or a tak
    | 1, built | The IDs: one row in each launch for both clients of a node and for the calls that C passes on for A | no ID twice over restarts, two installs in one launch, and repeats in doubt |
    | 2, built | The ledger of the view keeps the highest of each row | equal answers to the old ledger over random histories |
    | 3, built | The table of a start and the history keep the same | the same digest at each node from every way of proving it; a build that does not know it refuses |
-   | 4 | A drops an answer below the agreed start once its origin says that it has no call open there. The word goes with the answer to the start, where B already says what it dropped (`OrderStartProven.Below`) | a call in doubt is told right or not at all, over sessions, trims, an outage of C and a takeover. **The riskiest step:** a dropped answer that was still needed is a client that hears an error for a change that was done. A reader that names an older cut must be served too |
+   | 4, built | A drops an answer below a start once every origin says that it has no call open there. The word goes with the answer to the start, in the field where B already said what it dropped (`OrderStartProven.Below`) | a call in doubt is told right or not at all, over sessions, trims, an outage of C and a takeover. **The riskiest step:** a dropped answer that was still needed is a client that hears an error for a change that was done. A reader that names an older cut must be served too |
    | 5, built with 2 | A used number also uses up all lower ones of its launch | no good change is refused with two clients, passed-on calls and lost sessions |
 
-   **Until step 4** A's answers still grow by 512 bytes for each change, and A has room for 32,768 of them. So a view also counts the changes and transactions that it took since it began, and stops there (`NO_SPACE`, `replication-lag` shows it).
-   It also takes no more objects at a time than the next view has room for in its baseline; objects that ended do not count.
+   **How A lets an answer go** (`CatchUp.dropAnswers`). All of this must hold for the slots before a number:
+   - A and B keep a start at or behind it, and A's view gave up what lies below ([part 15](15-memory-below-a-start.md)). So no claim needs the answer as its proof, and the memory role holds none of the slots.
+   - Each other node of the authority said so in its answer to a start: its origin has no grant before that number without the whole answer (`Origin.AnsweredBelow`). Each slot before a start is over, so none can be added later. The word is about the
+     memory of one launch. A later launch of that node knows none of these calls, and asks for none.
+   - A's own origin has none either.
+
+   What can still come for such a slot: the same result once more, which was on its way. A says nothing to it, and the session goes on. Any other frame of it is refused, as before. A reader that names an older cut is served, as the view is beyond all
+   of them; A no longer compares the certificate that it names. The newest answer always stays. No message has a new form, and the other nodes do as the manifest says, so there are no mixed builds: one that gives the field the old meaning refuses the volume.
+
+   **What the limit is now.** The view takes no change while A has 32,768 answers (512 bytes each) that it must keep (`NO_SPACE`, `replication-lag` shows it). While all nodes are there, that is a few dozen. While one is away it says nothing, so each answer stays;
+   but then the bounds of [part 18](18-one-node-away.md) come first, after some 2,700 slots. The view also takes no more objects at a time than the next one has room for in its baseline; objects that ended do not count.
+
    *Left:* a request of C that A had taken in, whose session ended before its turn, and that comes behind a later one can hear `ESTALE` in place of "not yet". It had no effect, and the file is fine (only read, never seen). `Stale` stays, as A says it
    of each known ID, also of one that took effect, and "not yet" would have the client do that again.
 
    Checked: random histories against the old ledger (`logicalview/ledger_rows_test.go`); random writes of A and C, transactions, starts of all nodes, power cuts and takeovers, where each start names one change of each launch and what was done in an
-   earlier life does not come again (`TestNamelessHistoriesWithIDsInRows`); three real daemons over a takeover (`TestATakeoverKeepsTheRoomOfRemovedFiles`). One long run over 32,768 changes is still to come.
+   earlier life does not come again (`TestNamelessHistoriesWithIDsInRows`); three real daemons over a takeover (`TestATakeoverKeepsTheRoomOfRemovedFiles`).
+   For step 4, with room for 60, 150 or 200 answers in place of 32,768: PUBLISHED of a write of each node is lost, all agree on starts above it, and the three answers stay until a new session gives them (`TestAnAwaitedAnswerStays`, red without the
+   word of the origins); random sessions, transactions, lost messages, trims and a second life (`TestRandomMixWhileAnswersGo`); late results and old readers (`answers_drop_test.go`); three real daemons with more changes than there is room for, before and
+   behind a takeover (`TestChangesBeyondTheRoomForAnswers`: 55 answers after 294 changes). One long run over 32,768 changes is still to come.
 
-6. **How much is left.** Step 4, about one piece of the size of part 22. It needs a change of a message, so all three nodes need the same build.
+6. **What it cost.** No message and no file got a new form. The manifest says what the entries and that field mean.
 
-7. **What would be the end then.** Nothing that grows with the changes. What is left: an entry for each launch and each transaction session, 4,096 `retire` commands in the life of one session (`MixedSession.Floors`; more would stop the starts, which nobody tried), 64 KiB (or 512) of files, and the journals of a node that is away ([part 18](18-one-node-away.md)).
+7. **What is the end now.** Nothing that grows with the changes. What is left: an entry for each launch and each transaction session, 4,096 `retire` commands in the life of one session (`MixedSession.Floors`; more would stop the starts, which nobody tried), 64 KiB (or 512) of files, and the journals of a node that is away ([part 18](18-one-node-away.md)).
    *Volumes with checkpoints* in place of transactions stay as they are: there the journals are never trimmed, so 256 MiB of them end a volume before or soon behind the ledger
    ([the bounds](../../design/Core-client-receipts.md#the-bounds)). They would gain from the rows only with a trim.
 
-8. **Until then.** `replication-lag` shows how full the ledger is, and the log of A says so from half on. With both keys the way on is a takeover or a restart of the cluster; without them a new volume, and a copy of the files.
+8. **What a person sees.** `replication-lag` shows how full the ledger is, and the log of A says so from half on. With both keys the way on is the node that is away, or a takeover or a restart of the cluster; without them a new volume, and a copy of the files.

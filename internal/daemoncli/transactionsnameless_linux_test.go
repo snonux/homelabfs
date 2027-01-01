@@ -138,7 +138,7 @@ func TestATakeoverKeepsTheRoomOfRemovedFiles(t *testing.T) {
 }
 
 // More changes than A has room for answers go through, as each answer goes once every node has it: the limit is for what nobody has yet
-// (docs/spec/Transactions/23-no-end-of-the-ledger.md, item 5). The same volume with a takeover in the middle.
+// (docs/spec/Transactions/23-no-end-of-the-ledger.md, item 5). Then a takeover, and the same once the lost node is back.
 func TestChangesBeyondTheRoomForAnswers(t *testing.T) {
 	const limit = 150
 	l := newTxnLabWith(t, endsNames, func(o *serveOptions) {
@@ -161,12 +161,19 @@ func TestChangesBeyondTheRoomForAnswers(t *testing.T) {
 	x.saves(1, 15, "document")
 	x.saves(2, 15, "document")
 	room(0, 30*7)
-	l.stopOne(0)
-	attempt := l.begins(2)
-	l.approves(l.waitsForAPerson(), attempt)
-	l.takenOver(attempt)
+	second, copied := l.comesBack()
+	x.at = 1
 	x.register()
+	x.saves(2, 12, "document") // the lost node says nothing, so each answer stays
+	if use, _, ok := x.serves[1].node.Replication().Ledger(); !ok || use.IDs < 12*7 {
+		t.Errorf("without the lost node: %+v, %t", use, ok)
+	}
+	for _, name := range copied {
+		l.brings(name)
+	}
+	l.p.startsOnCopy(0)
+	l.p.await("A under the successor", func() bool { return l.follows(second) })
 	x.saves(2, 30, "document")
-	room(1, 30*7)
+	room(1, 42*7)
 	x.shows(2, "document", "document 29"+strings.Repeat(" ", 89))
 }

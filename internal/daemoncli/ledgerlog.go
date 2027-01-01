@@ -9,14 +9,14 @@ import (
 var ledgerLevels = []int{50, 75, 90, 95, 100}
 
 // What the log says at a level, and at the limit. The ledger never gives an entry back,
-// so there is nothing to wait for (docs/design/Core-client-ledger.md). Only with transactions beside nameless end does the next view
-// begin with room again (docs/spec/Transactions/23-no-end-of-the-ledger.md).
+// so there is nothing to wait for (docs/design/Core-client-ledger.md). Only with transactions beside nameless end do its entries go, and the next view
+// begins with room again (docs/spec/Transactions/23-no-end-of-the-ledger.md).
 const (
 	ledgerFilling = "the ledger of operation IDs and objects fills up: at the limit all writing on this volume ends and cannot be resumed; copy the data to a new volume before"
 	ledgerFull    = "the ledger of operation IDs and objects is full: every write is refused for good, deletes too; neither a new authority nor a restart helps; the data can still be read"
 
-	ledgerFillingRenewed = "the ledger of operation IDs and objects fills up: at the limit all writing on this volume stops until the next takeover or restart of the cluster, which gives it room again"
-	ledgerFullRenewed    = "the ledger of operation IDs and objects is full: every write is refused, deletes too, until a takeover or a restart of the cluster gives it room again; the data can still be read"
+	ledgerFillingRenewed = "the ledger of operation IDs and objects fills up: at the limit all writing on this volume stops. What A keeps for a node goes once that node is back and has it, and a takeover or a restart of the cluster gives room again"
+	ledgerFullRenewed    = "the ledger of operation IDs and objects is full: every write is refused, deletes too. What A keeps for a node goes once that node is back and has it, and a takeover or a restart of the cluster gives room again; the data can still be read"
 )
 
 // ledgerMessage is what the log says of use at level.
