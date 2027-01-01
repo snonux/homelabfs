@@ -253,6 +253,7 @@ func threeIdentities(t *testing.T) (ids [3]firstIdentity, files []string, dst st
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	files = make([]string, len(ids))
 	for m := range ids {
 		ids[m] = firstIdentity{Version: 1, Cluster: uuidN(1).String(), Revision: 3, Registry: strings.Repeat("ab", 32), Volume: uuidN(7).String(), Promise: uuidN(11).String(),
 			Port: 7000, NFSLab: true, Node: uuidN(byte(m + 2)).String(), Incarnation: uuidN(byte(m + 20)).String()}

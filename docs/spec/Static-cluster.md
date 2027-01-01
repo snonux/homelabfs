@@ -326,7 +326,7 @@ before clients write: the gate stays closed without it.
 ### The first authority in etcd
 
 A takeover needs the first authority in etcd (`ad5`, T17). Run once for each formation, on one node, **after
-`authority-first` and before the three `authority-install`**:
+`authority-first` and before the `authority-install` of each node**:
 
 `homelabfs authority-register --config CONFIG --authority FILE --cluster UUID --etcd-cert FILE --etcd-key FILE [--also FILE]...`
 

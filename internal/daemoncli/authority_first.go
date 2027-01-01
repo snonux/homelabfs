@@ -373,7 +373,7 @@ func newFirstAuthority(c Config, m cluster.Config, launches []record.Launch) (re
 	seen := map[fsapi.UUID]bool{}
 	for _, id := range append([]fsapi.UUID{m.Cluster, volume, recovery}, ids...) {
 		if !id.Valid() || seen[id] {
-			return record.NormalAuthority{}, errors.New("ambiguous first formation identities: need distinct nodes, and a cluster, volume and promise generation of their own")
+			return record.NormalAuthority{}, errors.New("ambiguous first formation identities: need three distinct nodes, or with --d four distinct nodes, and a cluster, volume and promise generation of their own")
 		}
 		seen[id] = true
 	}

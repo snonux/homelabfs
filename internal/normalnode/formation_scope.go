@@ -59,6 +59,9 @@ func (s RestartSessions) FormationCandidate() (record.NormalAuthority, record.Ha
 	if err := r.formationScopeLocked(); err != nil {
 		return record.NormalAuthority{}, record.Hash{}, err
 	}
+	if s.Node.takeover != nil && len(r.authority.Admitted) != 3 {
+		return record.NormalAuthority{}, record.Hash{}, notInScope("no takeover knows a fourth node yet, and this daemon has all_origin_takeover")
+	}
 	return r.authorityCopyLocked()
 }
 

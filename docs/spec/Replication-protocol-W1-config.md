@@ -263,6 +263,8 @@ sequencer and verifier from the node's role state.
 
 ## Ordered first launch
 
+The text says three nodes. A [fourth node](../design/Fourth-node.md) without a copy does all that C does, and A needs its vote too.
+
 On each of the three disposable nodes prepare a separate empty directory
 owned by the daemon uid with mode 0700. Use the same fresh canonical UUID
 as its basename on each node. Keep it outside the volume, mount and control
