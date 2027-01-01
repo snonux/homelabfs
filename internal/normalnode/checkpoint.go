@@ -337,8 +337,11 @@ func (n *Node) CheckpointObservation() (CheckpointObservation, bool) {
 // CheckpointCapturer captures for a snapshot barrier of the install
 // generation, whose gate the barrier holds. The gated producer always publishes a
 // new checkpoint, and the one beside clients unless the current one has every slot
-// (setCapture). Without a producer it is nil.
+// (setCapture). With transactions it is the last start of all nodes (run_snapshot.go). Without a producer it is nil.
 func (n *Node) CheckpointCapturer(generation uint64) barrier.Capturer {
+	if n.repl.snapshot != nil && n.repl.roles != nil && n.repl.roles.cfg.runs != nil && n.repl.roles.cfg.runs.starts != nil {
+		return runCapturer{n, generation}
+	}
 	if n.checkpoints == nil || n.repl.snapshot == nil {
 		return nil
 	}

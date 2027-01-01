@@ -1,0 +1,220 @@
+//go:build linux
+
+package daemoncli
+
+// Snapshot sets of a volume that decides transactions, and a volume that goes back to one (task or3;
+// docs/spec/Transactions/24-a-set-with-transactions.md): three real daemons and a real etcd.
+
+import (
+	"errors"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/recovery/rollback"
+)
+
+// txnSets is a volume with snapshot sets and transactions. Its want holds the names behind the moves too.
+type txnSets struct {
+	*snapshotLab
+	x *txnLab
+}
+
+func newTxnSets(t *testing.T) *txnSets {
+	t.Helper()
+	besideTheBarrier(t)
+	x := newTxnLab(t)
+	return &txnSets{x.sets(), x}
+}
+
+// moved has a client of B move the file from to the name to.
+func (s *txnSets) moved(from, to string) fsapi.TransactionOutcome {
+	s.t.Helper()
+	out := s.x.moves(from, to)
+	delete(s.want, from)
+	s.want[to] = true
+	return out
+}
+
+// startFiles are the files of starts below the control directory dir, without their parts.
+func startFiles(t *testing.T, dir string) (names []string) {
+	t.Helper()
+	err := filepath.WalkDir(filepath.Join(dir, "transactions", "starts"), func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() && !strings.Contains(p, "parts") {
+			names = append(names, p)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return names
+}
+
+func TestASnapshotSetHasTheTransactions(t *testing.T) {
+	s := newTxnSets(t)
+	s.makes(6, 1, 2)
+	first := s.moved("file 0", "moved 0")
+	s.takes(0xd1) // its last change is a transaction
+	s.makes(3, 1, 2)
+	s.takes(0xd2) // and here a write
+	s.discards(0xd1, "CAPTURED")
+
+	// While a set is held, nobody gets a yes to a change, and what was refused goes through behind it.
+	held := s.s.set(0xd3)
+	s.moved("file 1", "moved 1")
+	s.s.hold(held.id, s.s.auth)
+	s.x.x.number++
+	q := s.x.x.request(s.x.x.number, "file 2", "moved 2")
+	if out := waitFor(s.x.x, s.x.x.service().Execute(q)); out.Claimed || out.Code != fsapi.AuthorityUnavailable {
+		t.Fatalf("a transaction under a held set: %+v", out)
+	}
+	if _, err := s.s.c.call(1, clientRoot, createCommand(s.s.c.root(1), "under the set")); !errors.Is(err, fsapi.Unavailable) {
+		t.Fatalf("a write under a held set: %v", err)
+	}
+	for _, e := range s.s.allow.Entries {
+		if err := held.ack(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if st := s.s.awaitPhase(held.id, "RELEASED"); *st.Outcome != "CAPTURED" {
+		t.Fatalf("%+v", st)
+	}
+	_, in := held.toCheck()
+	if got := restoredRoot(held.view(in)); !maps.Equal(got, s.want) {
+		t.Fatalf("the set has %v, and the volume had %v", slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(s.want)))
+	}
+	if out := s.x.x.asks(s.x.x.number, "file 2", "moved 2"); out.State != fsapi.Committed {
+		t.Fatalf("behind the set: %+v", out)
+	}
+	s.x.repeats(1, "file 0", "moved 0", first)
+
+	// The set as it was received: one node's copy of the start is enough, and without any the set does not count.
+	limits := serveViewLimits
+	limits.Ledger = ledgerLimit
+	if _, _, err := rollback.Check(t.Context(), in, nil, limits); err == nil {
+		t.Fatal("a set without the control directories")
+	}
+	targets := []string{}
+	for _, c := range in.Components {
+		for _, e := range s.s.allow.Entries {
+			if e.Dataset == c.Dataset && e.Role == "control" {
+				targets = append(targets, c.Target)
+			}
+		}
+	}
+	if len(targets) != 3 {
+		t.Fatalf("%d control directories", len(targets))
+	}
+	for i, dir := range targets {
+		for _, name := range startFiles(t, dir) {
+			raw, err := os.ReadFile(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw[len(raw)/2] ^= 1
+			if err := os.WriteFile(name, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, _, err := rollback.Check(t.Context(), in, held.controls(in), limits)
+		if last := i == len(targets)-1; (err != nil) != last {
+			t.Fatalf("with %d damaged directories: %v", i+1, err)
+		}
+	}
+}
+
+// A is lost under a held set. The next sequencer ends the set before its first write, and has sets and transactions of its own.
+func TestATakeoverWithTransactionsEndsAHeldSet(t *testing.T) {
+	s := newTxnSets(t)
+	s.makes(6, 1, 2)
+	first := s.moved("file 0", "moved 0")
+	s.takes(0xd4)
+	s.makes(2, 1, 2)
+	held := s.s.set(0xd5)
+	s.s.hold(held.id, s.s.auth)
+	s.takenOver()
+	if st := s.ended(held.id); *st.Outcome != "INCOMPLETE" || st.AbortReason == nil || *st.AbortReason != "restart" || !st.Pinned {
+		t.Fatalf("%+v", st)
+	}
+	s.x.firstRead(2)
+	s.x.x.at = 1
+	s.x.x.register()
+	s.x.repeats(1, "file 0", "moved 0", first)
+	s.discards(0xd5, "INCOMPLETE")
+	s.moved("file 1", "moved 1")
+	s.makes(3, 2)
+	s.takes(0xd6)
+	s.moved("file 2", "moved 2")
+}
+
+// goneBack is a volume with transactions whose three new daemons began with a set of it.
+func goneBack(t *testing.T, generation byte) (*rolling, *txnSets) {
+	t.Helper()
+	s := newTxnSets(t)
+	x := rollingOf(s.snapshotLab, func(l *snapshotLab) {
+		s.x.moves("file 9", "of after the set")
+		s.x.moves("file 0", "file 9")
+	})
+	x.ready(generation)
+	s.snapshotLab = x.snapshotLab
+	s.x.x.number = 0
+	s.x.x.register()
+	return x, s
+}
+
+// The files of the set and nothing of after it, transactions, a set, the loss of A, and both again behind that.
+func TestAVolumeWithTransactionsGoesBackToASet(t *testing.T) {
+	x, s := goneBack(t, 0x71)
+	s.makes(1, 2)
+	x.has(1, 2)
+	s.moved("file 0", "moved 0")
+	s.makes(3, 1, 2)
+	first := s.moved("file 1", "moved 1")
+	x.has(1, 2)
+	s.takes(0xd7)
+	s.moved("file 2", "moved 2")
+	x.floors()
+	s.takenOver()
+	s.x.firstRead(2)
+	s.x.x.at = 1
+	s.x.x.register()
+	s.x.repeats(2, "file 1", "moved 1", first)
+	x.has(2)
+	s.moved("file 3", "moved 3")
+	s.makes(4, 2)
+	s.takes(0xd8)
+}
+
+// More changes than a view holds, so the nodes agree on starts under the authority of the rollback, and then A is lost.
+func TestATakeoverFarBehindARollbackWithTransactions(t *testing.T) {
+	x, s := goneBack(t, 0x73)
+	last := s.x.changes("file 1", 200)
+	delete(s.want, "file 1")
+	s.want[last] = true
+	x.floors()
+	s.takenOver()
+	s.x.firstRead(2)
+	s.x.x.at = 1
+	s.x.x.register()
+	x.has(2)
+	s.moved(last, "behind the takeover "+strconv.Itoa(1))
+	s.takes(0xd9)
+}
+
+// A set is taken before the first change under the authority of a rollback, or behind the first write that its B makes: its names are those of the set before.
+func TestASetRightBehindARollback(t *testing.T) {
+	_, s := goneBack(t, 0x75)
+	s.takes(0xda)
+	on, _ := s.auth.Runs()
+	if !on || !record.RestoredAuthority(s.auth) {
+		t.Fatalf("%+v", s.auth)
+	}
+}

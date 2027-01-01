@@ -270,7 +270,7 @@ func (s *startRound) saysNothing(x startState, now time.Time) bool {
 // nextStart makes the start behind the last one, if one is due and there is room for it.
 func (c *CatchUp) nextStart(ctx context.Context, r *catchUpRound, a record.NormalAuthority, hash record.Hash, x startState) {
 	s, last := r.starts, x.last()
-	now, crowded := time.Now(), c.crowded(last, hash)
+	now, crowded := time.Now(), c.crowded(last, hash) || s.startWanted(last.Serial)
 	pause := cmp.Or(c.roles.runs.starts.pause, startPause)
 	if now.Before(s.next) && (!crowded || now.Sub(s.made) < startRetry) || !crowded && !c.startDue(r, last, hash) {
 		return

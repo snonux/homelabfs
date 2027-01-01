@@ -96,8 +96,8 @@ func (k *succession) image() *storage.Image {
 	switch {
 	case k == nil:
 		return nil
-	case k.view != nil:
-		image := k.view.Inherited().Files.Image
+	case k.base() != nil:
+		image := k.base().Inherited().Files.Image
 		return &image
 	case k.runs == nil || k.runs.start == nil || len(k.runs.start.history.Images()) == 0:
 		return nil
@@ -146,8 +146,6 @@ func (n *Node) lacksForRuns() error {
 		return fmt.Errorf("%w: transactions without the store of what a successor began from", ErrServeNotBuilt)
 	case !runs.ownWrites || !runs.othersWrites:
 		return fmt.Errorf("%w: transactions whose recovery does not read ordinary writes, and the successor begins with one", ErrServeNotBuilt)
-	case n.repl.snapshot != nil:
-		return fmt.Errorf("%w: transactions beside the snapshot barrier", ErrServeNotBuilt)
 	}
 	_, installed, _, _ := n.repl.installedAt()
 	if err := roles.secondErrBehind(installed); err != nil {
@@ -272,11 +270,11 @@ func (n *Node) takesEvidence(ctx context.Context, hash record.Hash) (*namedStart
 
 // hasBaseOf is whether the next takeover finds here what the authority a began with.
 func (s *roleState) hasBaseOf(a record.NormalAuthority, hash record.Hash) bool {
-	if on, _ := a.Runs(); on {
+	if on, _ := a.Runs(); on && !beginsLineage(a) {
 		k := s.keptRunsOf()
 		return k != nil && *k == hash
 	}
-	return s.succeeds(hash) != nil
+	return s.succeeds(hash) != nil // a later launch has it too, as no node installs the authority of a rollback without it
 }
 
 func (s *roleState) keptRunsOf() *record.Hash {

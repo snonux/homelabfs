@@ -13,6 +13,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/recovery/fence"
+	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/storage"
@@ -228,6 +229,9 @@ type roleState struct {
 
 	// inherited is what the successor of a takeover begins with, nil without one (succession). Set before its install.
 	inherited atomic.Pointer[succession]
+	// restoredBase reads the base of a restored authority beside the authority file, nil if there is none (SuccessorFiles.base). A later
+	// authority asks for it too. Nil: this node takes no such authority. Set before the first install.
+	restoredBase func(record.Hash) (*nextview.View, error)
 	// keptRuns is the authority with transactions of which this node's store of takeovers has what it began from (takesRuns).
 	keptRuns atomic.Pointer[record.Hash]
 	// evidence is that authority too, once the store has its evidence, and the start that this names. keptRuns waits for that start.

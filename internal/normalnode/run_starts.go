@@ -121,6 +121,7 @@ type startRound struct {
 	counted uint64        // of let, what A's Machine knows
 	stuck   atomic.Bool   // the last step to a start, or below one, failed: a full view may expect no room
 	stopAt  atomic.Uint64 // no run of A goes beyond this slot, 0: not known yet (RunGateConfig.StopAt)
+	wanted  atomic.Uint64 // the slot at which a snapshot set waits for a start, 0: none did (run_snapshot.go)
 
 	mu     sync.Mutex
 	asked  *record.OrderStart     // at a node that is not A: what A last asked for

@@ -29,6 +29,9 @@ type succession struct {
 	before []record.Hash // every authority that this one came of, as the kept activation of this node names them
 
 	restored bool // it came of a rollback, and not of a takeover
+	// rolled is what the authority of a rollback with transactions begins with. It has no view then: its roles begin from these files as those of
+	// a first authority do from an empty volume (roleState.restoredFiles).
+	rolled *nextview.View
 }
 
 // succeeds is what the authority hash begins with, or nil.
@@ -90,6 +93,17 @@ func (k *succession) opens(ctx context.Context, c logicalview.Config) (*logicalv
 	c.Baseline = nil
 	digest := k.view.Digest()
 	return k.view.Succeed(ctx, c, digest[:])
+}
+
+// base is what a rollback or a takeover of ordinary writes left, or nil.
+func (k *succession) base() *nextview.View {
+	switch {
+	case k == nil:
+		return nil
+	case k.rolled != nil:
+		return k.rolled
+	}
+	return k.view
 }
 
 // trust is inner, which also takes exactly what this node made of its own disk. The daemon's inner takes no recovered view.
@@ -179,6 +193,9 @@ func (r *Replication) earlierAnswer(ctx context.Context, operation record.UUID) 
 		return nextview.Answer{}, false, fmt.Errorf("%w: no authority that came of a takeover", ErrNotReady)
 	}
 	if k.view == nil {
+		if k.rolled != nil {
+			return nextview.Answer{}, false, errBeforeRollback
+		}
 		return k.runs.answer(operation)
 	}
 	a, ok, err := k.view.Answer(ctx, operation)

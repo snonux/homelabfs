@@ -79,6 +79,8 @@ type RunGateConfig struct {
 	Later func() bool
 	// StopAt is the last slot that a run may take before all nodes agree on a later start, or 0 (slotsStop). Nil: there is none.
 	StopAt func() uint64
+	// Snapshot says why a snapshot barrier lets no run begin now, or nil; first is that of a successor (Replication.snapshotStop). Nil: there is no barrier.
+	Snapshot func(first bool) error
 }
 
 // RunDomain is one cache domain's word before a transaction: Clean is nil only if the
@@ -141,6 +143,11 @@ func (g *RunGate) Enter(r origintxn.RunRequest) (bool, error) {
 func (g *RunGate) enter(r origintxn.RunRequest) error {
 	if r.Slots == 0 {
 		return nil // it writes nothing
+	}
+	if g.c.Snapshot != nil {
+		if err := g.c.Snapshot(r.First); err != nil {
+			return err
+		}
 	}
 	if g.c.FirstWait != nil {
 		if err := g.c.FirstWait(); err != nil {

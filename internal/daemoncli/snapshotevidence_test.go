@@ -719,7 +719,7 @@ func (s *evidenceSet) received(m int) (string, restore.Input, error) {
 		in.Nodes = append(in.Nodes, restore.Node{ID: node, Live: []string{c.ControlDir, c.VolumeDir}})
 	}
 	s.seal(&in, stored)
-	if r.cut.Checkpoint != nil {
+	if on, _ := s.auth.Runs(); r.cut.Checkpoint != nil && !on { // with transactions it is a start, which no journal has
 		c, err := s.checkpoint(target, *r.cut.Checkpoint)
 		if err != nil {
 			return target, in, err
