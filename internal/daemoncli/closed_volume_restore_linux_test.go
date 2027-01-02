@@ -40,6 +40,8 @@ type closedVolume struct {
 	l    *coldAgain
 	lab  *snapshotLab
 	kept string // the disk of C as the set has it
+	// partner is the launch of C that the successor names, before a rollback
+	partner string
 }
 
 func newClosedVolume(t *testing.T) *closedVolume {
@@ -72,6 +74,7 @@ func newClosedVolume(t *testing.T) *closedVolume {
 	l.settled2(1)
 	l.endsHere(0)
 	l.joins(0, 1, 60)
+	c.partner = c.successorPartner()
 	return c
 }
 
@@ -132,8 +135,9 @@ func (c *closedVolume) operator(lost ...int) *operator {
 	return o
 }
 
-// Nothing opens the volume itself again. The fill and each takeover are refused, and so is the rollback to the set: it wants the directory of each launch
-// that the active authority names, and that of C is gone. Neither a new disk nor C's part of the set takes its place.
+// Nothing but a person's word opens the volume itself again. The fill and each takeover are refused, and so is the rollback to the set: it wants the
+// directory of each launch that the active authority names, and that of C is gone. Neither a new disk nor C's part of the set takes its place. With the
+// word that C's disk is gone, and a statement of its new one, the volume goes back to the set.
 func TestAClosedVolumeStaysClosed(t *testing.T) {
 	for _, x := range []struct {
 		name  string
@@ -193,8 +197,38 @@ func TestAClosedVolumeStaysClosed(t *testing.T) {
 			if now := c.inEtcd(); now != etcd {
 				t.Errorf("etcd has %s, and had %s", now, etcd)
 			}
+			if x.name == "disk" {
+				c.goesBack(o)
+			}
 		})
 	}
+}
+
+// goesBack is the rollback of o on the word of a person: of the node whose disk is gone and no other, and not by habit.
+func (c *closedVolume) goesBack(o *operator) {
+	t := c.t
+	t.Helper()
+	gone := c.configs[2].NodeID
+	for m := range 2 {
+		_, err := o.plans("report", "plan", "--gone", c.configs[m].NodeID)
+		c.refuses("the plan without the disk of node "+itoa(m), err, "so nothing of it is gone")
+	}
+	says, err := o.plans("report", "plan", "--gone", gone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lost, _ := json.Marshal(says["directories_that_are_gone_by_your_word"])
+	if !strings.Contains(string(lost), gone) || !strings.Contains(string(lost), c.partner) || !strings.HasSuffix(says["confirm"].(string), " and the disk of "+gone+" is gone") {
+		t.Errorf("%s, %s", lost, says["confirm"])
+	}
+	usual, _ := strings.CutSuffix(says["confirm"].(string), " and the disk of "+gone+" is gone")
+	_, err = o.ran("rollback-approve", "--plan", o.file("plan"), "--confirm", usual)
+	c.refuses("the usual words", err, "gives up a directory without a proof")
+	o.approves("plan")
+	o.goes("plan", "run", "")
+	c.forms()
+	c.makes(1, 2)
+	c.has(1, 2)
 }
 
 // successorPartner is the launch of C that the successor names.

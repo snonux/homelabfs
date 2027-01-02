@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
@@ -41,7 +42,32 @@ type Statement struct {
 	Kept          *record.SeenActivation // what the node keeps of the last takeover, with every authority before it
 	Shut          []record.UUID          // the transitions whose mark or retirement is there
 	Cleared       []record.Hash          // the authorities whose journals went from the disk as a whole, below a start that the nodes agreed on
+	Filled        *StatedFill            `json:",omitempty"` // disk-fill made this directory in place of a lost one
 	LeftOut       []string               // names that are no files, as the socket of a killed daemon
+}
+
+// StatedFill is what the mark of disk-fill says of a lost disk: its launches, and the journals that were brought, each ascending.
+type StatedFill struct {
+	Launches []record.UUID
+	Journals []StatedBrought `json:",omitempty"`
+}
+
+// StatedBrought is a journal under one authority: a launch has the same ID of its journal under each.
+type StatedBrought struct {
+	Authority record.Hash
+	Journal   record.UUID
+}
+
+// Lacks is whether the launch had a disk that is lost, and disk-fill did not bring what it wrote in stream, so that nobody can have taken that away since. of
+// finds an authority, and is nil for one that is unknown: then the journal counts as brought.
+func (f *StatedFill) Lacks(launch record.UUID, stream record.OriginStream, of func(record.Hash) *record.NormalAuthority) bool {
+	return f != nil && slices.Contains(f.Launches, launch) && !slices.ContainsFunc(f.Journals, func(b StatedBrought) bool {
+		if b.Journal != stream.Journal {
+			return false
+		}
+		a := of(b.Authority)
+		return a == nil || Wrote(*a, stream)
+	})
 }
 
 // Digest is what an order names, and what a shut compares. The same directory has the same one before and behind a shut and a retirement, with the socket of a killed

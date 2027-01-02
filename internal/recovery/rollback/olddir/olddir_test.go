@@ -435,3 +435,48 @@ func TestWhoseASlotIs(t *testing.T) {
 		t.Error("a slot of nobody was left out without a word")
 	}
 }
+
+// A promise names the first frame of a journal of a launch of this node, and the journal is not here. On a new disk that disk-fill made for a lost one
+// that is so for good: nobody ever had a copy. Without the mark of that fill, or if the fill brought something of the journal, it was lost here.
+func TestANewDiskLacksAJournalOfTheLostOne(t *testing.T) {
+	for name, x := range map[string]struct {
+		mark string // LAUNCH is the launch that wrote it
+		gone bool
+	}{
+		"no mark":                {"", true},
+		"an older disk":          {`{"launches":["LAUNCH"]}`, true},
+		"a new one":              {`{"new_disk":true,"launches":["LAUNCH"]}`, false},
+		"a new one, given twice": {`{"new_disk":true,"launches_without_a_frame":["LAUNCH"]}`, false},
+		"of another launch":      {`{"new_disk":true,"launches":["` + id(50).String() + `"]}`, true},
+		"it was brought":         {`{"authority":"AUTHORITY","new_disk":true,"launches":["LAUNCH"],"journals":[{"journal":"` + id(46).String() + `","ends":1}]}`, true},
+		"another authority":      {`{"authority":"OTHER","new_disk":true,"launches":["LAUNCH"],"journals":[{"journal":"` + id(46).String() + `","ends":1}]}`, false},
+		"of one nobody has":      {`{"authority":"` + strings.Repeat("77", 32) + `","new_disk":true,"launches_of_the_lost_disk":["LAUNCH"],"journals":[{"journal":"` + id(46).String() + `","ends":1}]}`, true},
+		"recorded before":        {`{"new_disk":true,"launches_of_the_lost_disk":["LAUNCH"]}`, false},
+		"nothing of it":          {`{"new_disk":true,"launches":["LAUNCH"],"journals":[{"journal":"` + id(46).String() + `","ends":0}]}`, false},
+	} {
+		d := small(t)
+		s, err := state(t, d)
+		if err != nil || len(s.Launches) != 1 {
+			t.Fatal(s, err)
+		}
+		a, _, _ := authority(t, 3)
+		a.Sequencer.Incarnation = s.Launches[0]
+		hash, err := record.NormalAuthorityHash(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		promised(t, d, a, hash, 1)
+		if x.mark != "" {
+			_, _, here := authority(t, 3)
+			_, raw, other := authority(t, 4)
+			mark := strings.NewReplacer("LAUNCH", s.Launches[0].String(), "AUTHORITY", hex.EncodeToString(here[:]), "OTHER", hex.EncodeToString(other[:])).Replace(x.mark)
+			if err := errors.Join(os.WriteFile(filepath.Join(d.Control, cluster.FillDoneName), []byte(mark), 0o600),
+				os.WriteFile(d.Authority+".successor-"+hex.EncodeToString(other[:]), raw, 0o600)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err = state(t, d); (err != nil) != x.gone || x.gone && !strings.Contains(err.Error(), "and it is gone") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
