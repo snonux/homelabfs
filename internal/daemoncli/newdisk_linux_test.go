@@ -240,7 +240,7 @@ func TestNewDisksWithTransactions(t *testing.T) {
 // Somebody gives the third node a new disk and only the files. It ran under the authority of now, so what it confirmed is missing there. No takeover
 // is made with such a disk, and nothing is stopped for one.
 func TestTheFilesAloneAreNoDiskOfTheThirdNode(t *testing.T) {
-	t.Run("first authority", func(t *testing.T) {
+	t.Run("first", func(t *testing.T) {
 		besideTheBarrier(t)
 		c := newColdLab(t)
 		l := c.sets()
@@ -257,7 +257,7 @@ func TestTheFilesAloneAreNoDiskOfTheThirdNode(t *testing.T) {
 		l.hasFloors(2, c.named())
 		l.refusedFor(c, takeover.BlockNoSelected, "--new-disk")
 	})
-	t.Run("behind a takeover", func(t *testing.T) {
+	t.Run("behind", func(t *testing.T) {
 		l, _, files := firstReturn(t)
 		for _, name := range files {
 			l.brings(name)

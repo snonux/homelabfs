@@ -82,6 +82,10 @@ func (s *evidenceSet) names(target string, predecessor record.Hash) {
 func (s *evidenceSet) restoredNames() map[string]bool {
 	t := s.e.t
 	t.Helper()
+	if on, _ := s.auth.Runs(); on {
+		_, in := s.toCheck()
+		return restoredRoot(s.view(in))
+	}
 	target, out, err := s.restored(s.e.leads) // refused for want of the predecessor's manifest, if there is one
 	m, raw, readErr := closurestore.ReadCurrent(t.Context(), openRoot(t, s.journalOfA(target)), s.auth.Cluster, s.auth.Closure)
 	if readErr != nil {

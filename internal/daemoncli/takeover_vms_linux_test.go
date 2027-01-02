@@ -217,7 +217,10 @@ func (x *takeoverVMs) handsIn(m int) {
 	target, err := x.fences.Target(x.names[m])
 	raw, err2 := exclusion.EncodeGuest(target)
 	serial, _ := handin.Text(target)
-	is := strings.Fields(string(x.on(m, nil, "kenv smbios.system.serial; kenv smbios.system.uuid")))
+	is := []string{serial, target.VM.String()}
+	if !standing() { // there nobody put the launch into the firmware, and no broker stops a guest
+		is = strings.Fields(string(x.on(m, nil, "kenv smbios.system.serial; kenv smbios.system.uuid")))
+	}
 	if err = errors.Join(err, err2); err != nil || !slices.Equal(is, []string{serial, target.VM.String()}) {
 		x.t.Errorf("%s says that it is %q, and the host started %+v: %v", x.names[m], is, target, err)
 		return
@@ -256,6 +259,9 @@ func (x *takeoverVMs) states(m int) {
 // stateAll is states at each VM, while all daemons run.
 func (x *takeoverVMs) stateAll() {
 	x.t.Helper()
+	if standing() {
+		return // no broker asks there, and a statement refuses an etcd that seems to be in the guest, as the one of a tunnel does
+	}
 	var all sync.WaitGroup
 	for m := range x.configs {
 		all.Go(func() { x.states(m) })
@@ -281,11 +287,15 @@ func (x *takeoverVMs) starts3() {
 	}
 	var err error
 	x.found = &fencehost.Statements{Dir: x.t.TempDir(), Source: ownFiles}
-	if x.fences, err = fencehost.New(fencehost.Config{Inventory: x.found, Dir: x.t.TempDir(), VMs: vms, Script: "../../tools/cloud/vm.sh", Names: x.names[:3], Say: func(text string, a ...any) { x.t.Logf(text, a...); _, _ = fmt.Fprintf(&x.said, text+"\n", a...) }, Open: filestore.OpenCopiedUnprivileged, Read: filestore.ReadUnprivileged}); err != nil {
+	if x.fences, err = fencehost.New(fencehost.Config{Inventory: x.found, Dir: x.t.TempDir(), VMs: vms, Script: vmScript(), Standing: standing(), Names: x.names[:3], Say: func(text string, a ...any) { x.t.Logf(text, a...); _, _ = fmt.Fprintf(&x.said, text+"\n", a...) }, Open: filestore.OpenCopiedUnprivileged, Read: filestore.ReadUnprivileged}); err != nil {
 		x.t.Fatal(err)
 	}
 	x.t.Cleanup(func() { // off, for the next run needs them so; what is on their disks stays
 		var all sync.WaitGroup
+		if standing() {
+			_ = x.fences.Close()
+			return
+		}
 		for _, name := range x.names[:3] {
 			all.Go(func() {
 				if out, err := x.vm(context.Background(), "stop", name).CombinedOutput(); err != nil {
@@ -315,6 +325,9 @@ func (x *takeoverVMs) starts3() {
 // buildDaemon builds this test binary for the VMs.
 func (x *takeoverVMs) buildDaemon() {
 	x.t.Helper()
+	if os.Getenv(guestsBuilt) != "" {
+		return
+	}
 	c := exec.CommandContext(x.t.Context(), "go", "test", "-c", "-ldflags=-s -w", "-o", x.bin+"/daemon-with-client", ".") //nolint:gosec // a folder of this test
 	c.Env = append(os.Environ(), "GOOS=freebsd", "GOARCH=amd64", "CGO_ENABLED=0")
 	if out, err := c.CombinedOutput(); err != nil {

@@ -98,7 +98,7 @@ The holds of ZFS are the operator's and stay until that person lifts them (`zfs 
 
 ## Limits
 
-- What a set can be: one volume, without transactions ([06](06-pack-and-seal.md#limits)). All files go through memory.
+- What a set can be: one volume ([06](06-pack-and-seal.md#limits)). All files go through memory.
 - Whether the shelf is a second place, who owns it and how much room it has is not measured. That is a step of [the runbook](../../lab/Runbooks/07-backup-and-restore.md).
 - A volume has no special files; access lists and extended attributes are not kept, as the volume has none.
 - A name that a file system refuses for reasons of its own, such as `utf8only` of ZFS or letters that it takes for the same, was tried on Linux by its length only.

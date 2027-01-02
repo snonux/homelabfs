@@ -195,7 +195,9 @@ func (n *named) structure(v reflect.Value) {
 		n.covered[c.Stream] = max(n.covered[c.Stream], c.Through)
 	}
 	if t == refType && v.CanInterface() {
-		if r := v.Interface().(record.NormalRef); r.Sequence > n.written[r.Stream].Sequence {
+		// B's acceptance of a write of A itself is only ever in B's memory, and what A chose names it (docs/spec/Transactions/24-a-set-with-transactions.md). Whatever else the
+		// pair writes for the same slot is named too.
+		if r := v.Interface().(record.NormalRef); r.Kind != record.NormalAcceptanceKind && r.Sequence > n.written[r.Stream].Sequence {
 			n.written[r.Stream] = r
 		}
 	}

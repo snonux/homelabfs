@@ -18,6 +18,8 @@ import (
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
 	"git.buetow.org/homelabfs/internal/snapshot/barrier"
 	"git.buetow.org/homelabfs/internal/snapshot/zfshold"
 	"git.buetow.org/homelabfs/internal/vfs"
@@ -207,7 +209,7 @@ func (d *holdDaemon) locksJournal() error {
 
 // Inside checks that the snapshot of the control directory is this node's, and
 // on the sequencer that its journal has the checkpoint of the set. A restore
-// starts from that one.
+// starts from that one. With transactions it is a start, in the control directory.
 func (d *holdDaemon) Inside(ctx context.Context, role, dir string) error {
 	switch {
 	case role == "control":
@@ -219,11 +221,30 @@ func (d *holdDaemon) Inside(ctx context.Context, role, dir string) error {
 		if err == nil && !bytes.Equal(live, held) {
 			err = errors.New("its node.json is not this node's")
 		}
+		if err == nil && d.checkpoint != nil && d.c.AllOriginTransactions {
+			err = d.hasStart(ctx, dir)
+		}
 		return err
-	case role == "journal" && d.checkpoint != nil:
+	case role == "journal" && d.checkpoint != nil && !d.c.AllOriginTransactions:
 		return d.hasCheckpoint(ctx, dir)
 	}
 	_, err := os.ReadDir(dir) // it is there and can be read
+	return err
+}
+
+func (d *holdDaemon) hasStart(ctx context.Context, dir string) error {
+	raw, err := hex.DecodeString(*d.checkpoint)
+	if err != nil || len(raw) != len(record.Hash{}) {
+		return fmt.Errorf("the checkpoint of the set is no digest: %q", *d.checkpoint)
+	}
+	disk, err := vfs.NewOS(ctx, dir)
+	if err != nil {
+		return err
+	}
+	_, _, ok, err := keepstore.ReadStart(ctx, disk, normalnode.TransactionsDirectory+"/starts", record.Hash(raw), keepstore.StartLimits{Images: serveViewLimits.WithDefaults().Storage})
+	if err = errors.Join(err, disk.Close()); err == nil && !ok {
+		err = fmt.Errorf("it does not have the start %s of the set", *d.checkpoint)
+	}
 	return err
 }
 

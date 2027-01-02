@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -18,7 +19,7 @@ import (
 func (s *txnCluster) commands(m int, number uint64, words ...string) (admin.Transaction, error) {
 	s.t.Helper()
 	var out bytes.Buffer
-	args := append([]string{"transaction", "--config", configName(s.configs[m]), "--volume", s.configs[m].VolumeID, "--number", strconv.FormatUint(number, 10)}, words...)
+	args := append([]string{"transaction", "--config", configName(s.configs[m]), "--volume", s.configs[m].VolumeID, "--number", strconv.FormatUint(number, 10)}, slices.Concat(s.generation, words)...)
 	err := Run(s.t.Context(), args, &out, io.Discard)
 	var got admin.Transaction
 	if out.Len() > 0 {

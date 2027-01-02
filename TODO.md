@@ -101,7 +101,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/205.md) · needs `9d5`, `ad5`
 
 - State: Driver and judge done ([run sheet](docs/lab/Native-suite.md)); its 8 parts held on three FreeBSD VMs. With writing clients, a takeover and a resync, seventeen rows have tests that run in VMs (`tools/cloud/rows.sh`): all of R, F and D04 and D05 but F01's own (`tools/cloud/takeover.sh`), each within the limits that the run sheet names.
-- Next: Of F05 a fourth node is left (`nr3`); a dead one comes back on a new disk (row `NewDisk`). The last step is the lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md). Before it, `repl_done` in `tools/lab/nfs7-window.sh` needs a reviewed change or f2's zrepl job a target, else no driver passes `facts`.
+- Next: Of F05 a fourth node is left (`nr3`); a dead one comes back on a new disk (row `NewDisk`). The last step is the lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md). That f2 is out is stated there by `facts --no-target`.
 
 ## 2. One server: features that are built and wait for their last proof
 
@@ -191,7 +191,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 [notes](docs/todo-notes/o15.md)
 
 - State: Built 2026-12-29, off by default: `all_origin_security_log` ([events](docs/Security.md#security-events-em22)), `all_origin_admin_recovery_dir` with `homelabfs recovery` ([entrance](docs/Security.md#the-recovery-administrators-entrance)), and the [security suite](docs/lab/Security-suite.md) on three VMs with a real WireGuard mesh.
-- Next: The real mesh of f3s, with its filter rules, by [runbook 05](docs/lab/Runbooks/05-mesh.md). **Found 2026-12-31:** on a host whose rules keep state the `block` rules alone stop nothing; the runbook has the lines that do. The security suite has no part for it yet.
+- Next: The real mesh of f3s, with its filter rules, by [runbook 05](docs/lab/Runbooks/05-mesh.md). **Found 2026-12-31:** on a host whose rules keep state the `block` rules alone stop nothing; the runbook has the lines that do, and since 2027-01-01 the parts `stateful` and `stateful-six` of the security suite show them on three VMs.
 
 ### pr3: Harden replication and admin access, SEC01 to SEC10
 
@@ -214,7 +214,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 - State: The barrier is built (`9b5`, `cb5`), and the check of a set (nothing calls it). The rollback is built and reviewed, off by default (R1 to R6 of [the design](docs/design/Rollback-in-the-daemon.md)): with `all_origin_restored` three new daemons begin with the files of a set, by `rollback-check`, `-state`, `-plan`, `-approve`, `-run`, `-shut`, `-retire` and `-install`. Shown in three VMs with real ZFS and a Linux client, also behind an older etcd ([seen](docs/design/Rollback-in-the-daemon.md#seen-in-vms)).
 - Also: `snapshot pack`, `seal` and `key` [make a set to keep](docs/spec/Backup-policy/06-pack-and-seal.md) out of a held one, and the rollback takes it.
-- Next: Nothing that is ready. A set with transactions is refused. Small, and with a review of its own: a rollback when the disk of the partner is gone and no takeover is possible (`nr3`, last note), and `rollback-state` at a node with a new disk, which can refuse for the name in an old promise ([part 24](docs/spec/Takeover/24-a-new-disk.md#what-it-does-not-cover)).
+- Also: a volume with transactions gets sets and goes back to one ([part 24](docs/spec/Transactions/24-a-set-with-transactions.md)).
+- Next: Nothing that is ready. `8r3` is only a check. Small, and with a review of its own: a rollback when the disk of the partner is gone and no takeover is possible (`nr3`, last note), and `rollback-state` at a node with a new disk, which can refuse for the name in an old promise ([part 24](docs/spec/Takeover/24-a-new-disk.md#what-it-does-not-cover)).
 
 ### nv3: Snapshot, restore and recovery bundle for the canary
 
@@ -244,7 +245,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/br3.md)
 
 - State: Each case has a test that passed in VMs ([run sheet](docs/lab/Native-suite.md#8-rows-in-vms)): owners on three nodes, stops, cut links, a full, broken or slow disk, a damaged journal, and file operations through the mounts.
-- Next: The lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md), whose window driver has no clients and no disk faults yet.
+- Next: The lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md). Since 2027-01-01 its window driver runs five of them with clients, the full, broken and slow disks among them; the others stop a guest.
 
 ### jr3: Protocol and recovery suites
 

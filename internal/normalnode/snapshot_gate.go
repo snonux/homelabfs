@@ -338,7 +338,8 @@ func (n *Node) SnapshotConflict() error {
 	if !ok {
 		return ErrSnapshotAuthority
 	}
-	if err := n.snapshotTransition(a.Closure); err != nil || n.checkpoints == nil {
+	runs := n.repl.roles != nil && n.repl.roles.cfg.runs != nil
+	if err := n.snapshotTransition(a.Closure); err != nil || n.checkpoints == nil && !runs {
 		return err
 	}
 	cl, err := n.repl.roles.closureFor(hash)
@@ -347,6 +348,9 @@ func (n *Node) SnapshotConflict() error {
 	}
 	if _, ok := cl.published.Newest(); !ok {
 		return errNothingPublished
+	}
+	if runs {
+		return n.repl.runConflict()
 	}
 	n.checkpoints.mu.Lock()
 	defer n.checkpoints.mu.Unlock()

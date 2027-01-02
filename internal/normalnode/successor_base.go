@@ -40,10 +40,10 @@ var (
 func (n *Node) WriteBase(ctx context.Context, w io.Writer) error {
 	hash, ok := n.repl.installedHash()
 	k := n.repl.roles.succeeds(hash)
-	if !ok || k == nil || k.view == nil {
+	if !ok || k.base() == nil {
 		return fmt.Errorf("%w, or it came of no takeover, or it has transactions", ErrNoBase)
 	}
-	return k.view.WriteBase(contextWriter{ctx, w}, hash)
+	return k.base().WriteBase(contextWriter{ctx, w}, hash)
 }
 
 // SaveBase puts the base of the installed authority beside its file again, and names what a node needs that comes back: the file of the
@@ -59,10 +59,10 @@ func (n *Node) SaveBase(ctx context.Context) ([]string, error) {
 	if k := n.repl.roles.keptRunsOf(); ok && k != nil && *k == hash {
 		return n.saveRuns(ctx, hash)
 	}
-	if on, _ := a.Runs(); ok && on && !record.FirstAuthority(a) {
+	if on, _ := a.Runs(); ok && on && !beginsLineage(a) {
 		return nil, fmt.Errorf("%w in its store. If it was of the takeover, the log of its daemon says why. The other node that serves since the takeover can write it", ErrNoBase)
 	}
-	if !ok || n.repl.roles.succeeds(hash) == nil || n.repl.roles.succeeds(hash).view == nil {
+	if !ok || n.repl.roles.succeeds(hash).base() == nil {
 		return nil, fmt.Errorf("%w, or it came of no takeover", ErrNoBase)
 	}
 	return n.saveBase(ctx, hash, n.repl.roles.succeeds(hash))
@@ -73,7 +73,7 @@ func (n *Node) SaveBase(ctx context.Context) ([]string, error) {
 // the same bytes.
 func (n *Node) saveBase(ctx context.Context, hash record.Hash, k *succession) ([]string, error) {
 	var raw bytes.Buffer
-	if err := k.view.WriteBase(contextWriter{ctx, &raw}, hash); err != nil {
+	if err := k.base().WriteBase(contextWriter{ctx, &raw}, hash); err != nil {
 		return nil, err
 	}
 	s := n.takeover.successors

@@ -20,5 +20,8 @@ func (h *Host) tellGuest(ctx context.Context, name, command string) error {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if h.cfg.Standing {
+		return errStanding
+	}
 	return tell(ctx, g.socket(), h.cfg.Call, command)
 }

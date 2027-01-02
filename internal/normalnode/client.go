@@ -211,9 +211,10 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 		return c, fmt.Errorf("the client path needs role state and a carrier without planner and observer")
 	}
 	gated := c.Checkpoints != nil && c.Checkpoints.FromCatchUp
-	if gated && (c.Client.Checkpoints != nil || c.Client.Retirement) || c.SnapshotGate != gated && (!c.SnapshotGate || c.Client.Checkpoints == nil || !c.Client.Retirement) ||
-		c.SnapshotGate && (c.Client.Numbered || c.Roles.runs != nil || c.PlanSnapshotRequests) {
-		return c, fmt.Errorf("the client path beside the snapshot gate needs one producer, the gated one over the catch-up's copies or the one beside clients with retirement, without another planner, numbers or runs")
+	starts := c.Roles.runs != nil && c.Roles.runs.starts != nil // they take the place of a producer (run_snapshot.go)
+	if gated && (c.Client.Checkpoints != nil || c.Client.Retirement) || c.SnapshotGate != gated && (!c.SnapshotGate || c.Client.Checkpoints == nil && !starts || !c.Client.Retirement) ||
+		c.SnapshotGate && (c.Client.Numbered || c.Roles.runs != nil && !starts || c.PlanSnapshotRequests) {
+		return c, fmt.Errorf("the client path beside the snapshot gate needs one producer, the gated one over the catch-up's copies or the one beside clients with retirement, or the starts of transactions, without another planner or numbers")
 	}
 	l := c.Roles.Limits
 	k := &Client{repl: n.repl, view: c.Roles.PermissionView, limit: int(min(l.MaxSnapshotBytes, l.MaxClaimBytes/4)), timeout: cmp.Or(c.Client.ReadTimeout, defaultReadTimeout), holder: cmp.Or(c.Client.HolderWait, slotHolderWait), forgets: c.Client.Retirement,

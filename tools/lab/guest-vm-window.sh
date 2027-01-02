@@ -3,7 +3,7 @@
 # conditions for guestVMReleased. docs/lab/Guest-vm-window.md binds; read it first.
 #
 #   guest-vm-window.sh plan      --run RUN --bin DIR          (DIR: the three test binaries)
-#   guest-vm-window.sh facts     --run RUN                    (read-only)
+#   guest-vm-window.sh facts     --run RUN [--no-target REASON] (read-only; --no-target: fence-window.sh)
 #   guest-vm-window.sh install   --run RUN [--apply]          (the canary; Rocky runs on)
 #   guest-vm-window.sh window    --run RUN [--apply]
 #   guest-vm-window.sh finish    --run RUN [--apply]          (repeatable)
