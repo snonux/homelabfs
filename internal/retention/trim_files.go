@@ -295,37 +295,19 @@ func (t *trim) expected(ctx context.Context, n uint64) (releaseFrame, bool, erro
 	return want, false, nil
 }
 
-// findRelease scans Own's retained suffix for the newest matching release and
+// findRelease looks in Own's retained suffix for the newest matching release and
 // the newest release of the target stream whatever it names.
 func (t *trim) findRelease(ctx context.Context, want releaseFrame) (found releaseFrame, newest foundRelease, ok bool, err error) {
-	cur, err := t.cfg.Own.Cursor(ctx, nil)
+	all, err := t.releases(ctx)
 	if err != nil {
 		return releaseFrame{}, newest, false, err
 	}
-	for {
-		b, ref, err := cur.Next(ctx)
-		if errors.Is(err, io.EOF) {
-			return found, newest, ok, nil
-		}
-		if err != nil {
-			return releaseFrame{}, newest, false, err
-		}
-		if ref.Kind != record.NormalSourceReleaseKind {
-			continue // the cursor decoded it already; a second time doubles the pause of whoever waits for this trim
-		}
-		r, err := record.DecodeNormal(b)
-		if err != nil {
-			continue
-		}
-		p, isRel := r.Payload.(record.SourceRelease)
-		if !isRel || p.Stream != t.cfg.TargetStream {
-			continue
-		}
-		newest = foundRelease{releaseFrame{ref: ref, last: p.Last, through: p.Through, index: p.Index, seal: p.Seal, reused: true}, p.Checkpoint}
-		if p.Checkpoint == t.grant.Checkpoint && newest.matches(want) {
+	for _, newest = range all {
+		if newest.checkpoint == t.grant.Checkpoint && newest.matches(want) {
 			found, ok = newest.releaseFrame, true
 		}
 	}
+	return found, newest, ok, nil
 }
 
 func (t *trim) appendRelease(ctx context.Context, n uint64, sg StreamGrant, want releaseFrame, res *TrimResult) (releaseFrame, error) {
