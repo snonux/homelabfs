@@ -8,7 +8,7 @@
 ## State
 
 Built 2026-12-31 (`internal/labrunner/powercycle`). Nothing calls it by itself, no daemon knows of it, and it needs a manifest, so it is off by default. Tried with a fake cluster (an interruption before and behind each
-step, too little time, a guest that does not end, wrong targets) and once whole in three FreeBSD VMs with a Linux client (`TestLabPowerCycleThreeVMs`, 31 minutes with emulated VMs; the start alone took 19). **Never on a real host.**
+step, too little time, a guest that does not end, wrong targets) and once whole in three FreeBSD VMs with a Linux client (`TestLabPowerCycleThreeVMs`, 31 minutes with emulated VMs, the start alone 19; on 2027-01-02, behind later changes, 21 and 12). **Never on a real host.**
 
 It is no part of the power automation of production, and never will be: no `f3sctl`, no UPS, no monitor.
 
