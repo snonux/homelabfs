@@ -152,7 +152,8 @@ func TestReview9mTrimsWithSyncs(t *testing.T) {
 	}
 	for m, l := range s.logs {
 		for line := range strings.Lines(l.String()) {
-			if strings.Contains(line, "stays in A's memory role") || strings.Contains(line, "WAITING(start)") {
+			// With the race detector a node may need longer for a start than A waits before it says so. The trims above show that it went on.
+			if strings.Contains(line, "stays in A's memory role") || !proofRace && strings.Contains(line, "WAITING(start)") {
 				t.Errorf("daemon %d: %.400s", m, line)
 			}
 		}
