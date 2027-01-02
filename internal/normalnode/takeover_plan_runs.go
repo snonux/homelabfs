@@ -13,6 +13,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/ctxlock"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
 	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/recovery/takeover"
@@ -159,7 +160,9 @@ func (k *planKept) startsOf(ctx context.Context, roles *roleState, hash record.H
 			return nil, nil, err
 		}
 		if err == nil {
-			err = d.reachesCuts(x.Sources())
+			if err = d.reachesCuts(ctx, x.Sources()); errors.Is(err, errPlanTime) {
+				return nil, nil, err
+			}
 		}
 		if err != nil {
 			gaps[x.Digest] = err
@@ -171,14 +174,38 @@ func (k *planKept) startsOf(ctx context.Context, roles *roleState, hash record.H
 }
 
 // reachesCuts is whether every journal that a start cuts is here with the frame at the cut. One that was not read has a block of its own.
-func (d planDisk) reachesCuts(cuts []record.SourceCut) error {
+// The starts are asked for behind the look, so one of them can cut a frame that came since.
+func (d planDisk) reachesCuts(ctx context.Context, cuts []record.SourceCut) error {
 	for _, c := range cuts {
 		at := func(s planStream) bool { return s.stream == c.Stream && s.first <= c.Through && s.end >= c.Through }
 		if c.Last != nil && d.readsOwn(c.Stream.Origin) && !slices.ContainsFunc(d.streams, at) {
+			if i := slices.IndexFunc(d.streams, func(s planStream) bool { return s.stream == c.Stream }); i >= 0 && d.streams[i].src != nil && d.streams[i].end < c.Through {
+				if came, err := cameSince(ctx, d.streams[i].src, *c.Last); err != nil {
+					return err
+				} else if came {
+					continue
+				}
+			}
 			return fmt.Errorf("journal %s of node %s is not here at frame %d, where that start ends, as with a new disk, or one that was set back", c.Stream.Journal, c.Stream.Origin, c.Through)
 		}
 	}
 	return nil
+}
+
+// cameSince is whether src has the frame ref now. With an error, the plan has to be made again.
+func cameSince(ctx context.Context, src *segment.OriginSource, ref record.NormalRef) (bool, error) {
+	_, err := src.Read(ctx, ref)
+	if err == nil || onlyTheEnd(err) {
+		return err == nil, late(err)
+	}
+	first, _, err := src.BoundsWithin(ctx)
+	if err != nil {
+		return false, late(err)
+	}
+	if ref.Sequence < first { // a trim below a later start took it
+		return false, errPlanTime
+	}
+	return false, nil
 }
 
 // startBlocks says which start this node or the other one lacks. A plan that got no answer from the other node goes by this one alone.

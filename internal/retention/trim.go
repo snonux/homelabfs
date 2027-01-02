@@ -338,6 +338,7 @@ func (t *trim) reclaim(ctx context.Context, n uint64, rel releaseFrame, res *Tri
 		res.Anchor = anchor
 	}
 	res.Changed = true
+	t.cfg.Target.Releases(n + 1)
 	for _, s := range steps {
 		if err := t.unlinkInstance(ctx, s); err != nil {
 			return err

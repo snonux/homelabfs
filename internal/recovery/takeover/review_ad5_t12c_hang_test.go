@@ -16,7 +16,7 @@ func TestReviewT12cTheLookOfC3HasTheTimeOfALook(t *testing.T) {
 	free := make(chan struct{})
 	w.close.Exclusion.Look = func(context.Context, record.NormalAuthority, [2]record.Launch) error { <-free; return nil }
 	s := w.atC()
-	s.clock.round = 20 * time.Millisecond
+	s.clock.rounds(20 * time.Millisecond)
 	said := make(chan error, 1)
 	go func() { _, err := s.Start(t.Context(), w.command()); said <- err }()
 	select {

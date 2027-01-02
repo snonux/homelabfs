@@ -43,7 +43,7 @@ out by any card, before any rule is read. Step 3 has the lines that close it. On
 ## 1. The suite in VMs, on the same commit
 
 ```sh
-tools/cloud/security-suite.sh          # about 100 minutes without KVM; exit 0, all 10 parts HELD (so far seen in several runs, not in one)
+tools/cloud/security-suite.sh          # about 90 minutes without KVM; exit 0, all 10 parts HELD (so seen in one run on 2027-01-02)
 ```
 
 Another exit code is explained in [runbook 02](02-three-nodes.md#stage-1-the-suites-with-kvm). Do not go on to a host then.
@@ -233,3 +233,5 @@ The timed way back brought a login back that a rule `block drop all` had cut, af
 | Without them, the host's own `wg0` rules bound, and a copy `on wg0` of `pass out quick all` | 0 / 0 | 0 / 0 |
 
 In the second and third set the block rules had stopped 35 to 147 packets each time, the sessions came back with the tunnel, and every open connection was bound to `wg0`. The timed way back was not part of it.
+
+Run `20270102-r1` gave the same for the second and third set, and watched the way back to the tunnel too: 0 everywhere, with no packet missed by tcpdump. The control leaked 275 / 322 packets with data with the routes moved, and 80 / 48 without data once `wg0` was gone.

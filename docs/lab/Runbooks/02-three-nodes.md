@@ -198,7 +198,7 @@ CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go test -c -trimpath -o "$B/rows/daemon-
   Each part looks first for 20 GiB on f3, as its three files of up to 4 GiB stay until the review.
 - **The workstation is part of the test**: the etcd runs in it, and the guests reach it through ssh. If its network goes, the part fails, and that says nothing about HomelabFS.
 - The good end of a part: `PART row-full-disk HELD (a part of D01, not the row)`. The whole test is in `parts/NAME/test.log`, the daemons' logs in `parts/NAME/nodeN`. On a failure begin with the last line `..._test.go:LINE:` before the first `daemon N on hfs-testN`.
-  `Invalid argument` for one file, behind a broken disk that came back, was seen once in the VMs, and the file was whole on the disk. Before anybody calls it a loss, read it from the kept image (`rows/PART.img`, imported read-only) and compare it with the other guests' copies.
+  Do not read many files on a guest with one call of `sha256`, `md5`, `wc`, `head` or `tail`: on FreeBSD 15.1 such a call can say `Invalid argument` for one file and leave out the rest, though all are whole ([why](../../todo-notes/br3.md), 2027-01-02). `openssl dgst -sha256 -r` reads them all. If a file cannot be read with that either, read it from the kept image (`rows/PART.img`, imported read-only) and compare it with the other guests' copies before anybody calls it a loss.
 - **Step 9**: `$N judge` without a part reads only window 1. Read `verdict.txt`, or `hfs-native judge -part row-full-disk EVIDENCE` with the program from step 2.
 
 **A pool that does not go.** A guest that still has the pool of a part may never shut down. So the driver repeats its clean-up in each guest for up to 10 minutes, and then stops with

@@ -246,21 +246,26 @@ listen() {
 watch() {
 	! kldstat -q -n pf || pfctl -q -z # the packets that each rule has met, for unwatch
 	for c in vtnet0 vtnet1; do
-		daemon -f -p "$ROOT/run/$c.pid" tcpdump -n -p -U -i $c -w "$ROOT/run/$1-$c.pcap" "$OURS"
+		rm -f "$ROOT/run/$1-$c.said"
+		daemon -f -p "$ROOT/run/$c.pid" -o "$ROOT/run/$1-$c.said" tcpdump -n -p -U -i $c -w "$ROOT/run/$1-$c.pcap" "$OURS"
 	done
 	sleep 2
 }
+# watched LABEL: end that watch. Its last words say whether it saw every packet, else no count of it is one.
 watched() {
 	sleep 2
 	for c in vtnet0 vtnet1; do
 		kill -INT "$(cat "$ROOT/run/$c.pid")"
 	done
 	sleep 2
+	for c in vtnet0 vtnet1; do
+		grep -q '^0 packets dropped by kernel' "$ROOT/run/$1-$c.said" || refuse "tcpdump on $c missed packets, or did not end: $(tail -n 1 "$ROOT/run/$1-$c.said")"
+	done
 }
 # unwatch: "clear" is every packet of the replication outside of the tunnel, "data" those that carry something,
 # "cut" those that the block rules kept in.
 unwatch() {
-	watched
+	watched "$2"
 	all=0 data=0 text=
 	for c in vtnet0 vtnet1; do
 		tcpdump -n -t -r "$ROOT/run/$2-$c.pcap" "$OURS" 2>/dev/null >"$ROOT/run/$2-$c.txt" || refuse "the record of $c cannot be read"
@@ -304,7 +309,7 @@ since() {
 # beginning of the change and 2 s after its end, "late" had data and left at any other time, "seen" had none,
 # on the card with fewer of them. "reset" are those of early and late that end a connection.
 leaks() {
-	watched
+	watched "$2"
 	from=0 to=-9 not=
 	if [ -e "$ROOT/run/$2.from" ]; then from=$(cat "$ROOT/run/$2.from") to=$(cat "$ROOT/run/$2.to"); fi
 	for n in 0 1 2; do
