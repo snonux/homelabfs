@@ -201,7 +201,7 @@ func (x *takeoverVMs) launches(m int, client bool) {
 		x.daemon += memoryLimitName + "=" + x.memory + " "
 	}
 	if client {
-		x.daemon += vmClient + "=" + x.client(m) + " "
+		x.daemon += vmClient + "=" + x.client(m) + " " + vmCount + "=" + itoa(vmFiles) + " "
 	}
 	x.daemon += x.dir + "/daemon-with-client -test.run '^TestTakeoverVMDaemon$' -test.timeout 0 --"
 	x.launch(m)

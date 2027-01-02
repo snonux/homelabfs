@@ -11,6 +11,9 @@ import (
 // write that a client was told of is there each time.
 func TestLabRowFourthNodeThreeVMs(t *testing.T) {
 	ofFour(t)
+	was := vmFiles
+	vmFiles = 6 // six clients write, and with 8 files each the volume is full
+	t.Cleanup(func() { vmFiles = was })
 	x := newTakeoverVMsWith(t, withVMTakeover, true, func(x *takeoverVMs) { x.spare = 3 })
 	x.goesOn(3, 2*vmFiles)
 	x.ready()
