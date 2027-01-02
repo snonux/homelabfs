@@ -84,6 +84,7 @@ func TestAMountWithTransactionsGoesOnOverATakeover(t *testing.T) {
 			clients.Wait()
 			moves(5)
 			t.Logf("one: %d rounds, asked to wait %d times, held %d times; two: %d, %d, %d", one.done, one.waits, one.held, two.done, two.waits, two.held)
+			kept.dialsAgain()
 			for _, c := range []*mountClient{one, two} {
 				kept.has(c.files)
 			}

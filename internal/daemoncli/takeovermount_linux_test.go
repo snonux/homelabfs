@@ -101,7 +101,7 @@ type mountClient struct {
 func (c *mountClient) ask(what string, proc uint32, args []byte) []byte {
 	again := false
 	for c.t.Context().Err() == nil {
-		_ = c.rpc.conn.SetDeadline(time.Now().Add(30 * time.Minute)) // a change in doubt has no answer before the takeover
+		_ = c.rpc.conn.SetDeadline(time.Now().Add(time.Hour)) // a change in doubt has no answer before the takeover, and with -race all of that took half an hour (2027-01-01)
 		asked := time.Now()
 		body, err := c.rpc.call(100003, 3, proc, args)
 		if time.Since(asked) > 5*time.Second {
@@ -218,6 +218,13 @@ func (l *wholeLab) mountAt(m int, name string) *mountClient {
 	return &mountClient{t: l.t, rpc: rpc, root: rpc.mountRoot(l.t), name: name, files: map[string]string{}}
 }
 
+// dialsAgain is for a client that may have said nothing for some minutes.
+func (c *mountClient) dialsAgain() {
+	c.t.Helper()
+	c.rpc = c.rpc.again(c.t)
+	_ = c.rpc.conn.SetDeadline(time.Now().Add(30 * time.Minute))
+}
+
 func (c *mountClient) has(files map[string]string) {
 	c.t.Helper()
 	for name, want := range files {
@@ -310,6 +317,7 @@ func TestAMountGoesOnOverATakeover(t *testing.T) {
 			for _, c := range []*mountClient{ofA, one, two} {
 				two.has(c.files)
 			}
+			kept.dialsAgain()
 			if got := string(kept.rpc.read(t, file, 0, 4096)); got != "of before" {
 				t.Errorf("the handle of before the takeover reads %q", got)
 			}

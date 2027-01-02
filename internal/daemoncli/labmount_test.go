@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"git.buetow.org/homelabfs/internal/nfsfront"
 	"git.buetow.org/homelabfs/internal/testport"
 )
 
@@ -27,6 +28,7 @@ type labMounts struct {
 	root []byte
 
 	patience time.Duration // for each call, 0: half a minute
+	asked    [3]time.Time  // when the client at a daemon made its last call
 }
 
 func newLabMounts(t *testing.T, more ...func(*Config)) *labMounts {
@@ -77,6 +79,10 @@ func (x *labMounts) mounted(opts serveOptions) {
 // nfs calls proc at daemon m and returns the status and what follows it.
 func (x *labMounts) nfs(m int, proc uint32, args []byte) (uint32, []byte) {
 	x.t.Helper()
+	if last := x.asked[m]; !last.IsZero() && time.Since(last) > nfsfront.DefaultIdleTimeout-time.Minute {
+		x.rpc[m] = x.rpc[m].again(x.t)
+	}
+	x.asked[m] = time.Now()
 	_ = x.rpc[m].conn.SetDeadline(time.Now().Add(cmp.Or(x.patience, 30*time.Second)))
 	body, err := x.rpc[m].call(100003, 3, proc, args)
 	if err != nil || len(body) < 4 {
