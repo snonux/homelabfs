@@ -351,6 +351,7 @@ func (d *planDisk) readBeside(base func() planBase, look func(*planDisk)) {
 			return
 		}
 		if n == trimsBeside {
+			d.restsOn(later) // what was released is covered
 			for i := range d.streams {
 				if s := &d.streams[i]; trimmed(*s) {
 					s.err, s.unread = s.rest, max(s.unread, 1)

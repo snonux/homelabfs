@@ -332,9 +332,8 @@ func (k *keptStream) read(ctx context.Context, s *planStream, slotOnly bool, now
 	if err != nil {
 		return err
 	}
-	s.end = next - 1
 	for {
-		s.first = first
+		s.first, s.end = first, next-1
 		k.within(first, next)
 		at, err := k.readDown(ctx, s, slotOnly, now, says)
 		if !errors.Is(err, fs.ErrNotExist) {
@@ -342,7 +341,7 @@ func (k *keptStream) read(ctx context.Context, s *planStream, slotOnly bool, now
 		}
 		// A trim can have taken that frame since the bounds were asked, and then it is no frame of s any more. Without one it is lost.
 		var late error
-		if first, _, late = s.src.BoundsWithin(ctx); late != nil {
+		if first, next, late = s.src.BoundsWithin(ctx); late != nil {
 			return late // the time was over before the source could say which it is
 		}
 		if at >= first {
