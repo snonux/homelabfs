@@ -20,7 +20,7 @@ That test passed on 2027-01-01 in 76 minutes, in emulated VMs without KVM. Every
 
 Most of it is the takeover: 5, 20 and 5 minutes. In the long one every step took about four times as long, at both nodes that stayed. The client had written longer before it than before the two others (20 minutes since the last takeover, and 12 before the third one), and a takeover grows with the writes that it has to read. That this is the whole reason is likely and was not measured.
 
-**Two volumes** on the same three guests, with their roles on other nodes (`TestLabTwoVolumesPowerThreeVMs`): the second node went in 8 minutes and was whole again in 5, then the first one in 12 and 4, with one stop of the guest for both volumes each time. Powered off and on together, both were off in 5 minutes and served again 14 minutes after the start began.
+**Two volumes** on the same three guests, with their roles on other nodes (`TestLabTwoVolumesPowerThreeVMs`, passed on 2027-01-02 in 93 minutes): the second node went in 8 minutes and was whole again in 5, then the first one in 12 and 5, with one stop of the guest for both volumes each time. Then both were powered off together in 5 minutes, and served again 17 minutes after the start began.
 
 ## Which node, and what its users see
 
