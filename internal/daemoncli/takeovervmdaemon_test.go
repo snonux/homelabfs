@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"syscall"
 	"testing"
@@ -27,13 +28,17 @@ import (
 
 const (
 	vmDaemon = "HFS_TAKEOVER_VM_DAEMON"
+	vmCount  = "HFS_TAKEOVER_VM_FILES"
 	vmClient = "HFS_TAKEOVER_VM_CLIENT" // the folder of the client, "" for a node without one
 
-	vmFiles = 8 // that a client writes, one after the other
 	vmPause = 100 * time.Millisecond
 	vmPace  = 5 * time.Second // of a client with a steady pace
 	vmReads = time.Minute     // for reads that a new session with A holds up
 )
+
+// vmFiles is how many files a client writes, one after the other. A file takes 1.4 KB of a volume of 64 KiB, so a test with many clients sets
+// fewer, and its daemons get the number as vmCount.
+var vmFiles = 8
 
 func vmFile(client string, n int) string { return client + itoa(n%vmFiles) }
 
@@ -72,6 +77,9 @@ func TestTakeoverVMDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	if dir != "" {
+		if vmFiles, err = strconv.Atoi(os.Getenv(vmCount)); err != nil {
+			t.Fatal(err)
+		}
 		volume, err := fsapi.ParseUUID(c.VolumeID)
 		if err != nil {
 			t.Fatal(err)

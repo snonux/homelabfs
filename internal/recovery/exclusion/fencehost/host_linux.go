@@ -41,7 +41,7 @@ type Config struct {
 	Dir    string
 	VMs    string            // the folder of vm.sh (HFS_VMS)
 	Script string            // vm.sh
-	Names  []string          // of the VMs, three at most
+	Names  []string          // of the VMs, four at most
 	Clock  fencebroker.Clock // nil is the clock of this machine
 	Call   time.Duration     // for one call to QEMU, zero is the broker's own limit
 	Say    func(format string, args ...any)
@@ -96,7 +96,7 @@ func New(cfg Config) (*Host, error) {
 	if cfg.Open == nil {
 		return nil, errors.New("fencehost: nothing opens the store")
 	}
-	if len(cfg.Names) == 0 || len(cfg.Names) > len(codec.EnrolledNames) {
+	if len(cfg.Names) == 0 || len(cfg.Names) > len(codec.AllowedNames) {
 		return nil, fmt.Errorf("fencehost: %d VMs", len(cfg.Names))
 	}
 	boot, err := hostBoot()
@@ -134,7 +134,7 @@ func (h *Host) Enrol(cluster record.UUID, members ...Member) error {
 		g.member = members[i]
 		g.mu.Unlock()
 		// The names are those of the lab, as the allowlist knows no other ones.
-		a.Targets = append(a.Targets, codec.EnrolledTarget{Name: codec.EnrolledNames[i], VM: g.id, Node: members[i].Node, Cluster: cluster, ConfigPath: g.dir + "/port",
+		a.Targets = append(a.Targets, codec.EnrolledTarget{Name: codec.AllowedNames[i], VM: g.id, Node: members[i].Node, Cluster: cluster, ConfigPath: g.dir + "/port",
 			ConfigSHA256: sha256.Sum256([]byte(g.name)), Datasets: []uint64{uint64(i + 1)}, Disks: []record.Hash{sha256.Sum256([]byte(g.disk()))}})
 	}
 	if h.allowlist, err = codec.EncodeAllowlist(a); err != nil {

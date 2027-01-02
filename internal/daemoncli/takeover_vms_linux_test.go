@@ -51,21 +51,23 @@ type takeoverVMs struct {
 	stated bool // each guest has said once what it is, so from now on it says so at each start
 	auth   record.NormalAuthority
 	hash   record.Hash // of the authority that a takeover ends
-	gone   [3]bool     // the VM has lost its power, or its daemon was ended
+	gone   [4]bool     // the VM has lost its power, or its daemon was ended
 	// at is the node whose controller works and which has the client afterwards, lost the one that is replaced, and next the third one.
 	at, lost, next int
-	volumes        []record.UUID                    // on the VMs, this one and the others
-	memory         string                           // that Go may use in a daemon, "" for its own choice
-	runs           byte                             // of the broker, so far
-	again          [3]int                           // how often the daemon was started again
-	built          func()                           // called once the programs are built, or nil
-	plain          bool                             // the daemon is homelabfs itself and not this test binary
-	restartFlags   string                           // of a daemon that is started again
-	launcher       string                           // what follows homelabfs in the name of the program that reads the launch of a guest
-	earlier        [3]string                        // what the launches of the daemon before the present one said: the writes of their clients count for good
-	said           syncBuffer                       // by the fence host
-	hangs          func()                           // called when the broker could not stop the guest, before the next approval; or nil
-	sees           func(step string, confirmed int) // each look at the attempt: its step, and what x.at had confirmed before
+	// spare is the node of four that keeps no copy, which each takeover stops too; zero for none.
+	spare        int
+	volumes      []record.UUID                    // on the VMs, this one and the others
+	memory       string                           // that Go may use in a daemon, "" for its own choice
+	runs         byte                             // of the broker, so far
+	again        [4]int                           // how often the daemon was started again
+	built        func()                           // called once the programs are built, or nil
+	plain        bool                             // the daemon is homelabfs itself and not this test binary
+	restartFlags string                           // of a daemon that is started again
+	launcher     string                           // what follows homelabfs in the name of the program that reads the launch of a guest
+	earlier      [4]string                        // what the launches of the daemon before the present one said: the writes of their clients count for good
+	said         syncBuffer                       // by the fence host
+	hangs        func()                           // called when the broker could not stop the guest, before the next approval; or nil
+	sees         func(step string, confirmed int) // each look at the attempt: its step, and what x.at had confirmed before
 }
 
 // withVMTakeover are the keys of a node that can be taken over, without an export: none goes with them.
@@ -199,7 +201,7 @@ func (x *takeoverVMs) launches(m int, client bool) {
 		x.daemon += memoryLimitName + "=" + x.memory + " "
 	}
 	if client {
-		x.daemon += vmClient + "=" + x.client(m) + " "
+		x.daemon += vmClient + "=" + x.client(m) + " " + vmCount + "=" + itoa(vmFiles) + " "
 	}
 	x.daemon += x.dir + "/daemon-with-client -test.run '^TestTakeoverVMDaemon$' -test.timeout 0 --"
 	x.launch(m)
@@ -275,7 +277,7 @@ func (x *takeoverVMs) stateAll() {
 
 // client is the folder of the client at m. A daemon that is started again gets another client, so the files of the first one stay as they were.
 func (x *takeoverVMs) client(m int) string {
-	return x.dir + "/" + string(rune('a'+m+3*x.again[m]))
+	return x.dir + "/" + string(rune('a'+m+len(x.configs)*x.again[m]))
 }
 
 // starts3 starts the VMs side by side under the fence host.
@@ -287,7 +289,7 @@ func (x *takeoverVMs) starts3() {
 	}
 	var err error
 	x.found = &fencehost.Statements{Dir: x.t.TempDir(), Source: ownFiles}
-	if x.fences, err = fencehost.New(fencehost.Config{Inventory: x.found, Dir: x.t.TempDir(), VMs: vms, Script: vmScript(), Standing: standing(), Names: x.names[:3], Say: func(text string, a ...any) { x.t.Logf(text, a...); _, _ = fmt.Fprintf(&x.said, text+"\n", a...) }, Open: filestore.OpenCopiedUnprivileged, Read: filestore.ReadUnprivileged}); err != nil {
+	if x.fences, err = fencehost.New(fencehost.Config{Inventory: x.found, Dir: x.t.TempDir(), VMs: vms, Script: vmScript(), Standing: standing(), Names: x.names[:len(x.configs)], Say: func(text string, a ...any) { x.t.Logf(text, a...); _, _ = fmt.Fprintf(&x.said, text+"\n", a...) }, Open: filestore.OpenCopiedUnprivileged, Read: filestore.ReadUnprivileged}); err != nil {
 		x.t.Fatal(err)
 	}
 	x.t.Cleanup(func() { // off, for the next run needs them so; what is on their disks stays
@@ -296,7 +298,7 @@ func (x *takeoverVMs) starts3() {
 			_ = x.fences.Close()
 			return
 		}
-		for _, name := range x.names[:3] {
+		for _, name := range x.names[:len(x.configs)] {
 			all.Go(func() {
 				if out, err := x.vm(context.Background(), "stop", name).CombinedOutput(); err != nil {
 					x.t.Errorf("stop %s: %v\n%s", name, err, out)
@@ -309,7 +311,7 @@ func (x *takeoverVMs) starts3() {
 		}
 	})
 	var all sync.WaitGroup
-	for _, name := range x.names[:3] {
+	for _, name := range x.names[:len(x.configs)] {
 		all.Go(func() {
 			if _, err := x.fences.Start(x.t.Context(), name); err != nil {
 				x.t.Error(err)
@@ -372,11 +374,12 @@ func (x *takeoverVMs) until(what string, f func() error) {
 
 // writes are the numbers that the client at m said behind word, in their order.
 func (x *takeoverVMs) writes(m int, word string) []int {
-	return slices.Concat(x.writesOf('a'+m, word), x.writesOf('d'+m, word), x.writesOf('g'+m, word))
+	n := len(x.configs)
+	return slices.Concat(x.writesOf('a'+m, word), x.writesOf('a'+m+n, word), x.writesOf('a'+m+2*n, word))
 }
 
 func (x *takeoverVMs) writesOf(name int, word string) (numbers []int) {
-	m := (name - 'a') % 3
+	m := (name - 'a') % len(x.configs)
 	for line := range strings.Lines(x.earlier[m] + x.logs[m].String()) {
 		var client string
 		var n int
@@ -455,7 +458,7 @@ func (x *takeoverVMs) holdsAll() {
 // last is the last confirmed write of each file.
 func (x *takeoverVMs) last() map[string]int {
 	last := map[string]int{}
-	for name := 'a'; name <= 'i'; name++ {
+	for name := 'a'; name < 'a'+3*rune(len(x.configs)); name++ {
 		for _, n := range x.writesOf(int(name), "done") {
 			last[vmFile(string(name), n)] = n
 		}
@@ -724,6 +727,9 @@ func (x *takeoverVMs) opened() {
 func (x *takeoverVMs) newGuests() {
 	x.t.Helper()
 	for m := range x.configs {
+		if x.spare != 0 && m == x.spare {
+			continue // it is never asked for a floor
+		}
 		x.homelabfs(m, "takeover-floors --config "+x.dir+"/config.json --volume "+x.volume.String()+" --new-guests")
 	}
 	x.until("a plan without a block", x.unblocked)
@@ -795,7 +801,7 @@ func (x *takeoverVMs) begins(more string) (attempt string) {
 func (x *takeoverVMs) ends(attempt string, wait func()) {
 	x.t.Helper()
 	began := time.Now()
-	var before [3]int
+	before := make([]int, len(x.configs))
 	x.finishes(attempt, func() {
 		for m := range before {
 			before[m] = len(x.writes(m, "done"))
@@ -919,6 +925,9 @@ func (x *takeoverVMs) approves(want admin.TakeoverApproval, attempt string) {
 	target := approvals.Target{VM: want.VM, Node: want.Node, Incarnation: want.Incarnation, Launch: want.Launch}
 	stops, err1 := target.Codec()
 	of, err2 := x.fences.Target(x.names[x.lost])
+	if x.spare != 0 && want.Node == x.configs[x.spare].NodeID {
+		of, err2 = x.fences.Target(x.names[x.spare])
+	}
 	if err := errors.Join(err1, err2); err != nil || want.Stop && stops != of { // else the broker is only asked what it recorded
 		x.t.Fatalf("the controller wants to stop %+v, and the lost node is %+v: %v", stops, of, err)
 	}

@@ -95,7 +95,7 @@ func TestLabRollbackSetCutThreeVMs(t *testing.T) {
 	r.write(r.c, "k6")
 	r.holds()
 	last := r.cutsIn(0xc3, 1, func() {
-		x.gone = [3]bool{true, true, true}
+		x.gone = [4]bool{true, true, true}
 		if err := x.fences.PowerCut(); err != nil {
 			t.Error(err)
 		}

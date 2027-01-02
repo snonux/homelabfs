@@ -78,7 +78,7 @@ Then in this order. The minutes are those of an emulated machine; with KVM nobod
 
 ```sh
 ROWS="EtcdAndLinks LostHistory PartnerDies SlowReplica ResyncInterrupted LaggingSuccessor PausedOwner OldOwnerReturns
-  PartnerStops PartnerRestarts NewPartner NewPartnerTransactions NewDisk NewDiskInATakeover AllRestart TakeoverRace"     # in bash; zsh does not split $ROWS
+  PartnerStops PartnerRestarts NewPartner NewPartnerTransactions NewDisk NewDiskInATakeover FourthNode AllRestart TakeoverRace"     # in bash; zsh does not split $ROWS
 ```
 
 - **Anything else in steps 1 and 6 to 9** ends with `NOT GREEN`, and the log. Read the log for `--- FAIL` and `--- SKIP`; a skip is no pass. `these VMs run: stop them first` is exit 2:
@@ -258,7 +258,7 @@ Each line needs a driver with a review first. A takeover on the lab is [runbook 
 |---|---|---|
 | `205`, windows 2 and 3; the rows with clients | `tools/cloud/rows.sh`, `takeover.sh` | Five rows have a driver since 2027-01-01: [the second window](#a-second-window-clients-that-write-and-disk-faults). The others stop a guest or need a takeover: the program of runbook 06. The parts of windows 2 and 3 without clients (R06, R08, the long F01 and R09) are not built |
 | `m15`, M03 | `tools/cloud/mixed-versions.sh`, 2026-12-29: old and new build in one cluster, node after node, all three daemons stopped at each step. `TestLabUpgradeThreeVMs` in `takeover.sh`, 2027-01-01: one after the other under a client, [with one takeover](../../Upgrade.md) | The part `upgrade` in `native-suite-window.sh`. For the second way the program of runbook 06 that stops a real host, and then the steps of the page |
-| `n15`, a new partner | `tools/cloud/rows.sh NewPartner`, 2026-12-31, and `NewPartnerTransactions`, 2027-01-01 | The program that stops a real host (as in runbook 06). A copy moves to a fourth node by `takeover-start --copy-to` ([operator steps](../../design/Fourth-node.md#slice-6)), shown with four daemons on one host. The lab has no fourth guest, so there is nothing to run here yet |
+| `n15`, a new partner | `tools/cloud/rows.sh NewPartner`, 2026-12-31, and `NewPartnerTransactions`, 2027-01-01 | The program that stops a real host (as in runbook 06). A copy moves to a fourth node by `takeover-start --copy-to` ([operator steps](../../design/Fourth-node.md#slice-6)), in VMs by `tools/cloud/rows.sh FourthNode`, 2027-01-02: the script makes the fourth VM `n3` itself, and needs 9 GB of memory for the four. The lab has no fourth guest, so there is nothing to run on hosts yet |
 | `nr3`, a new disk for a dead one | `tools/cloud/rows.sh NewDisk NewDiskInATakeover`, 2027-01-01 | The program that stops a real host (as in runbook 06, [section 6](06-takeover.md#6-a-node-on-a-new-disk)) |
 | `cb5`, S01 | Steps 1 to 3 and 7: `TestSnapshotThreeVMs` (`three-nodes.sh`). 7 with a crash of A: `TestLabTakeoverSetThreeVMs`. 5: `TestLabRollbackThreeVMs` (both `takeover.sh`) | Any driver. Step 4: `TestLabOlderDiskThreeVMs`, by `disk-fill`, and `TestLabOlderPartnerDiskThreeVMs`, [without it](../../design/Fill-an-older-disk.md#the-disk-of-the-partner-or-of-the-sequencer) (both `takeover.sh`). Step 6 is at the start of the test of step 5; the refusals of step 5 ran in one process only |
 | `cb5`, S02 | `TestLabRollbackThreeVMs` (`takeover.sh`) | Any driver, and the takeover of runbook 06 |
