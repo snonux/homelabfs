@@ -31,7 +31,6 @@ import (
 // rv5 is a lab of three nodes and a place.
 type rv5 struct {
 	*coldAgain
-	third record.Hash
 }
 
 func rv5Of(l *wholeLab) *rv5 {

@@ -129,7 +129,7 @@ func (p *vmHarness) startsGuest(host int) error {
 	stated := first.stated
 	first.stated = false
 	defer func() { first.stated = stated }()
-	if err := first.takeoverVMs.startsGuest(host); err != nil {
+	if err := first.startsGuest(host); err != nil {
 		return err
 	}
 	for _, x := range p.all[1:] {
