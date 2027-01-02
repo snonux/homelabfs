@@ -25,7 +25,7 @@ They are written from the code, the scripts and the runs in VMs. **None of them 
 | 4 | Trim: what is left of its conditions | `rc5` | [04, C](Runbooks/04-one-server.md) | by hand | Waits for f3 |
 | 5 | Filter rules on the real mesh | `o15` | [05](Runbooks/05-mesh.md) | by hand | Waits for Paul's word, for each host by name: it changes a production host |
 | 6 | Two hosts and two k3s workers | `ya5`, a part of `8m5` | [03, stage B](Runbooks/03-csi.md#stage-b-what-the-lab-run-needs) | by hand | Waits for two hosts |
-| 7 | Three guests, window 1 of the native suite | `205` | [02, stage 2](Runbooks/02-three-nodes.md#stage-2-window-1-on-the-lab) | driver | Blocked: f3, and the driver wants a replication to f2 that has no target |
+| 7 | Three guests, window 1 of the native suite | `205` | [02, stage 2](Runbooks/02-three-nodes.md#stage-2-window-1-on-the-lab) | driver | Blocked: f3 |
 | 8 | A takeover | `ad5`, T16 | [06](Runbooks/06-takeover.md) | - | Blocked, above all by a host with two storage devices and a network to an etcd outside of it; [the whole list](Runbooks/06-takeover.md#state-blocked) |
 | 9 | Windows 2 and 3 of `205`, and the lab steps of `m15`, `n15`, `cb5`, `br3`, `jr3`, `aw3`, `u15`, `sr3` | the same | [02, stage 3](Runbooks/02-three-nodes.md#stage-3-what-has-no-lab-driver): what is missing for each | - | No driver for the lab; some tasks are not started |
 | 10 | Take a set, keep it apart, get the files back without the hosts | `nv3` | [07](Runbooks/07-backup-and-restore.md) | by hand | Blocked: needs three nodes on real hosts (run 7) and a store apart from them |

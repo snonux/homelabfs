@@ -13,11 +13,20 @@
 #   tool RUN COMMAND ARGS  hfs-native COMMAND -root DIR ARGS
 #   keep RUN PART          a snapshot of the run's dataset, and PART's record as
 #                          a tar on stdout
-#   undo RUN               end what the run started, take its routes and the
+#   rows-facts RUN         read-only: what the parts row-* need beside facts
+#   rows-on RUN PART       a pool of the part's own, hfsrow, on a file in the run's
+#                          dataset, over a layer (gnop) that can fail or delay it
+#   rows-off RUN           mend that layer, end what runs from that pool, take the
+#                          pool and the layer away; repeatable. The file stays. It
+#                          touches them only if rows-on of this run made them
+#   rows-gone RUN          read-only: nothing of them is left, so the guest can shut down
+#   undo RUN               rows-off; end what the run started, take its routes and the
 #                          second address away; repeatable. Nothing if RUN was
 #                          never set up here: they are another run's then
-# It loads no module and no packet filter, touches no other dataset, destroys
-# none, and signals a process only through the supervisor that started it.
+# It touches no other dataset and destroys none. It signals a process only through the
+# supervisor that started it, or if its program lies on the pool hfsrow. Only for
+# the parts row-* it loads a module, geom_nop; the tests of these parts load ipfw, open
+# by default, and rows-off takes their rules away. Both modules stay until the guest ends.
 # Exit: 0 done, 1 a check failed or an answer that was not wanted, 2 refused.
 set -eu
 umask 077
@@ -29,7 +38,11 @@ P=
 NET=172.31.253
 PORTS='32379 32380 32443 32444'
 QUOTA=2 # GiB for the whole run
-BAD=0
+ROWS=4  # GiB more for each part row-*: the size of its pool, in a sparse file that stays
+ROW=hfsrow
+UNIT=77 # of the memory disk under that pool
+RULES='7641 7642' # of ipfw, in internal/daemoncli/rows_vms_linux_test.go
+BAD=0 CALL=0
 
 refuse() {
 	echo "REFUSED $*" >&2
@@ -122,7 +135,122 @@ tool() {
 # keep writes nothing but the tar to stdout.
 keep() {
 	zfs snapshot "$SET@$1" >&2 || echo "NOTE no snapshot of $SET for $1" >&2
-	exec tar -cf - -C "$ROOT/parts" "$1"
+	exec tar -cf - --exclude '*.pipe' -C "$ROOT/parts" "$1"
+}
+
+there() { zpool list -H -o name "$ROW" >/dev/null 2>&1; }
+layered() { gnop list "md$UNIT.nop" >/dev/null 2>&1; }
+filed() { mdconfig -l -u "$UNIT" >/dev/null 2>&1; }
+# of_rows: the processes whose program lies on the rows' pool.
+of_rows() { ps -axww -o pid= -o command= | awk -v at="$P/$ROW/" 'index($2, at) == 1 {print $1}'; }
+# within SECONDS COMMAND: repeat it until it succeeds.
+within() {
+	left=$1
+	shift
+	until "$@"; do
+		left=$((left - 1))
+		[ "$left" -gt 0 ] || return 1
+		sleep 1
+	done
+}
+none_of_rows() { [ -z "$(of_rows)" ]; }
+# ours: the memory disk is one of this run's files.
+ours() { mdconfig -l -v -u "$UNIT" 2>/dev/null | grep -qF "$ROOT/rows/"; }
+# bounded SECONDS COMMAND: give up on it then, even if it hangs in the kernel, where no
+# signal ends it and timeout(1) would wait with it.
+bounded() {
+	max=$1 CALL=$((CALL + 1))
+	shift
+	at_end=$ROOT/rows/status.$$.$CALL # of its own: one that was given up may still end
+	{
+		status=0
+		"$@" || status=$?
+		echo "$status" >"$at_end"
+	} >"$at_end.said" 2>&1 &
+	within "$max" test -s "$at_end" || {
+		kill -KILL "$!" 2>/dev/null || true # no further try of a loop in it
+		echo "no end within $max s: $*"
+		return 1
+	}
+	cat "$at_end.said"
+	status=$(cat "$at_end")
+	rm -f "$at_end" "$at_end.said"
+	return "$status"
+}
+
+rows_facts() {
+	free=$(zfs get -Hp -o value available "$POOL" 2>&1) || true
+	if match "$free" '[0-9]{1,18}' && [ "$free" -ge $(((QUOTA + ROWS) * 1073741824)) ]; then ok "$free bytes free"; else bad "$free bytes free, want $((QUOTA + ROWS)) GiB"; fi
+	if there; then bad "a pool $ROW is there"; else ok "no pool $ROW"; fi
+	if [ -n "$(ls -A "$P/$ROW" 2>/dev/null)" ]; then bad "$P/$ROW holds files: no pool can be mounted there"; fi
+	if filed; then bad "a memory disk $UNIT is there"; else ok "no memory disk $UNIT"; fi
+	used=$(sockstat -4l -p 7640 | awk 'NR > 1')
+	if [ -z "$used" ]; then ok 'port 7640 is free'; else bad "port 7640: $used"; fi
+	# 65535 is its own, in two lines once a rule was there.
+	if kldstat -q -m ipfw && ipfw list | grep -qv '^65535 '; then bad 'ipfw has rules'; else ok 'ipfw has no rule of its own'; fi
+	missing=
+	for c in fsync gnop jot kldload mdconfig mount nc pwait timeout truncate umount; do command -v "$c" >/dev/null || missing="$missing $c"; done
+	if [ -z "$missing" ]; then ok 'commands'; else bad "commands missing:$missing"; fi
+}
+
+rows_on() {
+	! there && ! filed || refuse "a pool $ROW or a memory disk $UNIT is there: rows-off first"
+	[ ! -e "$ROOT/rows/$1.img" ] || refuse "$1 ran already"
+	mkdir -p "$ROOT/rows" "$ROOT/parts/$1"
+	truncate -s "${ROWS}G" "$ROOT/rows/$1.img"
+	# The files of earlier parts stay, so each of them has its room too.
+	zfs set quota="$((QUOTA + ROWS * $(find "$ROOT/rows" -name '*.img' | wc -l)))G" "$SET"
+	echo "$1" >"$ROOT/rows/on"
+	kldload -n geom_nop
+	mdconfig -a -t vnode -f "$ROOT/rows/$1.img" -u "$UNIT"
+	gnop create "md$UNIT"
+	# In no cache file: the guest must not look for it at its next start.
+	zpool create -o cachefile=none -O atime=off -m "$P/$ROW" "$ROW" "/dev/md$UNIT.nop"
+	ok "guest $N has the pool $ROW for $1"
+}
+
+# rows_off: first the disk, since a process that waits for a broken one cannot end, and
+# a guest with a pool that stands still does not shut down.
+rows_off() {
+	if [ ! -e "$ROOT/rows/on" ]; then
+		ok "guest $N: no part row-* of this run is on"
+		return 0
+	fi
+	if { filed || there; } && ! ours; then
+		bad "the memory disk $UNIT or the pool $ROW is not this run's: nothing is touched"
+		return 0
+	fi
+	if layered; then gnop configure -r 0 -w 0 -q 0 -x 0 "md$UNIT.nop" || bad 'the layer under the pool is not mended'; fi
+	if there; then
+		# An export of a pool that still stands still would hang, and every zpool behind it.
+		if ! bounded 60 zpool clear "$ROW"; then
+			bad "$ROW does not go on"
+			return 0
+		fi
+		for p in $(of_rows); do kill -TERM "$p" 2>/dev/null || true; done
+		within 30 none_of_rows || for p in $(of_rows); do kill -KILL "$p" 2>/dev/null || true; done
+		within 30 none_of_rows || bad "these still run from $ROW: $(of_rows | tr '\n' ' ')"
+		for at in $(mount -p | awk -v at="$P/$ROW/" 'index($2, at) == 1 && $3 != "zfs" {print $2}' | sort -r); do
+			bounded 20 umount "$at" || bounded 20 umount -f "$at" || bad "$at stays mounted"
+		done
+		if ! bounded 40 within 30 zpool export "$ROW" && ! bounded 40 zpool export -f "$ROW"; then
+			bad "$ROW is not exported"
+			return 0
+		fi
+	fi
+	if kldstat -q -m ipfw; then for r in $RULES; do ipfw -q delete "$r" 2>/dev/null || true; done; fi
+	! layered || gnop destroy "md$UNIT.nop" || bad 'the layer stays'
+	! filed || mdconfig -d -u "$UNIT" || bad "the memory disk $UNIT stays"
+	if [ "$BAD" = 0 ]; then
+		rm "$ROOT/rows/on"
+		ok "guest $N: no pool $ROW"
+	fi
+}
+rows_gone() {
+	if [ -e "$ROOT/rows/on" ]; then bad "rows-off did not end well"; fi
+	if there; then bad "the pool $ROW is there"; fi
+	if layered || filed; then bad "its disk md$UNIT is there"; fi
+	[ "$BAD" = 1 ] || ok "guest $N: nothing of a part row-* is left"
 }
 
 undo() {
@@ -130,6 +258,7 @@ undo() {
 		ok "guest $N: this run was never set up here"
 		return 0
 	fi
+	rows_off # first: a guest with that pool may not shut down
 	for n in 0 1 2; do
 		if [ "$n" != "$N" ]; then heal "$n"; fi
 	done
@@ -156,12 +285,14 @@ main() {
 	ROOT=$P/ns-${run#native-suite-}
 	shift 2
 	case "$action $#" in
-	'facts 0' | 'setup 0' | 'undo 0' | 'cut 1' | 'heal 1') ;;
+	'facts 0' | 'setup 0' | 'undo 0' | 'rows-facts 0' | 'rows-off 0' | 'rows-gone 0' | 'cut 1' | 'heal 1') ;;
 	'enable 2') match "$1 $2" '[0-9a-f]{64} [0-9a-f]{64}' || refuse 'sha256' ;;
+	'rows-on 1') match "$1" 'row-[a-z-]{1,16}' || refuse 'part' ;;
 	'keep 1') match "$1" '[a-z-]{1,20}' || refuse 'part' ;;
 	'tool '*) match "${1-}" '[a-z-]{1,20}' || refuse 'command' ;;
 	*) refuse "action or argument count: $action $#" ;;
 	esac
+	case $action in rows-*) action=rows_${action#rows-} ;; esac
 	"$action" "$@"
 	exit "$BAD"
 }

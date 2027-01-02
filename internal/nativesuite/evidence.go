@@ -42,7 +42,8 @@ type NodeRecord struct {
 type PartRecord struct {
 	Name string
 	Outcome
-	Run   bool // the driver began it
+	Run   bool    // the driver began it
+	Test  *string // what the test of a part row-* said, if its log is there
 	Nodes [Nodes]NodeRecord
 }
 
@@ -61,6 +62,12 @@ func LoadPart(dir, name string) (PartRecord, error) {
 		p.Outcome = Outcome{"no-answer", "the driver ended before the part did"}
 	} else if err != nil {
 		p.Outcome = Outcome{"no-answer", "the driver's own word cannot be read"}
+	}
+	if raw, err := os.ReadFile(filepath.Join(root, "test.log")); err == nil { //nolint:gosec // in the evidence that the caller names
+		said := string(raw)
+		p.Test = &said
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return p, err
 	}
 	for n := range p.Nodes {
 		p.Nodes[n] = loadNode(filepath.Join(root, fmt.Sprintf("node%d", n)))

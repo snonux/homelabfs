@@ -128,6 +128,20 @@ func (c *Check) strayWays() {
 	}
 }
 
+// seededBy gives what makes the first count seeded journals of each node the ones that a stage is judged by,
+// since those of later stages were not there yet.
+func (c *Check) seededBy() func(count int) {
+	var all [Nodes][]Seed
+	for n := range all {
+		all[n] = c.Nodes[n].Seeds
+	}
+	return func(count int) {
+		for n := range all {
+			c.Nodes[n].Seeds = all[n][:min(count, len(all[n]))]
+		}
+	}
+}
+
 // underWay: when the way between nodes 0 and 1 went, node 0 had a part of node 1's last seeded journal, not all.
 func (c *Check) underWay(stage string, at time.Time) {
 	through, all := uint64(0), uint64(0)
@@ -183,16 +197,7 @@ func checkInterfaceKey(c *Check) {
 		}
 		c.count(1, "left-"+v.label, zero, c.fail)
 	}
-	// Each stage is judged by the journals that were there by then.
-	var seeds [Nodes][]Seed
-	for n := range seeds {
-		seeds[n] = c.Nodes[n].Seeds
-	}
-	had := func(count int) {
-		for n := range seeds {
-			c.Nodes[n].Seeds = seeds[n][:min(count, len(seeds[n]))]
-		}
-	}
+	had := c.seededBy()
 	had(1)
 	c.allGood("start")
 	for _, stage := range []string{"healthy", "six"} {
@@ -220,7 +225,7 @@ func checkInterfaceKey(c *Check) {
 			}
 		}
 	}
-	had(len(seeds[0]))
+	had(len(moves)) // all of them
 	c.strayWays()
 	c.listens(0, "[fd78::1]:32443")
 	c.quiet("gone", "moved", "busy-gone", "busy-moved")

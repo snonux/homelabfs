@@ -72,7 +72,7 @@ nobody notices. HomelabFS neither sets nor checks them. [Why, and what was seen]
    [second line](Security.md#the-interface-of-the-replication) behind the filter, and
    `all_origin_security_log` to `true`.
 
-The `block` lines passed on three VMs with the suite's own addresses, all lines together on one VM, none on the real mesh. Do not take `wg0` down on
+All lines passed on three VMs with the suite's own addresses, also beside rules like f3's (2027-01-01), none on the real mesh. Do not take `wg0` down on
 a production host to try them: use `tools/cloud/security-suite.sh` for that.
 
 ### 2. Before Kubernetes: the CSI cases in the lab
