@@ -5,7 +5,7 @@
 > nodes, how, and what each row waits for. When: before running or changing the suite, or
 > the rows in VMs. Sections: the answer first, a hard node loss, the rows, how a row gets
 > shown later, evidence and verdicts, how to run it, windows, rows in VMs (since 2026-12-30:
-> clients that write while a node, its links or etcd fail).
+> clients that write while a node, its links or etcd fail), five of those rows in a window (since 2027-01-01).
 
 Status, 2026-12-31: window 1 is built and rehearsed with real daemons, on one Linux
 machine and on three FreeBSD VMs (section 6). Since then seventeen rows have tests with writing
@@ -18,7 +18,7 @@ carries production, so no window opens there until Paul decides how lab work goe
 
 - **The suite of window 1** (sections 3 to 7) tests named parts of the rows with `cmd/hfs-native`, without
   a client and without a takeover. Its report gives each part one of `HELD`, `FAILED`, `INCONCLUSIVE` and `NOT RUN`,
-  and each row `ROW NOT SHOWN: reason`. That stays so: its judge knows nothing of the other set.
+  and each row `ROW NOT SHOWN: reason`. That stays so, also with the five rows that a window can run since 2027-01-01 ([section 9](#9-rows-in-a-window)).
 - **The rows in VMs** ([section 8](#8-rows-in-vms)) have clients that write while the fault happens, with the keys for takeover, catch-up
   and the lab's NFS mount, which are all off by default. A client calls the daemon there or writes through NFS; nothing is a production workload.
 
@@ -145,7 +145,7 @@ cd tools/lab && HFS_NATIVE_HOLD=45 HFS_NATIVE_SOON=90 unshare -Urn python3 -B na
 ```
 
 **The lab, once Paul allows a window.** [Runbook 02](Runbooks/02-three-nodes.md#stage-2-window-1-on-the-lab) has what comes
-before, the builds, each answer and the way back. Today `facts` and `finish` cannot pass: they want zrepl's job to f2 done, and f2 is out. Each step is a dry run without `--apply` and names its last line:
+before, the builds, each answer and the way back. As long as f2 is out, `facts` needs `--no-target 'REASON'`. Each step is a dry run without `--apply` and names its last line:
 
 ```sh
 N=tools/lab/native-suite-window.sh; R=native-suite-YYYYMMDD-r1
@@ -215,6 +215,8 @@ later one that was confirmed; that looks like a loss of the later one, so the lo
 | `PartnerRestarts` | parts of R03 | B loses its power with its clients at rest, and starts again beside a healthy A. C goes on writing. A's count of what B has stands still, B gets no more of A's journal, is not READY and confirms nothing. The next takeover, a cold start at C, stops A, and at the end B has all of A's journal | B is not replaced under a living A: the owner moves to C, and `NewPartner` is the other way. A B that dies with a write of its own open: then writes stop until the takeover |
 | `NewPartner` | parts of F05 and R03 | B loses its power in the middle of its clients' writes, and A is healthy. One command at A makes C its partner. A's daemon and guest run on, and C's clients go on with every confirmed call. B comes back as a node that keeps copies. Then A loses its power, and B takes over with C and has all of it | the pause on real hardware; a fourth node; the race with another command |
 | `NewPartnerTransactions` | parts of F05 and R03 | `NewPartner` with `all_origin_transactions`. A script at A moves one file from name to name by `homelabfs transaction` while B loses its power. Each number has one final answer, the same at A behind the change and at C behind the loss of A, and the file has one name | a transaction under way as A dies: `TestALosesItsNodeInTransactions` has that on one machine |
+| `ThirdGivenUp` | parts of D01 and F05 | On a volume with `all_origin_transactions` the disk of C fails within a write of its own, and the writes of all nodes wait. `takeover-start --owner-stays` at A with C as the lost node: A and B run on in their launches, B's clients go on, every confirmed write and every answer is there. C comes back on a new disk, A loses its power, and C leads the takeover from that disk | a C that is away until the volume is full: `TestTransactionsGoOnWithoutC` has that on one machine |
+| `ThirdDiesUnderMounts` | parts of F05 | A Linux client has the volume mounted at A, B and C. C writes without a pause, is cut off within a write and loses its power a moment later, in the middle of a round of programs at A and B on the same names. The same command gives C up: both programs go on in the calls that waited, with no new mount, and each round has one order that explains it. What C's program was told of is there. C comes back with its old disk | transactions; a call at A that was under way by C: none was in doubt in the run of 2027-01-02 |
 | `NewDisk` | part of F05 | each node in turn loses its power and its disk for good, and comes back with its ID on a new, empty one ([Takeover part 24](../spec/Takeover/24-a-new-disk.md)). C, the third node, is filled from snapshots of the other two and takes over as A is lost. A comes back and takes over as B is lost. B comes back, and its plan has nothing against a third takeover. Every confirmed call is there each time | transactions and a third takeover (in one process); a new guest or host, which the broker does not know; a fourth node |
 | `NewDiskInATakeover` | part of F05 | A loses its power, C leads the takeover, and loses its power and its disk for good in the middle of it, when B has C's report. Nobody serves then. A starts again by a grant, C is filled on new datasets from snapshots of B and A, and its next takeover names the lost one. C has every confirmed write and serves, A comes back, and its plan has nothing against a takeover | the last steps, `I2` to `V1`: a new disk of C is refused there, shown with real daemons only |
 | `AllRestart` | R09, in the order C, B, A | C loses its power first, so it lacks what B's clients were told of after that; then A and B go in the middle of calls. With all three there again nobody is READY and nothing is confirmed. C, which knows the least, takes over by a cold start and has every confirmed call. The old owner comes back as a copy | the order B, C without A, and a power cut of the whole host: `TestLabTakeoverColdThreeVMs` and `TestLabTakeoverHostCutThreeVMs` (`ad5`). A disk that loses what was not synced: the host keeps it |
@@ -228,3 +230,27 @@ later one that was confirmed; that looks like a loss of the later one, so the lo
 | `DamagedJournal` | D02 | all lose their power, and C's own journal ends in half a frame that B has whole, or has a changed byte in the middle. C finds both as it starts, no takeover begins, and its frames stay as they are. Then C's disk goes back to a snapshot from before its last writes, and `disk-fill --starts` brings those from the disks of A and B, and the starts from the damaged disk. With the beginning of a frame that was never whole at its end, a cold start at C then has every confirmed call | damage at A or B, or in a copy. Without a snapshot from before the damage C needs a [new disk](../spec/Takeover/24-a-new-disk.md). Half a frame at the end that no disk has whole counts as never written. If C had synced it and the damage came later, only a copy or a word of it on another disk shows that |
 
 F01, a cut-off A, is `TestLabTakeoverCutOffThreeVMs`.
+
+## 9. Rows in a window
+
+Since 2027-01-01 `native-suite-window.sh` can run five rows of section 8 on the guests of a lab window, those that stop no guest.
+They are parts that run only if `--parts` names them, and only with a plan that had `--rows`:
+
+| Part | Test | The fault |
+|---|---|---|
+| `row-etcd-and-links` | `EtcdAndLinks` | etcd without its leader, then its majority; A alone without etcd, then without the other nodes (`ipfw` in A's guest) |
+| `row-slow-replica` | `SlowReplica` | each read and write of C's disk waits for a second |
+| `row-full-disk` | `FullDisk` | a dataset that reserves the room of the pool |
+| `row-broken-disk` | `BrokenDisk` | each read and write of the disk fails, and ZFS stops the pool |
+| `row-slow-pair` | `SlowPair` | the same at A, then at B, with 0.3 seconds |
+
+- **The test is the same program as in the VMs.** It runs on the workstation, reaches the guests by `tools/lab/native-suite-way.sh` in the place of `vm.sh`, and has
+  the etcd in itself. The guests reach that through a tunnel of ssh, as they have no way out. The way knows no start, stop or cut of a guest, and the
+  test's fence host refuses them too. So no other row can run like this: a takeover needs [runbook 06](Runbooks/06-takeover.md).
+- **The disk that fails is never the guest's.** Each part gets a pool of its own, `hfsrow`, on a sparse file of 4 GiB in the run's dataset, over `md77` and a `gnop` layer. That layer breaks or slows it. A full
+  disk is that pool too. ZFS below ZFS is slower than a disk, so no time of these parts is one of the hardware.
+- **What is taken back** after each part, and again by `undo` before a guest stops: the layer is mended first (a guest with a pool that stands still does not shut down), the daemons end, the pool is exported, layer and
+  memory disk go. It touches them only if this run made them. **While a guest may still have that pool, the driver asks no guest to shut down**, and Rocky stays down:
+  then a person mends it ([runbook 02](Runbooks/02-three-nodes.md#a-second-window-clients-that-write-and-disk-faults)). The file stays for the review, and the daemons' logs are in the evidence. The modules `geom_nop` and `ipfw` (open by default) stay loaded until the guest stops.
+- **The verdict** is the test's own: `HELD` only if its log says once that it passed. `verdict.txt` names the row with "a part of D01, not the row". No row is shown by it.
+- In the three VMs: `tools/cloud/native-suite.sh --parts row-full-disk`. Only the way to a guest is another one there.

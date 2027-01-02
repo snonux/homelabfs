@@ -2,6 +2,7 @@ package nativesuite
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -116,6 +117,54 @@ func routesStory() *story {
 	s.good()
 	s.halt(0, 1, 2)
 	s.disks()
+	return s
+}
+
+func statefulStory() *story {
+	s := newStory("stateful")
+	for i, l := range []string{"blocks", "lines", "narrow"} {
+		bound, floating, clear := 2, 0, 0
+		if l == "blocks" {
+			bound, floating, clear = 0, 2, 20
+		}
+		well := func(stage string) {
+			s.ready(true, 0, 1, 2)
+			for n := range Nodes {
+				s.sent(n, 10)
+				s.fact(n, "bound-"+stage, bound, "")
+				s.fact(n, "floating-"+stage, floating, "")
+			}
+		}
+		s.seedAlso(i)
+		s.stage(l)
+		s.daemons(0, 1, 2)
+		s.ready(true, 0, 1, 2)
+		for _, fault := range []string{l + "-moved", l + "-gone"} {
+			s.stage(fault)
+			if strings.HasSuffix(fault, "-moved") {
+				s.sent(1, 4)
+				s.now++
+				s.fact(1, "changed-"+fault, 0, fmt.Sprintf("%d.0 %d.5", at(s.now).Unix(), at(s.now).Unix()))
+			}
+			if clear == 0 {
+				s.ready(false, 0, 1)
+			}
+			s.clear(fault, clear, clear/2)
+			for _, n := range []int{0, 1} {
+				s.fact(n, "cut-"+fault, 20-clear, "")
+			}
+			s.stage(fault + "-back")
+			well(fault + "-back")
+		}
+		s.halt(0, 1, 2)
+	}
+	for n := range Nodes {
+		for _, v := range s.p.Nodes {
+			for _, seed := range v.Seeds {
+				s.p.Nodes[n].Frames = append(s.p.Nodes[n].Frames, OnDisk{Origin: seed.Node, Journal: seed.Journal, Frames: seed.Frames, SHA256: seed.SHA256})
+			}
+		}
+	}
 	return s
 }
 
@@ -270,6 +319,33 @@ func TestSecurityJudge(t *testing.T) {
 		{"routes-moved", routesStory, none, Held, "FINDING (without the filter): node 0 has 100 packets in clear, 90 of them"},
 		{"clear behind the filter", routesStory, func(s *story) { s.change(0, "fact", "clear-guarded", number(1)) }, Failed, "clear-guarded: 1"},
 		{"a spoofed source gets in", routesStory, func(s *story) { s.change(2, "knock", "spoofed-open", session) }, Failed, "got a session"},
+
+		{"stateful", statefulStory, none, Held, "node 1, clear-lines-gone: 0"},
+		{"stateful-six", func() *story {
+			s := statefulStory()
+			s.p.Name = "stateful-six"
+			return s
+		}, none, Held, "node 1, clear-narrow-moved: 0"},
+		{"the control does not leak", statefulStory, func(s *story) { s.change(0, "fact", "data-blocks-moved", number(0)) }, Inconclusive, "data-blocks-moved: 0"},
+		{"the control does not leak once wg0 is gone", statefulStory, func(s *story) { s.change(1, "fact", "clear-blocks-gone", number(0)) }, Inconclusive, "clear-blocks-gone: 0"},
+		{"the control has no floating state", statefulStory, func(s *story) { s.change(2, "fact", "floating-blocks-moved-back", number(0)) }, Inconclusive, "floating-blocks-moved-back: 0"},
+		{"the lines leak", statefulStory, func(s *story) { s.change(1, "fact", "clear-lines-gone", number(1)) }, Failed, "clear-lines-gone: 1"},
+		{"the narrow rules leak", statefulStory, func(s *story) { s.change(0, "fact", "clear-narrow-moved", number(1)) }, Failed, "clear-narrow-moved: 1"},
+		{"a new state floats once wg0 is back", statefulStory, func(s *story) { s.change(1, "fact", "floating-lines-gone-back", number(1)) }, Failed, "floating-lines-gone-back: 1"},
+		{"no state was seen", statefulStory, func(s *story) { s.change(1, "fact", "bound-lines-moved-back", number(0)) }, Inconclusive, "bound-lines-moved-back: 0"},
+		{"nothing was under way in the control", statefulStory, func(s *story) {
+			s.p.Nodes[1].Samples = slices.DeleteFunc(s.p.Nodes[1].Samples, func(v Sample) bool { return !v.Converged })
+		}, Inconclusive, "blocks-moved: node 0 had 0 of the 0 frames"},
+		{"a load does not arrive once the routes are back", statefulStory, func(s *story) {
+			r, _ := s.p.Nodes[1].stage("lines-moved-back")
+			s.p.Nodes[1].Samples = slices.DeleteFunc(s.p.Nodes[1].Samples, func(v Sample) bool { return r.holds(v.T) })
+		}, Failed, "node 1, lines-moved-back: not seen: all it owes is delivered"},
+		{"the rules had nothing to stop", statefulStory, func(s *story) { s.change(0, "fact", "cut-lines-moved", number(0)) }, Inconclusive, "cut-lines-moved: 0"},
+		{"clear packets were not counted", statefulStory, func(s *story) { s.drop(0, "fact", "clear-lines-moved") }, Inconclusive, "did not measure clear-lines-moved"},
+		{"a session lives behind the lines", statefulStory, func(s *story) {
+			r, _ := s.p.Nodes[1].stage("lines-moved")
+			s.p.Nodes[1].Ready = slices.DeleteFunc(s.p.Nodes[1].Ready, func(l daemonLine) bool { return r.holds(l.Time) })
+		}, Failed, "READY false"},
 
 		{"locked-key", keyStory, none, Held, "byte-equal"},
 		{"written on the plain parent", keyStory, func(s *story) { s.change(0, "fact", "after-empty", number(2)) }, Failed, "after-empty: 2"},

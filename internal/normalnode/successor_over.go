@@ -120,6 +120,16 @@ func hashOfName(name string) (hash record.Hash, ok bool) {
 	return hash, err == nil && n == len(hash)
 }
 
+// rolledRuns is the authority of the authority file, if that is one of a rollback with transactions. A recovery of a later one that finds no start
+// reads the files that it began with, so they stay.
+func (s *SuccessorFiles) rolledRuns() (record.Hash, error) {
+	a, ok, err := loadAuthorityFile(s.name, func(string) error { return nil })
+	if on, _ := a.Runs(); err != nil || !ok || !on || !record.RestoredAuthority(a) {
+		return record.Hash{}, err
+	}
+	return record.NormalAuthorityHash(a)
+}
+
 // dropBases removes the base of every authority that is over, but not that of the one right before the present one, and syncs that. It does nothing
 // unless this disk keeps the activation of installed, under which the node is now. So a takeover that runs has all its files: its authority is in a
 // higher epoch than installed. A base without its authority, or beside a damaged one, stays. names are those that went.
@@ -133,10 +143,14 @@ func (s *SuccessorFiles) dropBases(installed record.Hash) (names []string, err e
 	if err != nil || now == nil || now.hash != installed {
 		return nil, err
 	}
+	rolled, err := s.rolledRuns()
+	if err != nil {
+		return nil, err
+	}
 	dir := filepath.Dir(s.name)
 	err = s.each(baseInfix, 2*len(record.Hash{}), func(e os.DirEntry) error {
 		hash, ok := hashOfName(e.Name())
-		if !ok || !e.Type().IsRegular() || hash == now.hash || hash == now.before || !s.isOver(hash, now) {
+		if !ok || !e.Type().IsRegular() || hash == now.hash || hash == now.before || hash == rolled || !s.isOver(hash, now) {
 			return nil
 		}
 		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {

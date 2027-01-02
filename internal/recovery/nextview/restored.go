@@ -24,7 +24,7 @@ import (
 // which its claims name are on the disks of the set, is for the caller to prove (restore.Validate).
 func Restored(ctx context.Context, old record.NormalAuthority, k baseline.Baseline, limits logicalview.Limits) (_ *View, retErr error) {
 	if on, _ := old.Runs(); on {
-		return nil, fmt.Errorf("%w: the authority of the set has them, and a rollback does not know them yet", ErrTransactions)
+		return nil, fmt.Errorf("%w: the authority of the set has them, so what it kept is a start and no published checkpoint (RestoredStart)", ErrTransactions)
 	}
 	hash, err := record.NormalAuthorityHash(old)
 	switch {

@@ -127,6 +127,13 @@ func (s *snapshotCluster) awaitPhase(set record.UUID, phase string) admin.Snapsh
 	var last admin.SnapshotReply
 	s.await(phase+" of "+set.String(), func() bool {
 		last, _ = s.status(s.leads, set)
+		if phase == "HELD" && last.Status != nil && last.Status.Outcome != nil { // it ended, and no such phase comes any more
+			why := ""
+			if r := last.Status.AbortReason; r != nil {
+				why = *r
+			}
+			s.t.Fatalf("set %s ended as %s (%q): %+v, and A says\n%s", set, *last.Status.Outcome, why, *last.Status, s.logs[s.leads])
+		}
 		return last.Status != nil && last.Status.Phase == phase
 	})
 	return *last.Status

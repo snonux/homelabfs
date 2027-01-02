@@ -97,7 +97,9 @@ func TestWhatTheLookOfAColdStartLetsPass(t *testing.T) {
 			cmd = w.coldly()
 		}
 		w.close.Exclusion.Look = func(context.Context, record.NormalAuthority, [2]record.Launch) error { return r.look }
-		w.close.Exclusion.Domains = func(ctx context.Context, a record.NormalAuthority) ([]fence.Domain, error) { return b.tells(ctx, a) }
+		w.close.Exclusion.Domains = func(ctx context.Context, a record.NormalAuthority, pair [2]record.Launch) ([]fence.Domain, error) {
+			return b.tells(ctx, a, pair)
+		}
 		if r.told.Node.Valid() {
 			w.nodes[id(nodeC)].facts.Launches = append(w.nodes[id(nodeC)].facts.Launches, r.told)
 		}

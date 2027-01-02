@@ -6,6 +6,7 @@
 #   vm.sh make freebsd|rocky NAME PORT   download the vendor's image, check its checksum, make the VM
 #   vm.sh start NAME                     start it and wait until ssh answers
 #   vm.sh ssh NAME [COMMAND...]          root on the VM
+#   vm.sh tunnel NAME PORT...            its 127.0.0.1:PORT is this machine's, until this command ends
 #   vm.sh stop NAME                      a clean shutdown; nothing is forced
 #   vm.sh cut NAME                       power off without warning (SIGKILL of QEMU), for crash tests
 #   vm.sh address NAME                   its address on the private wire
@@ -208,6 +209,13 @@ case $1 in
 make) [ $# = 4 ] || die "make freebsd|rocky NAME PORT"; make_vm "$2" "$3" "$4" ;;
 start | stop) [ $# = 2 ] || die "$1 NAME"; "$1" "$2" ;;
 ssh) [ $# -ge 2 ] || die "ssh NAME [COMMAND...]"; ssh_to "$2"; shift 2; exec ssh "${SSH[@]}" "$@" ;; # exec: who kills this ends the ssh
+tunnel)
+	[ $# -ge 3 ] || die "tunnel NAME PORT..."
+	ssh_to "$2"
+	way=()
+	for port in "${@:3}"; do way+=(-R "127.0.0.1:$port:127.0.0.1:$port"); done
+	exec ssh -o ExitOnForwardFailure=yes -N "${way[@]}" "${SSH[@]}"
+	;;
 cut)
 	{ [ $# = 2 ] && runs "$2"; } || die "${2:-NAME} does not run"
 	kill -9 "$(cat "$VMS/$2/vm.pid")"

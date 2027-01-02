@@ -40,7 +40,7 @@ type wholeLab struct {
 	*commandLab
 	p    *proof
 	rig  *exclusiontest.Rig
-	dirs [3]string
+	dirs [4]string
 	at   int         // the daemon whose controller works
 	lost record.UUID // the node that it takes the role of
 
@@ -68,6 +68,9 @@ var labHolder = os.Getenv("HFS_TAKEOVER_HOLDER")
 // labTransactions gives every daemon of a wholeLab all_origin_transactions. With HFS_TAKEOVER_TRANSACTIONS=1 each test of a takeover runs with
 // it, but those of a cold start, which such a volume refuses, and of what the key excludes.
 var labTransactions = os.Getenv("HFS_TAKEOVER_TRANSACTIONS") == "1"
+
+// labNodes is how many nodes a lab has. The fourth one keeps no copy of the volume (takeoverfourth_linux_test.go).
+var labNodes = 3
 
 func besideTheBarrier(t *testing.T) {
 	t.Helper()
@@ -103,7 +106,11 @@ func newWholeLabBetween(t *testing.T, set func(m int, c *Config), do labSteps, m
 	l.lost = l.node(0)
 	l.retirement(true)
 	l.gated()
-	l.rig = exclusiontest.New(t, uuidN(1), l.node(0), l.node(1), l.node(2))
+	var nodes []record.UUID
+	for m := range l.configs {
+		nodes = append(nodes, l.node(m))
+	}
+	l.rig = exclusiontest.New(t, uuidN(1), nodes...)
 	l.rig.Volume = uuidN(7)
 	for m := range l.configs {
 		l.dirs[m] = l.fenced(m)
@@ -138,7 +145,7 @@ func newWholeLabBetween(t *testing.T, set func(m int, c *Config), do labSteps, m
 		l.behindInstall = func() { do.installed(l) }
 	}
 	l.up(opts)
-	for m := range l.p.lives {
+	for m := range l.admitted() {
 		l.p.lives[m] = append(l.p.lives[m], launchOf(l.serves[m]))
 	}
 	g, a := l.first(l.p.revision)
@@ -190,7 +197,7 @@ func (l *wholeLab) opts() serveOptions {
 // floors is the person of a new cluster, at each node once. Until then the plan of the node is blocked by it.
 func (l *wholeLab) floors() {
 	l.t.Helper()
-	for m := range l.configs {
+	for m := range l.configs[:3] { // one without a copy is of no pair
 		if got := planNamesOf(l.plan(m, l.named()...).Blocks); !slices.Contains(got, blockNoFloor) {
 			l.t.Fatalf("the plan of daemon %d says nothing of a floor: %v", m, got)
 		}

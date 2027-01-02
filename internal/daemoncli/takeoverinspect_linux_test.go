@@ -163,6 +163,7 @@ func TestAllNodesShowTheSameDataOverTwoTakeovers(t *testing.T) {
 	}
 	p.await("the first write", func() bool { return l.serves[1].node.Replication().FirstWriteWait() == nil })
 	p.await("the gate of C", func() bool { return l.serves[2].etcdGate.keeper.Status().State == etcdgate.Open })
+	p.firstRead(2)
 	p.showsAll(1, 2, "behind it", 2)
 
 	r, _, err := l.give(2, "takeover-base", "--volume", l.configs[2].VolumeID)
@@ -187,6 +188,7 @@ func TestAllNodesShowTheSameDataOverTwoTakeovers(t *testing.T) {
 	p.refusesAll(p.newestSlot(1), "from A's next one", 0)
 
 	l.takesOverFromB(hexHash(second))
+	p.firstRead(0)
 	p.showsAll(2, 0, "behind the second", 0)
 	p.sameAt(1, 2, 0)
 }

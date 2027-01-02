@@ -48,6 +48,9 @@ const (
 	// TriggerReplace starts from a lost owner partner beside a sequencer that lives and stays (transition.TriggerReplace). A build from
 	// before it cannot read an attempt that has it.
 	TriggerReplace Trigger = 7
+	// TriggerThird starts from a lost node without a role beside a sequencer and a partner that live and stay (transition.TriggerThird). The
+	// same holds for a build from before it.
+	TriggerThird Trigger = 8
 )
 
 // Launch names one daemon incarnation on one node.
@@ -312,7 +315,7 @@ func (c *Client) Reserve(ctx context.Context, req ReserveRequest) (AttemptRecord
 	return AttemptRecord{Attempt: attempt, Revision: revision}, nil
 }
 
-func (t Trigger) valid() bool { return t >= TriggerSequencer && t <= TriggerReplace }
+func (t Trigger) valid() bool { return t >= TriggerSequencer && t <= TriggerThird }
 
 func (req ReserveRequest) validate() error {
 	if len(req.Members) > MaxClosureMembers {

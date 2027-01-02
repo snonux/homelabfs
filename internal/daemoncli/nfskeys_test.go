@@ -317,6 +317,16 @@ func dialRPC(t *testing.T, addr string) *rpcClient {
 	return &rpcClient{conn: conn, r: bufio.NewReader(conn), xid: 0x855000}
 }
 
+// again is a new connection for c with the numbers of its calls going on. An export closes a connection that is idle for
+// nfsfront.DefaultIdleTimeout, and the kernel of a client connects again.
+func (c *rpcClient) again(t *testing.T) *rpcClient {
+	t.Helper()
+	_ = c.conn.Close()
+	n := dialRPC(t, c.conn.RemoteAddr().String())
+	n.xid, n.as = c.xid, c.as
+	return n
+}
+
 func be32(b []byte, v uint32) []byte { return binary.BigEndian.AppendUint32(b, v) }
 
 func opaque(b, v []byte) []byte {

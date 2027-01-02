@@ -36,7 +36,7 @@ func newTakeoverFirst(t *testing.T, edit func(m int, c *Config, o *serveOptions)
 // newTakeoverFirstBut starts daemon other in a process of its own, which a test can kill.
 func newTakeoverFirstBut(t *testing.T, other int, edit func(m int, c *Config, o *serveOptions)) *takeoverFirst {
 	t.Helper()
-	x := &takeoverFirst{orderedFirst: unstartedFirst(t)}
+	x := &takeoverFirst{orderedFirst: unstartedFirstOf(t, labNodes)}
 	x.other = other
 	x.etcd.withRoles(t)
 	x.startAll(func(m int, c *Config, o *serveOptions) {
@@ -56,16 +56,24 @@ func newTakeoverFirstBut(t *testing.T, other int, edit func(m int, c *Config, o 
 
 func (x *takeoverFirst) build() {
 	x.t.Helper()
-	for m, c := range x.configs {
+	for m, c := range x.admitted() {
 		x.must(ordered(identify(configName(c), x.files[m])))
 	}
-	x.must(ordered(fromIdentities(x.files, x.dst)))
+	x.must(x.spare(ordered(fromIdentities(x.files[:len(x.admitted())], x.dst))))
 }
 
 func (x *takeoverFirst) registers() {
 	x.t.Helper()
 	cert, key := x.etcd.pki.identity(x.t, "root", false) // the operator
-	x.must([]string{"authority-register", "--config", configName(x.configs[0]), "--authority", x.dst, "--cluster", uuidN(1).String(), "--etcd-cert", cert, "--etcd-key", key})
+	x.must(x.spare([]string{"authority-register", "--config", configName(x.configs[0]), "--authority", x.dst, "--cluster", uuidN(1).String(), "--etcd-cert", cert, "--etcd-key", key}))
+}
+
+// spare names the node that is apart, if there is one.
+func (x *takeoverFirst) spare(args []string) []string {
+	if n := len(x.admitted()); n < len(x.configs) {
+		args = append(args, "--spare", x.configs[n].NodeID)
+	}
+	return args
 }
 
 // says is what the status of daemon m tells of the formation.
@@ -97,7 +105,7 @@ func (x *takeoverFirst) auth() record.NormalAuthority {
 // serving are the daemons that tell SERVING.
 func (x *takeoverFirst) serving() (nodes []int) {
 	x.t.Helper()
-	for m, s := range x.serves {
+	for m, s := range x.serves[:len(x.admitted())] {
 		if st, known := s.node.Readiness().Status(x.auth().Closure); known && st.Phase == recovery.Serving || x.says(m).Formed {
 			nodes = append(nodes, m)
 		}

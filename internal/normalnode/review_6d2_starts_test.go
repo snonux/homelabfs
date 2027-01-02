@@ -226,10 +226,17 @@ func TestReview6d2HowOftenAWaitingNodeTries(t *testing.T) {
 	w.write("a", "b")
 	w.until("start of A", func() bool { _, ok := w.stores[roleA].Last(); return ok })
 	tries = 0
+	since := time.Now()
 	w.spin(100)
 	w.svc[roleC].current().stopRuns()
-	if tries > 3 { // after a second, two and four
-		t.Errorf("%d tries in 100 steps, each with all frames behind the last start", tries)
+	// One try may be due at once, the next ones after a second, two and four more, and so on: a slow machine can be in
+	// the 100 steps for longer than the 7 s of the first three pauses.
+	most := 1
+	for due, pause := startRetry, startRetry; due <= time.Since(since); due += pause {
+		most, pause = most+1, 2*pause
+	}
+	if most = max(most, 3); tries > most {
+		t.Errorf("%d tries in 100 steps and %v, each with all frames behind the last start; at most %d are due", tries, time.Since(since), most)
 	}
 }
 

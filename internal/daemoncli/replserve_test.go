@@ -42,6 +42,8 @@ type serveCluster struct {
 	// retains published claims (normalnode.Replication.Close).
 	published bool
 	limit     time.Duration // of await and call, 0: 30 s
+	// apart: the last node has a place in the registry only. It is not in the first authority, and nobody starts its daemon.
+	apart bool
 }
 
 // syncBuffer is a log sink safe for the serve loops.
@@ -79,9 +81,12 @@ func freePort(t *testing.T) int {
 // (no authority installed yet) and the shared static cluster file.
 func newServeCluster(t *testing.T) *serveCluster { return newServeClusterOf(t, 3) }
 
+// labApart has the last node of each new cluster apart (serveCluster.apart).
+var labApart bool
+
 // placesFor has room for n nodes and nothing in it: no configuration, no daemon.
 func placesFor(t *testing.T, n int) *serveCluster {
-	return &serveCluster{t: t, configs: make([]Config, n), serves: make([]*replicationServe, n), done: make([]chan error, n), cancels: make([]func(), n), logs: make([]*syncBuffer, n), copies: 3}
+	return &serveCluster{t: t, configs: make([]Config, n), serves: make([]*replicationServe, n), done: make([]chan error, n), cancels: make([]func(), n), logs: make([]*syncBuffer, n), copies: 3, apart: labApart}
 }
 
 // newServeClusterOf has n nodes, of which the first three have a copy of the volume.
@@ -125,10 +130,18 @@ func (s *serveCluster) clusterJSON(address func(int) string) []byte {
 
 // start starts every daemon through loadConfig and runs its loops.
 func (s *serveCluster) start(opts serveOptions) {
-	for m := range s.configs {
+	for m := range s.admitted() {
 		s.startOne(m, opts)
 	}
 	s.t.Cleanup(s.stop)
+}
+
+// admitted are the configurations of the nodes of the first authority.
+func (s *serveCluster) admitted() []Config {
+	if s.apart {
+		return s.configs[:len(s.configs)-1]
+	}
+	return s.configs
 }
 
 // startOne starts daemon m through loadConfig and runs its loops.
@@ -181,8 +194,8 @@ func (s *serveCluster) stopOne(m int) {
 // its running incarnation, through each daemon's installer file.
 func (s *serveCluster) install(a, b int) record.NormalAuthority {
 	var ids []fsapi.UUID
-	for _, serve := range s.serves {
-		ids = append(ids, serve.node.Identity().Node)
+	for m := range s.admitted() {
+		ids = append(ids, s.serves[m].node.Identity().Node)
 	}
 	copies := sortedIDs(slices.Clone(ids[:s.copies])...)
 	ids = sortedIDs(ids...)
@@ -193,7 +206,7 @@ func (s *serveCluster) install(a, b int) record.NormalAuthority {
 	auth := record.NormalAuthority{Cluster: uuidN(1), Registry: uuidN(10), RegistryRevision: 1, RecoveryGeneration: uuidN(11), Closure: uuidN(12), ManifestVersion: 1, ManifestSHA256: s.settings, Admitted: ids,
 		Volumes:   []record.NormalVolume{{Volume: uuidN(7), Generation: uuidN(14), Configuration: uuidN(15), Epoch: 1 + s.pairs, Replicas: copies}},
 		Sequencer: launch(a), OwnerPartner: launch(b), FenceLineage: []record.Hash{{1}}}
-	for _, c := range s.configs {
+	for _, c := range s.admitted() {
 		if err := normalnode.InstallAuthorityFile(c.AllOriginAuthority, auth); err != nil {
 			s.t.Fatal(err)
 		}
@@ -227,8 +240,8 @@ func allGoroutines() []byte {
 }
 
 func (s *serveCluster) allReady() bool {
-	for _, serve := range s.serves {
-		if serve.node.Replication().Ready() != nil {
+	for m := range s.admitted() {
+		if s.serves[m].node.Replication().Ready() != nil {
 			return false
 		}
 	}

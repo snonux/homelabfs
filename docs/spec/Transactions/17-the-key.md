@@ -23,8 +23,8 @@ Status: 2026-12-31. Built, off by default; three real daemons over real connecti
    (`TestTransactionsGoOnOverAgreedStarts`: 192). Each node trims its journals below the agreed starts ([part 20](20-the-trim-in-a-daemon.md)).
    A full view answers a transaction with `AuthorityUnavailable`, not claimed, while the next start may still make room: ask again.
 
-4. **What it excludes.** Checkpoints, retirement, snapshots, and a resync or an inspection of a replica: no checkpoint holds a
-   transaction yet (`errCutRuns`). Of the mounts all but the plain one of item 9. Transition, accepted loss, emergency, placement and `trim` (of the older store): nobody tried them together. Nor a rollback (`all_origin_restored`).
+4. **What it excludes.** Checkpoints, retirement, and a resync or an inspection of a replica: no checkpoint holds a
+   transaction (`errCutRuns`). Snapshot sets go with it since 2027-01-01, and a rollback to one ([part 24](24-a-set-with-transactions.md)). Of the mounts all but the plain one of item 9. Transition, accepted loss, emergency, placement and `trim` (of the older store): nobody tried them together.
    `all_origin_nameless_end` goes with it since 2027-01-01 ([part 22](22-removed-files.md)).
    `all_origin_takeover` goes with it, and then takes the place of `all_origin_retirement` ([part 16](16-the-takeover-of-a-daemon.md), item 10).
    The flags `--restart`, `--ordered-restart-port` and `--ordered-formation-dir` are refused too. `all_origin_readiness` alone is taken and leaves the volume

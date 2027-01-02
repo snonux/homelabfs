@@ -64,6 +64,7 @@ other, are marked in place; most are in
 | [22. Nodes that start again under a mount](Takeover/22-nodes-that-start-again-under-a-mount.md) | C, B or all three reboot before a takeover: the steps of the operator, a call under way, what is refused | new |
 | [23. A new partner beside an owner that stays](Takeover/23-a-new-partner.md) | B alone is lost, and A runs on: the attempt, the survey, what the owner looks at first, who joins, what else can fail, for the operator | new |
 | [24. A node on a new disk](Takeover/24-a-new-disk.md) | The disk of a node is gone for good: why it keeps its ID, what the new disk lacks, for the operator, what is refused | new |
+| [25. The third node is given up](Takeover/25-a-third-node-given-up.md) | C is gone and writes stand still: A and B go on by one command at A, and C comes back later, also on a new disk | new |
 
 ## Section map
 

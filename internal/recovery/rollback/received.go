@@ -17,6 +17,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
 	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/snapshot"
 	"git.buetow.org/homelabfs/internal/snapshot/restore"
@@ -63,14 +64,14 @@ func CheckSet(ctx context.Context, in SetInput) (_ *nextview.View, _ Checked, re
 		return nil, Checked{}, err
 	}
 	in.Dir = dir
-	r := &receivedSet{SetInput: in, in: restore.Input{Signer: in.Signer, Limits: in.Journals, Journals: map[record.UUID]segment.Backend{}}}
+	r := &receivedSet{SetInput: in, in: restore.Input{Signer: in.Signer, Limits: in.Journals, Journals: map[record.UUID]segment.Backend{}}, controls: map[record.UUID]keepstore.Backend{}}
 	defer func() { retErr = errors.Join(retErr, r.close()) }()
 	for _, step := range []func(context.Context) error{r.papers, r.records, r.authority, r.components, r.nodes} {
 		if err := step(ctx); err != nil {
 			return nil, Checked{}, fmt.Errorf("rollback: the set in %s: %w", in.Dir, err)
 		}
 	}
-	v, out, err := Check(ctx, r.in, in.View)
+	v, out, err := Check(ctx, r.in, r.controls, in.View)
 	if err != nil {
 		return nil, Checked{}, err
 	}
@@ -88,10 +89,11 @@ func CheckSet(ctx context.Context, in SetInput) (_ *nextview.View, _ Checked, re
 
 type receivedSet struct {
 	SetInput
-	in     restore.Input
-	allow  admin.SnapshotAllowlist
-	set    record.UUID
-	opened []*vfs.OS
+	in       restore.Input
+	controls map[record.UUID]keepstore.Backend
+	allow    admin.SnapshotAllowlist
+	set      record.UUID
+	opened   []*vfs.OS
 }
 
 func (r *receivedSet) close() (err error) {
@@ -267,14 +269,18 @@ func (r *receivedSet) components(ctx context.Context) error {
 		}
 		r.in.Components = append(r.in.Components, restore.Component{Node: node, Dataset: c.Dataset, Target: target, DatasetGUID: c.DatasetGUID, SnapshotGUID: c.SnapshotGUID, Publication: c.Publication})
 		for _, e := range r.allow.Entries {
-			if e.Node != c.Node || e.Dataset != c.Dataset || e.Role != "journal" {
+			if e.Node != c.Node || e.Dataset != c.Dataset || e.Role != "journal" && e.Role != "control" {
 				continue
 			}
 			disk, err := vfs.NewOS(ctx, target)
 			if err != nil {
 				return err
 			}
-			r.opened, r.in.Journals[node] = append(r.opened, disk), disk
+			if r.opened = append(r.opened, disk); e.Role == "control" {
+				r.controls[node] = disk
+			} else {
+				r.in.Journals[node] = disk
+			}
 		}
 	}
 	return nil

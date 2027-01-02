@@ -187,13 +187,23 @@ func (f planFacts) volumes() []string {
 	return out
 }
 
-// ownerStays: the plan is made at A, and B is named as the lost node. Then it is one of a new partner alone (takeover.Command.OwnerStays).
+// ownerStays: the plan is made at A, and B or the third node is named as the lost one. Then it is one in which A stays
+// (takeover.Command.OwnerStays).
 func (f planFacts) ownerStays() bool {
-	return f.known && f.self.Node == f.authority.Sequencer.Node && f.ask.LostNode == f.authority.OwnerPartner.Node.String()
+	return f.known && f.self.Node == f.authority.Sequencer.Node && (f.ask.LostNode == f.authority.OwnerPartner.Node.String() || f.losesThird())
+}
+
+// losesThird: the node without a role is named as the lost one. Only an attempt in which A stays gives that one up.
+func (f planFacts) losesThird() bool {
+	third, ok := takeover.Third(f.authority)
+	return ok && f.ask.LostNode == third.String()
 }
 
 // lost is the node that the plan is about.
 func (f planFacts) lost() record.UUID {
+	if third, ok := takeover.Third(f.authority); ok && f.ownerStays() && f.losesThird() {
+		return third
+	}
 	if f.ownerStays() {
 		return f.authority.OwnerPartner.Node
 	}
@@ -204,7 +214,11 @@ func (f planFacts) lost() record.UUID {
 func (f planFacts) placeBlocks(l *planLines) {
 	a := f.authority
 	if f.self.Node == a.Sequencer.Node && !f.ownerStays() {
-		l.add(BlockOnA, "give it on one of the other two nodes. If B is the lost node and this one is well, name B's node here", "this node is A, the one that a takeover replaces")
+		needs := "give it on one of the other two nodes. If another node is the lost one and this one is well, name that here"
+		if len(a.Admitted) > 3 {
+			needs = "give it on another node with a copy. If B is the lost one and this one is well, name B here: with four nodes admitted only that one can be given up beside A"
+		}
+		l.add(BlockOnA, needs, "this node is A, the one that a takeover replaces")
 	}
 	if !slices.Contains(a.Admitted, f.self.Node) {
 		l.add(BlockNotInS, "give it on a node of the authority", "this node is not one of the admitted nodes")
@@ -213,18 +227,23 @@ func (f planFacts) placeBlocks(l *planLines) {
 		l.add(BlockVolumes, "none: the first version takes over one volume only", "the closure has %d volumes", len(a.Volumes))
 	}
 	for _, v := range a.Volumes {
-		if len(a.Admitted) != 3 || !slices.Equal(v.Replicas, a.Admitted) {
-			l.add(BlockCopies, "none: the first version knows three nodes, each with a copy", "%d nodes are admitted, and volume %s has %d copies", len(a.Admitted), v.Volume, len(v.Replicas))
-			break
+		if !slices.Contains(v.Replicas, f.self.Node) && slices.Contains(a.Admitted, f.self.Node) {
+			l.add(BlockNotInS, "give it on a node that keeps a copy of the volume", "this node keeps none")
 		}
+	}
+	if err := takeover.KnowsCopies(a); len(a.Volumes) == 1 && err != nil {
+		l.add(BlockCopies, takeover.NeedsCopies, "%v", err)
 	}
 }
 
-// other is the node that has to help this one: the third of S, beside the lost one. It is false where there
+// other is the node that has to help this one: the third one with a copy, beside the lost one. It is false where there
 // is not exactly one.
 func (f planFacts) other() (record.UUID, bool) {
 	a := f.authority
-	rest := slices.DeleteFunc(slices.Clone(a.Admitted), func(n record.UUID) bool { return n == f.lost() || n == f.self.Node })
+	if len(a.Volumes) != 1 {
+		return record.UUID{}, false
+	}
+	rest := slices.DeleteFunc(slices.Clone(a.Volumes[0].Replicas), func(n record.UUID) bool { return n == f.lost() || n == f.self.Node })
 	if len(rest) != 1 || f.self.Node == f.lost() {
 		return record.UUID{}, false
 	}
@@ -249,7 +268,7 @@ func (f planFacts) launchBlocks(l *planLines) {
 	case !f.installed && !f.ready(other): // a held node has no session with anybody: that says nothing of the other one (notKnown)
 	case !seen || !f.ready(other):
 		l.add(BlockPartner, "start the daemon of that node and see to the network between the two", "node %s has no session with this one that is ready, and there is no pair without it", other)
-	case earlierLaunch(f.authority, launch) != nil:
+	case earlierLaunch(f.authority, launch) != nil && !f.ownerStays(): // beside an A that stays, the memory of B is not needed
 		l.add(BlockOtherLaunch, takeover.NeedsCold, "node %s runs as launch %s, but the authority names launch %s as B", other, launch.Incarnation, f.authority.OwnerPartner.Incarnation)
 	}
 }
@@ -258,7 +277,7 @@ func (f planFacts) ready(node record.UUID) bool {
 	return slices.ContainsFunc(f.sessions, func(s admin.PlanSession) bool { return s.Ready && s.Node == node.String() })
 }
 
-// pair is A' and B' of the next authority: B, as it has the RAM of the old one, or A if it stays, and the third node
+// pair is A' and B' of the next authority: B, as it has the RAM of the old one, or A if it stays, and the other node that lives
 // (docs/spec/Takeover/03-fr3-promotion-and-admission.md, "Choosing the prospective pair").
 func (f planFacts) pair() ([2]record.Launch, error) {
 	other, ok := f.other()

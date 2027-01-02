@@ -13,6 +13,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/recovery/fence"
+	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/replication/origin"
 	"git.buetow.org/homelabfs/internal/replication/sequencer"
 	"git.buetow.org/homelabfs/internal/storage"
@@ -115,6 +116,8 @@ type RoleConfig struct {
 	// rights makes the rights of this launch under an authority. Nil, the default: no takeover
 	// can stop the roles (ReplicationConfig.Takeover), and no role asks for one.
 	rights func(record.NormalAuthority, record.Hash) ([]*fence.Participant, error)
+	// successors: a takeover can end an authority here, and it rests on what second_disk.go says.
+	successors bool
 	// Resync lets this node take part in a resync that an operator asks for
 	// (CatchUp.RequestResync; Checkpoints E3 and E5, "Policy driver"): A writes the policies, every
 	// replica serves the checkpoint that it has, and a replica that A's policy names fetches and
@@ -228,10 +231,15 @@ type roleState struct {
 
 	// inherited is what the successor of a takeover begins with, nil without one (succession). Set before its install.
 	inherited atomic.Pointer[succession]
+	// restoredBase reads the base of a restored authority beside the authority file, nil if there is none (SuccessorFiles.base). A later
+	// authority asks for it too. Nil: this node takes no such authority. Set before the first install.
+	restoredBase func(record.Hash) (*nextview.View, error)
 	// keptRuns is the authority with transactions of which this node's store of takeovers has what it began from (takesRuns).
 	keptRuns atomic.Pointer[record.Hash]
 	// evidence is that authority too, once the store has its evidence, and the start that this names. keptRuns waits for that start.
 	evidence atomic.Pointer[namedStart]
+	// catchUp is the service of this node, nil without one (second_disk.go).
+	catchUp atomic.Pointer[CatchUp]
 }
 
 // boundOrigin is this node's origin for one installed authority, bound to

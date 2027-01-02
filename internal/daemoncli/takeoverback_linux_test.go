@@ -22,16 +22,27 @@ import (
 // comesBack loses A, lets C take over with B, and starts the guest of A again. It gives the authority of C and what takeover-base wrote.
 func (l *wholeLab) comesBack() (second record.Hash, copied []string) {
 	l.t.Helper()
+	return l.comesBackBeside(0)
+}
+
+// comesBackBeside is comesBack where node away is down too, if it is not A.
+func (l *wholeLab) comesBackBeside(away int) (second record.Hash, copied []string) {
+	l.t.Helper()
 	p := l.p
 	l.stopOne(0)
 	attempt := l.begins(2)
-	l.approves(l.waitsForAPerson(), attempt)
+	if away == 0 {
+		l.approves(l.waitsForAPerson(), attempt)
+	} else {
+		l.approvesEach(attempt)
+	}
 	if c := l.isOver(); c.State != "FINISHED" {
 		l.t.Fatalf("%+v", c)
 	}
 	p.ends()
 	p.await("the first write", func() bool { return l.serves[1].node.Replication().FirstWriteWait() == nil })
 	p.await("the gate of C to open", func() bool { return l.serves[2].etcdGate.keeper.Status().State == etcdgate.Open })
+	p.firstRead(2)
 	p.must(2, createCommand(p.root(2), "of the second authority"))
 	r, _, err := l.give(2, "takeover-base", "--volume", l.configs[2].VolumeID)
 	if err != nil || len(r.Files) != 2 {

@@ -66,7 +66,7 @@ func New(cfg Config) (*Broker, error) {
 		return nil, fmt.Errorf("%w: allowlist: %v", ErrConfig, err)
 	}
 	for _, t := range allow.Targets {
-		if !slices.Contains(codec.EnrolledNames, t.Name) {
+		if !slices.Contains(codec.AllowedNames, t.Name) {
 			return nil, fmt.Errorf("%w: target %q", ErrTarget, t.Name)
 		}
 	}

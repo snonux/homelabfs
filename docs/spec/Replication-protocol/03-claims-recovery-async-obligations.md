@@ -206,12 +206,12 @@ creator. All of these must hold: A has every frame of the gap, as exact bytes fr
 the creator; the last one is the very frame that the creator named; and no place
 has two different frames. Else nothing is written. The frames then go through D5
 like any others, so a creator that comes back with other bytes gets a conflict.
-Checkpoints of the creator count as frames of the gap; A has their bytes from
+Checkpoints of the creator and the releases of its trims count as frames of the gap; A has their bytes from
 PROGRESS. The opening that a takeover or a receiver writes as frame 1 is in no
 message: A builds it, and takes it only if its hash is the one in the creator's
 session manifest. A barrier whose session ended leaves its synced frame in s; the
 creator sends it again before the CANCEL, and A keeps it without completing the
-barrier.
+barrier. Since 2027-01-01 an opening that a receiver writes goes as PROGRESS too, as its session may be older than it.
 
 This rests on one condition: **a creator never reuses a position whose frame it
 has sent**, also not after a failed write. For only the last frame is held

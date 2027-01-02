@@ -485,7 +485,7 @@ repl_idle() {
 	while :; do
 		out=$("${F3[@]}" 'doas -n zrepl status --mode dump' </dev/null 2>&1) || out="zrepl status failed"
 		busy=$(sed -E '/^[[:space:]]*Problem:/d; s/planning-error//g' <<<"$out")
-		if ! grep -Eqi 'replicating|planning|status failed' <<<"$busy"; then
+		if ! grep -Eqi 'replicating|planning|fan-out-filesystems|stepping|status failed' <<<"$busy"; then
 			! grep -q 'planning-error' <<<"$out" ||
 				say "NOTE the replication has NO TARGET (zrepl: planning-error): no transfer runs, so this step does not wait for one. The copies on the other host get old: a person looks at the target"
 			return 0
@@ -842,6 +842,12 @@ EOS
 # exactly: job local_zfs_snapshots, prune of zroot/ROOT/default failing
 # because its snapshots have dependent clones (boot environments). Any other
 # error, in that job too, fails. Prints each reason; the raw dump is kept.
+# repl_done F3 no-target (205): the same, but a person has stated that the other
+# host is out (fence-window.sh, facts --no-target). Then the push job may be
+# missing, or its latest try may have ended before there was a transfer, if the
+# reason it names is that the target does not answer; the pruning on the target
+# may fail for the same reason. Nothing else of that job may: not its snapshots,
+# not the pruning here, not a planning error of another kind.
 REPL_PY='
 import re, sys
 PUSH, LOCAL, DS = "f3_to_f2_freebsd", "local_zfs_snapshots", "zroot/ROOT/default"
@@ -884,14 +890,75 @@ def known_block(lines):
             return None
         del out[status[0]]
     return out
-push = jobs.get(PUSH)
-if push is None:
-    bad.append("job %s missing" % PUSH)
-else:
-    st = [l.split(":", 1)[1].strip() for l in push if re.match(r"^\s+Status:", l)]
+AWAY = re.compile(r"no route to host|host is down|connection refused|network is unreachable|no such host|i/o timeout|operation timed out|connection timed out|context deadline exceeded", re.I)
+NEVER = re.compile(r"^\s+\S+\s+ERROR: replication cursor bookmark does not exist \(one successful replication is required before pruning works\)\s*$")
+BUSY = re.compile(r"replicating|planning|fan-out-filesystems|stepping", re.I)
+def no_target(lines):
+    """What speaks against "the target does not answer, and all else is well"."""
+    parts, cur, out = {}, None, []
+    for l in lines:
+        m = re.match(r"^(Replication|Pruning Sender|Pruning Receiver|Snapshotting):\s*$", l)
+        if m:
+            cur = m.group(1)
+            if cur in parts:
+                out.append("%s: listed twice" % cur)
+            parts[cur] = []
+        elif cur:
+            parts[cur].append(l)
+        elif BAD.search(l):
+            out.append(l.strip())
+    for name in ("Replication", "Pruning Sender", "Pruning Receiver", "Snapshotting"):
+        if name not in parts:
+            out.append("%s: missing" % name)
+    def reason(what, word):
+        """The lines of WHAT without the error that begins with WORD and goes to its end."""
+        ls = parts.get(what, [])
+        at = [k for k, l in enumerate(ls) if re.match(r"^\s+" + word + ":", l)]
+        if len(at) != 1:
+            out.append("%s: %d lines \"%s:\", not one" % (what, len(at), word))
+            return ls
+        if not AWAY.search(" ".join(ls[at[0]:])):
+            out.append("%s: not because the target does not answer: %s" % (what, ls[at[0]].strip()))
+        return ls[:at[0]]
+    rep = reason("Replication", "Problem")
+    st = [l.split(":", 1)[1].strip() for l in rep if re.match(r"^\s+Status:", l)]
+    if st != ["planning-error"]:
+        out.append("Replication: status %s, not planning-error" % (", ".join(st) or "missing"))
+    known = re.compile(r"^\s+(Status: planning-error|Connectivity: .*|Attempt #\d+\. Previous attempts failed with the following statuses:|#\d+: (planning|filesystem)-error \(failed at [^()]*\) \(ran [^()]*\))\s*$")
+    out += ["Replication: " + l.strip() for l in rep if not known.match(l) and re.search(r"err|fail|replicating|planning", l, re.I)]
+    far = parts.get("Pruning Receiver", [])
+    if any(re.match(r"^\s+Status: PlanErr\s*$", l) for l in far):
+        far = [l for l in reason("Pruning Receiver", "Error") if not re.match(r"^\s+Status: PlanErr\s*$", l)]
+    # A dataset made since the target went was never sent, and zrepl does not prune it before.
+    here = parts.get("Pruning Sender", [])
+    rest = [l for l in here if not NEVER.match(l)]
+    if len(rest) != len(here):
+        rest = [l for l in rest if not re.match(r"^\s+Status: ExecErr\s*$", l)]
+    for name, ls in (("Pruning Receiver", far), ("Pruning Sender", rest), ("Snapshotting", parts.get("Snapshotting", []))):
+        out += ["%s: %s" % (name, l.strip()) for l in ls if BAD.search(l)]
+    return out
+def push_bad(lines):
+    st = [l.split(":", 1)[1].strip() for l in lines if re.match(r"^\s+Status:", l)]
+    out = []
     if not st or st[0].lower() != "done":
-        bad.append("%s: replication status %s, not done" % (PUSH, st[0] if st else "missing"))
-    bad += ["%s: %s" % (PUSH, l.strip()) for l in push if re.search(r"err|fail|replicating|planning", l, re.I)]
+        out.append("replication status %s, not done" % (st[0] if st else "missing"))
+    return out + [l.strip() for l in lines if re.search(r"err|fail|replicating|planning", l, re.I)]
+push = jobs.get(PUSH)
+stated = sys.argv[1:] == ["no-target"]
+if push is None and stated and jobs:
+    print("repl: NOTE job %s is not there; a person stated that it has no target" % PUSH)
+    # Under another name it may have a target again, and then the statement is wrong.
+    for job, lines in jobs.items():
+        bad += ["%s: %s, and no job %s is there" % (job, l.strip(), PUSH) for l in lines if re.match(r"^\s*Type: (push|pull)\s*$", l) or BUSY.search(l)]
+elif push is None:
+    bad.append("job %s missing" % PUSH)
+elif stated and push_bad(push):
+    why = no_target(push)
+    bad += ["%s: %s" % (PUSH, l) for l in why]
+    if not why:
+        print("repl: NOTE job %s has no target, as a person stated: nothing is copied, no transfer runs" % PUSH)
+else:
+    bad += ["%s: %s" % (PUSH, l) for l in push_bad(push)]
 for job, lines in jobs.items():
     if job == PUSH:
         continue
@@ -903,7 +970,7 @@ for job, lines in jobs.items():
 for b in bad:
     print("repl: " + b)
 sys.exit(1 if bad else 0)'
-repl_done() { snap_section "$1" zrepl | python3 -c "$REPL_PY"; }
+repl_done() { snap_section "$1" zrepl | python3 -c "$REPL_PY" "${@:2}"; }
 
 # KEEP_PY HOST RUN REPO (B5): the keep section on stdin. Each entry must be
 # a FINISHED earlier run: a run name other than RUN; only the files that

@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -431,7 +432,7 @@ func (r *vmRollback) serves(files map[string]string) {
 	r.x.opened()
 	r.logged(0, labReady)
 	r.logged(2, labReady)
-	for _, dir := range []string{r.a, r.c} {
+	for _, dir := range slices.Compact([]string{r.a, r.c}) { // one, if nobody mounts at A
 		out, err := r.try(3, nil, "timeout 120 cat "+dir+"/k1 2>&1")
 		if err == nil || !strings.Contains(string(out), "Stale file handle") {
 			t.Errorf("an old mount says %q, %v", out, err)
@@ -448,7 +449,7 @@ func (r *vmRollback) serves(files map[string]string) {
 }
 
 // held is where a program of the client says what it reads from a file that it has open since before the rollback.
-func (r *vmRollback) held() string { return strings.TrimSuffix(r.a, "/a") + "/held" }
+func (r *vmRollback) held() string { return filepath.Join(filepath.Dir(r.a), "held") }
 
 // holds starts that program. It reads once the stop file is there, or the mount answers again.
 func (r *vmRollback) holds() {
@@ -595,6 +596,72 @@ func TestLabRollbackThreeVMs(t *testing.T) {
 	x.host("cut", 0)
 	x.finishes(x.begins(""), func() {})
 	r.write(r.c, "k9")
+	r.a = r.c // nobody mounts at A any more
+	r.same()
+}
+
+// moves has the program at node m move the file from to the name to, as transaction number of this authority.
+func (r *vmRollback) moves(m int, number uint64, from, to string) {
+	t := r.t
+	t.Helper()
+	got, err := r.transacts(m, number, r.configs[m].AllOriginPromiseGeneration, from, to)
+	if err != nil || got.State != admin.TransactionCommitted {
+		t.Fatalf("%s to %s at %s: %+v, %v", from, to, r.names[m], got, err)
+	}
+	r.files[to] = r.files[from]
+	delete(r.files, from)
+}
+
+// transacts runs that command for the recovery generation of, or without one.
+func (r *vmRollback) transacts(m int, number uint64, of, from, to string) (admin.Transaction, error) {
+	words := []string{admin.TransactRename, "/" + from, "/" + to}
+	args := " --number " + strconv.FormatUint(number, 10)
+	if of != "" {
+		args += " --generation " + of
+	}
+	out, end := r.try(m, nil, r.program()+"transaction --config "+r.dir+"/config.json --volume "+r.configs[m].VolumeID+args+" "+strings.Join(words, " "))
+	return answerOf(number, words, out, end)
+}
+
+// The same with all_origin_transactions (or3; docs/spec/Transactions/24-a-set-with-transactions.md): the last change before the set is a transaction, so
+// what the set holds is a start and no checkpoint. Another one follows behind the set and is gone with the rollback. The new volume decides its own,
+// also behind a takeover.
+func TestLabRollbackTransactionsThreeVMs(t *testing.T) {
+	r, inSet := newVMRollbackWith(t, func(c *Config) { withTransactionsInstead(0, c) }, func(*vmRollback, int) {}, func(r *vmRollback) { r.moves(0, 1, "a1", "moved") })
+	x := r.x
+	if on, _ := r.e.auth.Runs(); !on {
+		t.Fatal("the volume has no transactions")
+	}
+	r.moves(0, 2, "moved", "behind-the-set")
+	r.same()
+	r.holds()
+	r.stops()
+	origin := r.dir
+	r.fresh(0x61)
+	r.rolls("first", "")
+	r.serves(inSet)
+	r.kept(origin)
+	r.staysShut(r.old[0])
+	r.write(r.a, "k5")
+	// The first command of before the rollback once more, which the set has: it must not touch the new file of that name.
+	r.write(r.c, "a1")
+	if got, err := r.transacts(0, 1, "", "a1", "moved"); err != nil || got.Reason != admin.TransactionRolledBack || got.Generation != r.configs[0].AllOriginPromiseGeneration {
+		t.Fatalf("a command of before the rollback: %+v, %v", got, err)
+	}
+	r.moves(0, 1, "moved", "moved-again")
+	r.write(r.c, "k6")
+	r.same()
+	t.Log("the volume went back to the set, and goes on with transactions")
+
+	x.newGuests()
+	t.Log("A loses its power")
+	r.on(3, nil, "umount -f -l "+r.a)
+	x.gone[0] = true
+	x.host("cut", 0)
+	x.finishes(x.begins(""), func() {})
+	r.write(r.c, "k7")
+	r.moves(1, 2, "moved-again", "behind-the-takeover")
+	r.write(r.c, "k8")
 	r.a = r.c // nobody mounts at A any more
 	r.same()
 }

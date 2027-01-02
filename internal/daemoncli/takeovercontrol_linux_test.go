@@ -48,9 +48,13 @@ func newCommandLab(t *testing.T) *commandLab {
 // gated gives every daemon the etcd gate, but not one that has no certificate of a controller.
 func (l *commandLab) gated() {
 	l.t.Helper()
-	l.set(0, func(c *Config) {
-		c.AllOriginTakeoverEtcdCert, c.AllOriginTakeoverEtcdKey = l.e.pki.identity(l.t, "controller", false)
-	})
+	for m := range l.configs {
+		if m == 0 || m == 3 {
+			l.set(m, func(c *Config) {
+				c.AllOriginTakeoverEtcdCert, c.AllOriginTakeoverEtcdKey = l.e.pki.identity(l.t, "controller", false)
+			})
+		}
+	}
 	for m := range l.configs {
 		l.set(m, func(c *Config) { c.AllOriginEtcdGate = c.AllOriginTakeoverEtcdCert != "" })
 	}
@@ -65,7 +69,7 @@ func (l *commandLab) opens() {
 
 func (l *commandLab) areOpen() {
 	l.t.Helper()
-	for m, c := range l.configs {
+	for m, c := range l.admitted() {
 		if !c.AllOriginEtcdGate {
 			continue
 		}

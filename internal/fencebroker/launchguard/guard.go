@@ -231,6 +231,9 @@ func enrolled(s fencebroker.Reader, name string) (codec.EnrolledTarget, error) {
 	if err != nil {
 		return codec.EnrolledTarget{}, err
 	}
+	if i := slices.IndexFunc(allow.Targets, func(t codec.EnrolledTarget) bool { return !slices.Contains(codec.EnrolledNames, t.Name) }); i >= 0 {
+		return codec.EnrolledTarget{}, fmt.Errorf("%w: the allowlist has %s, which is no guest of this host", ErrTarget, allow.Targets[i].Name)
+	}
 	i := slices.IndexFunc(allow.Targets, func(t codec.EnrolledTarget) bool { return t.Name == name })
 	if i < 0 {
 		return codec.EnrolledTarget{}, fmt.Errorf("%w: %s is not in the allowlist", ErrTarget, name)

@@ -35,7 +35,7 @@ func (n *Node) TakeoverFacts(r TakeoverRoute) func(context.Context, record.UUID)
 		case n.takeover == nil:
 			return takeover.Facts{}, ErrNoTakeover
 		case node == n.lifetime.Identity().Node:
-			return n.ownFacts(ctx)
+			return n.ownFacts(ctx, record.Launch{})
 		}
 		a, hash, ok := n.takeoverAuthority()
 		if !ok {
@@ -86,7 +86,7 @@ func (n *Node) tellFacts(ctx context.Context, asker record.Launch) record.Takeov
 	if a, _, ok := n.takeoverAuthority(); ok && !slices.Contains(a.Admitted, asker.Node) {
 		return record.TakeoverFacts{State: record.FactsRefused, By: by}
 	}
-	f, err := n.ownFacts(ctx)
+	f, err := n.ownFacts(ctx, asker)
 	switch {
 	case errors.Is(err, ErrPlanHangs):
 		return record.TakeoverFacts{State: record.FactsBusy, By: by}
@@ -97,8 +97,9 @@ func (n *Node) tellFacts(ctx context.Context, asker record.Launch) record.Takeov
 }
 
 // ownFacts is one look at this node. It ends with ctx, also beside a disk that hangs. An error says nothing of
-// the node; ErrPlanHangs is another look that still runs.
-func (n *Node) ownFacts(ctx context.Context) (takeover.Facts, error) {
+// the node; ErrPlanHangs is another look that still runs. asker is who wants to know it: the sequencer itself leads only an attempt in which it
+// stays, and then its disk says what a partner would have had in memory.
+func (n *Node) ownFacts(ctx context.Context, asker record.Launch) (takeover.Facts, error) {
 	f := n.planNode(admin.TakeoverPlanRequest{}, PlanOptions{FrontEnd: n.takeover.frontEnd, Whole: true})
 	out := takeover.Facts{By: f.self, Registry: f.registry, Asks: record.AsksLast}
 	if g := n.EtcdGate(); g != nil {
@@ -106,13 +107,14 @@ func (n *Node) ownFacts(ctx context.Context) (takeover.Facts, error) {
 	}
 	var l planLines
 	if f.known {
-		out.Authority = f.authority
+		out.Authority, out.Spare = f.authority, n.spare(f.authority)
 		if f.disk = n.factsDisk(ctx, f.authority, f.hash); f.disk.busy {
 			return takeover.Facts{}, busyLook(f.disk.hangs)
 		}
 		if err := context.Cause(ctx); err != nil {
 			return takeover.Facts{}, err
 		}
+		f.disk.runs.lost = f.disk.runs.lost && asker != f.authority.Sequencer
 		out.Activated = f.disk.activated
 		out.Room = f.disk.hangs == nil && f.disk.room == nil
 		if f.disk.hangs == nil && f.disk.all() {

@@ -52,7 +52,7 @@
 - [docs/design/Core-client-receipts.md](design/Core-client-receipts.md) (M): 9d5 slice 6c6 (off): how a volume gets past 460 mutations: the receipt floor, formats, bounds, cost; the space of files without a name (tg5).
 - [docs/design/Takeover-in-the-daemon.md](design/Takeover-in-the-daemon.md) (M): Design (ad5, partly built, off): a new sequencer after A is lost, in the real daemon: steps, crashes, safety, restarts.
 - [docs/design/Rollback-in-the-daemon.md](design/Rollback-in-the-daemon.md) (M): or3 (built, off): a volume goes back to a snapshot set.
-- [docs/design/Fourth-node.md](design/Fourth-node.md) (S): n15/nr3 (slices 1 and 2 built): a fourth node, and the order in which it is built.
+- [docs/design/Fourth-node.md](design/Fourth-node.md) (M): n15/nr3 (slices 1 to 5 built): a fourth node, and the order in which it is built.
 - [docs/design/Fill-an-older-disk.md](design/Fill-an-older-disk.md) (M): cb5 (built, off): a node back on an older disk, by `disk-fill`.
 - [docs/design/Torn-tail-repair.md](design/Torn-tail-repair.md) (M): 9c5 (built): when half a frame at the journal's end may be cut, by an offline operator command; conditions, proof, steps, tests.
 - [docs/design/Emergency-EW1b-plan.md](design/Emergency-EW1b-plan.md) (M): Plan for EW1b (e65): emergency wiring into the daemon, off by default; commits, rules, crash points, lab E02-E04 needs, open questions.
@@ -63,7 +63,7 @@
 - [docs/spec/Replication-protocol.md](spec/Replication-protocol.md) (S): All-origin normal replication, commitment and visibility. [5 parts](spec/Replication-protocol/), M to L.
 - [docs/spec/Replication-protocol-formation-recovery.md](spec/Replication-protocol-formation-recovery.md) (M): Part: operator recovery of a half-formed W1 formation group (055).
 - [docs/spec/Replication-protocol-W1-config.md](spec/Replication-protocol-W1-config.md) (L): Part of the replication protocol: replication-serve's W1 configuration keys (155), the transition participant (255).
-- [docs/spec/Takeover.md](spec/Takeover.md) (M): Ownership, fencing, takeover and closure recovery (safety spec). [24 parts](spec/Takeover/), S to L.
+- [docs/spec/Takeover.md](spec/Takeover.md) (M): Ownership, fencing, takeover and closure recovery (safety spec). [25 parts](spec/Takeover/), S to L.
 - [docs/spec/Fence-store.md](spec/Fence-store.md) (L): Fence broker store (8b5, lb5): file store, record checks, external tombstone copy, readers, installation check.
 - [docs/spec/Durability.md](spec/Durability.md) (S): Durability and read-freshness contract (safety spec). [6 parts](spec/Durability/), M.
 - [docs/spec/Emergency.md](spec/Emergency.md) (S): Emergency activation, admission and exit protocol. [3 parts](spec/Emergency/), M.
@@ -74,7 +74,7 @@
 - [docs/spec/Static-cluster.md](spec/Static-cluster.md) (M): Static cluster membership and durable node lifetimes.
 - [docs/spec/Preferred-owner.md](spec/Preferred-owner.md) (S): Periodic preferred ownership and cooperative handoff. [2 parts](spec/Preferred-owner/), M.
 - [docs/spec/Preferred-owner-W6-wiring.md](spec/Preferred-owner-W6-wiring.md) (M): W6 placement request counters at frontend admission (off by default) and the remaining handoff slices.
-- [docs/spec/Transactions.md](spec/Transactions.md) (S): Cross-volume transactions. [23 parts](spec/Transactions/), S to M.
+- [docs/spec/Transactions.md](spec/Transactions.md) (S): Cross-volume transactions. [24 parts](spec/Transactions/), S to M.
 - [docs/spec/Volumes.md](spec/Volumes.md) (M): Volumes and replication-group boundaries.
 - [docs/spec/Public-claims.md](spec/Public-claims.md) (M): Ordinary public bindings and the durable claim ledger.
 - [docs/spec/Logical-views.md](spec/Logical-views.md) (S): Bounded committed owner RAM views.

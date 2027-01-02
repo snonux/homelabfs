@@ -59,8 +59,8 @@ const planThere = "make a takeover-plan at that node: it says what helps there. 
 const notInstalledThere = "if the reason is JOIN_RECORD without JOINS_CLOSED, one other node of the authority that runs: then it passes by itself. Else " + planThere
 
 // NeedsJoin is for a node whose present launch gets no right under the authority any more, as an attempt that gave the node up closed it.
-// Nothing else keeps it out of the pair of a cold start: that takes no right from it, and its record is on its own disk.
-const NeedsJoin = "nothing while that attempt runs: the node comes back under the successor. If its sequencer A is gone too, a cold start at the other node, which names that attempt (--cold, --supersede)"
+// Nothing else keeps it out of the pair of the next attempt: that takes no right from it, and its record is on its own disk.
+const NeedsJoin = "nothing while that attempt runs: the node comes back under the successor. If that attempt cannot end any more, as its sequencer A or the other node is gone too, the next takeover-start names it with --supersede, and can have this node in its pair: without A it is a takeover (with --cold if B was started again too), and without the other node it is one at A with --owner-stays"
 
 // NeedsServer: what a node serves with is fixed at its start, and a launch that has rights is not started again for it.
 const NeedsServer = "nothing in this cluster: what a node serves a successor with comes from its keys, which have to be there from its first start on. " + RestartCost
@@ -134,6 +134,9 @@ func Distinct(launches []record.Launch) []record.Launch {
 func (f Facts) Message(ask record.UUID) record.TakeoverFacts {
 	f = f.bounded()
 	m := record.TakeoverFacts{Ask: ask, State: record.FactsTold, By: f.By, Room: f.Room, Gate: f.Gate, Etcd: f.Etcd, Registry: f.Registry, Epoch: f.Epoch, Term: f.Term, Answered: f.Answered, Launches: f.Launches, Work: f.Work, Asks: f.Asks, Activated: f.Activated, Space: f.Space, Starts: f.Starts, Ends: f.Ends}
+	if f.Spare != (record.UUID{}) {
+		m.Spare = &f.Spare
+	}
 	if f.Authority.Cluster != (record.UUID{}) {
 		raw, err := record.EncodeNormalAuthority(f.Authority)
 		if err == nil && len(raw) > record.MaxFactsAuthority {
@@ -172,6 +175,9 @@ func factsOf(m record.TakeoverFacts) (Facts, error) {
 		return Facts{}, fmt.Errorf("that node could not say it: %s", reasonText(m.Detail))
 	}
 	f := Facts{By: m.By, Members: m.Members, Room: m.Room, Gate: m.Gate, Etcd: m.Etcd, Registry: m.Registry, Epoch: m.Epoch, Term: m.Term, Answered: m.Answered, Launches: m.Launches, Work: m.Work, Asks: m.Asks, Activated: m.Activated, Space: m.Space, Starts: m.Starts, Ends: m.Ends}
+	if m.Spare != nil {
+		f.Spare = *m.Spare
+	}
 	if len(m.Authority) > 0 {
 		var err error
 		if f.Authority, err = record.DecodeNormalAuthority(m.Authority); err != nil {

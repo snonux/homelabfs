@@ -280,6 +280,49 @@ func TestDamageInAStartForAnotherNode(t *testing.T) {
 	t.Logf("%d of %d with a sum were other evidence", taken, (len(raw)-sha256.Size)/3)
 }
 
+// Who only asks what the bytes name gets the evidence and the start, and refuses damage at any byte as Take does.
+func TestWhatAStartForAnotherNodeNames(t *testing.T) {
+	all, two := longChain(t), hashOf(t, authority(2))
+	a := newKeeper(t, disk(t, 1, vfs.Lose))
+	keepAll(t, a.starts, all[:3]...)
+	a.keeps(t, from(t, 2, all[2]))
+	raw := a.give(t, 2)
+	evidence, start, err := Handed(t.Context(), raw, two)
+	if err != nil || evidence == nil || evidence.Start != all[2].Digest || start == nil || start.Manifest.Closure != all[2].Checkpoint.Manifest.Closure {
+		t.Fatal(evidence, start, err)
+	}
+	if _, _, err := Handed(t.Context(), raw, hashOf(t, authority(1))); !errors.Is(err, ErrHandover) {
+		t.Fatalf("for another authority: %v", err)
+	}
+	if _, _, err := Handed(t.Context(), append(slices.Clone(raw), 0), two); !errors.Is(err, ErrHandover) {
+		t.Fatalf("more behind the end: %v", err)
+	}
+	for i := range raw {
+		bad := slices.Clone(raw)
+		bad[i] ^= 1 << (i % 8)
+		if _, _, err := Handed(t.Context(), bad, two); err == nil {
+			t.Fatalf("byte %d", i)
+		}
+		if _, _, err := Handed(t.Context(), raw[:i], two); !errors.Is(err, ErrHandover) {
+			t.Fatalf("the first %d bytes: %v", i, err)
+		}
+	}
+	first := newKeeper(t, disk(t, 2, vfs.Lose))
+	keepAll(t, first.starts, all[0])
+	agree(t, first.starts, all[0])
+	of := all[0].Checkpoint.Manifest.Authority
+	var out bytes.Buffer
+	if err := Give(t.Context(), &out, of, first.takeovers, first.starts); err != nil {
+		t.Fatal(err)
+	}
+	if evidence, start, err := Handed(t.Context(), out.Bytes(), of); err != nil || evidence != nil || start == nil {
+		t.Fatal(evidence, start, err)
+	}
+	if _, _, err := Handed(t.Context(), out.Bytes(), two); !errors.Is(err, ErrHandover) {
+		t.Fatalf("a start of another authority: %v", err)
+	}
+}
+
 // What is whole and does not belong together.
 func TestAStartThatIsNotOfItsEvidence(t *testing.T) {
 	all := longChain(t)

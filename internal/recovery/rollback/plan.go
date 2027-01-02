@@ -51,7 +51,8 @@ type PlanInput struct {
 	Served     []record.Hash // authorities with a finished formation whose writes the operator gives up on purpose
 	Supersedes []record.UUID
 	Transition record.UUID // random
-	// Gone is the node with a directory that is lost, or zero, and Replaced the plan that named that directory, which this one supersedes.
+	// Gone is the node with a directory that is lost, or zero, and Replaced the plan that named that directory, which this one supersedes. Without
+	// Replaced it is the disk of a volume that no takeover can open any more (vanished).
 	Gone     record.UUID
 	Replaced Planned
 	Now      time.Time
@@ -145,8 +146,8 @@ func (p *planning) stated() error {
 			if p.epoch, p.ended = max(p.epoch, x.Stream.Epoch), append(p.ended, x.Stream.Generation); x.Last == nil {
 				continue
 			}
-			if x.Last.Kind >= record.TxnSessionKind && x.Last.Kind <= record.TxnCompleteKind { // the last frame is all that is known here; the check of the set refuses the others
-				return fmt.Errorf("%w: node %s has transactions in its journals", fsapi.Unsupported, s.Node)
+			if runs, _ := p.set.Runs(); !runs && x.Last.Kind >= record.TxnSessionKind && x.Last.Kind <= record.TxnCompleteKind { // the last frame is all that is known here; the check of the set refuses the others
+				return fmt.Errorf("%w: node %s has transactions in its journals, and the authority of the set has none", fsapi.Unsupported, s.Node)
 			}
 			p.creators = append(p.creators, x)
 		}
@@ -314,10 +315,14 @@ func (p *planning) authorities() error {
 func (p *planning) covered() error {
 	// C has no launch in etcd. But each rollback that made new directories made one on each node. A takeover made none.
 	least := 1 + len(p.agreed.Supersedes) - len(p.takeovers)
+	p.wrote()
+	if err := p.vanished(); err != nil {
+		return err
+	}
 	for _, n := range p.set.Admitted {
 		have := 0
 		for _, d := range p.agreed.Directories {
-			if d.Node == n {
+			if d.Node == n && !d.Uncounted {
 				have++
 			}
 		}
@@ -332,7 +337,7 @@ func (p *planning) covered() error {
 }
 
 // written wants each journal that somebody has a copy of from the launch that wrote it. A lost disk and one that is gone have none, and a node may
-// have removed those of an authority that ended.
+// have removed those of an authority that ended. A new disk that disk-fill made has only those journals of the lost one that it brought.
 func (p *planning) written() error {
 	for _, x := range p.creators {
 		if !x.Copy || x.Last.Kind == record.NormalLossRecoveryKind { // B and C begin their copy with the record of a rollback, before A has it
@@ -340,11 +345,18 @@ func (p *planning) written() error {
 		}
 		for i, s := range p.Statements {
 			if s.Node != x.Last.Creator.Node || !slices.Contains(s.Launches, x.Last.Creator.Incarnation) || p.isGone(p.wholes[i]) ||
-				slices.ContainsFunc(s.Streams, func(own StatedStream) bool { return !own.Copy && own.Stream == x.Stream }) || p.cleared(s, x.Stream) {
+				slices.ContainsFunc(s.Streams, func(own StatedStream) bool { return !own.Copy && own.Stream == x.Stream }) || p.cleared(s, x.Stream) || s.Filled.Lacks(x.Last.Creator.Incarnation, x.Stream, p.authorityOf) {
 				continue
 			}
 			return fmt.Errorf("%w: node %s wrote journal %s in epoch %d, another node has a copy of it, and the statement of its directory does not have it. Its journals are not whole", fsapi.Stale, s.Node, x.Stream.Journal, x.Stream.Epoch)
 		}
+	}
+	return nil
+}
+
+func (p *planning) authorityOf(h record.Hash) *record.NormalAuthority {
+	if i := slices.Index(p.hashes, h); i >= 0 {
+		return &p.ends[i]
 	}
 	return nil
 }

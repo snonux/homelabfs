@@ -41,19 +41,26 @@ const (
 // coord, which no controller of a takeover runs.
 const TriggerReplace Trigger = 7
 
+// TriggerThird is a lost node that has no role, beside a sequencer and a partner that both live and stay what they are. The sequencer leads the
+// attempt, which runs Steps too (docs/spec/Takeover/25-a-third-node-given-up.md).
+const TriggerThird Trigger = 8
+
+// Stays reports whether the sequencer of the authority that ends goes on in the next one, and leads the attempt itself.
+func (t Trigger) Stays() bool { return t == TriggerReplace || t == TriggerThird }
+
 // Valid reports whether an attempt log can have t.
 func (t Trigger) Valid() bool {
-	return t >= TriggerSequencer && t <= TriggerAdmit || t == TriggerReplace
+	return t >= TriggerSequencer && t <= TriggerAdmit || t.Stays()
 }
 
 // OfTakeover reports whether t runs Steps at the two nodes of a pair, which answer D3 to C2 only for such an attempt.
 func (t Trigger) OfTakeover() bool {
-	return t == TriggerSequencer || t == TriggerCold || t == TriggerReplace
+	return t == TriggerSequencer || t == TriggerCold || t.Stays()
 }
 
-// ofManifest is t in a manifest, which knows no trigger of its own for a partner beside a sequencer that stays.
+// ofManifest is t in a manifest, which knows no trigger of its own for a sequencer that stays. Who is its partner then, the manifest says.
 func (t Trigger) ofManifest() uint8 {
-	if t == TriggerReplace {
+	if t.Stays() {
 		return uint8(TriggerPartner)
 	}
 	return uint8(t)

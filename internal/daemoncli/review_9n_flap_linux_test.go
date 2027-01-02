@@ -30,7 +30,11 @@ func TestReview9nEachChangeOnceOverManyOutages(t *testing.T) {
 	x, s := mountTransactions(t, o)
 	x.create(2, "t")
 	x.create(2, "f0")
-	_ = x.rpc[2].conn.SetDeadline(time.Now().Add(5 * time.Minute))
+	whole, each := 5*time.Minute, 30*time.Second
+	if proofRace { // on a loaded machine one transaction took 35 s and the test over 5 min
+		whole, each = 20*time.Minute, 4*time.Minute
+	}
+	_ = x.rpc[2].conn.SetDeadline(time.Now().Add(whole))
 	none := make([]byte, 6*4)
 	stop, done := make(chan struct{}), make(chan struct{})
 	var rounds atomic.Int64
@@ -104,7 +108,7 @@ func TestReview9nEachChangeOnceOverManyOutages(t *testing.T) {
 		if err := os.Remove(mark); err != nil {
 			t.Fatal(err)
 		}
-		moves(30 * time.Second)
+		moves(each)
 		x.await("the client behind outage "+itoa(n), func() bool {
 			select {
 			case <-done:
@@ -132,6 +136,11 @@ func TestReview9nCComesBackFromFarBehind(t *testing.T) {
 	time.Sleep(time.Second)
 	if err := os.WriteFile(mark, nil, 0o600); err != nil {
 		t.Fatal(err)
+	}
+	if proofRace {
+		// Behind the outage C proves the starts that it missed. One write waited for over 4 minutes for that (2027-01-02), without
+		// the race detector for some seconds.
+		x.patience = 30 * time.Minute
 	}
 	name := "file"
 	for n := range 160 {

@@ -97,7 +97,8 @@ type Node struct {
 // Input is everything one validation binds. Cut and Released are the set's
 // kind 24 records, Acks its kind 25 records. Checkpoint is the HFSNOBJ
 // object of the set's closure checkpoint and CheckpointInputs the facts at
-// capture. Journals holds each restored node's journal target, read only.
+// capture. A set of an authority with transactions has Mixed instead, the start
+// that its pair had at the cut, and of CheckpointInputs only the authority. Journals holds each restored node's journal target, read only.
 // Nodes gives exactly one state per allowlist node; a node without one is
 // refused, never read as stopped.
 type Input struct {
@@ -111,6 +112,7 @@ type Input struct {
 	Acks                  []snapshot.HoldAck
 	Checkpoint            []byte
 	CheckpointInputs      closure.Inputs
+	Mixed                 *record.MixedClosureCheckpoint
 	Coordination          []byte
 	Components            []Component
 	Journals              map[record.UUID]segment.Backend

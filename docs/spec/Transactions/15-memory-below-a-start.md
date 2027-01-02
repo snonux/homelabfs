@@ -53,7 +53,7 @@ Status: 2026-12-30. Items 1 to 6 and 8 are built, off by default ([the key](17-t
      the memory and without a seal. So the seal of B is whole only together with A's or B's own store of starts: a recovery that gets B's seal and neither of them waits, and says that a choice is missing. C's store alone may be behind.
    - *Late messages.* A grants slot K only after it has all of the slots before it, so nobody needs an answer about one of those. B ignores a repeat, and A's origin
      refuses one: a grant that it took again would get a second choice.
-   - *The room at B.* A counts the bytes of the phases that B may hold, up to 64 MiB. B says in its answer below which slot it holds none any more (`OrderStartProven.Below`), and A
+   - *The room at B.* A counts the bytes of the phases that B may hold, up to 64 MiB. B says in its answer below which slot it holds none any more (`OrderStartProven.Below`; with both keys its digest says it, [part 23](23-no-end-of-the-ledger.md)), and A
      takes those off, but never above the last start that both keep. As the next start may wait for just this room, A asks B again, each second, until B has said so. A start is due too when the room is half taken or a transaction found none. Such a transaction gets `UNAVAILABLE`, and `NO_SPACE` as in item 5.
 
 7. **What still grows.** Small entries, as without transactions: the view's ledger of operations and the answers table, one for each slot, and the names of closed sessions. In A's engine

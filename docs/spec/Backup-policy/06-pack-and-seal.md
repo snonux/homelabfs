@@ -52,7 +52,7 @@ not written over: remove them first. `seal` leaves `SET.part` behind when it ref
 
 ## Limits
 
-- A set of one volume, without transactions, as [the rollback](../../design/Rollback-in-the-daemon.md#what-is-refused) has it.
+- A set of one volume, with transactions or without, as [the rollback](../../design/Rollback-in-the-daemon.md#what-is-refused) has it.
 - **Room.** The archives are as large as the files, without the compression of ZFS, and `seal` needs that once more. `pack` does not look at what is free: put `PACKS` on another pool than the daemon's, or it can fill that. Sparse files come back full.
 - `components.json` has the GUIDs of the storage entries, as nothing was received by ZFS. That check of the rollback says nothing here.
 - It does not send `backup-release`: the pins of the set stay until [a DISCARD](07-recovery-bundle.md#let-the-daemon-forget-a-set).

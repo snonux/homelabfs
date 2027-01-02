@@ -118,6 +118,9 @@ func TestReviewT66i2bANodeEndsBesideAsksInstallsAndLooks(t *testing.T) {
 // Without the key there is no door, so the end of a node waits for nothing new, and a lock of the journals
 // that is free is taken as before, also by somebody whose time is over.
 func TestReviewT66i2bWithoutTheKey(t *testing.T) {
+	for end := time.Now().Add(20 * time.Second); inTakeover() != 0 && time.Now().Before(end); { // a goroutine of the test before this one that is just ending
+		time.Sleep(5 * time.Millisecond)
+	}
 	h := newHeldNode(t, nil)
 	n := h.start()
 	if n.takeover != nil {

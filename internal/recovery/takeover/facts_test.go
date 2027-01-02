@@ -136,6 +136,7 @@ func TestFactsAreTheSameBehindTheMessage(t *testing.T) {
 	w := newWorld(t)
 	f := w.nodes[id(nodeC)].facts
 	f.Answered, f.Blocks = []record.UUID{id(8), id(7)}, []Line{{Name: BlockLoss, Reason: "retired", Needs: "see here"}}
+	f.Spare = id(9)
 	m := f.Message(id(70))
 	if _, err := record.EncodeControl(controlOf(m)); err != nil {
 		t.Fatal(err)

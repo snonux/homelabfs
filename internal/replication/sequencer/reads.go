@@ -91,6 +91,9 @@ type ReadConfig struct {
 // not answer for makes a read naming it invalid.
 type PublishedHistory interface {
 	PublishedAt(serial uint64) (record.SelectedRef, bool)
+	// PublishedBelow: of the slots before this one A forgot what it published, and its view is beyond all of them. So a cut that names
+	// one is taken without a look at its certificate: it can ask for nothing that a reply would lack. 0: A keeps all.
+	PublishedBelow() uint64
 }
 
 // ReadServer is A's side of non-owner read routing (Replication-protocol.md,
@@ -221,6 +224,7 @@ func (s *ReadServer) verify(min *record.SelectedRef) error {
 	}
 	published, ok := s.config.History.PublishedAt(min.Slot.Serial)
 	switch {
+	case !ok && min.Slot.Serial < s.config.History.PublishedBelow():
 	case !ok:
 		return reject(fsapi.Invalid, "AtLeast names a serial A never published")
 	case published != *min:

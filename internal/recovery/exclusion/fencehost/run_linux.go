@@ -20,6 +20,9 @@ import (
 // and the answers, and approvals that of the approvals. Beside it no broker of Plan may run. What differs from the command: the way to the guests is
 // this host's own, the key is in memory, and whether the clock is synchronized is not asked.
 func (h *Host) Run(ctx context.Context, out io.Writer, plans, calls, approvals string) error {
+	if h.cfg.Standing {
+		return errStanding
+	}
 	if h.cfg.Read == nil {
 		return errors.New("fencehost: nothing reads the store")
 	}
@@ -50,6 +53,9 @@ func (h *Host) Run(ctx context.Context, out io.Writer, plans, calls, approvals s
 // Grant is one run of "hfs-fence grant" on this host, with the bytes of an approval. Beside it no broker of Plan may run. The next Start of that guest
 // takes the launch that was granted.
 func (h *Host) Grant(ctx context.Context, out io.Writer, approval []byte) error {
+	if h.cfg.Standing {
+		return errStanding
+	}
 	store, second := filepath.Join(h.cfg.Dir, "store"), filepath.Join(h.cfg.Dir, "copy")
 	return grantrun.Run{Out: out, Clock: h.cfg.Clock, Synchronized: func() error { return nil }, Approval: approval, Start: "hfs-fence launch -store STORE -copy COPY", Down: h.down,
 		Read: func() (fencebroker.Reader, error) { return h.cfg.Read(store, second) },

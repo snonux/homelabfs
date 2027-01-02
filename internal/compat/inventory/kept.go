@@ -50,7 +50,7 @@ var keptHeads = map[string]keptHead{
 
 // keptMarks are marks that have the version in their eighth byte, with the lowest and the highest one that this build reads.
 var keptMarks = map[string][2]byte{
-	"HFSKEPT": {1, 1}, "HFSAGRE": {1, 1}, "HFSTAKE": {2, 3}, "HFSSTRT": {1, 1}, "HFSHAND": {1, 1}, "HFSBGIN": {1, 2},
+	"HFSKEPT": {1, 1}, "HFSAGRE": {1, 1}, "HFSTAKE": {2, 4}, "HFSSTRT": {1, 1}, "HFSHAND": {1, 1}, "HFSBGIN": {1, 2},
 	"HFSOPER": {1, 1}, // the operations of a mixed checkpoint
 }
 

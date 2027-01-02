@@ -8,11 +8,19 @@ package daemoncli
 import (
 	"bytes"
 	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/journal/segment"
+	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/vfs"
 )
 
 func endsNames(c *Config) { c.AllOriginNamelessEnd = true }
@@ -97,9 +105,9 @@ func TestTransactionsGiveBackTheRoomOfRemovedFiles(t *testing.T) {
 			t.Errorf("document %d is %v, and the next one %v", i, a, b)
 		}
 	}
-	// A counts the changes since it began, as it has each answer in memory. Of the objects it counts only those that are there.
+	// A counts the answers that it has in memory: of each change since it began, or fewer once all agreed on a start. Of the objects it counts only those that are there.
 	use, _, ok := s.serves[0].node.Replication().Ledger()
-	if !ok || use.IDs < 7*40 || use.Objects > 4 {
+	if !ok || use.IDs == 0 || use.IDs > 7*40+40 || use.Objects > 4 {
 		t.Errorf("after 40 rounds: %+v, %t", use, ok)
 	}
 	s.gone(ended, 1, 2)
@@ -126,11 +134,117 @@ func TestATakeoverKeepsTheRoomOfRemovedFiles(t *testing.T) {
 	if len(ended) != 53 {
 		t.Fatalf("%d documents ended", len(ended))
 	}
-	// B began with the highest of each row, so nothing counts there but what came since.
+	// B began with the highest of each row, so nothing counts there but what came since, and each answer of it stays while the lost node is away.
 	use, _, ok := x.serves[1].node.Replication().Ledger()
 	if !ok || use.IDs < 7*30 || use.IDs > 7*30+40 {
 		t.Errorf("after 30 rounds behind the takeover: %+v, %t", use, ok)
 	}
 	x.gone(ended, 2)
 	x.shows(2, "document", "document 29"+strings.Repeat(" ", 89))
+}
+
+// More changes than A has room for answers go through, as each answer goes once every node has it: the limit is for what nobody has yet
+// (docs/spec/Transactions/23-no-end-of-the-ledger.md, item 5). Then a takeover, and the same once the lost node is back.
+func TestChangesBeyondTheRoomForAnswers(t *testing.T) {
+	const limit = 150
+	l := newTxnLabWith(t, endsNames, func(o *serveOptions) {
+		assemble := o.assemble
+		o.assemble = func(c Config, store *vfs.OS, r *normalnode.ReplicationConfig) {
+			if assemble != nil {
+				assemble(c, store, r)
+			}
+			r.Roles.Limits.Ledger = limit
+		}
+	})
+	x := l.x
+	room := func(m, made int) {
+		t.Helper()
+		use, _, ok := x.serves[m].node.Replication().Ledger()
+		if t.Logf("daemon %d after %d changes: %+v", m, made, use); !ok || use.Limit != limit || use.IDs >= limit {
+			t.Errorf("%+v, %t", use, ok)
+		}
+	}
+	x.saves(1, 15, "document")
+	x.saves(2, 15, "document")
+	room(0, 30*7)
+	second, copied := l.comesBack()
+	x.at = 1
+	x.register()
+	x.saves(2, 12, "document") // the lost node says nothing, so each answer stays
+	if use, _, ok := x.serves[1].node.Replication().Ledger(); !ok || use.IDs < 12*7 {
+		t.Errorf("without the lost node: %+v, %t", use, ok)
+	}
+	for _, name := range copied {
+		l.brings(name)
+	}
+	l.p.startsOnCopy(0)
+	l.p.await("A under the successor", func() bool { return l.follows(second) })
+	x.saves(2, 30, "document")
+	room(1, 42*7)
+	x.shows(2, "document", "document 29"+strings.Repeat(" ", 89))
+}
+
+// More changes than the old end of a volume, with the daemon's own limits and trims, then a takeover and more of them. What the three daemons have
+// in memory and on a disk does not grow with them.
+func TestAVolumeGoesOnBehindItsOldEnd(t *testing.T) {
+	if os.Getenv("HFS_LONG_CHANGES") == "" {
+		t.Skip("HFS_LONG_CHANGES=1 runs it: over an hour, with -timeout 110m")
+	}
+	const changes, looks = ledgerLimit + 1000, 8
+	l := newTxnLabWith(t, endsNames, func(o *serveOptions) { o.trimPause, o.journals = 0, segment.OriginLimits{} })
+	x := l.x
+	var heap [looks]uint64
+	look := func(n int) uint64 {
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		var disk int64
+		_ = filepath.WalkDir(l.configs[1].ControlDir, func(_ string, e fs.DirEntry, err error) error {
+			if err == nil && !e.IsDir() {
+				if info, err := e.Info(); err == nil {
+					disk += info.Size()
+				}
+			}
+			return nil //nolint:nilerr // a trim takes files away meanwhile
+		})
+		use, _, _ := x.serves[x.at].node.Replication().Ledger()
+		t.Logf("after %d changes: heap of the three %d KiB, disk of B %d KiB, %+v", n, m.HeapAlloc>>10, disk>>10, use)
+		return m.HeapAlloc
+	}
+	save := func(m, n int) { // three changes
+		root, tmp := x.root(m), ".tmp"+itoa(m)
+		made := x.fits(m, createCommand(root, tmp)).Attr.Object
+		x.fits(m, fsapi.Command{Operation: fsapi.Write, Object: made, Data: []byte("save " + itoa(n))})
+		if n%50 == 0 {
+			x.replacement = fsapi.Replace
+			if out := x.rename(tmp, "document"); out.State != fsapi.Committed {
+				t.Fatalf("save %d: %+v", n, out)
+			}
+			x.replacement = 0
+			return
+		}
+		x.fits(m, fsapi.Command{Operation: fsapi.RenameOp, Parent: root, Name: tmp, Destination: root, DestinationMount: root.Home, NewName: "document"})
+	}
+	began, at := time.Now(), 0
+	for n := range changes / 3 {
+		if n == at*(changes/3)/looks {
+			heap[at] = look(3 * n)
+			at++
+		}
+		save(1+n%2, n)
+	}
+	t.Logf("%d changes in %v", changes, time.Since(began))
+	if heap[looks-1] > heap[2]+heap[2]/2+8<<20 {
+		t.Errorf("the memory grows: %v", heap)
+	}
+	l.comesBack()
+	x.at = 1
+	x.register()
+	for n := range 20 {
+		save(2, n)
+	}
+	look(60)
+	if got := x.fits(2, fsapi.Command{Operation: fsapi.Lookup, Unreferenced: true, Parent: x.root(2), Name: "document"}); got.Attr.Object == (fsapi.ObjectID{}) {
+		t.Error("no document")
+	}
 }

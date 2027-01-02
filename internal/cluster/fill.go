@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -226,11 +227,62 @@ func FilledUnserved(dir string) (map[string]bool, error) {
 	return out, err
 }
 
+// FilledJournal is a journal under one authority. A launch has the same ID of its journal under each.
+type FilledJournal struct {
+	Authority [32]byte
+	Journal   fsapi.UUID
+}
+
+// FilledLost are the launches whose own disk is gone, as disk-fill made a new one in its place. Each journal of them in brought has frames here: what
+// another disk had of it. Nothing is here of any other one, as a fill brings none of an authority before.
+func FilledLost(dir string) (launches map[fsapi.UUID]bool, brought map[FilledJournal]bool, err error) {
+	launches, brought = map[fsapi.UUID]bool{}, map[FilledJournal]bool{}
+	marks, err := filled(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, m := range marks {
+		if !m.NewDisk {
+			continue
+		}
+		for _, text := range slices.Concat(m.Launches, m.Silent, m.Lost) { // Launches are only those that it still lacked
+			id, err := fsapi.ParseUUID(text)
+			if err != nil {
+				return nil, nil, fmt.Errorf("%s: launch %q: %w", m.name, text, err)
+			}
+			launches[id] = true
+		}
+		for _, j := range m.Journals {
+			id, err := fsapi.ParseUUID(j.Journal)
+			if err != nil {
+				return nil, nil, fmt.Errorf("%s: journal %q: %w", m.name, j.Journal, err)
+			}
+			if j.Ends == 0 {
+				continue
+			}
+			b := FilledJournal{Journal: id}
+			if n, err := hex.Decode(b.Authority[:], []byte(m.Authority[:min(len(m.Authority), 64)])); err != nil || n != len(b.Authority) || len(m.Authority) != 64 {
+				return nil, nil, fmt.Errorf("%s: authority %q", m.name, m.Authority)
+			}
+			brought[b] = true
+		}
+	}
+	return launches, brought, nil
+}
+
 type filledMark struct {
 	name      string
 	Authority string   `json:"authority"`
 	Attempts  []string `json:"attempts"`
 	Unserved  bool     `json:"never_served"`
+	NewDisk   bool     `json:"new_disk"`
+	Launches  []string `json:"launches"`
+	Silent    []string `json:"launches_without_a_frame"`
+	Lost      []string `json:"launches_of_the_lost_disk"`
+	Journals  []struct {
+		Journal string `json:"journal"`
+		Ends    uint64 `json:"ends"`
+	} `json:"journals"`
 }
 
 func filled(dir string) (out []filledMark, err error) {

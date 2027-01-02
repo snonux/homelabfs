@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
 	"git.buetow.org/homelabfs/internal/storage"
 )
 
@@ -62,5 +63,16 @@ func TestReview6f2OnlyBSaysWhatBForgot(t *testing.T) {
 	}
 	if c.heardStart(b, hash, record.OrderStartProven{Below: 5}); s.let != 5 {
 		t.Fatalf("B's word: %d", s.let)
+	}
+	// Where the word is about B's origin too, B's own digest of the start that A asked for says what its roles let go.
+	digest := record.Hash{9}
+	s.answers, s.voices = true, map[record.UUID]*voice{b: {asked: keepstore.KeptStart{Serial: 20, Digest: digest}}}
+	for _, p := range []record.OrderStartProven{{Serial: 20, Digest: record.Hash{8}, Below: 6}, {Serial: 20, Digest: digest}, {Serial: 19, Digest: digest, Below: 6}} {
+		if c.heardStart(b, hash, p); s.let > 6 {
+			t.Fatalf("%+v frees the room below %d", p, s.let)
+		}
+	}
+	if c.heardStart(b, hash, record.OrderStartProven{Serial: 20, Digest: digest, Below: 7}); s.let != 20 || s.belowOf(b, s.voices[b]) != 7 {
+		t.Fatalf("B keeps start 20 and awaits slot 7: %d, %d", s.let, s.belowOf(b, s.voices[b]))
 	}
 }
