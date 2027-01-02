@@ -431,8 +431,14 @@ func startCommand(r admin.TakeoverRequest) (cmd takeover.Command, err error) {
 	}
 	copy(cmd.Authority[:], raw)
 	cmd.OnB, cmd.Cold, cmd.StopsRecorded, cmd.OwnerStays = r.OnB, r.Cold, r.Recorded, r.OwnerStays
-	if r.Admit != "" {
-		if cmd.Admit, err = fsapi.ParseUUID(r.Admit); err != nil {
+	for _, x := range []struct {
+		from string
+		to   *record.UUID
+	}{{r.Admit, &cmd.Admit}, {r.CopyTo, &cmd.CopyTo}} {
+		if x.from == "" {
+			continue
+		}
+		if *x.to, err = fsapi.ParseUUID(x.from); err != nil {
 			return cmd, err
 		}
 	}

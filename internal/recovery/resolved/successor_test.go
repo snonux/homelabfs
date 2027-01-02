@@ -111,7 +111,7 @@ func TestSuccessorTakesANodeIn(t *testing.T) {
 	old, p, pair := closed(t)
 	fences := []record.Hash{{6}}
 	for _, n := range []record.UUID{id(4), {6: 0x40, 8: 0x80}} { // behind the others, and before them
-		next, err := SuccessorWith(n, old, p, id(27), pair, fences)
+		next, err := SuccessorWith(Change{Admit: n}, old, p, id(27), pair, fences)
 		if err != nil || len(next.Admitted) != 4 || !slices.Contains(next.Admitted, n) || !slices.Equal(next.Volumes[0].Replicas, old.Admitted) || len(old.Admitted) != 3 {
 			t.Fatalf("%+v, %v", next, err)
 		}
@@ -142,7 +142,7 @@ func TestSuccessorTakesANodeIn(t *testing.T) {
 		if without, err := Successor(old, p, id(27), pair, fences); err != nil || CheckSuccessor(old, without, p, pair, n) != nil {
 			t.Errorf("a takeover that takes nobody in, beside a prepared place: %v", err)
 		}
-		if _, err := SuccessorWith(id(8), next, p, id(28), pair, fences); !errors.Is(err, ErrSuccessor) {
+		if _, err := SuccessorWith(Change{Admit: id(8)}, next, p, id(28), pair, fences); !errors.Is(err, ErrSuccessor) {
 			t.Errorf("a fifth node: %v", err)
 		}
 	}
@@ -153,6 +153,86 @@ func TestSuccessorTakesANodeIn(t *testing.T) {
 		n record.UUID
 	}{"one that is in": {old, id(3)}, "no node": {old, record.UUID{}}, "with transactions": {runs, id(4)}} {
 		if MayAdmit(x.a, x.n) == nil {
+			t.Error(name)
+		}
+	}
+}
+
+// The node that the takeover gives up stays admitted, and its copy goes to the fourth one or to one that is taken in by the same change. A node
+// checks by the two authorities alone that this is all.
+func TestSuccessorMovesACopy(t *testing.T) {
+	old, p, pair := closed(t)
+	fences := []record.Hash{{1}}
+	d := id(4)
+	four := old
+	four.Admitted = append(slices.Clone(old.Admitted), d)
+	p.PredecessorAuthority, _ = record.NormalAuthorityHash(four)
+	lost := slices.DeleteFunc(slices.Clone(old.Admitted), func(n record.UUID) bool { return n == pair[0].Node || n == pair[1].Node })[0]
+	want := sorted([]record.UUID{pair[0].Node, pair[1].Node, d})
+	before := slices.Clone(four.Volumes[0].Replicas)
+	next, err := SuccessorWith(Change{CopyTo: d}, four, p, id(27), pair, fences)
+	if err != nil || !slices.Equal(next.Volumes[0].Replicas, want) || !slices.Equal(next.Admitted, four.Admitted) || !slices.Equal(four.Volumes[0].Replicas, before) {
+		t.Fatalf("%+v, %v", next, err)
+	}
+	if ch, err := ChangeOf(four, next); err != nil || ch != (Change{CopyTo: d}) {
+		t.Errorf("%+v, %v", ch, err)
+	}
+	if err := CheckSuccessor(four, next, p, pair, record.UUID{}); err != nil {
+		t.Error(err)
+	}
+	for name, edit := range map[string]func(*record.NormalAuthority){
+		"no copy less": func(a *record.NormalAuthority) { a.Volumes[0].Replicas = sorted(append(slices.Clone(before), d)) },
+		"a copy less": func(a *record.NormalAuthority) {
+			a.Volumes[0].Replicas = sorted([]record.UUID{pair[0].Node, pair[1].Node})
+		},
+		"B keeps none": func(a *record.NormalAuthority) { a.Volumes[0].Replicas = sorted([]record.UUID{pair[0].Node, lost, d}) },
+		"a copy at nobody": func(a *record.NormalAuthority) {
+			a.Volumes[0].Replicas = sorted([]record.UUID{pair[0].Node, pair[1].Node, id(9)})
+		},
+		"two are new": func(a *record.NormalAuthority) { a.Volumes[0].Replicas = sorted([]record.UUID{pair[0].Node, id(9), d}) },
+		"the lost one is put out": func(a *record.NormalAuthority) {
+			a.Admitted = slices.DeleteFunc(a.Admitted, func(n record.UUID) bool { return n == lost })
+		},
+		"the order is another one ": func(a *record.NormalAuthority) { slices.Reverse(a.Volumes[0].Replicas) },
+	} {
+		bad := next
+		bad.Admitted, bad.Volumes = slices.Clone(next.Admitted), slices.Clone(next.Volumes)
+		bad.Volumes[0].Replicas = slices.Clone(next.Volumes[0].Replicas)
+		if edit(&bad); !errors.Is(CheckSuccessor(four, bad, p, pair, record.UUID{}), ErrSuccessor) {
+			t.Errorf("%s: it is taken", name)
+		}
+	}
+
+	p.PredecessorAuthority, _ = record.NormalAuthorityHash(old)
+	both, err := SuccessorWith(Change{Admit: d, CopyTo: d}, old, p, id(27), pair, fences)
+	if err != nil || !slices.Equal(both.Volumes[0].Replicas, want) || len(both.Admitted) != 4 || !slices.Contains(both.Admitted, lost) {
+		t.Fatalf("%+v, %v", both, err)
+	}
+	if err := CheckSuccessor(old, both, p, pair, d); err != nil {
+		t.Error(err)
+	}
+	if err := CheckSuccessor(old, both, p, pair, record.UUID{}); !errors.Is(err, ErrSuccessor) {
+		t.Errorf("at a node that has no place for it: %v", err)
+	}
+
+	runs := four
+	runs.ManifestSHA256 = record.RunsManifest()
+	two := four
+	two.Volumes = append(slices.Clone(four.Volumes), four.Volumes[0])
+	for name, x := range map[string]struct {
+		a  record.NormalAuthority
+		ch Change
+	}{
+		"it has one":                 {four, Change{CopyTo: pair[0].Node}},
+		"the lost one has one":       {four, Change{CopyTo: lost}},
+		"it is not in":               {old, Change{CopyTo: d}},
+		"another one is taken in":    {old, Change{Admit: id(5), CopyTo: d}},
+		"no node":                    {four, Change{}},
+		"with transactions":          {runs, Change{CopyTo: d}},
+		"two volumes":                {two, Change{CopyTo: d}},
+		"one taken in that has none": {four, Change{Admit: id(5), CopyTo: id(6)}},
+	} {
+		if MayCopyTo(x.a, x.ch) == nil {
 			t.Error(name)
 		}
 	}

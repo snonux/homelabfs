@@ -164,7 +164,7 @@ func (l *lines) policy(p coord.Policy, a record.NormalAuthority, registry uint64
 		for _, m := range w.Members {
 			members = append(members, m.Node)
 		}
-		set = set && sameNodes(members, v.Replicas)
+		set = set && (sameNodes(members, v.Replicas) || copyMoved(admitted, members, a, v))
 	}
 	if !set {
 		l.add(BlockSet, "none: the first version does not change the set of nodes", "the nodes of the policy are not those of the authority")
@@ -184,6 +184,14 @@ func admittedBy(p coord.Policy) (admitted []record.UUID) {
 // (docs/design/Fourth-node.md, slice 5).
 func hasSpare(policy, authority []record.UUID) bool {
 	return len(authority) == 3 && len(policy) == 4 && !slices.ContainsFunc(authority, func(n record.UUID) bool { return !slices.Contains(policy, n) })
+}
+
+// copyMoved: a takeover gave the copy of one node to the fourth one (Command.CopyTo). The policy names the nodes of the first authority, and nothing changes
+// it. What holds then is that all of them are admitted in both.
+func copyMoved(policy, members []record.UUID, a record.NormalAuthority, v record.NormalVolume) bool {
+	known := func(n record.UUID) bool { return slices.Contains(policy, n) && slices.Contains(a.Admitted, n) }
+	return record.TakenOver(a) && len(a.Admitted) == 4 && len(members) == len(v.Replicas) &&
+		!slices.ContainsFunc(slices.Concat(members, v.Replicas), func(n record.UUID) bool { return !known(n) })
 }
 
 func sameNodes(a, b []record.UUID) bool {

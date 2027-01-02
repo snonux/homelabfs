@@ -127,6 +127,24 @@ func labWaitsFor(c Config) (labState, error) {
 	return labAgain, nil
 }
 
+// seesCopies corrects what labWaitsFor said of a node behind a takeover. It read the file of the first authority, and since then the copy of one node can
+// have moved to the fourth one (docs/design/Fourth-node.md, slice 6).
+func (l *labNFS) seesCopies(client *normalnode.Client, log *slog.Logger) {
+	if l.waits != labBehind && l.waits != labDBehind {
+		return
+	}
+	none, known := client.KeepsNoCopy()
+	now := labBehind
+	if none {
+		now = labDBehind
+	}
+	if !known || now == l.waits || !l.facts.state.CompareAndSwap(int32(l.waits), int32(now)) {
+		return
+	}
+	l.waits = now
+	l.saysWhy(log)
+}
+
 const (
 	labStopFirst = "First have the broker record the stop of each guest that was down. If only this daemon ended, end it cleanly once more, and then stop its guest too. "
 	// labNoWrite is for a stop between the authority and the first time that the export of C opened, which makes the root. This node

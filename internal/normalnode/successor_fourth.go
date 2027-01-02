@@ -105,6 +105,12 @@ func (c *Client) NoRight() error {
 	return nil
 }
 
+// KeepsNoCopy says whether this node keeps no copy by the authority that is installed here, and false for known if there is none yet.
+func (c *Client) KeepsNoCopy() (none, known bool) {
+	a, _, _, ok := c.repl.installedAt()
+	return ok && slices.Contains(survey.NoCopy(a), c.repl.local.Node), ok
+}
+
 // claimLocked notes at A that l, the first launch of a node without a copy that says so, has a right again. Such a launch says that it looked at its
 // disk (EarlierDataChecked), and one without a right never does. It holds as long as the authority is installed here. A has no second launch under
 // it, so nobody forgets it.

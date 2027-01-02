@@ -17,9 +17,13 @@ import (
 // NeedsTakeover is the way on where A cannot stay.
 const NeedsTakeover = "a takeover without --owner-stays, at node C, with the node of A as the lost one. It needs the node of B up with its disk"
 
-// Third is the node of a without a role, false if there is not exactly one.
+// Third is the node of a that keeps a copy and has no role, false if there is not exactly one. A fourth node without a copy is none: each attempt
+// gives that one up.
 func Third(a record.NormalAuthority) (record.UUID, bool) {
-	rest := slices.DeleteFunc(slices.Clone(a.Admitted), func(n record.UUID) bool { return n == a.Sequencer.Node || n == a.OwnerPartner.Node })
+	if len(a.Volumes) != 1 {
+		return record.UUID{}, false
+	}
+	rest := slices.DeleteFunc(slices.Clone(a.Volumes[0].Replicas), func(n record.UUID) bool { return n == a.Sequencer.Node || n == a.OwnerPartner.Node })
 	if len(rest) != 1 {
 		return record.UUID{}, false
 	}
@@ -31,7 +35,7 @@ func (l *lines) ownerStays(cmd Command, a record.NormalAuthority, self record.La
 	switch third, ok := Third(a); {
 	case cmd.LostNode == a.OwnerPartner.Node || ok && cmd.LostNode == third:
 	case !ok:
-		l.add(BlockLostNotB, "make a plan, and name exactly what is to end", "node %s is named, and the owner is to stay: with %d nodes admitted that gives up its partner B alone, %s", cmd.LostNode, len(a.Admitted), a.OwnerPartner.Node)
+		l.add(BlockLostNotB, "make a plan, and name exactly what is to end", "node %s is named, and the owner is to stay: with %d volumes, or other than three copies, that gives up its partner B alone, %s", cmd.LostNode, len(a.Volumes), a.OwnerPartner.Node)
 	default:
 		l.add(BlockLostNotB, "make a plan, and name exactly what is to end", "node %s is named, and the owner is to stay: that gives up its partner B, %s, or the third node, %s", cmd.LostNode, a.OwnerPartner.Node, third)
 	}
