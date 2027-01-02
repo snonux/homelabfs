@@ -69,7 +69,7 @@ Then in this order. The minutes are those of an emulated machine; with KVM nobod
 | 3 | `tools/cloud/mixed-versions.sh` | any | 22 min | exit 0, the parts `etcd` and `upgrade` `HELD` |
 | 4 | `tools/cloud/security-suite.sh` | any | 100 min | exit 0, each of the 10 parts `HELD`. A line `FINDING` is no fault |
 | 5 | `for v in n0 n1 n2 r0; do tools/cloud/vm.sh stop $v; done` | | 2 min | `NAME is off` four times |
-| 6 | `tools/cloud/takeover.sh` | **n0 to n2 off** | 19 tests, about 20 min each | last line `PASS, log FILE`, exit 0 |
+| 6 | `tools/cloud/takeover.sh` | **n0 to n2 off** | 21 tests, about 20 min each | last line `PASS, log FILE`, exit 0 |
 | 6b | `tools/cloud/canary.sh` | **n0 to n3 off** | 2 tests, 28 and 23 min, emulated | last line `PASS, log FILE`, exit 0 |
 | 7 | `tools/cloud/transactions.sh` | **n0 to n2 off** | 50 min (47 measured, emulated) | last line `PASS, log FILE`, exit 0 |
 | 8 | `tools/cloud/rows.sh $ROWS` (below) | **all four off** | 8 hours | last line `PASS, log FILE`, exit 0 |
@@ -194,10 +194,11 @@ CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go test -c -trimpath -o "$B/rows/daemon-
 
 - **Step 3**: the same `plan` with `--rows "$B/rows"` at its end. `facts` then wants 20 GiB free on f3 instead of 8.
 - **Steps 6 and 7**: name the parts, for example `$N window --run $R --parts row-etcd-and-links,row-slow-replica --apply`. They need no part `etcd`, and can stand beside those of window 1.
-  A part takes MINUTES, and is ended after 45 minutes. **No new part starts later than 75 minutes after Rocky's stop. With the last part, the clean-up and the stops Rocky can be down for two and a half hours.** Take two or three parts for one window.
+  In the emulated VMs the slow copy took 10 minutes, etcd and links 11, the full disk 20, the broken disk 23 and the slow pair 28; a part is ended after 45 minutes. **No new part starts later than 75 minutes after Rocky's stop. With the last part, the clean-up and the stops Rocky can be down for two and a half hours.** Take two or three parts for one window.
   Each part looks first for 20 GiB on f3, as its three files of up to 4 GiB stay until the review.
 - **The workstation is part of the test**: the etcd runs in it, and the guests reach it through ssh. If its network goes, the part fails, and that says nothing about HomelabFS.
-- The good end of a part: `PART row-full-disk HELD (a part of D01, not the row)`. The whole test is in `parts/NAME/test.log`, the daemons' logs in `parts/NAME/nodeN`. On a failure begin with the first line `rows...go:LINE:`.
+- The good end of a part: `PART row-full-disk HELD (a part of D01, not the row)`. The whole test is in `parts/NAME/test.log`, the daemons' logs in `parts/NAME/nodeN`. On a failure begin with the last line `..._test.go:LINE:` before the first `daemon N on hfs-testN`.
+  `Invalid argument` for one file, behind a broken disk that came back, was seen once in the VMs, and the file was whole on the disk. Before anybody calls it a loss, read it from the kept image (`rows/PART.img`, imported read-only) and compare it with the other guests' copies.
 - **Step 9**: `$N judge` without a part reads only window 1. Read `verdict.txt`, or `hfs-native judge -part row-full-disk EVIDENCE` with the program from step 2.
 
 **A pool that does not go.** A guest that still has the pool of a part may never shut down. So the driver repeats its clean-up in each guest for up to 10 minutes, and then stops with
@@ -226,6 +227,7 @@ There is one way back for all: `$N finish --run $R --apply`. The window calls it
 | `STOP: a guest is not down` | A guest ran before the window's own start | Find out whose it is. `finish --apply` |
 | `STOP: not every guest gives ssh after 180 s`, `STOP: guest N: ...` | A guest does not boot, or its setup failed | `finish` runs by itself; the guest's disk stays for the review |
 | `STOP: guest N may still have the pool hfsrow ...` | The disk of a part `row-*` still hangs in that guest | "A pool that does not go", above |
+| `STOP: replication busy for 600 s`, before Rocky's start | zrepl sends just now: the target came back. No VM starts beside a transfer | `finish --apply` again once it is over |
 | `STOP: LIMIT s since Rocky stopped; no new part` | The time is up (4500 s) | Nothing: the rest is `NOT RUN`. Do not raise the limit for a second try without a reason that you write down |
 | `STOP: a guest is not proven down. Rocky stays as it is; nothing is forced ...` | Two rounds of ACPI and `shutdown` did not help | **Tell Paul.** Rocky stays down until then. Then `finish --apply` |
 | `STOP: Rocky is down and was not started ...` | A reason is above it: memory, a guest, `vm list says "Locked"` | Clear that one reason, then `finish --apply`. Remove no lock file by hand before you know that no process has the VM |

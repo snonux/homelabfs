@@ -66,8 +66,10 @@ const ReportLast = ReportServe
 // leave the attempt waiting for an end that the node knows.
 // The fourteenth one is that it recovers transactions without the partner of an authority whose sequencer stayed, and reads the evidence of
 // it (the third version of what origintxn/keepstore writes): a build before that refuses its L1, with the volume closed.
+// The fifteenth one is that it takes the asks of an attempt in which both the sequencer and the partner stay and the third node is given up
+// (trigger 8 of StepAsk), and reads the evidence of it (the fourth version of what origintxn/keepstore writes).
 // Whoever changes what an ask means, or adds a record that a survey has to read, raises it.
-const AsksLast = ReportLast + 14
+const AsksLast = ReportLast + 15
 
 // ReportAsk is kind 54, controller to node. Ask is as in StepAsk. Promise is the SHA-256 of the promise that the node
 // gave the attempt, and its predecessor is the authority of the header. Digest and Total are of the whole of which Bytes

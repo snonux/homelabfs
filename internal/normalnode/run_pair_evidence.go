@@ -14,8 +14,8 @@ import (
 )
 
 // What a successor with transactions begins from, as each node of a takeover makes it from its own disk (r15 slice 7b;
-// docs/spec/Transactions/16-the-takeover-of-a-daemon.md, items 4 to 6). Either the disk of A is not among it, or A stays and that of B is not
-// (docs/spec/Takeover/23-a-new-partner.md, "With transactions").
+// docs/spec/Transactions/16-the-takeover-of-a-daemon.md, items 4 to 6). Either the disk of A is not among it, or A stays and that of B or of the third
+// node is not (docs/spec/Takeover/23-a-new-partner.md, "With transactions", and 25-a-third-node-given-up.md).
 
 // errNoKept: the evidence stands on what B kept in memory, and no other word about A's own work is taken in its place.
 var errNoKept = fmt.Errorf("WAITING(own-writes): the journals of the two nodes do not have the whole set of what B kept in memory of A's own work: %w", fsapi.Unavailable)
@@ -57,9 +57,10 @@ func pairEvidence(old, next record.NormalAuthority, b survey.Both, before *origi
 			return none, err
 		}
 	}
-	copied, lostB := origintxn.Equivalent{Authority: hash}, b.Basis.GaveUpPartner(old)
-	if lostB {
-		copied.Holder, copied.Missing, copied.Frames = old.Sequencer, old.OwnerPartner.Node, copiesOf(old, old.OwnerPartner.Node, journals)
+	copied := origintxn.Equivalent{Authority: hash}
+	lost, beside := b.Basis.GaveUpBeside(old)
+	if beside {
+		copied.Holder, copied.Missing, copied.Frames = old.Sequencer, lost, copiesOf(old, lost, journals)
 	} else {
 		kept, whole, err := survey.OwnWork(old, journals)
 		switch {
@@ -97,10 +98,13 @@ func pairEvidence(old, next record.NormalAuthority, b survey.Both, before *origi
 			out.Gone = append(out.Gone, l)
 		}
 	}
-	if lostB {
-		out.LostPartners = append(slices.Clone(out.LostPartners), hash)
-	} else {
+	switch {
+	case !beside:
 		out.Lost = append(slices.Clone(out.Lost), hash)
+	case lost == old.OwnerPartner.Node:
+		out.LostPartners = append(slices.Clone(out.LostPartners), hash)
+	default:
+		out.LostThirds = append(slices.Clone(out.LostThirds), hash)
 	}
 	return out, out.Check()
 }

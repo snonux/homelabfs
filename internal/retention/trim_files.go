@@ -358,6 +358,9 @@ func (t *trim) appendRelease(ctx context.Context, n uint64, sg StreamGrant, want
 		res.Changed = !errors.Is(err, segment.ErrNotPublished) && !errors.Is(err, segment.ErrLimit)
 		return releaseFrame{}, err
 	}
+	if t.cfg.Wrote != nil {
+		t.cfg.Wrote(want.ref, b)
+	}
 	return want, nil
 }
 

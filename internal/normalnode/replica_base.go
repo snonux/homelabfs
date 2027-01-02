@@ -26,15 +26,15 @@ const stopLook = 20 * time.Millisecond
 // fromBase holds them against that.
 func (r *viewRun) provenBase(ctx context.Context) (*succession, error) {
 	had := r.c.repl.roles.succeeds(r.hash)
-	if had == nil || r.c.takeover == nil || r.c.takeover.successors == nil {
+	if had.base() == nil || r.c.takeover == nil || r.c.takeover.successors == nil {
 		return nil, fmt.Errorf("%w: a takeover made this authority: %w (the command takeover-base gives it)", errViewStart, ErrNoBase)
 	}
 	view, err := r.c.takeover.successors.lookAtBase(ctx, r.hash)
 	if err != nil {
 		return nil, err
 	}
-	if view.Digest() != had.view.Digest() {
-		return nil, fmt.Errorf("%w: it is %x now, and this node took %x", ErrBaseFile, view.Digest(), had.view.Digest())
+	if view.Digest() != had.base().Digest() {
+		return nil, fmt.Errorf("%w: it is %x now, and this node took %x", ErrBaseFile, view.Digest(), had.base().Digest())
 	}
 	return &succession{hash: r.hash, view: view, limits: had.limits}, nil
 }

@@ -330,7 +330,7 @@ func (c *closure) isEvidence(ref record.NormalRef) bool {
 		return err != nil || !ok || slices.Contains(q.Fragment, ref)
 	}
 	cut, published := c.published.PublishedAt(slot.Serial) // a claim that the view retired
-	return published && cut.Slot == slot
+	return published && cut.Slot == slot || c.published.over(slot)
 }
 
 // accept runs one memory-recipient step and the Machine step that follows it
@@ -388,6 +388,9 @@ func (c *closure) durable(ctx context.Context, header record.ControlHeader, d re
 			return err
 		} else if a != nil {
 			return c.answerAgain(ctx, from, a)
+		}
+		if c.published.has(d.Last) {
+			return nil
 		}
 	}
 	waits, err := c.early.park(header, d, func(ref record.NormalRef) bool { _, ok := c.frames.Frame(ref); return ok })

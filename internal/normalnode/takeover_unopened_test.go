@@ -318,7 +318,7 @@ func TestALookThatHangsHoldsUpNobody(t *testing.T) {
 	u.n.takeover.looks.grace = 20 * time.Millisecond
 	ctx, end := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer end()
-	if f, err := u.n.ownFacts(ctx); err != nil || ctx.Err() != nil || !slices.Equal(factNames(f), []string{takeover.BlockCannotServe, BlockDiskHangs, BlockRetirement}) {
+	if f, err := u.n.ownFacts(ctx, record.Launch{}); err != nil || ctx.Err() != nil || !slices.Equal(factNames(f), []string{takeover.BlockCannotServe, BlockDiskHangs, BlockRetirement}) {
 		t.Fatalf("%+v %v", f, err)
 	}
 	close(free)

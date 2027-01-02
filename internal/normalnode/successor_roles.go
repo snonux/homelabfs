@@ -29,6 +29,9 @@ type succession struct {
 	before []record.Hash // every authority that this one came of, as the kept activation of this node names them
 
 	restored bool // it came of a rollback, and not of a takeover
+	// rolled is what the authority of a rollback with transactions begins with. It has no view then: its roles begin from these files as those of
+	// a first authority do from an empty volume (roleState.restoredFiles).
+	rolled *nextview.View
 }
 
 // succeeds is what the authority hash begins with, or nil.
@@ -55,7 +58,8 @@ func (k *succession) replaces(old record.Hash) bool {
 // without says that nobody waits for a word of node.
 func (k *succession) without(node record.UUID) bool { return k != nil && slices.Contains(k.gone, node) }
 
-// gaveUp says whether the takeover that brought the installed authority gave node up. It may be back, but it only keeps copies.
+// gaveUp says whether the takeover that brought the installed authority gave node up. It may be back, but it only keeps
+// copies, or has none and serves (claimLocked).
 func (r *Replication) gaveUp(node record.UUID) bool {
 	hash, ok := r.installedHash()
 	return ok && r.roles.succeeds(hash).without(node)
@@ -90,6 +94,17 @@ func (k *succession) opens(ctx context.Context, c logicalview.Config) (*logicalv
 	c.Baseline = nil
 	digest := k.view.Digest()
 	return k.view.Succeed(ctx, c, digest[:])
+}
+
+// base is what a rollback or a takeover of ordinary writes left, or nil.
+func (k *succession) base() *nextview.View {
+	switch {
+	case k == nil:
+		return nil
+	case k.rolled != nil:
+		return k.rolled
+	}
+	return k.view
 }
 
 // trust is inner, which also takes exactly what this node made of its own disk. The daemon's inner takes no recovered view.
@@ -173,13 +188,20 @@ func (n *Node) EarlierAnswer(ctx context.Context, operation record.UUID) (nextvi
 var errBeforeRollback = errors.New("normalnode: the snapshot set of the rollback has no answer for this ID; what became of it is not known here")
 
 func (r *Replication) earlierAnswer(ctx context.Context, operation record.UUID) (nextview.Answer, bool, error) {
-	hash, ok := r.installedHash()
+	of, hash, ok := r.installed()
 	k := r.roles.succeeds(hash)
 	if !ok || k == nil {
 		return nextview.Answer{}, false, fmt.Errorf("%w: no authority that came of a takeover", ErrNotReady)
 	}
 	if k.view == nil {
-		return k.runs.answer(operation)
+		if k.rolled != nil {
+			return nextview.Answer{}, false, errBeforeRollback
+		}
+		a, ok, err := k.runs.answer(operation)
+		if err == nil && !ok && wentBack(of) {
+			err = errBeforeRollback
+		}
+		return a, ok, err
 	}
 	a, ok, err := k.view.Answer(ctx, operation)
 	if err == nil && !ok && (k.restored || k.view.RolledBack()) {

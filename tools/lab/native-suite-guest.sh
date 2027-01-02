@@ -42,7 +42,7 @@ ROWS=4  # GiB more for each part row-*: the size of its pool, in a sparse file t
 ROW=hfsrow
 UNIT=77 # of the memory disk under that pool
 RULES='7641 7642' # of ipfw, in internal/daemoncli/rows_vms_linux_test.go
-BAD=0
+BAD=0 CALL=0
 
 refuse() {
 	echo "REFUSED $*" >&2
@@ -159,20 +159,23 @@ ours() { mdconfig -l -v -u "$UNIT" 2>/dev/null | grep -qF "$ROOT/rows/"; }
 # bounded SECONDS COMMAND: give up on it then, even if it hangs in the kernel, where no
 # signal ends it and timeout(1) would wait with it.
 bounded() {
-	max=$1
+	max=$1 CALL=$((CALL + 1))
 	shift
-	rm -f "$ROOT/rows/status"
+	at_end=$ROOT/rows/status.$$.$CALL # of its own: one that was given up may still end
 	{
 		status=0
 		"$@" || status=$?
-		echo "$status" >"$ROOT/rows/status"
-	} >"$ROOT/rows/said" 2>&1 &
-	within "$max" test -s "$ROOT/rows/status" || {
+		echo "$status" >"$at_end"
+	} >"$at_end.said" 2>&1 &
+	within "$max" test -s "$at_end" || {
+		kill -KILL "$!" 2>/dev/null || true # no further try of a loop in it
 		echo "no end within $max s: $*"
 		return 1
 	}
-	cat "$ROOT/rows/said"
-	return "$(cat "$ROOT/rows/status")"
+	cat "$at_end.said"
+	status=$(cat "$at_end")
+	rm -f "$at_end" "$at_end.said"
+	return "$status"
 }
 
 rows_facts() {
@@ -183,7 +186,8 @@ rows_facts() {
 	if filed; then bad "a memory disk $UNIT is there"; else ok "no memory disk $UNIT"; fi
 	used=$(sockstat -4l -p 7640 | awk 'NR > 1')
 	if [ -z "$used" ]; then ok 'port 7640 is free'; else bad "port 7640: $used"; fi
-	if kldstat -q -m ipfw && [ "$(ipfw list | wc -l)" -gt 1 ]; then bad 'ipfw has rules'; else ok 'ipfw has no rule of its own'; fi
+	# 65535 is its own, in two lines once a rule was there.
+	if kldstat -q -m ipfw && ipfw list | grep -qv '^65535 '; then bad 'ipfw has rules'; else ok 'ipfw has no rule of its own'; fi
 	missing=
 	for c in fsync gnop jot kldload mdconfig mount nc pwait timeout truncate umount; do command -v "$c" >/dev/null || missing="$missing $c"; done
 	if [ -z "$missing" ]; then ok 'commands'; else bad "commands missing:$missing"; fi

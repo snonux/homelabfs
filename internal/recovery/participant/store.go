@@ -218,19 +218,25 @@ func (s *Store) get(k transition.Key) (stored, bool) {
 	return stored{bytes.Clone(raw), decoded(raw)}, true
 }
 
-// ReplacesPartner says whether attempt, which stopped the rights of node under predecessor, replaces the partner alone
-// (transition.TriggerReplace). The answer names its request by a digest, so the request is made again and compared. No answer is no such attempt.
-func (s *Store) ReplacesPartner(attempt, node record.UUID, predecessor record.Hash) (bool, error) {
+// Staying is the trigger of attempt, which stopped the rights of node under predecessor, if the sequencer stays in it
+// (transition.Trigger.Stays), else zero. The answer names its request by a digest, so the request is made again and compared. No answer is no
+// such attempt.
+func (s *Store) Staying(attempt, node record.UUID, predecessor record.Hash) (transition.Trigger, error) {
 	if err := s.open(attempt); err != nil {
-		return false, err
+		return 0, err
 	}
 	k := transition.Key{Attempt: attempt, Code: StepGate, Instance: node}
 	x, ok := s.get(k)
 	if !ok {
-		return false, nil
+		return 0, nil
 	}
-	r := Request{Cluster: s.cluster, Key: k, To: x.answer.Launch, Trigger: transition.TriggerReplace, Closes: []Close{{Predecessor: predecessor}}}
-	return x.answer.Request == r.digest(), nil
+	for _, t := range []transition.Trigger{transition.TriggerReplace, transition.TriggerThird} {
+		r := Request{Cluster: s.cluster, Key: k, To: x.answer.Launch, Trigger: t, Closes: []Close{{Predecessor: predecessor}}}
+		if x.answer.Request == r.digest() {
+			return t, nil
+		}
+	}
+	return 0, nil
 }
 
 // decoded decodes bytes that were verified when they came into the store.

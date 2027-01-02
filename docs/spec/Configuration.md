@@ -139,8 +139,8 @@ are further keys allowed only with `all_origin:true` and read only by
   without an answer, then tries one an hour. With `all_origin_snapshot_holder`, restart A last: its new install resets the senders.
 - `all_origin_snapshot_holder` (1-255 printable ASCII bytes, needs
   `all_origin_admin`): the hold tool's name; it turns the snapshot barrier on
-  ([daemon wiring](Backup-policy.md#daemon-wiring-decisions-9b5)). Without
-  `all_origin_snapshot_checkpoints`, or `all_origin_retirement` [in its place](Checkpoints-W3-producer.md#a-set-beside-clients), it refuses any request. **Set it on
+  ([daemon wiring](Backup-policy.md#daemon-wiring-decisions-9b5)). It needs
+  `all_origin_snapshot_checkpoints`, `_retirement` [in its place](Checkpoints-W3-producer.md#a-set-beside-clients) or `_transactions` for a set. **Set it on
   every node**: with it, A admits work only once B has exchanged the snapshot
   records ([bb5](Backup-policy.md#records-in-as-stream-and-on-b-bb5)). A B
   without the key, or older than bb5, closes the session on A's first

@@ -120,7 +120,7 @@ the producer. A read may come from the machine's cache; no step here can tell. O
   those that the capture of *this* pass read from A's disk (E2, E3). A frame that is not among them stays.
 - **A pass without a new checkpoint** (Z1: claims left over, no new slot) has no capture. It reads the same streams up to K in the same way
   before the turn, and what it read counts as E2 and E3. The release's own read is not enough: it does not see A's stream.
-- **An entry of the memory role** goes as in 6c2. **An entry of the ledger or the answers table never goes**; a claim's ID gets state 3.
+- **An entry of the memory role** goes as in 6c2. **An entry of the ledger or the answers table never goes** (but with transactions beside nameless end, [part 23](../spec/Transactions/23-no-end-of-the-ledger.md)); a claim's ID gets state 3.
 
 Hashes are made before the turn: published claims and kept versions never change. A claim that is left for a later pass lies in an artifact that is
 decoded once more (5): the hash of each whole claim that is not retired yet is made when its artifact is decoded, and kept for that pass.

@@ -27,11 +27,21 @@ var (
 // stops neither. With nop each pool can fail (breaks).
 func newDiskVMs(t *testing.T, nop bool) *takeoverVMs {
 	t.Helper()
-	x := newRowVMs(t, func(x *takeoverVMs) {
+	return newDiskVMsWith(t, nop, withVMTakeover, func(*takeoverVMs) func(int) { return func(int) {} })
+}
+
+// newDiskVMsWith is newDiskVMs with other keys, and with what prepares gives for each node before its first start.
+func newDiskVMsWith(t *testing.T, nop bool, keys func(*Config, string), prepares func(*takeoverVMs) func(m int)) *takeoverVMs {
+	t.Helper()
+	x := newRowVMsWith(t, keys, func(x *takeoverVMs) {
 		if x.logsIn == "" {
 			x.logsIn = "/var/tmp/" + path.Base(x.dir)
 		}
-		x.prepared = func(m int) { x.on(m, nil, "mkdir -p -m 700 "+x.logsIn) }
+		prepare := prepares(x)
+		x.prepared = func(m int) {
+			x.on(m, nil, "mkdir -p -m 700 "+x.logsIn)
+			prepare(m)
+		}
 		if !nop {
 			return
 		}
@@ -250,8 +260,10 @@ func (x *takeoverVMs) pool(m int, state string) {
 // disk hangs.
 func (x *takeoverVMs) breaks(m int) {
 	x.t.Helper()
-	x.on(m, nil, "gnop configure -e 5 -r 100 -w 100 "+rowNop)
-	x.on(m, nil, "touch /"+rowPool()+"/broken >/dev/null 2>&1 </dev/null & true") // something to write, if the node has nothing
+	x.on(m, nil, "mkdir -p /"+rowPool()+"/broken.d && gnop configure -e 5 -r 100 -w 100 "+rowNop)
+	// Something to write, if the node has nothing. In a folder of its own: the call hangs with its folder locked, and behind the top of the pool
+	// all others would wait, also those to the clients' folders in memory.
+	x.on(m, nil, "touch /"+rowPool()+"/broken.d/$$ >/dev/null 2>&1 </dev/null & true")
 	x.pool(m, "SUSPENDED")
 	x.t.Logf("the disk of %s fails, and its pool stands still", x.names[m])
 }
@@ -337,7 +349,7 @@ func TestLabRowSlowPairThreeVMs(t *testing.T) {
 	before := count()
 	for _, m := range []int{0, 1} {
 		fast := syncs(m)
-		x.slows(m, rowSlowDisk)
+		x.slows(m, rowSlowDisk, guestSlowPair)
 		n, slow := count(), syncs(m)
 		t.Logf("the disk of %s is slow: 20 small writes take %v, and %v before. The clients of B and C got %v confirmations in %v, and %v before", x.names[m], slow, fast, n[1:], long, before[1:])
 		if slow < fast+2*time.Second {
@@ -359,7 +371,7 @@ func TestLabRowSlowPairThreeVMs(t *testing.T) {
 			x.rowsGoOn(client, 3)
 		}
 		x.rowsHold(2, 1)
-		x.slows(m, 0)
+		x.slows(m, 0, 0)
 	}
 	x.until("nothing blocks a takeover", x.unblocked)
 	x.endsWhole(first)

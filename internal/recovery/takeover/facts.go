@@ -59,8 +59,8 @@ const planThere = "make a takeover-plan at that node: it says what helps there. 
 const notInstalledThere = "if the reason is JOIN_RECORD without JOINS_CLOSED, one other node of the authority that runs: then it passes by itself. Else " + planThere
 
 // NeedsJoin is for a node whose present launch gets no right under the authority any more, as an attempt that gave the node up closed it.
-// Nothing else keeps it out of the pair of a cold start: that takes no right from it, and its record is on its own disk.
-const NeedsJoin = "nothing while that attempt runs: the node comes back under the successor. If its sequencer A is gone too, a cold start at the other node, which names that attempt (--cold, --supersede)"
+// Nothing else keeps it out of the pair of the next attempt: that takes no right from it, and its record is on its own disk.
+const NeedsJoin = "nothing while that attempt runs: the node comes back under the successor. If that attempt cannot end any more, as its sequencer A or the other node is gone too, the next takeover-start names it with --supersede, and can have this node in its pair: without A it is a takeover (with --cold if B was started again too), and without the other node it is one at A with --owner-stays"
 
 // NeedsServer: what a node serves with is fixed at its start, and a launch that has rights is not started again for it.
 const NeedsServer = "nothing in this cluster: what a node serves a successor with comes from its keys, which have to be there from its first start on. " + RestartCost

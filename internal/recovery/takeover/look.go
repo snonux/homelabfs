@@ -25,8 +25,8 @@ type Command struct {
 	Supersedes []record.UUID
 	// NodesGone are the nodes of which the operator says that no controller runs there any more.
 	NodesGone []record.UUID
-	// OwnerStays: B alone is lost, and A lives. The attempt is led by A, which stays the sequencer, and the third node becomes the
-	// partner (partner.go).
+	// OwnerStays: B alone is lost, or the third node alone, and A lives. The attempt is led by A, which stays the sequencer. The third node
+	// becomes the partner, or B stays it (partner.go).
 	OwnerStays bool
 	// OnB: the operator wants the controller at the node of B, though C is the better place.
 	OnB bool
@@ -143,7 +143,9 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 		if c.cfg.Close == nil || c.cfg.Close.Survey == nil { // such an attempt ends before there is a successor to serve
 			f.Blocks = slices.DeleteFunc(slices.Clone(f.Blocks), func(b Line) bool { return b.Name == BlockCannotServe })
 		}
-		if cmd.Cold {
+		// An attempt that gave this node up closed the joins for it, and the promise of this one, which names that attempt, opens them: then another
+		// node is the lost one. A takeover gives its launch no right from its record either: that is on its own disk, where the survey reads it.
+		if cmd.Cold || len(cmd.Supersedes) != 0 {
 			f.Blocks = slices.DeleteFunc(slices.Clone(f.Blocks), func(b Line) bool { return b.Name == BlockJoinsClosed })
 		}
 		l.node(cmd, f)
@@ -151,7 +153,7 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 	if there.Registry != here.Registry || here.Registry != c.cfg.Ask.Revision {
 		l.add(BlockRegistry, "a person: find out which one is wrong; "+noRaise, "node %s has registry revision %d, node %s %d, and this controller %d", c.self().Node, here.Registry, other, there.Registry, c.cfg.Ask.Revision)
 	}
-	l.selected(ctx, c.cfg.Close, s.authority)
+	l.selected(ctx, c.cfg.Close, s.authority, cmd.LostNode)
 	if err := c.lookAtBegun(ctx, &l, s.volume(), cmd.Authority); err != nil {
 		return s, l, err
 	}
@@ -181,8 +183,8 @@ func (l *lines) shape(cmd Command, f Facts, self record.Launch) (other record.UU
 	}
 	if v := a.Volumes[0]; v.Volume != cmd.Volume {
 		l.add(BlockVolume, name, "volume %s is named, but the authority has %s", cmd.Volume, v.Volume)
-	} else if len(a.Admitted) != 3 || !slices.Equal(v.Replicas, a.Admitted) {
-		l.add(BlockCopies, "none: the first version knows three nodes, each with a copy", "%d nodes are admitted, and the volume has %d copies", len(a.Admitted), len(v.Replicas))
+	} else if err := KnowsCopies(a); err != nil {
+		l.add(BlockCopies, NeedsCopies, "%v", err)
 	}
 	switch {
 	case cmd.OwnerStays:
@@ -192,11 +194,11 @@ func (l *lines) shape(cmd Command, f Facts, self record.Launch) (other record.UU
 			l.add(BlockLostNode, name, "node %s is named, but the sequencer A is %s", cmd.LostNode, a.Sequencer.Node)
 		}
 		if a.Sequencer.Node == self.Node {
-			l.add(BlockOnA, "give it on one of the other two nodes; if B is the lost node and this one is well, say so (--owner-stays)", "this node is A, the one that a takeover replaces")
+			l.add(BlockOnA, "give it on one of the other two nodes; if another node is the lost one and this one is well, say so (--owner-stays)", "this node is A, the one that a takeover replaces")
 		}
 	}
-	if !slices.Contains(a.Admitted, self.Node) {
-		l.add(BlockNotInS, "give it on a node of the authority", "this node is not one of the admitted nodes")
+	if !slices.Contains(a.Volumes[0].Replicas, self.Node) {
+		l.add(BlockNotInS, "give it on a node of the authority that keeps a copy of the volume", "this node is not one of the nodes with a copy")
 	}
 	if f.By != self {
 		l.add(BlockOwnLaunch, "a person: this is a fault in the daemon. "+RestartCost, "the facts of this node are of launch %s, and it runs as %s", f.By.Incarnation, self.Incarnation)
@@ -204,7 +206,7 @@ func (l *lines) shape(cmd Command, f Facts, self record.Launch) (other record.UU
 	if len(*l) > 0 {
 		return other, false
 	}
-	rest := slices.DeleteFunc(slices.Clone(a.Admitted), func(n record.UUID) bool { return n == cmd.LostNode || n == self.Node })
+	rest := slices.DeleteFunc(slices.Clone(a.Volumes[0].Replicas), func(n record.UUID) bool { return n == cmd.LostNode || n == self.Node })
 	return rest[0], true
 }
 
@@ -428,6 +430,6 @@ func sortedKeys(m map[record.UUID]int64) []record.UUID {
 
 // found is what D1 leaves for D5, in the log of the asks.
 func (c *Controller) found(cmd Command, s seen) participant.AskFound {
-	return participant.AskFound{Controller: c.self(), Revision: c.cfg.Ask.Revision, Trigger: cmd.trigger(), Members: []record.UUID{s.volume()},
+	return participant.AskFound{Controller: c.self(), Revision: c.cfg.Ask.Revision, Trigger: cmd.trigger(s.authority), Members: []record.UUID{s.volume()},
 		Predecessors: []record.Hash{cmd.Authority}, Pair: s.pair, Activations: []uint64{uint64(s.etcd.Activation.Revision)}}
 }

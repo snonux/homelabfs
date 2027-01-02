@@ -23,8 +23,9 @@ const takeoverPlanHelp = `usage: homelabfs takeover-plan --config FILE [--volume
 
 Asks the daemon of this node what a takeover would find now, and what blocks one. Give it on
 each of the two nodes that are not A. Needs all_origin_takeover, and the daemon must run.
-If B alone is lost and A lives, give it on A and on C with B's node as the lost one: on A it is the plan of
-takeover-start --owner-stays, and C says LOST_NODE_NOT_A, which only means that A is the place.
+If one other node is lost, B or C, and A lives, give it on A and on the third one with that node as the lost one:
+on A it is the plan of takeover-start --owner-stays, and the other one says LOST_NODE_NOT_A, which only means
+that A is the place.
 Without the three names the plan is BLOCKED (NOT_NAMED), but it shows them under found.
 
 It only reads: it reserves nothing and stops nothing. With the keys of a whole takeover it asks
@@ -48,7 +49,7 @@ func runTakeoverPlan(ctx context.Context, args []string, output, stderr io.Write
 	var ask admin.TakeoverPlanRequest
 	config := f.String("config", "", "configuration of this node")
 	f.StringVar(&ask.Volume, "volume", "", "the volume to take over")
-	f.StringVar(&ask.LostNode, "lost-node", "", "the node that is lost, A of the old authority; at A its partner B")
+	f.StringVar(&ask.LostNode, "lost-node", "", "the node that is lost, A of the old authority; at A the other node that is lost, B or C")
 	f.StringVar(&ask.Authority, "authority", "", "the hash of the old authority, 64 hexadecimal digits")
 	if err := f.Parse(args); err != nil {
 		return err

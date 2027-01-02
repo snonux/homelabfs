@@ -4,7 +4,9 @@ package rollback
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
@@ -13,17 +15,23 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/logicalview"
+	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
 	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/snapshot/restore"
+	"git.buetow.org/homelabfs/internal/storage"
 )
 
 // Check validates a received set as a rollback, and makes the view that the volume begins with again. The caller gives in without the checkpoint, its
-// predecessor and the required streams: those are read from the received journals. It writes nothing.
-func Check(ctx context.Context, in restore.Input, limits logicalview.Limits) (*nextview.View, restore.Result, error) {
+// predecessor and the required streams: those are read from the received journals. controls are the received control directories, which have the
+// starts of an authority with transactions. It writes nothing.
+func Check(ctx context.Context, in restore.Input, controls map[record.UUID]keepstore.Backend, limits logicalview.Limits) (*nextview.View, restore.Result, error) {
 	none := restore.Result{}
 	a := in.CheckpointInputs.Authority
 	if in.Cut.Checkpoint == nil || len(a.Volumes) != 1 {
 		return nil, none, fmt.Errorf("rollback: %w: a set without a checkpoint, or not of one volume", fsapi.Invalid)
+	}
+	if on, _ := a.Runs(); on {
+		return checkStart(ctx, in, controls, limits)
 	}
 	from, err := published(ctx, in, *in.Cut.Checkpoint)
 	if err != nil {
@@ -41,8 +49,8 @@ func Check(ctx context.Context, in restore.Input, limits logicalview.Limits) (*n
 	if err != nil {
 		return nil, none, err
 	}
-	if result.Route != restore.RouteRollback {
-		return nil, none, fmt.Errorf("rollback: %w: the set is a %s and not a rollback of the whole closure", fsapi.Unsupported, result.Route)
+	if err := whole(result); err != nil {
+		return nil, none, err
 	}
 	raw, err := from.Get(ctx, at.Manifest.Baseline)
 	if err != nil {
@@ -56,11 +64,67 @@ func Check(ctx context.Context, in restore.Input, limits logicalview.Limits) (*n
 	if err != nil {
 		return nil, none, err
 	}
-	_, cut := v.Through()
-	if len(result.Cuts) != 1 || cut == nil || result.Cuts[0].Selected != *cut {
-		return nil, none, fmt.Errorf("rollback: %w: the files end at another write than the record of the cut says", fsapi.Stale)
+	return atTheCut(v, result)
+}
+
+func whole(r restore.Result) error {
+	if r.Route != restore.RouteRollback {
+		return fmt.Errorf("rollback: %w: the set is a %s and not a rollback of the whole closure", fsapi.Unsupported, r.Route)
 	}
-	return v, result, nil
+	return nil
+}
+
+func atTheCut(v *nextview.View, r restore.Result) (*nextview.View, restore.Result, error) {
+	_, cut := v.Through()
+	if len(r.Cuts) != 1 || cut == nil || r.Cuts[0].Selected != *cut {
+		return nil, restore.Result{}, fmt.Errorf("rollback: %w: the files end at another write than the record of the cut says", fsapi.Stale)
+	}
+	return v, r, nil
+}
+
+// startsIn is where a control directory has its starts (normalnode.TransactionsDirectory).
+const startsIn = "transactions/starts"
+
+// checkStart is Check for a set of an authority with transactions: the start that the record of the cut names, from any received control
+// directory. At least A and B had it, as the barrier waited for that.
+func checkStart(ctx context.Context, in restore.Input, controls map[record.UUID]keepstore.Backend, limits logicalview.Limits) (*nextview.View, restore.Result, error) {
+	none := restore.Result{}
+	l := limits.WithDefaults()
+	var bad error
+	for _, n := range ascending(slices.Collect(maps.Keys(controls))) {
+		start, images, ok, err := keepstore.ReadStart(ctx, controls[n], startsIn, *in.Cut.Checkpoint, keepstore.StartLimits{Images: l.Storage})
+		switch {
+		case ctx.Err() != nil:
+			return nil, none, ctx.Err()
+		case err != nil:
+			bad = errors.Join(bad, fmt.Errorf("node %s: %w", n, err))
+			continue
+		case !ok:
+			continue
+		case len(images) != 1:
+			return nil, none, fmt.Errorf("rollback: %w: the start of the set is not of one volume", fsapi.Unsupported)
+		}
+		in.Mixed = &start.Checkpoint
+		result, err := restore.Validate(ctx, in)
+		if err == nil {
+			err = whole(result)
+		}
+		if err != nil {
+			return nil, none, err
+		}
+		v, err := nextview.RestoredStart(in.CheckpointInputs.Authority, start.Checkpoint, images[0])
+		if err != nil {
+			return nil, none, err
+		}
+		if err := logicalview.CheckBaseline(logicalview.Config{Authority: in.CheckpointInputs.Authority, NamelessEnd: v.Inherited().NamelessEnd, Limits: limits, Baseline: []storage.Snapshot{v.Inherited().Files}}); err != nil {
+			return nil, none, fmt.Errorf("rollback: the files of the set have no room in a view with these limits: %w", err)
+		}
+		return atTheCut(v, result)
+	}
+	if bad != nil {
+		return nil, none, fmt.Errorf("rollback: no received control directory has the start %x of the set whole: %w", *in.Cut.Checkpoint, bad)
+	}
+	return nil, none, fmt.Errorf("rollback: %w: no received control directory has the start %x of the set", fsapi.Stale, *in.Cut.Checkpoint)
 }
 
 // published finds the received journal whose current checkpoint is d. The captured one was current when the snapshots were taken, as nothing is

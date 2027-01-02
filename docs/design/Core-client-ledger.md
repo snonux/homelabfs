@@ -10,7 +10,7 @@ would let a repeated request act twice, a forgotten object ID could be given out
 ledger is bounded by a stop. With the key `all_origin_retirement` it takes 32,768 IDs and 32,768 objects
 (`logicalview.Limits.Ledger`); without it 128 of both, as before.
 
-With `all_origin_transactions` and `all_origin_nameless_end` the ledger has one entry for each launch of a node and not for each change
+With `all_origin_transactions` and `all_origin_nameless_end` the ledger has one entry for each launch of a node and not for each change, and A's answers go once every node has them
 ([Transactions, part 23](../spec/Transactions/23-no-end-of-the-ledger.md)). What follows is about volumes without them.
 
 **A full ledger is the end of writing on the volume.** Every mutation is refused with `NoSpace` before

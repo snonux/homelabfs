@@ -35,7 +35,7 @@ Status: 2026-12-31. Built, off by default ([the key](17-the-key.md)). *Decided u
 
 5. **The bound.** A makes no more starts once there are, behind the agreed one, 48 MiB of its own stream (B's pin of its copy, 64 MiB, begins there), 128 MiB of all journals on its disk (part 20, item 4), or 2,688 slots (a takeover takes 3,584 behind the start at which it begins),
    or starts that take half of what the store has free beside those of before. Then A's view fills, and says `NO_SPACE`; the report `WAITING(start)` says why and what ends it. It ends when the node is back, or
-   a takeover goes on without it. *Transactions stop too:* one without an effect takes slots and no room in the view, so no run begins that could end more than 3,200 slots
+   a takeover goes on without it: for a third node [one command at A](../Takeover/25-a-third-node-given-up.md), and A and B run on. *Transactions stop too:* one without an effect takes slots and no room in the view, so no run begins that could end more than 3,200 slots
    behind the agreed start (`slotsStop`, `RunGateConfig.StopAt`). The writes that a view still takes then, some 60, fit below the 3,584. The store counts so for an authority that begins with the starts of one before in it: those go only once all nodes agree again.
    - B's pin holds its copy from the frame behind the agreed start's cut, not from the first slot that it still has in memory. If B's is set lower than A's, B's is full first; A then refuses writes, and nothing is lost. It has to be larger than one step from start to start (up to 32 MiB of a stream), or B never gets the frames of the next one.
 
@@ -43,7 +43,7 @@ Status: 2026-12-31. Built, off by default ([the key](17-the-key.md)). *Decided u
    Now it counts from the later one of the two nodes' agreed starts that is whole here (`planDisk.base`).
    A volume with more than 256 MiB of journals on one node is refused a takeover (`REPORT`). The daemons trim them so that it does not come to that ([part 20](20-the-trim-in-a-daemon.md)).
 
-7. **What it does not cure.** B away: A's own work has no second copy then, so writing stops until B's network is back. If B is lost for good, one command at A makes C the partner, and A runs on ([Takeover part 23](../Takeover/23-a-new-partner.md#with-transactions)). A node that was started again is no member of this authority any more (part 17, item 6): the volume goes on without it, up to the bound.
+7. **What it does not cure.** B away: A's own work has no second copy then, so writing stops until B's network is back. If B is lost for good, one command at A makes C the partner, and A runs on ([Takeover part 23](../Takeover/23-a-new-partner.md#with-transactions)). A node that was started again is no member of this authority any more (part 17, item 6): the volume goes on without it, up to the bound, and behind it once [A gives it up](../Takeover/25-a-third-node-given-up.md).
 
 8. **A third node that leaves within a write of its own.** A start needs the choice and the result of each of its slots from the origin's journal, on the disks of A and B. What happens depends on where C is cut off:
    - *Behind its result:* A has C's last frames in memory, and publishes the slot. C's disk may be the only one that has them. A writes them into its own copy of C's journal once C has no session (`copy_fill.go`, also for checkpoints), and **passes them on to B**
@@ -51,7 +51,7 @@ Status: 2026-12-31. Built, off by default ([the key](17-the-key.md)). *Decided u
    - *What may be passed on.* Only a node with starts takes frames of another creator there, only as B and only from A. A sends only its verified copy, from the end that B's receiver checkpoint names, and again on a new connection or if B does not confirm it within 5 s. Nothing below an agreed start is ever needed.
      The same if only the link between B and C is cut: C has a session with A then, and A passes on once B's copy stands still for 3 s.
    - *Before its result, with A's grant:* **all writing waits at once**, with or without transactions, since only C knows its choice, and the next slot stands behind this one. Clients hear `UNAVAILABLE`, and A reports `WAITING(slot-holder)`. An open sync of C does the same. It ends when this launch of C is back.
-     A C that was started again is no member of the authority with the key (part 17, item 6), so then only a takeover ends it, for which A is stopped. The same if A is lost before C is back. Behind both the volume serves again, with every write that a client was told of (`TestAThirdNodeEndsWithItsGrant`).
+     A C that was started again is no member of the authority with the key (part 17, item 6), so then only a takeover ends it. Since 2027-01-01 that is [one command at A](../Takeover/25-a-third-node-given-up.md), and A and B run on. The same if A is lost before C is back. Behind both the volume serves again, with every write that a client was told of (`TestAThirdNodeEndsWithItsGrant`).
      A write of C passes seven messages between A and C, and a cut at any before the last one leaves the volume so. That is older than this part and stays: to go on without C, somebody has to decide for C, which only a takeover may.
    Before 2026-12-31 a cut behind the result ended the writing too, about 60 changes later.
 

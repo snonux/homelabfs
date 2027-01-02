@@ -140,7 +140,7 @@ func (l *labNFS) saysWhy(log *slog.Logger) {
 			"Clients of A mount at C then. If another node took over meanwhile, bring the files of takeover-base from it instead" + labNoWrite)
 	case labBAgain:
 		log.Warn("lab NFS: this node, B, started again. A and C go on without it, and while they serve there is nothing to do now. Only if they do not, clients with a hard mount hang until a person acts. " + labStopFirst +
-			"Then give takeover-start at node C with --cold: without B's earlier start each takeover needs that. " +
+			"Then give takeover-start at node C with --cold: without B's earlier start each takeover from A needs that. If C is the lost node, give takeover-start at A with --owner-stays. " +
 			"If another node took over meanwhile, bring the files of takeover-base from it instead" + labNoWrite)
 	case labBehind:
 		log.Warn("lab NFS: this node started again behind a takeover. It keeps copies, and its export stays closed until the next takeover names this start. " +

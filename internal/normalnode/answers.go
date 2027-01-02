@@ -4,8 +4,8 @@ package normalnode
 // For each published slot it keeps what the slot still has to answer when its
 // request, grant, frames and claim are gone from memory: the cut for a reader that
 // names it, and PUBLISHED and RESULT_ACCEPT for an origin that missed them. An entry
-// has no payload, and none is ever dropped: several mutations of one origin can be in
-// doubt at once, so no later message shows that an earlier answer arrived. The memory
+// has no payload. None is dropped without the word of every origin, as several mutations of one origin can be in
+// doubt at once, so no later message shows that an earlier answer arrived; with that word see dropBelow. The memory
 // role releases a slot only over its complete entry (client_release.go), and the view
 // retires its claim only over one (client_retire.go). After that the frame store forgets the slot too, and what comes
 // again is refused, or answered from here if it is the result.
@@ -103,6 +103,10 @@ type answers struct {
 	newest  uint64
 	writers map[writer]*writer
 	slots   map[record.OrderedSlot]*record.OrderedSlot
+
+	floor    uint64             // nothing before this slot is here any more, or ever again (dropBelow)
+	gone     map[*writer]uint64 // the last result of each writer that went with it
+	ordinary bool               // an ordinary write went with it
 }
 
 // at shares the writer of ref. The caller holds mu.
@@ -126,6 +130,9 @@ func (t *answers) record(visible record.SelectedRef) (bool, error) {
 	serial := visible.Slot.Serial
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if serial < t.floor {
+		return false, fmt.Errorf("normalnode: PUBLISHED at serial %d, which every origin said it has: %w", serial, fsapi.Invalid)
+	}
 	if old := t.serials[serial]; old != nil {
 		if old.cut() != visible {
 			return false, fmt.Errorf("normalnode: conflicting PUBLISHED at serial %d: %w", serial, fsapi.Invalid)
@@ -169,7 +176,7 @@ func (t *answers) wrote() bool {
 			return true
 		}
 	}
-	return false
+	return t.ordinary
 }
 
 // ofTransaction reports that the cut at serial is that of a transaction.
@@ -270,6 +277,56 @@ func (t *answers) complete(serial uint64) *answer {
 	return nil
 }
 
+// dropBelow forgets what it has of each slot before floor, but for the newest, and returns how many entries are left. The
+// caller vouches for three things (CatchUp.dropAnswers): every origin, A's own too, said that it awaits no answer for a slot before floor;
+// the view retired the claims there; and the memory role holds none of those slots.
+func (t *answers) dropBelow(floor uint64) (left int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for serial, a := range t.serials {
+		if serial >= floor || serial == t.newest {
+			continue
+		}
+		delete(t.serials, serial)
+		t.ordinary = t.ordinary || !a.transaction
+		if !a.complete {
+			continue
+		}
+		delete(t.results, a.result.position)
+		if t.gone == nil {
+			t.gone = map[*writer]uint64{}
+		}
+		t.gone[a.result.writer] = max(t.gone[a.result.writer], a.result.sequence)
+	}
+	t.floor = max(t.floor, floor)
+	return len(t.serials)
+}
+
+// over reports whether slot is one that dropBelow took: each origin has its answer.
+func (t *answers) over(slot record.OrderedSlot) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	serial := slot.Serial
+	slot.Serial = 0
+	return serial < t.floor && t.serials[serial] == nil && t.slots[slot] != nil
+}
+
+// PublishedBelow is dropBelow's floor: a reader that names a cut before it names one that the view is beyond.
+func (t *answers) PublishedBelow() uint64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.floor
+}
+
+// has reports whether ref is a result whose origin said that it has the answer. It came late, and there is nothing to say.
+// An origin has its slots one behind the other, so each result up to the last one that went is of such a slot, or still here.
+func (t *answers) has(ref record.NormalRef) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	w := t.writers[writer{ref.Stream, ref.Creator}]
+	return w != nil && ref.Kind == record.NormalResultKind && t.results[position{w, ref.Sequence}] == nil && ref.Sequence <= t.gone[w]
+}
+
 // resultAt returns the answer of the published slot whose result ref is, or nil. The
 // same position with other bytes is a conflict.
 func (t *answers) resultAt(ref record.NormalRef) (*answer, error) {
@@ -294,6 +351,9 @@ func (c *closure) repeated(ref record.NormalRef, frame []byte) (bool, error) {
 	if a, err := c.published.resultAt(ref); a != nil || err != nil {
 		return a != nil, err
 	}
+	if c.published.has(ref) {
+		return true, nil
+	}
 	if _, held := c.frames.Frame(ref); held {
 		return false, nil
 	}
@@ -301,7 +361,7 @@ func (c *closure) repeated(ref record.NormalRef, frame []byte) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if a := c.published.complete(slot.Serial); a != nil && a.cut().Slot == slot {
+	if a := c.published.complete(slot.Serial); a != nil && a.cut().Slot == slot || c.published.over(slot) {
 		return false, fmt.Errorf("normalnode: a new frame of kind %d for the published slot %d: %w", ref.Kind, slot.Serial, fsapi.Stale)
 	}
 	return false, nil

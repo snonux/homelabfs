@@ -46,11 +46,11 @@ write holds the slot most of its time. Then:
 
 - C has only lost its network: all go on by themselves once it is back.
 - A daemon that is **stopped** ends its write first, so the others go on at once.
-- C has lost its power: writers at A and B wait until an operator ends that slot by a takeover ([a new partner](../spec/Takeover/23-a-new-partner.md)). Reads go on, at A
+- C has lost its power: writers at A and B wait until an operator ends that slot: one command at A [gives C up](../spec/Takeover/25-a-third-node-given-up.md), and both mounts go on (in VMs: row `ThirdDiesUnderMounts`, 4.5 minutes behind the loss). Reads go on, at A
   each behind the writers' tries of up to 5 s. One call of a client at A can get `NFS3ERR_IO` after 30 s: the one whose change was done and whose sync met the held
   slot. B then leaves that call, as nobody waits for its answer.
 
-The same holds for B. `WAITING(slot-holder)` in A's log names the node.
+The same holds for B, where the command makes C [the new partner](../spec/Takeover/23-a-new-partner.md). `WAITING(slot-holder)` in A's log names the node.
 
 ## When B leads
 
@@ -68,5 +68,5 @@ restart of any NFS server.
 ## Tests
 
 With real daemons: `TestClientsGoOnWithoutTheNodeOfTheirCalls` (B or C stops), `TestCStopsWithinWrites`, `TestCIsCutOffWithinWrites`,
-`TestTheMountAtBGoesOnWhenBLeads`, `TestClientsGoOnBesideTransactions`, and those of the independent review, `TestReviewPartner*`, here and in the simulator. In the simulator: `lab_mount_partner_test.go` in
+`TestTheMountAtBGoesOnWhenBLeads`, `TestClientsGoOnBesideTransactions`, `TestMountsAtAAndBGoOnWithoutC` (C is gone for good within a write, and is given up), and those of the independent review, `TestReviewPartner*`, here and in the simulator. In the simulator: `lab_mount_partner_test.go` in
 `internal/normalnode`. With a Linux client in VMs, and a power cut of C: `TestLabMountWithoutCThreeVMs`, passed 2027-01-01: the clients at A and B had their next round of file work 29 s behind it, without an error.

@@ -145,8 +145,8 @@ func (p *planning) stated() error {
 			if p.epoch, p.ended = max(p.epoch, x.Stream.Epoch), append(p.ended, x.Stream.Generation); x.Last == nil {
 				continue
 			}
-			if x.Last.Kind >= record.TxnSessionKind && x.Last.Kind <= record.TxnCompleteKind { // the last frame is all that is known here; the check of the set refuses the others
-				return fmt.Errorf("%w: node %s has transactions in its journals", fsapi.Unsupported, s.Node)
+			if runs, _ := p.set.Runs(); !runs && x.Last.Kind >= record.TxnSessionKind && x.Last.Kind <= record.TxnCompleteKind { // the last frame is all that is known here; the check of the set refuses the others
+				return fmt.Errorf("%w: node %s has transactions in its journals, and the authority of the set has none", fsapi.Unsupported, s.Node)
 			}
 			p.creators = append(p.creators, x)
 		}

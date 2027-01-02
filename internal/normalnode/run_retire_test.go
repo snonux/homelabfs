@@ -25,6 +25,20 @@ func newBelowWorld(t *testing.T, seed uint64, room int) *cutWorld {
 	return newBelowWorldOver(newCutWorld(t, seed, vfs.Lose), room)
 }
 
+// newNamedWorld is newBelowWorld with both keys: each new object has the ID of its operation, and A's answers go once all nodes have them. Its
+// ledger, and so that table, takes answers entries.
+func newNamedWorld(t *testing.T, seed uint64, room, answers int) *cutWorld {
+	t.Helper()
+	w := newBelowWorldOver(newCutWorldWith(t, seed, vfs.Lose, func(c *RoleConfig) { shortInstances(c); c.NamelessEnd = true }), room)
+	edit := w.edit
+	w.edit = func(m int, s *startsConfig) { edit(m, s); w.nodes[m].r.roles.cfg.Limits.Ledger = answers }
+	for m := range w.configs {
+		w.configs[m].Limits.Ledger = answers
+	}
+	w.authority.ManifestSHA256 = record.RunsNamelessManifest()
+	return w
+}
+
 func newBelowWorldOver(w *cutWorld, room int) *cutWorld {
 	limits := func(l *logicalview.Limits) {
 		l.Claims, l.Versions, l.Ledger, l.MaxSnapshotBytes = room, room+1, 1024, 256<<10
