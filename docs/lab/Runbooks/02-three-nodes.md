@@ -71,7 +71,7 @@ Then in this order. The minutes are those of an emulated machine; with KVM nobod
 | 5 | `for v in n0 n1 n2 r0; do tools/cloud/vm.sh stop $v; done` | | 2 min | `NAME is off` four times |
 | 6 | `tools/cloud/takeover.sh` | **n0 to n2 off** | 21 tests, about 20 min each | last line `PASS, log FILE`, exit 0 |
 | 6b | `tools/cloud/canary.sh` | **n0 to n3 off** | 2 tests, 28 and 23 min, emulated | last line `PASS, log FILE`, exit 0 |
-| 7 | `tools/cloud/transactions.sh` | **n0 to n2 off** | 50 min (47 measured, emulated) | last line `PASS, log FILE`, exit 0 |
+| 7 | `tools/cloud/transactions.sh` | **n0 to n2 off** | 50 min (47 and 66 measured, emulated) | last line `PASS, log FILE`, exit 0 |
 | 8 | `tools/cloud/rows.sh $ROWS` (below) | **all four off** | 8 hours | last line `PASS, log FILE`, exit 0 |
 | 9 | `MEM=3072 tools/cloud/rows.sh ThreeVolumes` | **all four off** | 62 min | the same |
 | 10 | `package-vm.sh` (below) | two new ones | 30 min | last line `RESULT ALL STEPS PASS`, exit 0 |
