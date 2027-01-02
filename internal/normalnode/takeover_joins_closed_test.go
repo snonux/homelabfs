@@ -187,6 +187,11 @@ func closedToTheLost(t *testing.T, lost, stays byte, by transition.Trigger) {
 		w.installs(n)
 	}
 	first, other := map[byte]*Node{4: b, 2: c}[lost].repl.local, map[byte]*Node{4: b, 2: c}[stays]
+	for _, n := range []*Node{a, other} { // the lost one went on with the record at one of them, and may have been stopped before the other had it
+		if said := w.brings(n, lost, first); said.State != record.FenceTold {
+			t.Fatalf("%+v", said)
+		}
+	}
 	w.stop[lost]()
 	w.promises(a, 3) // both know it by what they answered at D3
 	w.promises(other, stays)
