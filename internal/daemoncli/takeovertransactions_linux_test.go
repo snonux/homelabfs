@@ -103,14 +103,10 @@ func (l *txnLab) takenOver(attempt string) {
 	l.x.at = 1
 }
 
-// firstRead waits until daemon m, the B of a successor, reads: its node makes the first write of the authority by itself, and before it nobody
-// reads (Takeover, part 19).
+// firstRead is that of the cluster.
 func (l *txnLab) firstRead(m int) {
 	l.t.Helper()
-	l.p.await("the first read", func() bool {
-		_, err := l.x.call(m, clientRoot, fsapi.Command{Operation: fsapi.Getattr, Object: l.x.root(m)})
-		return err == nil
-	})
+	l.x.firstRead(m)
 }
 
 // A is lost behind transactions and writes. One command at C brings the volume back with B. The successor has each transaction, answers
