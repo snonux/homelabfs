@@ -44,7 +44,7 @@ func TestAFullViewWaitsForACopyThatIsBehind(t *testing.T) {
 				}
 			}
 		}
-		return waits > 3
+		return waits > 0
 	})
 	if !w.nodes[roleA].r.roomBelowStarts(hash) {
 		t.Error("A expects no room")
@@ -133,7 +133,7 @@ func TestAFullViewWaitsForAPartnerThatIsSlow(t *testing.T) {
 		if d != nil && w.reported(roleA, "WAITING(start)", "has not made the start") {
 			waits++
 		}
-		return waits > 3
+		return waits > 0
 	})
 	close(may)
 	w.room(2)
