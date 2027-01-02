@@ -61,7 +61,7 @@ func TestReviewThirdPinModel(t *testing.T) {
 			}
 			x = state()
 			for i := 1; i < 3; i++ {
-				if q, _ := round.question(ids[i], x, clock, time.Minute); q != nil {
+				if q, _ := round.question(ids[i], x, clock); q != nil {
 					net = append(net, word{to: i, q: q})
 				}
 			}

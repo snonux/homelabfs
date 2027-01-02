@@ -39,6 +39,9 @@ const (
 	// startPause is the time after a try of A that gave no start, and that after which a node which
 	// does not answer is reported. A node that could not make A's start waits up to that before it reads all again.
 	startPause = time.Minute
+	// roomPauses is how many such pauses a full view waits for a start, or for the room below one, before it says that there is none. A B
+	// that works on a start says nothing, as one that is away, and on a busy machine it once took more than one pause for 60 slots.
+	roomPauses = 5
 	// startRetry is the first such wait of a node. Each is twice the one before: a copy is often only a little behind.
 	startRetry = time.Second
 	// startBytes bounds what a node reads of one stream for one start. All of it is in RAM. It is the same on
@@ -98,6 +101,12 @@ func (c *startsConfig) dropOld(ctx context.Context, hash record.Hash) error {
 		return fmt.Errorf("the removal of old starts: %w", err)
 	}
 	return nil
+}
+
+// patience: says is the time after which A reports what it waits for, and room that after which a full view expects no more room.
+func (c *startsConfig) patience() (says, room time.Duration) {
+	says = cmp.Or(c.pause, startPause)
+	return says, roomPauses * says
 }
 
 // startRound is what one round of the catch-up knows of the starts.
@@ -205,7 +214,8 @@ func (c *CatchUp) crowded(last keepstore.KeptStart, hash record.Hash) bool {
 
 // makeStart is A's: the next start, from the last one that A and B keep.
 func (c *CatchUp) makeStart(ctx context.Context, r *catchUpRound, a record.NormalAuthority) error {
-	began, patience := time.Now(), cmp.Or(c.roles.runs.starts.pause, startPause)
+	began := time.Now()
+	_, patience := c.roles.runs.starts.patience()
 	p, err := c.startProver(ctx, r, a)
 	if err != nil {
 		return r.starts.found(ctx, nil, err, began, patience)

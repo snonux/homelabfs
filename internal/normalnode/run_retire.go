@@ -1,7 +1,6 @@
 package normalnode
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -76,9 +75,8 @@ func (c *CatchUp) retireBelow(ctx context.Context, r *catchUpRound, at keepstore
 		if s.keeps.IsZero() {
 			s.keeps = now
 		}
-		if now.Sub(s.keeps) >= cmp.Or(c.roles.runs.starts.pause, startPause) {
-			s.holds.Store(true)
-		} else if errors.Is(err, errKept) {
+		says, room := c.roles.runs.starts.patience()
+		if s.holds.Store(now.Sub(s.keeps) >= room); errors.Is(err, errKept) && now.Sub(s.keeps) < says {
 			return nil
 		}
 	}

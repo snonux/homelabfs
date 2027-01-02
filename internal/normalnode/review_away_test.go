@@ -689,7 +689,7 @@ func TestReviewAwayModelOfTheNotes(t *testing.T) {
 					}
 				case k < 4:
 					to := (ia + 1 + rng.IntN(2)) % 3
-					if q, _ := round.question(ids[to], x, clock, time.Hour); q != nil {
+					if q, _ := round.question(ids[to], x, clock); q != nil {
 						net = append(net, word{to: to, q: q})
 					}
 				}

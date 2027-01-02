@@ -96,6 +96,50 @@ func (reviewBadTakeovers) Load(context.Context, record.Hash) (origintxn.Takeover
 	return origintxn.Takeover{}, false, errors.New("the store of takeovers cannot be read")
 }
 
+// heldTakeovers answers only once it may.
+type heldTakeovers struct {
+	takeoverLoader
+	may chan struct{}
+}
+
+func (h heldTakeovers) Load(ctx context.Context, hash record.Hash) (origintxn.Takeover, bool, error) {
+	select {
+	case <-h.may:
+		return h.takeoverLoader.Load(ctx, hash)
+	case <-ctx.Done():
+		return origintxn.Takeover{}, false, ctx.Err()
+	}
+}
+
+// B works on a start for longer than the pause after which A reports it, as on a busy machine. That is no B that is away: clients wait.
+func TestAFullViewWaitsForAPartnerThatIsSlow(t *testing.T) {
+	w := newBelowWorld(t, 7922, 6)
+	edit, may := w.edit, make(chan struct{})
+	w.edit = func(m int, s *startsConfig) {
+		edit(m, s)
+		if s.pause = 4 * time.Second; m == roleB {
+			s.takeovers = heldTakeovers{s.takeovers, may}
+		}
+	}
+	w.serve()
+	w.readyChecked()
+	n, waits := 0, 0
+	w.until("a full view, and a B that says nothing for long", func() bool {
+		n++
+		d := w.asks(fmt.Sprint("fill ", n)).status().Denied
+		if d != nil && fsapi.Errno(d.Code) != fsapi.Unavailable {
+			t.Fatalf("a client is told %v", fsapi.Errno(d.Code))
+		}
+		if d != nil && w.reported(roleA, "WAITING(start)", "has not made the start") {
+			waits++
+		}
+		return waits > 3
+	})
+	close(may)
+	w.room(2)
+	w.more()
+}
+
 // Each try of A fails for good, before it reads a frame.
 func TestAFullViewEndsToWaitForTriesThatFail(t *testing.T) {
 	w := newBelowWorld(t, 7931, 6)

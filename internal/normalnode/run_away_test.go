@@ -339,12 +339,12 @@ func TestTheWordOfANoteNeedsNoLaterStart(t *testing.T) {
 	x := startState{kept: []keepstore.KeptStart{k(1), k(2), k(3), k(4)}, agreed: k(2)}
 	v := &voice{at: 3, noted: record.Hash{1}, asked: k(4)}
 	s := &startRound{hash: hash, partner: b, voices: map[record.UUID]*voice{b: v}}
-	ask, _ := s.question(b, x, time.Now(), time.Minute)
+	ask, _ := s.question(b, x, time.Now())
 	if ask == nil || ask.Serial != 3 || ask.Agreed == nil || *ask.Agreed != x.agreed.Digest {
 		t.Fatalf("A asks for %+v", ask)
 	}
 	v.heard(record.OrderStartProven{Serial: 3, Digest: ask.Digest, Agreed: ask.Agreed})
-	if ask, _ = s.question(b, x, time.Now(), time.Minute); ask == nil || ask.Serial != 4 {
+	if ask, _ = s.question(b, x, time.Now()); ask == nil || ask.Serial != 4 {
 		t.Fatalf("then A asks for %+v", ask)
 	}
 }
