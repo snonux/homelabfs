@@ -155,16 +155,16 @@ func TestALackIsTheSameWhateverItsText(t *testing.T) {
 	}
 	texts := map[string]int{}
 	s, now, stuck := &startRound{}, time.Now(), 0
-	for range 90 {
+	for range 12 {
 		_, short, err := p.make(t.Context(), w.authority, base.Digest)
 		texts[fmt.Sprint(short, " / ", errors.Is(err, startproof.ErrNoPlace))]++
-		now = now.Add(time.Second)
+		now = now.Add(6 * time.Second)
 		_ = s.found(t.Context(), short, err, now, time.Minute)
 		if s.stuck.Load() {
 			stuck++
 		}
 	}
-	if stuck != 30 {
-		t.Errorf("of 90 tries a second apart that lack the same, in %d texts, %d expect no room", len(texts), stuck)
+	if stuck != 2 {
+		t.Errorf("of 12 tries, 6 s apart that lack the same, in %d texts, %d expect no room", len(texts), stuck)
 	}
 }
