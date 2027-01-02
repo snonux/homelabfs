@@ -140,7 +140,7 @@ A run of the [transaction service](14-the-rights-of-a-serving-node.md#the-transa
 
 ## Where the code knows three nodes only
 
-**The order of the work** is in [A fourth node](../../design/Fourth-node.md) since 2027-01-01. Built since then: a first authority of four nodes, its formation, and a takeover of it, behind which the fourth node serves again, also as a mount; and `takeover-start --admit`, by which a takeover takes a fourth node in whose place was prepared. A takeover asks the fourth node for nothing.
+**The order of the work** is in [A fourth node](../../design/Fourth-node.md) since 2027-01-01. Built since then: a first authority of four nodes, its formation, and a takeover of it, behind which the fourth node serves again, also as a mount; and `takeover-start --admit`, by which a takeover takes a fourth node in whose place was prepared; and since 2027-01-02 `--copy-to`, by which [a copy moves](../../design/Fourth-node.md#slice-6) to a node with an ID of its own. All of it goes by the steps of a takeover, with its pause, and not by `I6` to `I8`. A takeover asks the fourth node for nothing.
 
 What is left, found by reading, beside N3 to N6 and N9:
 
