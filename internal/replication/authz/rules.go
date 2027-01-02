@@ -141,7 +141,7 @@ func (v view) controlRoles(payload any) error {
 		return v.stage(v.receiver, Sequencer, Origin)
 	case record.Request, record.Cancel:
 		if v.session.frontend && !v.clientsNode() {
-			return fmt.Errorf("this node accepts no lab mutations: C does, behind a takeover the partner, and with AdmitLabPartner always the partner too")
+			return fmt.Errorf("this node accepts no lab mutations: C does, behind a takeover the partner, with AdmitLabPartner always the partner too, and always a node that keeps no copy")
 		}
 		return v.need(Origin, Sequencer)
 	case record.RequestReply, record.CancelReply, record.Published:

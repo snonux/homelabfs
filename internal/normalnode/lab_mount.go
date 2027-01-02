@@ -73,7 +73,7 @@ var _ fsapi.Filesystem = (*LabMount)(nil)
 // LabMount returns C's filesystem for the lab mount and binds it to the first
 // READY session with A. The first call also makes the volume's first change,
 // the mode of the root: before a publication no read has an answer, so nobody
-// could mount. It is Unsupported on A and B, and Unavailable until A grants
+// could mount. It is Unsupported on A and B, ErrNotFirstLaunch on a fourth node that serves nobody under this authority, and Unavailable until A grants
 // that change. A launch that returned only reads the root. Either call tells A
 // that C takes records now (labRoute.heard).
 func (c *Client) LabMount(ctx context.Context) (*LabMount, error) {
@@ -110,8 +110,8 @@ func (c *Client) LabMount(ctx context.Context) (*LabMount, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The volume has a history, and its root perhaps another mode. B waits for that of C: if both set it, the second could undo a client's.
-	if c.returned || c.survives && record.TakenOver(a) || c.partner && c.repl.local == a.OwnerPartner {
+	// The volume has a history, and its root perhaps another mode. B and a fourth node wait for that of C: if two set it, the second could undo a client's.
+	if third, ok := labC(a); c.returned || c.survives && record.TakenOver(a) || !ok || third != c.repl.local.Node {
 		if r := m.run(ctx, fsapi.Cred{}, fsapi.Command{Operation: fsapi.Getattr, Mount: root.Home, Object: root}); r.Code != fsapi.OK {
 			return nil, r.Code
 		}

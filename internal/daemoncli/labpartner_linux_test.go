@@ -82,7 +82,7 @@ func (b *breaks) now() {
 // partnerLab is newMountLabWith with the key. The sessions of each node can be ended.
 type partnerLab struct {
 	*wholeLab
-	nets [3]*breaks
+	nets [4]*breaks
 }
 
 func newPartnerLab(t *testing.T, nameless bool) *partnerLab {

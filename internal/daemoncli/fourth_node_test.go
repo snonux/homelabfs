@@ -171,19 +171,21 @@ func TestTheKeysThatFourNodesCannotHave(t *testing.T) {
 	for _, c := range []Config{
 		{AllOriginClientIO: true, AllOriginRetention: true},
 		{AllOriginTakeover: true, AllOriginRetirement: true, AllOriginCheckpoints: true, AllOriginNamelessEnd: true},
+		{AllOriginTakeover: true, AllOriginRetirement: true, AllOriginCheckpoints: true, AllOriginNFSLab: true, AllOriginNFSLabMount: true, AllOriginNFSLabTakeover: true, AllOriginNFSLabPartner: true},
 	} {
 		if err := checkFourthKeys(c); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for name, c := range map[string]Config{
-		"all_origin_nfs_lab ":        {AllOriginNFSLab: true},
-		"all_origin_nfs_lab_mount ":  {AllOriginNFSLabMount: true},
-		"all_origin_retirement ":     {AllOriginRetirement: true},
-		"all_origin_checkpoints ":    {AllOriginCheckpoints: true},
-		"all_origin_transactions ":   {AllOriginTransactions: true, AllOriginTakeover: true},
-		"all_origin_restored ":       {AllOriginRestored: true, AllOriginTakeover: true},
-		"all_origin_replica_resync ": {AllOriginReplicaResync: true, AllOriginTakeover: true},
+		"all_origin_snapshot_holder ": {AllOriginSnapshotHolder: "b"},
+		"all_origin_nfs_lab ":         {AllOriginNFSLab: true},
+		"all_origin_nfs_lab_mount ":   {AllOriginNFSLab: true, AllOriginNFSLabMount: true, AllOriginTakeover: true},
+		"all_origin_retirement ":      {AllOriginRetirement: true},
+		"all_origin_checkpoints ":     {AllOriginCheckpoints: true},
+		"all_origin_transactions ":    {AllOriginTransactions: true, AllOriginTakeover: true},
+		"all_origin_restored ":        {AllOriginRestored: true, AllOriginTakeover: true},
+		"all_origin_replica_resync ":  {AllOriginReplicaResync: true, AllOriginTakeover: true},
 	} {
 		if err := checkFourthKeys(c); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s: %v", name, err)
