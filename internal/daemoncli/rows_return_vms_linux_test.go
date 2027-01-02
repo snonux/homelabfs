@@ -122,7 +122,7 @@ func (x *takeoverVMs) oldBytes(m int, tree string) (bytes int) {
 func (x *takeoverVMs) oldFrames(m int) map[string]string {
 	x.t.Helper()
 	files := map[string]string{}
-	for line := range strings.Lines(string(x.on(m, nil, x.oldFind("origin-v3")+" -exec sha256 -r {} +"))) {
+	for line := range strings.Lines(string(x.on(m, nil, x.oldFind("origin-v3")+" -exec openssl dgst -sha256 -r {} +"))) { // not sha256(1), see endsWhole
 		if sum, file, ok := strings.Cut(strings.TrimSpace(line), " "); ok {
 			files[file] = sum
 		}

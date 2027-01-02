@@ -179,13 +179,8 @@ func (x *takeoverVMs) endsWhole(first coord.Observation) {
 	type journal struct{ origin, name string }
 	frames := func(m int, tree string) map[journal]map[uint64]string {
 		got := map[journal]map[uint64]string{}
-		sums := "find " + x.dir + "/control/normal-journal/" + tree + " -name 's*.hfsn' -exec sha256 -r {} +"
-		out, err := x.try(m, nil, sums)
-		if err != nil { // once sha256 could not read one of 11000 files, that was whole on all three disks (2027-01-01): "Invalid argument"
-			said := err.Error()
-			t.Logf("once more: %s", said[max(0, len(said)-1000):])
-			out = x.on(m, nil, sums)
-		}
+		// Not sha256(1): with many files it can say "Invalid argument" for a whole one (FreeBSD 15.1, seen here on 2027-01-01).
+		out := x.on(m, nil, "find "+x.dir+"/control/normal-journal/"+tree+" -name 's*.hfsn' -exec openssl dgst -sha256 -r {} +")
 		for line := range strings.Lines(string(out)) {
 			sum, file, _ := strings.Cut(strings.TrimSpace(line), " ")
 			parts := strings.Split(file, "/")
