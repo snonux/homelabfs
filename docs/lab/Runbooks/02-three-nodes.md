@@ -227,6 +227,7 @@ There is one way back for all: `$N finish --run $R --apply`. The window calls it
 | `STOP: a guest is not down` | A guest ran before the window's own start | Find out whose it is. `finish --apply` |
 | `STOP: not every guest gives ssh after 180 s`, `STOP: guest N: ...` | A guest does not boot, or its setup failed | `finish` runs by itself; the guest's disk stays for the review |
 | `STOP: guest N may still have the pool hfsrow ...` | The disk of a part `row-*` still hangs in that guest | "A pool that does not go", above |
+| `STOP: replication busy for 600 s`, before Rocky's start | zrepl sends just now: the target came back. No VM starts beside a transfer | `finish --apply` again once it is over |
 | `STOP: LIMIT s since Rocky stopped; no new part` | The time is up (4500 s) | Nothing: the rest is `NOT RUN`. Do not raise the limit for a second try without a reason that you write down |
 | `STOP: a guest is not proven down. Rocky stays as it is; nothing is forced ...` | Two rounds of ACPI and `shutdown` did not help | **Tell Paul.** Rocky stays down until then. Then `finish --apply` |
 | `STOP: Rocky is down and was not started ...` | A reason is above it: memory, a guest, `vm list says "Locked"` | Clear that one reason, then `finish --apply`. Remove no lock file by hand before you know that no process has the VM |

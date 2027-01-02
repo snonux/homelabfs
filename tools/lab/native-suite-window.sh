@@ -423,7 +423,7 @@ row_end() {
 	local s=${ROW_SESSION:-$(cat "$E/row-session" 2>/dev/null)} i p ours
 	[[ $s =~ ^[1-9][0-9]*$ ]] || return 0
 	# A signal can come before the child has its own session.
-	if jobs -pr | grep -qx "$s"; then kill -TERM "$s" 2>/dev/null; fi
+	if [ "$(ps -o ppid= -p "$s" | tr -d ' ')" = "$$" ]; then kill -TERM "$s" 2>/dev/null; fi
 	# By its environment: the number could be another session's by now.
 	for i in 1 2 3 4 5 6 7 8 9 10 KILL; do
 		ours=0

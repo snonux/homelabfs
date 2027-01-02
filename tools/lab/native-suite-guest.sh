@@ -42,7 +42,7 @@ ROWS=4  # GiB more for each part row-*: the size of its pool, in a sparse file t
 ROW=hfsrow
 UNIT=77 # of the memory disk under that pool
 RULES='7641 7642' # of ipfw, in internal/daemoncli/rows_vms_linux_test.go
-BAD=0
+BAD=0 CALL=0
 
 refuse() {
 	echo "REFUSED $*" >&2
@@ -159,20 +159,23 @@ ours() { mdconfig -l -v -u "$UNIT" 2>/dev/null | grep -qF "$ROOT/rows/"; }
 # bounded SECONDS COMMAND: give up on it then, even if it hangs in the kernel, where no
 # signal ends it and timeout(1) would wait with it.
 bounded() {
-	max=$1
+	max=$1 CALL=$((CALL + 1))
 	shift
-	rm -f "$ROOT/rows/status"
+	at_end=$ROOT/rows/status.$$.$CALL # of its own: one that was given up may still end
 	{
 		status=0
 		"$@" || status=$?
-		echo "$status" >"$ROOT/rows/status"
-	} >"$ROOT/rows/said" 2>&1 &
-	within "$max" test -s "$ROOT/rows/status" || {
+		echo "$status" >"$at_end"
+	} >"$at_end.said" 2>&1 &
+	within "$max" test -s "$at_end" || {
+		kill -KILL "$!" 2>/dev/null || true # no further try of a loop in it
 		echo "no end within $max s: $*"
 		return 1
 	}
-	cat "$ROOT/rows/said"
-	return "$(cat "$ROOT/rows/status")"
+	cat "$at_end.said"
+	status=$(cat "$at_end")
+	rm -f "$at_end" "$at_end.said"
+	return "$status"
 }
 
 rows_facts() {
