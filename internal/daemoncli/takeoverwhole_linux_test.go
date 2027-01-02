@@ -191,6 +191,9 @@ func (l *wholeLab) boots(m int, guest string) {
 func (l *wholeLab) opts() serveOptions {
 	opts := released()
 	opts.takeoverSeams.fence = func(c *exclusion.Config) { c.Clock = quickly{c.Clock} }
+	if l.configs[0].AllOriginTransactions {
+		patient(&opts)
+	}
 	return opts
 }
 

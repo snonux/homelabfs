@@ -108,6 +108,21 @@ func (l *coldLab) nextFrame(name string) []byte {
 	return raw
 }
 
+// isCheckpoint is whether the file has a receiver checkpoint.
+func (l *coldLab) isCheckpoint(name string) bool {
+	l.t.Helper()
+	raw, err := os.ReadFile(name)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	r, err := record.DecodeNormal(raw)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	_, is := r.Payload.(record.NormalFrontier)
+	return is
+}
+
 // finishes gives the command at m and takes the attempt to its end.
 func (l *coldLab) finishes(m int, more ...string) (attempt string) {
 	l.t.Helper()
@@ -218,10 +233,14 @@ func TestAnEndThatACopyHasIsNoCut(t *testing.T) {
 	dirs := l.ownJournals(2)
 	own := dirs[len(dirs)-1]
 	var frame uint64
-	l.p.await("a copy at B of all that C has", func() bool {
-		_, has := l.lastFrame(l.copyAt(1, own))
-		_, frame = l.lastFrame(own)
-		return has == frame
+	l.p.ends() // while the clients write, a copy is never whole on a loaded machine
+	l.p.await("a copy at B of all that C owes it", func() bool {
+		last, has := l.lastFrame(l.copyAt(1, own))
+		name, n := l.lastFrame(own)
+		for ; n > has && l.isCheckpoint(name); n-- { // nobody is owed those at the end (D7)
+			name = filepath.Join(own, segment.FrameName(n-1))
+		}
+		return last != "" && n <= has
 	})
 	l.allDown()
 	l.powerWent(2)

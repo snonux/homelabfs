@@ -20,29 +20,37 @@ Leave the 24-hour canary until the end. No production migration or NFS retiremen
 **Since the handoff:** M1 is reached, on one Linux host and in three FreeBSD VMs; what is
 open is in [TODO.md](../TODO.md) under `9d5`. The rest of this page is the state at the handoff.
 
-**Race run of `internal/normalnode` and `internal/daemoncli` only**, 1 and 2 January, on the one commit
-`7cfdb707b`, main after PR 189 (4 CPUs, two machines, `HFS_CL5_LONG=1 HFS_ALL_KILLS=1`): of 4,433 tests 4,316
-passed, 97 were skipped and 20 were red. None showed a lost write or a wrong answer.
-The machines were up to twice as slow as at the run before. The same test took the same 317 s with the code of that day
-and with this one, so the product did not become slower.
-- Limits that were too short for such a machine: `TestReviewKeyCAwayAndBack`, `TestTheDaemonsTrimBelowTheirStarts`,
-  `TestASyncMeetsTransactions` (PR 213), `TestReview9mTrimsWithSyncs`, `TestAnAnswerFromTheHistoryBehindATakeover`,
-  `TestReview9gRenamesNearTheBrim`, `TestReviewShowsAnOldAnswerPassesTheFloor`, `TestReviewReturnWhenFull`,
-  `TestDeliveredBarrierWrite` (PR 211), `TestReview6d2HowOftenAWaitingNodeTries` (PR 216),
-  `TestReview9nEachChangeOnceOverManyOutages` (PR 222).
-- The test's client was silent for more than 6 minutes, after which an export closes the connection; it connects again
-  now, as a kernel's client does: `TestAMountWithTransactionsGoesOnWhileAnOwnerStays`, `TestReview9nCComesBackFromFarBehind`.
-- `TestReviewKeyTakesOnlyTheseKeys` has the list of the keys that go with transactions; two had been added since.
-- `TestReviewT66i2bWithoutTheKey` counted a goroutine of the test before it; it waits for its end now.
-- Faults of the tests that the other thread found: `TestAllNodesShowTheSameDataOverTwoTakeovers` and
-  `TestReviewClientsCutsAtTheGate` (PR 216), `TestLabMountBeyondItsView` (PR 211), `TestReviewA2ForgetBehindTheAnswer`
-  (PR 217), `TestTheFilesAloneAreNoDiskOfTheThirdNode` (a socket path that was too long, PR 222).
-- One test led to a pause in the product: a trim held the lock that every write of its node waits for while it read the
-  node's whole own journal. That took 4.5 s without the race detector on a loaded machine with 50 MB in the journal, and
-  up to 15 s with it; connections, which end after 30 s, held. The trim reads the journal before it takes the lock now.
-  Without that, `TestReviewKeyCAwayAndBack` lost its connections about once a minute on a loaded machine.
+**Race run of `internal/normalnode` and `internal/daemoncli` only**, 2 January, on the one commit `58d2b3a36`, main
+after PR 225 (4 CPUs, two machines, `HFS_CL5_LONG=1 HFS_ALL_KILLS=1`): of 4,628 tests 4,486 passed, 110 were skipped
+and 32 were red. None showed a lost write or a wrong answer. The product was at fault three times:
+- Clients were told NO_SPACE while C came back, because A took a partner that checked a new start for more than a minute
+  for one that does not answer (`TestMountsAtAAndBGoOnWithoutC`, `TestClientsGoOnBesideTransactions`; PR 241).
+- The plan of a takeover beside a trim: `TestTheDaemonsTrimBelowTheirStarts` (PR 232).
+- A node without replication that asks for its checkpoints stopped with a nil pointer, since PR 218
+  (`TestCheckpointsAreOffByDefault`); no daemon asks that.
 
-The runs before it: `44136171c` (after PR 174) had 5 red tests of 4,349, one of them because C caught up in steps that
+The other red tests had faults of their own. All are repaired, in the pull request of this record where none is named:
+- Limits too short for the race detector on a loaded machine: the plans of takeovers, `TestReviewTxBrim`, `TestReviewTxLedger`,
+  `TestReviewCb5FullViewBehindAnAbortedSet`, `TestARollbackByItsCommands`, `TestReviewReturnWhenFull`,
+  `TestReviewSecondDiskWithSessionsThatEnd`, `TestEtcdGateReservationMeanwhile`, `TestTransactionsGoOnWithoutC`,
+  `TestTransactionsGoOnOverAgreedStarts` (PR 233), `TestAColdStartBehindARollback` and
+  `TestReviewCb5SetAtASuccessorBeforeItsFirstWrite` (PR 240).
+  The case `long` of `TestTransactionsGoOnWithoutC` takes 5 minutes without the race detector and over 50 with it, as
+  each change in a full view waits for a start: run it alone, not beside its other cases (the limit of a run is 110 minutes).
+- A snapshot set with transactions waits until each node has the start at its last slot. A node that was far behind
+  needed more than the 30 s that a request can name at most, and the set ended whole, as INCOMPLETE (`cut-timeout`).
+  `TestRvTxnASecondRollback` and `TestRvTxnSetsUnderLoad` ask for another set now, as an operator does.
+- Tests that a later merge had made wrong: lists that became slices in PR 202 (`TestProofCheckpointsBehindATakeover`,
+  `TestProofTheFirstSequencerLeadsAgain`, `TestProofASecondTakeover`), settings that are refused since PR 210 (two
+  `TestReviewLineage...`), `TestReviewNamelessAnotherIDIsDenied`, `TestNoNewLaunchOfTheLostNodeJoinsBehindThePromise`.
+- Tests that looked at the wrong moment or place: `TestAnEndThatACopyHasIsNoCut`, `TestReviewA2ForgetBehindTheAnswer`,
+  `TestW1TheReplyBesideAStop`, `TestReviewA1ToldIsWhatTheSuccessorHas` and
+  `TestWhatACallInDoubtIsToldBehindATakeoverWithTransactions` (PR 230).
+- Races of the tests themselves: `TestReleasesAmongCheckpoints`, `TestAReleaseThatEndsSessionsIsLeftOut`.
+  `TestReview2ListenerFailsWhileServing` stood still for 65 minutes: it put a second end where there is room for one.
+
+The runs before it: `7cfdb707b` (after PR 189) had 20 red tests of 4,433, none through a fault of the product, though one led to a
+shorter pause of a trim (PR 211, 213, 216, 217, 222 and 225). `44136171c` (after PR 174) had 5 red tests of 4,349, one of them because C caught up in steps that
 took needlessly long (PR 180, 181 and 182). `987329680` (after PR 150) had 18 red tests of 4,238, none through a fault of the product (PR 160,
 163, 165, 166, 170, 171 and 172). `1f64d883e` (after PR 127) had 21 of 4,023, none through a fault of the product, though one
 was found beside them (PR 140). `858a9545d` (after PR 107) had 22 of 3,801, one through a fault of the product (PR 122).
@@ -61,6 +69,12 @@ Review the carrier, listener and driver before use. Then prove both directions
 before and after a clean B stop, first on Linux, then on three disposable VMs.
 
 ## Suite runs since the handoff
+
+**2 January, `58d2b3a36`** (after PR 225), with the race detector and the same settings as below: all 133 Go packages
+with tests other than `internal/normalnode` and `internal/daemoncli`: 7,684 tests passed, 78 were skipped, four were red.
+One showed a gap of the product: the version gate did not know a mark of PR 209 (`TestEveryMarkIsKnown`, PR 227). The
+others were limits of tests: `TestALookThatHangsIsAWaitAndHasNoSecondBesideIt`, `TestARefusalOverASlowCarrier` (PR 233)
+and `TestKnock` (PR 237). The 70 mount tests: green. The 28 modules of the tools' tests: 1,051 tests, one red, a limit (PR 237).
 
 **1 January, `7cfdb707b`** (after PR 189), with the race detector and the same settings as below: all 132 Go packages
 with tests other than `internal/normalnode` and `internal/daemoncli`: 7,581 tests passed, 78 were skipped, one was red:

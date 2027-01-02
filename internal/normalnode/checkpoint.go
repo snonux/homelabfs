@@ -339,6 +339,9 @@ func (n *Node) CheckpointObservation() (CheckpointObservation, bool) {
 // new checkpoint, and the one beside clients unless the current one has every slot
 // (setCapture). With transactions it is a start at the last slot (run_snapshot.go). Without a producer it is nil.
 func (n *Node) CheckpointCapturer(generation uint64) barrier.Capturer {
+	if n.repl == nil {
+		return nil
+	}
 	if n.repl.snapshot != nil && n.repl.roles != nil && n.repl.roles.cfg.runs != nil && n.repl.roles.cfg.runs.starts != nil {
 		return runCapturer{n, generation}
 	}

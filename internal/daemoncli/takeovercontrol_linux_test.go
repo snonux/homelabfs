@@ -140,7 +140,14 @@ func (l *commandLab) ends(m int, attempt string) (admin.TakeoverReply, error) {
 // controller is what the status of daemon m says of its controller.
 func (l *commandLab) controller(m int) *admin.TakeoverController {
 	l.t.Helper()
-	r, err := admin.Call(l.t.Context(), filepath.Join(l.configs[m].ControlDir, serveAdminSocket), admin.Request{Version: 1, Operation: "replication-lag"})
+	name := filepath.Join(l.configs[m].ControlDir, serveAdminSocket)
+	ask := func() (admin.Response, error) {
+		return admin.Call(l.t.Context(), name, admin.Request{Version: 1, Operation: "replication-lag"})
+	}
+	r, err := ask()
+	for n := 0; proofRace && n < 10 && errors.Is(err, os.ErrDeadlineExceeded); n++ { // over a full view each step takes minutes then, and an answer more than its 5 s
+		r, err = ask()
+	}
 	if err != nil || r.ReplicationLag == nil || r.ReplicationLag.Takeover == nil {
 		l.t.Fatalf("%+v, %v", r, err)
 	}
