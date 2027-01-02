@@ -214,9 +214,8 @@ func (a *Authorizer) Install(auth record.NormalAuthority) error {
 	if err := a.closedLocked(auth); err != nil {
 		return err
 	}
-	if a.frontend && (a.boundFrontend.Node.Valid() && !a.goesOn || len(auth.Admitted) != 3 || len(auth.Volumes) != 1 ||
-		!slices.Equal(auth.Admitted, auth.Volumes[0].Replicas)) {
-		return fmt.Errorf("lab frontend requires one fresh authority with three replicas")
+	if a.frontend && (a.boundFrontend.Node.Valid() && !a.goesOn || !takesFrontend(auth, a.goesOn)) {
+		return fmt.Errorf("lab frontend requires one fresh authority with three replicas, and takes a fourth node only if it goes on over a takeover")
 	}
 	a.auth = &installed{auth, h}
 	a.sessions = map[fsapi.UUID]*binding{}

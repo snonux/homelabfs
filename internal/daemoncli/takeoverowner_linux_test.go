@@ -409,6 +409,7 @@ func TestAMountGoesOnWhileAnOwnerStays(t *testing.T) {
 	})
 	close(stop)
 	clients.Wait()
+	kept.dialsAgain()
 	for _, c := range []*mountClient{ofA, one} {
 		kept.has(c.files)
 	}

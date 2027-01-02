@@ -302,7 +302,7 @@ func (l *labNFS) run(ctx context.Context, s *replicationServe) {
 				}
 			}
 			if l.over || l.outlived {
-				s.log.Error("lab NFS: this node's export is over: it relayed to node C and that session ended, or this node leads now, or its own disk failed; every call gets an error from now on. The clients mount at the node that serves: C, or behind a takeover the partner")
+				s.log.Error("lab NFS: this node's export is over: it relayed to node C and that session ended, or this node leads now, or its own disk failed; every call gets an error from now on. The clients mount at a node that serves: C, or behind a takeover the partner. If the disk of a fourth node failed, they mount at one of these too")
 				continue
 			}
 			s.log.Error("lab NFS: the run is over: an answer or its confirmation is in doubt, or the session between A and C ended; every call gets an error from now on, and a new run needs three empty nodes")
@@ -320,6 +320,13 @@ func (l *labNFS) run(ctx context.Context, s *replicationServe) {
 // waits at A.
 func (l *labNFS) start(ctx context.Context, s *replicationServe) error {
 	r, client := s.node.Replication(), s.node.Client()
+	if client.NoRight() != nil {
+		if labState(l.facts.state.Load()) != labDLater {
+			s.log.Warn("lab NFS: another start of this node, D, had the right to serve behind this takeover, so the export of this one stays closed. Clients with a hard mount here hang until the next takeover. The others go on without it, unless the other start went down within a write or a sync of its own: then give takeover-start (docs/design/Fourth-node.md)")
+		}
+		l.facts.saw(labDLater)
+		return nil
+	}
 	if r.Ready() != nil || r.FirstWriteWait() != nil {
 		return nil
 	}

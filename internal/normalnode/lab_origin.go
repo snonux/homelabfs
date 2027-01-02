@@ -77,9 +77,10 @@ func (l *LabOrigin) bind() error {
 // It fails on every node but C.
 func (c *Client) labHeader() (record.ControlHeader, error) {
 	a, _, err := c.repl.clientAuthority()
-	if err != nil || len(a.Admitted) != 3 || !slices.Equal(a.Admitted, a.Volumes[0].Replicas) ||
-		!slices.Contains(a.Admitted, c.repl.local.Node) ||
-		c.repl.local.Node == a.Sequencer.Node || c.repl.local.Node == a.OwnerPartner.Node {
+	if err != nil {
+		return record.ControlHeader{}, ErrNotReady
+	}
+	if node, ok := labC(a); !ok || node != c.repl.local.Node {
 		return record.ControlHeader{}, ErrNotReady
 	}
 	h, _, err := c.session(a)

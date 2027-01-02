@@ -137,6 +137,11 @@ func TestReview9nCComesBackFromFarBehind(t *testing.T) {
 	if err := os.WriteFile(mark, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if proofRace {
+		// Behind the outage C proves the starts that it missed. One write waited for over 4 minutes for that (2027-01-02), without
+		// the race detector for some seconds.
+		x.patience = 30 * time.Minute
+	}
 	name := "file"
 	for n := range 160 {
 		to := "a" + itoa(n)

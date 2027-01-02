@@ -13,11 +13,13 @@ package normalnode
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/nextview"
+	"git.buetow.org/homelabfs/internal/recovery/survey"
 	"git.buetow.org/homelabfs/internal/replication/origin"
 )
 
@@ -63,7 +65,8 @@ func syncLost(err error) bool {
 }
 
 // mountsHere is nil on a node that takes clients under the authority a: C, and behind a takeover the partner. With
-// ClientOptions.LabPartner the partner is always one. A node that only
+// ClientOptions.LabPartner the partner is always one. A node that is admitted without a copy is one under each authority, in the launch that has the
+// right (successor_fourth.go). A node that only
 // keeps copies may be that one later. Under the first authority a launch that is not the node's first serves nobody, also if the
 // others never saw an earlier one: the authority names no launch of C, so nothing else is sure to stop it.
 func (c *Client) mountsHere(a record.NormalAuthority, hash record.Hash) error {
@@ -73,6 +76,8 @@ func (c *Client) mountsHere(a record.NormalAuthority, hash record.Hash) error {
 		return fsapi.Unavailable
 	case local == a.Sequencer, !over && !c.partner && local == a.OwnerPartner:
 		return fsapi.Unsupported
+	case over && slices.Contains(survey.NoCopy(a), local.Node):
+		return c.NoRight()
 	case over && (local != a.OwnerPartner || c.repl.roles.succeeds(hash) == nil):
 		return fsapi.Unavailable
 	}

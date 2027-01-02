@@ -269,6 +269,7 @@ and excludes `all_origin_nfs_lab_restart` and `all_origin_nfs_lab_large`.
 - **The log** at C says `there is no session with a leading node`, and later `this node has a leading node again, and serves`.
   `status` says `BLOCKED` in between. Nobody starts a takeover by itself: a person does.
 - **It waits without an end** if nobody does. A hard mount hangs so long; `umount -f`, or a stop of the daemon, ends that.
+- **A fourth node** has an export too, [with conditions](Fourth-node.md#slice-4).
 - **A daemon that stops while a node leads** gives the calls that run up to 2 s for their true answers.
 - **A node that starts again** starts, but the authority names its earlier launch (`ErrSuccessorLaunch`), or for C none. So it serves and
   writes nothing until a takeover names the new one: [nodes that start again](../spec/Takeover/22-nodes-that-start-again-under-a-mount.md).
