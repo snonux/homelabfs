@@ -55,7 +55,8 @@ func (k *succession) replaces(old record.Hash) bool {
 // without says that nobody waits for a word of node.
 func (k *succession) without(node record.UUID) bool { return k != nil && slices.Contains(k.gone, node) }
 
-// gaveUp says whether the takeover that brought the installed authority gave node up. It may be back, but it only keeps copies.
+// gaveUp says whether the takeover that brought the installed authority gave node up. It may be back, but it only keeps
+// copies, or has none and serves (claimLocked).
 func (r *Replication) gaveUp(node record.UUID) bool {
 	hash, ok := r.installedHash()
 	return ok && r.roles.succeeds(hash).without(node)

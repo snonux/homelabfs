@@ -136,7 +136,9 @@ func (c *CatchUp) lookAtOwn(ctx context.Context, a record.NormalAuthority, looks
 // withoutCopy is a line for each node of a of which self should have a stream and none was seen.
 func withoutCopy(a record.NormalAuthority, self record.UUID, seen map[record.UUID]bool) (out []planStream) {
 	if onlyCopiesUnder(a, self) {
-		return nil // no word to a client rests on a copy here, and the next pair always has the node that serves them
+		// Of the pair no word to a client rests on a copy here, and the next pair always has the node that serves them. Of a fourth node one can, and
+		// only if this node confirmed the copy: then its own checkpoint names it (compareWords).
+		return nil
 	}
 	for _, node := range a.Admitted {
 		if !seen[node] && !onlyCopiesUnder(a, node) && !slices.Contains(survey.NoCopy(a), node) { // of a node without a copy another disk can have it all
@@ -146,7 +148,7 @@ func withoutCopy(a record.NormalAuthority, self record.UUID, seen map[record.UUI
 	return out
 }
 
-// onlyCopiesUnder says that no launch of node has a right under a, so no journal of its own has a change. It is the node that the takeover
+// onlyCopiesUnder says that no launch of node has a right under a, so no journal of its own has a change, but for a node without a copy, which can have one (successor_fourth.go). It is a node that the takeover
 // before a gave up: that one is admitted, and neither the sequencer nor its partner (FollowSuccessor).
 func onlyCopiesUnder(a record.NormalAuthority, node record.UUID) bool {
 	return record.TakenOver(a) && node != a.Sequencer.Node && node != a.OwnerPartner.Node

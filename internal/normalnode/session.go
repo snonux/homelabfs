@@ -240,7 +240,7 @@ func (r *Replication) PairWasReady(authority record.Hash) bool {
 // session with its memory recipient M (A for O != A, B for O = A). A later one
 // returns to that origin.
 func (r *Replication) buildOriginLocked(id fsapi.UUID, s *session) error {
-	if r.roles == nil || s.peer != r.memoryRecipientLocked() {
+	if r.roles == nil || s.peer != r.memoryRecipientLocked() || r.leavesJournal(*r.authority, r.hash) {
 		return nil
 	}
 	if built, err := r.roles.originReturns(r.hash, id, s.remote); built || err != nil {

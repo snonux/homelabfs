@@ -187,3 +187,16 @@ func TestTheLateCommitThatCannotBeSent(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A choice that still waits for an operation that is answered and forgotten is not sent, and ends nothing. An honest A answers none that it does not have.
+func TestAWaitingChoiceOfAForgottenOperation(t *testing.T) {
+	w, through := coveredWorld(t)
+	choice, _ := w.committed(1, 1)
+	for id := range w.o.waiting {
+		delete(w.o.ops, id)
+	}
+	*through = choice.Sequence
+	if sent := w.secondDisk(); len(sent) != 0 || len(w.o.waiting) != 0 {
+		t.Fatalf("sent %v, and %d wait", sent, len(w.o.waiting))
+	}
+}

@@ -105,7 +105,10 @@ func (r *Replication) hashNow() record.Hash {
 
 // gated is admits behind the gate. A call that it lets through just before the gate closes is one that was taken before.
 func (c *Client) gated(command fsapi.Command) (read bool, err error) {
-	if c.repl.onlyCopies(c.repl.hashNow()) {
+	if a, hash, _, ok := c.repl.installedAt(); c.repl.onlyCopies(c.repl.hashNow()) {
+		if ok && c.repl.leavesJournal(a, hash) {
+			return false, ErrNotFirstLaunch
+		}
 		return false, ErrKeepsCopies
 	}
 	read, err = c.admits(command)
