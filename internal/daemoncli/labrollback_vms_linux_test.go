@@ -432,7 +432,7 @@ func (r *vmRollback) serves(files map[string]string) {
 	r.x.opened()
 	r.logged(0, labReady)
 	r.logged(2, labReady)
-	for _, dir := range []string{r.a, r.c} {
+	for _, dir := range slices.Compact([]string{r.a, r.c}) { // one, if nobody mounts at A
 		out, err := r.try(3, nil, "timeout 120 cat "+dir+"/k1 2>&1")
 		if err == nil || !strings.Contains(string(out), "Stale file handle") {
 			t.Errorf("an old mount says %q, %v", out, err)
@@ -449,7 +449,7 @@ func (r *vmRollback) serves(files map[string]string) {
 }
 
 // held is where a program of the client says what it reads from a file that it has open since before the rollback.
-func (r *vmRollback) held() string { return strings.TrimSuffix(r.a, "/a") + "/held" }
+func (r *vmRollback) held() string { return filepath.Join(filepath.Dir(r.a), "held") }
 
 // holds starts that program. It reads once the stop file is there, or the mount answers again.
 func (r *vmRollback) holds() {

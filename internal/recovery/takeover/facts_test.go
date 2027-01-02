@@ -34,7 +34,7 @@ func TestALookThatHangsIsAWaitAndHasNoSecondBesideIt(t *testing.T) {
 	} {
 		w := newWorld(t)
 		s := w.atB()
-		s.clock.round = 20 * time.Millisecond
+		s.clock.rounds(20 * time.Millisecond)
 		h := &hanging{free: make(chan struct{})}
 		hang(w, s, h.look)
 		_, err := s.Start(t.Context(), w.command())
@@ -52,7 +52,7 @@ func TestALookThatHangsIsAWaitAndHasNoSecondBesideIt(t *testing.T) {
 		if n := w.needs(err, beside); beside == BlockOtherLook && (!strings.HasPrefix(n, "give the command again") || strings.Contains(n, "start the daemon")) {
 			t.Fatal(n)
 		}
-		s.clock.round = 0
+		s.clock.rounds(0)
 		close(h.free)
 		for err = ErrLookRuns; err != nil && strings.Contains(err.Error(), ErrLookRuns.Error()); time.Sleep(time.Millisecond) {
 			_, err = s.Start(t.Context(), w.command())
@@ -71,7 +71,8 @@ func TestAnEmergencyLookThatHangsAfterD3IsAWait(t *testing.T) {
 	h := &hanging{free: make(chan struct{})}
 	w.nodes[id(nodeC)].onAsk = func(r participant.Request) {
 		if r.Key.Code == participant.StepGate {
-			s.clock.round, s.hangs = 20*time.Millisecond, h.look
+			s.clock.rounds(20 * time.Millisecond)
+			s.hangs = h.look
 		}
 	}
 	s.clock.onWait = func(n int) {
@@ -79,7 +80,7 @@ func TestAnEmergencyLookThatHangsAfterD3IsAWait(t *testing.T) {
 			if h.begun.Load() != 1 {
 				t.Errorf("%d looks beside each other", h.begun.Load())
 			}
-			s.clock.round = 0
+			s.clock.rounds(0)
 			close(h.free) // from now on each look returns at once
 		}
 	}
@@ -136,6 +137,7 @@ func TestFactsAreTheSameBehindTheMessage(t *testing.T) {
 	w := newWorld(t)
 	f := w.nodes[id(nodeC)].facts
 	f.Answered, f.Blocks = []record.UUID{id(8), id(7)}, []Line{{Name: BlockLoss, Reason: "retired", Needs: "see here"}}
+	f.Spare = id(9)
 	m := f.Message(id(70))
 	if _, err := record.EncodeControl(controlOf(m)); err != nil {
 		t.Fatal(err)

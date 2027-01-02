@@ -61,14 +61,14 @@ func TestReviewP10AnIdentityCarriesTheSetting(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if got, err := identifiedAuthority(plain[:], false); err != nil || got.ManifestSHA256 != record.SettingsManifest(on) {
+		if got, err := identifiedAuthority(plain[:], false, spareNode{}); err != nil || got.ManifestSHA256 != record.SettingsManifest(on) {
 			t.Fatal(on, got.ManifestSHA256, err)
 		}
 		var ids [3]string
 		for i := range ids {
 			ids[i] = write("same"+strconv.FormatBool(on), i, firstNode{firstIdentity: firstIdentity{Ends: on}, takeover: true, gate: on, formation: uuidN(101).String()})
 		}
-		got, err := identifiedAuthority(ids[:], true)
+		got, err := identifiedAuthority(ids[:], true, spareNode{})
 		if err != nil || got.ManifestSHA256 != record.SettingsManifest(on) {
 			t.Fatal(on, got.ManifestSHA256, err)
 		}
@@ -78,7 +78,7 @@ func TestReviewP10AnIdentityCarriesTheSetting(t *testing.T) {
 			x.formation = uuidN(101).String()
 			other := ids
 			other[1] = write(what+strconv.FormatBool(on), 1, x)
-			if _, err := identifiedAuthority(other[:], true); err == nil || !strings.Contains(err.Error(), what) || !strings.Contains(err.Error(), "on every node or on none") {
+			if _, err := identifiedAuthority(other[:], true, spareNode{}); err == nil || !strings.Contains(err.Error(), what) || !strings.Contains(err.Error(), "on every node or on none") {
 				t.Errorf("%s: %v", what, err)
 			}
 		}

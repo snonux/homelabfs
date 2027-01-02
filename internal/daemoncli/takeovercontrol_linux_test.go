@@ -69,7 +69,7 @@ func (l *commandLab) opens() {
 
 func (l *commandLab) areOpen() {
 	l.t.Helper()
-	for m, c := range l.configs {
+	for m, c := range l.admitted() {
 		if !c.AllOriginEtcdGate {
 			continue
 		}

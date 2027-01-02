@@ -107,7 +107,7 @@ func (n *Node) ownFacts(ctx context.Context, asker record.Launch) (takeover.Fact
 	}
 	var l planLines
 	if f.known {
-		out.Authority = f.authority
+		out.Authority, out.Spare = f.authority, n.spare(f.authority)
 		if f.disk = n.factsDisk(ctx, f.authority, f.hash); f.disk.busy {
 			return takeover.Facts{}, busyLook(f.disk.hangs)
 		}

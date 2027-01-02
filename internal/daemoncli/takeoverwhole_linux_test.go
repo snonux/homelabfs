@@ -145,7 +145,7 @@ func newWholeLabBetween(t *testing.T, set func(m int, c *Config), do labSteps, m
 		l.behindInstall = func() { do.installed(l) }
 	}
 	l.up(opts)
-	for m := range l.serves {
+	for m := range l.admitted() {
 		l.p.lives[m] = append(l.p.lives[m], launchOf(l.serves[m]))
 	}
 	g, a := l.first(l.p.revision)

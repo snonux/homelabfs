@@ -32,7 +32,7 @@ func TestReviewTxOldFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	a, err := identifiedAuthority(x.files[:], true)
+	a, err := identifiedAuthority(x.files[:], true, spareNode{})
 	t.Logf("%x, %v", a.ManifestSHA256, err)
 	if err != nil {
 		return

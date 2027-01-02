@@ -21,6 +21,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/rollback"
 	"git.buetow.org/homelabfs/internal/recovery/rollback/olddir"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 )
 
 // txnSets is a volume with snapshot sets and transactions. Its want holds the names behind the moves too.
@@ -311,6 +312,21 @@ func TestARollbackOfAPackedSetWithTransactions(t *testing.T) {
 func TestTheFilesOfAClosedVolumeWithTransactions(t *testing.T) {
 	alsoWithTransactions(t)
 	TestTheFilesOfAClosedVolumeGoIntoANewOne(t)
+}
+
+// A closed volume with transactions goes back to its set on the word of a person too, and decides transactions again.
+func TestAClosedVolumeWithTransactionsGoesBack(t *testing.T) {
+	alsoWithTransactions(t)
+	c := newClosedVolume(t)
+	c.l.bringsNewDisk(1, 2, 4)
+	c.l.rises(2, 61)
+	c.l.settled2(2)
+	c.noTakeover(0, 1, takeover.BlockDiscovery, "--cold")
+	o := c.operator()
+	o.checked("report")
+	c.ordered = true
+	c.fresh(0x61, nil)
+	c.goesBack(o)
 }
 
 // The old directory of a node has starts too, and they name authorities and launches as journals do. A damaged one, or one that is gone, gives no statement.

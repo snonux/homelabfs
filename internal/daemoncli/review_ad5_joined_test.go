@@ -61,7 +61,7 @@ func TestReviewJoinedEachSettingOfEachFormat(t *testing.T) {
 							t.Fatalf("%s, ordered %t: %+v came back as %+v, %v", key, ordered, x, back, err)
 						}
 					}
-					if _, err := identifiedAuthority(names[:], ordered); err == nil || !strings.Contains(err.Error(), key) {
+					if _, err := identifiedAuthority(names[:], ordered, spareNode{}); err == nil || !strings.Contains(err.Error(), key) {
 						t.Errorf("%s, ordered %t: node %d differs: %v", key, ordered, differs, err)
 					}
 				}
@@ -139,7 +139,7 @@ func TestReviewJoinedBothWaysSayTheSetting(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			a, err := identifiedAuthority(names[:], ordered)
+			a, err := identifiedAuthority(names[:], ordered, spareNode{})
 			if err != nil {
 				t.Fatal(err)
 			}

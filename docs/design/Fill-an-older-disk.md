@@ -132,7 +132,7 @@ frames about a second later. So keep to the order of the steps.
 ## A run
 
 In this order, each step synced before the next: the mark `disk-fill-begun-v1`, the starts that the disk does not know, the join records, the frames of each journal in their order
-(each from a spool file by rename), then all disks are read once more, whole. Only if nothing is missing then comes `disk-fill-v1` with what was done, and the first mark goes.
+(each from a spool file by rename), then all disks are read once more, whole. Only if nothing is missing then comes `disk-fill-v1` with what was done, and the first mark goes. For a new disk it names every launch of the lost one, for `rollback-state`.
 
 *How long:* each frame is synced on its own. In an emulated VM 3,061 frames (16 MB) took about 3 minutes, more than one of them for the second reading. A disk that lacks a million frames takes hours.
 

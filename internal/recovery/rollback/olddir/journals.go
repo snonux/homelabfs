@@ -1,12 +1,14 @@
 package olddir
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -15,6 +17,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
+	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -297,15 +300,48 @@ func (r *reader) whole() error {
 	return nil
 }
 
+func byBytes(x, y record.UUID) int { return bytes.Compare(x[:], y[:]) }
+
 // own wants each journal of which something here names a frame that a launch of this directory wrote. One of a launch that is not of this directory was
-// on a disk that is lost.
+// on a disk that is lost. So was one of a launch that disk-fill recorded on a new disk, if it found nothing of the journal at the other nodes: a promise
+// names the last frame of its node, and that can be one that nobody else ever got. The statement says so for the plan, which
+// finds such a journal as a copy of another node too (planning.written).
 func (r *reader) own() error {
+	lost, brought, err := cluster.FilledLost(r.h.d.Control)
+	if err != nil {
+		return unread(r.h.d.Control, err)
+	}
+	if len(lost) > 0 {
+		r.s.Filled = &rollback.StatedFill{Launches: slices.SortedFunc(maps.Keys(lost), byBytes)}
+		for b := range brought {
+			r.s.Filled.Journals = append(r.s.Filled.Journals, rollback.StatedBrought{Authority: b.Authority, Journal: b.Journal})
+		}
+		slices.SortFunc(r.s.Filled.Journals, func(x, y rollback.StatedBrought) int {
+			return cmp.Or(bytes.Compare(x.Authority[:], y.Authority[:]), byBytes(x.Journal, y.Journal))
+		})
+	}
 	for stream, last := range r.named.written {
+		if r.s.Filled.Lacks(last.Creator.Incarnation, stream, r.authorityOf) {
+			continue
+		}
 		if stream.Origin != r.h.d.Node || !r.launches[last.Creator.Incarnation] || r.journals.aside[stream] || r.cleared(stream) ||
 			slices.ContainsFunc(r.s.Streams, func(s rollback.StatedStream) bool { return s.Stream == stream }) {
 			continue
 		}
 		return unread(segment.OriginDirectory(stream), fmt.Errorf("this node wrote it, something here names its frame %d, and it is gone", last.Sequence))
+	}
+	return nil
+}
+
+func (r *reader) authorityOf(hash record.Hash) *record.NormalAuthority {
+	for _, raw := range r.s.Authorities {
+		a, err := record.DecodeNormalAuthority(raw)
+		if err != nil {
+			continue // authorityData has read it
+		}
+		if h, err := record.NormalAuthorityHash(a); err == nil && h == hash {
+			return &a
+		}
 	}
 	return nil
 }

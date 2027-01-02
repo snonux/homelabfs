@@ -53,7 +53,7 @@ func (r *nodeReport) withRuns() (bool, error) {
 
 // makesWithRuns is makesOf for them.
 func (r *nodeReport) makesWithRuns(ctx context.Context, b bothDisks, q record.ReportChoice) (m madeChoice, err error) {
-	if err = resolved.CheckSuccessor(r.authority, q.Successor, r.promise, [2]record.Launch{b.sets[0].Reporter(), b.sets[1].Reporter()}); err != nil {
+	if err = resolved.CheckSuccessor(r.authority, q.Successor, r.promise, [2]record.Launch{b.sets[0].Reporter(), b.sets[1].Reporter()}, r.spare); err != nil {
 		return m, choiceEnds("successor-authority", err)
 	}
 	e, err := r.evidenceFor(ctx, b, q.Successor)

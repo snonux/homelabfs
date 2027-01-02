@@ -225,7 +225,7 @@ func TestTransactionsGoOnOverAgreedStarts(t *testing.T) {
 		} else {
 			s.await("write "+itoa(n), func() bool { // a view that is full before the nodes agreed on the next start says "not yet"; with -race it is
 				_, err := s.call(1+n%2, clientRoot, fsapi.Command{Operation: fsapi.Write, Object: file, Data: []byte(strconv.Itoa(n))})
-				if err != nil && !errors.Is(err, fsapi.Unavailable) {
+				if err != nil && !errors.Is(err, fsapi.Unavailable) && !inDoubt(err) {
 					s.tells()
 					t.Fatal(n, err)
 				}

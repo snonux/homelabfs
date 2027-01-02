@@ -370,7 +370,17 @@ func (c *clock) NewTimer(time.Duration) transport.Timer {
 }
 
 func (c *clock) WithTimeout(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(ctx, max(c.round, 0)+map[bool]time.Duration{true: time.Minute}[c.round == 0])
+	c.mu.Lock()
+	round := c.round
+	c.mu.Unlock()
+	return context.WithTimeout(ctx, max(round, 0)+map[bool]time.Duration{true: time.Minute}[round == 0])
+}
+
+// rounds sets how long one round lasts. A question to the node that is given up can still run when a command is over (asksLost), and looks here.
+func (c *clock) rounds(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.round = d
 }
 
 // seat is one launch of a controller.

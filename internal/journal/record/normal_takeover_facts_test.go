@@ -373,3 +373,43 @@ func TestTakeoverFactsWithStarts(t *testing.T) {
 		}
 	}
 }
+
+// The node that has a place comes behind all others, and a node that has none says what it always said.
+func TestTakeoverFactsWithASpare(t *testing.T) {
+	_, back := stepHeader()
+	spare := fixtureUUID(0x77)
+	var with, without int
+	for name, x := range map[string]struct {
+		edit func(*TakeoverFacts)
+		good bool
+	}{
+		"none":           {func(f *TakeoverFacts) { f.Spare = nil }, true},
+		"one":            {func(*TakeoverFacts) {}, true},
+		"no asks":        {func(f *TakeoverFacts) { f.Asks = 0 }, false},
+		"no node":        {func(f *TakeoverFacts) { f.Spare = &UUID{} }, false},
+		"told by nobody": {func(f *TakeoverFacts) { *f = TakeoverFacts{Ask: f.Ask, By: f.By, State: FactsBusy, Spare: f.Spare} }, false},
+	} {
+		f := factsOf(t)
+		f.Asks, f.Spare = AsksLast, &spare
+		x.edit(&f)
+		want := NormalControl{back, f}
+		raw, err := EncodeControl(want)
+		if (err == nil) != x.good {
+			t.Errorf("%s: %v", name, err)
+		}
+		if err != nil {
+			continue
+		}
+		if f.Spare == nil {
+			without = len(raw)
+		} else {
+			with = len(raw)
+		}
+		if got, err := DecodeControl(raw); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %+v, %v", name, got, err)
+		}
+	}
+	if with <= without {
+		t.Errorf("%d bytes with it, and %d without", with, without)
+	}
+}

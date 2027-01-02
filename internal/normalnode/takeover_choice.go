@@ -186,7 +186,7 @@ func (r *nodeReport) makesOf(ctx context.Context, b bothDisks, q record.ReportCh
 
 // decides is L1 and L2: the frontier and each slot below it, or the first reason against it.
 func (r *nodeReport) decides(b bothDisks, q record.ReportChoice) (s resolved.Survey, d *nextview.Decided, err error) {
-	if err = resolved.CheckSuccessor(r.authority, q.Successor, r.promise, [2]record.Launch{b.sets[0].Reporter(), b.sets[1].Reporter()}); err != nil {
+	if err = resolved.CheckSuccessor(r.authority, q.Successor, r.promise, [2]record.Launch{b.sets[0].Reporter(), b.sets[1].Reporter()}, r.spare); err != nil {
 		return s, d, choiceEnds("successor-authority", err)
 	}
 	s = resolved.Survey{Old: r.authority, Next: q.Successor, Promise: r.promise, Both: b.Both, Sets: resolved.SortedSets(b.Both, b.sets[0], b.sets[1])}
