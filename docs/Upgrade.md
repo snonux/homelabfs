@@ -97,7 +97,7 @@ From point 4 on only step 5 opens the volume again. It can be done with the new 
 
 ## Hosts that go down for longer
 
-This page restarts daemons in guests that live. To upgrade FreeBSD in a guest, or a host, for which the machine is away for minutes or hours, take one node at a time out and back in, with its role given away first.
+This page restarts daemons in guests that live. To upgrade FreeBSD in a guest, or a host, for which the machine is away for minutes or hours, take one node at a time out and back in, with its role given away first: [one node away while the others serve](One-node-away.md).
 That costs a takeover for each role, but the volume has two nodes that confirm and a successor in between.
 
 ## Shown, and not shown

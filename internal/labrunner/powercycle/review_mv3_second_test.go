@@ -194,14 +194,15 @@ func TestReview2AsGuestGoesDownAtTheLook(t *testing.T) {
 		return nil
 	}
 	_, _ = c.runner().On(ctx)
+	launch := c.starts["ga"]
 	c.seeing = func(x Target) (string, error) {
-		if x.Name == "da" {
+		if x.Name == "da" && c.starts["ga"] == launch {
 			return "", errors.New("ssh: closed")
 		}
 		return "", nil
 	}
-	if _, err := c.runner().On(t.Context()); !errors.Is(err, ErrWaiting) {
-		t.Fatal(err)
+	if rep, err := c.runner().On(t.Context()); err != nil || !rep.Complete || c.starts["ga"] == launch { // it asks again until the machine is gone
+		t.Fatal(rep, err)
 	}
 }
 

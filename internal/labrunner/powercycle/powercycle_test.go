@@ -701,7 +701,7 @@ func TestThePairGoesDownInTheTakeover(t *testing.T) {
 		return nil
 	}
 	rep, err := c.runner().On(t.Context())
-	fails(t, rep, err, ErrOperator, "gb went down in the takeover")
+	fails(t, rep, err, ErrOperator, "gb went down meanwhile")
 	c.up["gb"], c.up["db"], c.starts["gb"], waits = true, true, 3, false
 	rep, err = c.runner().On(t.Context())
 	if err != nil { // it may have finished by then, and else it asks
@@ -1016,7 +1016,7 @@ func TestThePairIsLookedAtToTheEnd(t *testing.T) {
 		return nil
 	}
 	rep, err = c.runner().On(t.Context())
-	fails(t, rep, err, ErrOperator, "db went down in the takeover")
+	fails(t, rep, err, ErrOperator, "db went down meanwhile")
 }
 
 // A start that is refused, as without a grant, says so at once and does not wait for the whole limit.

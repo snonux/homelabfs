@@ -374,14 +374,19 @@ func (v *successorServer) inherits(ctx context.Context, r *serveRun, p record.Tr
 	if err != nil {
 		return nil, err
 	}
-	k.gone = goneOf(r.s.Authority, gone)
+	k.gone = goneOf(report.authority, r.s.Authority, gone)
 	return k, nil
 }
 
-// goneOf are the nodes that nobody waits for under a, the successor: those of gone, and each one without a copy. Behind a takeover that one had no
-// right, so if it stayed away since, gone names no launch of it.
-func goneOf(a record.NormalAuthority, gone []record.Launch) []record.UUID {
+// goneOf are the nodes that nobody waits for under a, the successor of old: those of gone, and each one that had no copy or has none now. Behind a
+// takeover that one had no right, so if it stayed away since, gone names no launch of it. The one that gets a copy by a is such a node.
+func goneOf(old, a record.NormalAuthority, gone []record.Launch) []record.UUID {
 	out := survey.NoCopy(a)
+	for _, node := range a.Volumes[0].Replicas {
+		if !slices.Contains(old.Volumes[0].Replicas, node) {
+			out = append(out, node)
+		}
+	}
 	for _, l := range gone {
 		if !slices.Contains(out, l.Node) && l.Node != a.Sequencer.Node && l.Node != a.OwnerPartner.Node {
 			out = append(out, l.Node)

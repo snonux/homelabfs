@@ -105,6 +105,17 @@ func (c *Client) NoRight() error {
 	return nil
 }
 
+// BesideThePair says that a takeover made the authority that is installed here, and that it names no launch of this node. none: the node keeps no copy
+// by it, and otherwise it keeps one and has no clients.
+func (c *Client) BesideThePair() (beside, none bool) {
+	a, _, _, ok := c.repl.installedAt()
+	node := c.repl.local.Node
+	if !ok || !record.TakenOver(a) || node == a.Sequencer.Node || node == a.OwnerPartner.Node {
+		return false, false
+	}
+	return true, slices.Contains(survey.NoCopy(a), node)
+}
+
 // claimLocked notes at A that l, the first launch of a node without a copy that says so, has a right again. Such a launch says that it looked at its
 // disk (EarlierDataChecked), and one without a right never does. It holds as long as the authority is installed here. A has no second launch under
 // it, so nobody forgets it.

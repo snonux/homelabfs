@@ -43,7 +43,7 @@ Write them as short scripts on the machine of the harness, one for each target, 
 | `takeover` | `homelabfs takeover-start --config FILE --volume UUID --lost-node UUID --authority HASH --cold`, with the node of A and the authority of today |
 | `join` | `takeover-base` at the leader, and its two files beside the authority file of A, 0600, for the daemon's user |
 
-If other volumes have a daemon in one of these guests, stop here: the harness knows one volume.
+If other volumes have a daemon in one of these guests, they all go into the manifest ([several volumes](../../Power-cycle-harness.md#several-volumes)), and need the same roles on the same nodes. Else stop here: a volume that is left out dies with its guest.
 
 ## The run
 

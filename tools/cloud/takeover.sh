@@ -8,7 +8,8 @@
 # lose their power under that client and start again before the takeover, and TestLabTakeoverColdThreeVMs and TestLabTakeoverHostCutThreeVMs, in which
 # all three nodes were down and B and C start again, and TestLabTakeoverMountDaemonsBackThreeVMs, in which only the daemons of B and C do, and TestLabTakeoverSuccessorColdThreeVMs, the same behind a takeover, and TestLabTakeoverSetThreeVMs, in which A dies while a snapshot set is held, and TestLabTakeoverCommitThreeVMs, in which C dies right behind the commit, and TestLabOlderDiskThreeVMs (docs/design/Fill-an-older-disk.md), in which the disk of C is set back, and TestLabOlderPartnerDiskThreeVMs, in which that of B is, and TestLabRollbackThreeVMs
 # (or3, docs/design/Rollback-in-the-daemon.md), in which the volume goes back to a snapshot set twice before a takeover, TestLabRollbackTransactionsThreeVMs, the same with transactions, and TestLabRollbackSetCutThreeVMs, in which the power goes within the cut of a set, and TestLabPowerCycleThreeVMs
-# (mv3, docs/Power-cycle-harness.md), in which all is powered off and on again in order under a client of r0, and TestLabUpgrade*ThreeVMs
+# (mv3, docs/Power-cycle-harness.md), in which all is powered off and on again in order under a client of r0, and TestLabOneNodeAwayThreeVMs
+# (docs/One-node-away.md), in which one node after the other goes away and comes back while that client writes, and TestLabTwoVolumesPowerThreeVMs, the same with two volumes and then a power-off of both, and TestLabUpgrade*ThreeVMs
 # (m15, docs/Upgrade.md), in which all three get a new build under that client, with transactions too, and go back to the older one; they need the history of the repository for the older build. About 20 minutes for each takeover. What is missing is made. etcd runs on this machine,
 # so it outlives A. The fence host of the test (internal/recovery/exclusion/fencehost) has to start
 # the VMs itself, as a proof of a stop needs the process from its start: the VMs must be off before,
@@ -55,6 +56,6 @@ fi
 $VM ssh r0 'command -v mount.nfs >/dev/null || dnf -y -q install nfs-utils'
 
 log=$(mktemp "${TMPDIR:-/tmp}/takeover.XXXX")
-HFS_M1_VMS="n0 n1 n2 r0" go test -count=1 -timeout 660m -v -run '^TestLab(Takeover(CutOff|Twice|ControllerDies|Mount|MountTransactions|TransactionsCut|MountBack|MountDaemonsBack|Cold|HostCut|SuccessorCold|Set|Commit)?|Rollback(Transactions|SetCut)?|OlderDisk|OlderPartnerDisk|PowerCycle|Upgrade(Back|Transactions)?)ThreeVMs$' "$@" ./internal/daemoncli 2>&1 7>&- | tee "$log"
-[ "$(grep -cE '^--- PASS: TestLab(Takeover(CutOff|Twice|ControllerDies|Mount|MountTransactions|TransactionsCut|MountBack|MountDaemonsBack|Cold|HostCut|SuccessorCold|Set|Commit)?|Rollback(Transactions|SetCut)?|OlderDisk|OlderPartnerDisk|PowerCycle|Upgrade(Back|Transactions)?)ThreeVMs' "$log")" = 23 ] || { echo "NOT GREEN, log $log"; exit 1; }
+HFS_M1_VMS="n0 n1 n2 r0" go test -count=1 -timeout 860m -v -run '^TestLab(Takeover(CutOff|Twice|ControllerDies|Mount|MountTransactions|TransactionsCut|MountBack|MountDaemonsBack|Cold|HostCut|SuccessorCold|Set|Commit)?|Rollback(Transactions|SetCut)?|OlderDisk|OlderPartnerDisk|PowerCycle|OneNodeAway|TwoVolumesPower|Upgrade(Back|Transactions)?)ThreeVMs$' "$@" ./internal/daemoncli 2>&1 7>&- | tee "$log"
+[ "$(grep -cE '^--- PASS: TestLab(Takeover(CutOff|Twice|ControllerDies|Mount|MountTransactions|TransactionsCut|MountBack|MountDaemonsBack|Cold|HostCut|SuccessorCold|Set|Commit)?|Rollback(Transactions|SetCut)?|OlderDisk|OlderPartnerDisk|PowerCycle|OneNodeAway|TwoVolumesPower|Upgrade(Back|Transactions)?)ThreeVMs' "$log")" = 25 ] || { echo "NOT GREEN, log $log"; exit 1; }
 echo "PASS, log $log"

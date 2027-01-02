@@ -136,7 +136,7 @@ func (l *wholeLab) approvesEach(attempt string) {
 			continue
 		}
 		did[want.File] = true
-		if want.Stop && want.Node != l.lost.String() && (len(l.configs) < 4 || want.Node != l.configs[3].NodeID) { // of an earlier guest of the pair the broker is only asked what it recorded
+		if want.Stop && want.Node != l.lost.String() && !l.noCopy(want.Node) { // of an earlier guest of the pair the broker is only asked what it recorded
 			l.t.Fatalf("a person is asked to let a guest of node %s be stopped, and %s is lost: %+v", want.Node, l.lost, *want)
 		}
 		l.mu.Lock()

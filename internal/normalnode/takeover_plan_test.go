@@ -565,3 +565,23 @@ func TestPlanLookAfterLook(t *testing.T) {
 		<-out
 	}
 }
+
+// A node that only keeps copies has no role to lose only behind a takeover. An authority that a rollback began is as the first one.
+func TestPlanSaysWhetherATakeoverMadeTheAuthority(t *testing.T) {
+	for name, c := range map[string]struct {
+		do   func(*record.NormalVolume)
+		want bool
+	}{
+		"first": {func(*record.NormalVolume) {}, false},
+		"taken": {func(v *record.NormalVolume) { v.Epoch = 2 }, true},
+		"restored": {func(v *record.NormalVolume) {
+			v.Epoch, v.Generation = 5, planID(22)
+			v.Configuration = record.RestoredConfiguration(v.Volume, v.Generation)
+		}, false},
+	} {
+		f := planGood(t)
+		if c.do(&f.authority.Volumes[0]); f.found().TakenOver != c.want {
+			t.Errorf("%s: %t", name, !c.want)
+		}
+	}
+}
