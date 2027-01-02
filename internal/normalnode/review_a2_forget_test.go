@@ -29,11 +29,12 @@ func TestReviewA2ForgetBehindTheAnswer(t *testing.T) {
 	var begun atomic.Int64
 	var clients sync.WaitGroup
 	var changes, again, most atomic.Int64
+	look := func() { most.Store(max(most.Load(), int64(c.open.Load()))) }
 	call := func(q fsapi.Command) fsapi.Errno {
 		q.Mount = w.root.Home
 		for {
 			r := w.mount.call(t.Context(), fsapi.Cred{}, q)
-			most.Store(max(most.Load(), int64(c.open.Load())))
+			look()
 			if r.Code != fsapi.Unavailable || w.mount.Failed() {
 				return r.Code
 			}
@@ -69,6 +70,7 @@ func TestReviewA2ForgetBehindTheAnswer(t *testing.T) {
 			w.net.settle()
 			w.ac = w.net.open(roleA, roleC)
 		}
+		look() // here too: on a loaded machine none of the 72 answers came beside a doubt
 		g.Open(hash)
 		select {
 		case <-done:
