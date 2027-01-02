@@ -235,7 +235,7 @@ func TestTheRoomOfADiskThatHangs(t *testing.T) {
 	n.takeover.besideSpace = func(context.Context) (vfs.Space, error) { <-free; return vfs.Space{}, errors.New("late") }
 	ctx, end := context.WithTimeout(t.Context(), 4*time.Second)
 	defer end()
-	f, err := n.ownFacts(ctx)
+	f, err := n.ownFacts(ctx, record.Launch{})
 	if err != nil || ctx.Err() != nil || !slices.Contains(factNames(f), BlockDiskHangs) || slices.Contains(factNames(f), takeover.BlockRoom) || slices.Contains(factNames(f), BlockDiscovery) {
 		t.Fatalf("%v %v", factNames(f), err)
 	}

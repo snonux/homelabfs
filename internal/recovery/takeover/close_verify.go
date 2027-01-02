@@ -43,11 +43,11 @@ const WaitsForApproval = "approval:"
 type Exclusion struct {
 	// Step is the action of C3. It is asked only right after everything was looked at again, as at D5.
 	Step Excluder
-	// Domains are the rights and views of every launch that ran under the authority, as the nodes and what
+	// Domains are the rights and views of every launch that ran under the authority, as the nodes of the pair and what
 	// starts them tell. The logs know only who took part in a takeover: a C that was started again before the
 	// first command is in none of them, and so is a later launch of A. What it cannot tell is an error, and C3 and C4 wait. They
 	// wait too if a launch that this node knows is not among them, since then others can be missing.
-	Domains func(context.Context, record.NormalAuthority) ([]fence.Domain, error)
+	Domains func(context.Context, record.NormalAuthority, [2]record.Launch) ([]fence.Domain, error)
 	// Proofs are what C3 got for the attempt of the case, each for a request whose bytes this attempt stored: the
 	// answers of views, and attestations. A reply closes a view and nothing else: a right is closed by the C2 of
 	// its launch or by an attestation, so C4 drops a reply that says a right is closed.
@@ -245,7 +245,7 @@ func (a *Attempt) inventory(ctx context.Context) ([]fence.Domain, error) {
 	if err != nil {
 		return nil, err
 	}
-	told, err := a.c.cfg.Close.Exclusion.Domains(ctx, authority)
+	told, err := a.c.cfg.Close.Exclusion.Domains(ctx, authority, a.seen.pair)
 	if err != nil {
 		return nil, &passing{"discovery", err}
 	}

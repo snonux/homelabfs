@@ -50,7 +50,7 @@ func (c *CatchUp) startTrims(ctx context.Context, a record.NormalAuthority, r *c
 	c.looked(nil)
 	r.trims = &retentionGC{o: RetentionOptions{Stream: r.own.Stream(), Journal: c.roles.Journal, Backend: c.journals.backend, Intents: c.journals.backend, IntentDir: reclaimDirectory,
 		Leases: o.Leases, Exclusive: r.own.Exclusive, WindowFrames: o.WindowFrames, ReleaseTimeout: o.ReleaseTimeout, Records: o.Records},
-		self: c.self, repl: c.repl, sender: r.delivery.sender, src: r.own.OriginSource, generation: r.generation, checkpoints: c.transport.table.checkpoint, within: c.transport.table.within, found: c.transport.table.found, releases: r.release, room: c.releaseRoom(r)}
+		self: c.self, repl: c.repl, sender: r.delivery.sender, src: r.own.OriginSource, generation: r.generation, checkpoints: c.transport.table.checkpoint, within: c.transport.table.within, found: c.transport.table.found, releases: r.release, room: c.releaseRoom(r), wrote: c.journals.frames.wrote}
 	return nil
 }
 

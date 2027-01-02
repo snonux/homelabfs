@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"slices"
 
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
@@ -25,30 +26,57 @@ import (
 )
 
 var (
-	errNoBaseYet = errors.New("normalnode: this node keeps no copy of the volume, and serves only with the base of the authority (takeover-base)")
+	errNoBaseYet = errors.New("normalnode: this node waits for the base of the authority (takeover-base at a node that serves): it keeps no copy of the volume")
 	errFirst     = errors.New("normalnode: the sequencer does not say whether another launch of this node joined under this authority")
 )
 
+// ErrNotFirstLaunch is what a client hears at a launch of such a node that has no right.
+var ErrNotFirstLaunch = fmt.Errorf("normalnode: another launch of this node joined under this authority before, and only that one may serve. This node serves again behind the next takeover: %w", fsapi.Unsupported)
+
+// keepsNone says whether this node can serve without a copy under the successor a.
+func (n *Node) keepsNone(a record.NormalAuthority) bool {
+	return n.takeover.fence != nil && n.repl.roles != nil && n.repl.roles.cfg.runs == nil && n.journal != nil && slices.Contains(survey.NoCopy(a), n.repl.local.Node)
+}
+
+// keepersBeside are the nodes that the takeover before a gave up, without self, for a node that follows it. They may come back in any launch, and do so
+// again and again. The pair knows them from its survey (goneOf). Of three nodes only one follows, and it has none beside it but for a restarted one of
+// the pair, which keeps to the first launch that it saw, as ever.
+func keepersBeside(a record.NormalAuthority, self record.UUID) (out []record.UUID) {
+	if len(survey.NoCopy(a)) == 0 {
+		return nil
+	}
+	for _, node := range a.Admitted {
+		if node != self && onlyCopiesUnder(a, node) {
+			out = append(out, node)
+		}
+	}
+	return out
+}
+
+// takesKeepers has this node take each launch of them. The fourth node needs the former A like that: its writes can rest on that disk.
+func (n *Node) takesKeepers(a record.NormalAuthority) {
+	if n.endpoint == nil {
+		return
+	}
+	for _, node := range keepersBeside(a, n.repl.local.Node) {
+		n.endpoint.AnyLaunch(node)
+	}
+}
+
 // servesWithoutCopy says whether this launch may have the rights of a node without a copy under the successor a.
 func (n *Node) servesWithoutCopy(ctx context.Context, a record.NormalAuthority, hash record.Hash) (bool, error) {
-	f, roles := n.takeover.fence, n.repl.roles
-	if f == nil || roles == nil || n.journal == nil || !slices.Contains(survey.NoCopy(a), n.repl.local.Node) {
+	if !n.keepsNone(a) {
 		return false, nil
 	}
-	shared, ok := roles.cfg.Journals.(interface{ Shared() *SharedJournals })
-	if !ok || roles.cfg.runs != nil {
+	shared, ok := n.repl.roles.cfg.Journals.(interface{ Shared() *SharedJournals })
+	if !ok {
 		return false, nil
 	}
-	if first, err := f.isFirst(ctx, a, hash); err != nil || !first {
+	if first, err := n.takeover.fence.isFirst(ctx, a, hash); err != nil || !first {
 		return false, err
 	}
-	if had, err := n.hasOwnFrame(ctx, a, shared.Shared().limits); err != nil || had { // then the sequencer forgot a launch that it should know
-		return false, err
-	}
-	if k := roles.succeeds(hash); k == nil || k.view == nil { // the root of the volume and the earlier answers are in it
-		return false, errNoBaseYet
-	}
-	return true, nil
+	had, err := n.hasOwnFrame(ctx, a, shared.Shared().limits) // then the sequencer forgot a launch that it should know
+	return err == nil && !had, err
 }
 
 // servesInstalled is the end of the install of such a launch: what the formation says of a first authority, and V1 of the pair.

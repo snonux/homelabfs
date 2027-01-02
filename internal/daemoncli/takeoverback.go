@@ -18,8 +18,8 @@ serves since that takeover. It writes what the authority began with beside the a
 this node, and prints two files. Copy both, under the same names, beside the authority file of the
 node that comes back, for the user of its daemon and with nobody else able to write them (0600).
 Then start its daemon. It takes the authority that etcd names and keeps copies again. It serves
-no client: those stay where they are. Only the fourth node, which keeps no copy, serves again, in its
-first start with both files: have them there before you start its daemon.
+no client: those stay where they are. Only the fourth node, which keeps no copy, serves again, and only
+in its first start with both files. Without the second one it waits for it.
 
 The daemon of that node needs ` + fenceDirField + ` and ` + guestField + `, and the
 second one has to be of this start of its guest. Without the files it stays under the
@@ -29,7 +29,8 @@ old authority, which nothing serves any more.
 (node-init --node-id). It prints up to five files then, all that such a disk needs. Copy them as
 above. Once the node keeps copies again, give takeover-floors there while all three nodes run: without it
 that node can be of no takeover. It is only for the node that this takeover was made without. One
-that ran under the present authority needs disk-fill --new-disk.
+that ran under the present authority needs disk-fill --new-disk. The fourth node takes these files in
+both cases, and needs no floors.
 ` + olderBuildHelp
 
 func runTakeoverBase(ctx context.Context, args []string, output, stderr io.Writer) error {

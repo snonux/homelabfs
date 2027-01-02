@@ -280,7 +280,7 @@ func TestTheFourthNodeHasOneLaunch(t *testing.T) {
 			l.stopOne(3)
 			l.startsHere(3)
 			p.await("D under the successor", func() bool { return l.serves[3].node.Replication().Installed() })
-			if _, err := p.call(3, clientRoot, createCommand(p.root(2), "of the second launch")); !errors.Is(err, fsapi.Unsupported) {
+			if _, err := p.call(3, clientRoot, createCommand(p.root(2), "of the second launch")); !errors.Is(err, normalnode.ErrNotFirstLaunch) {
 				t.Errorf("a client of D's second launch: %v", err)
 			}
 			l.writesAt(2, "far", 100)

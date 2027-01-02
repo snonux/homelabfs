@@ -312,8 +312,8 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"ended_sessions.go closure.withdraw: serial.quiet",
 			"ended_sessions.go closure.withdrawEnded: machine.Withdraw",
 			"ended_sessions.go closure.withdrawEnded: machine.CancelBarrier",
-			"takeover_selected_owner.go Node.fillsPartner: machine.Coverage", // it fills its own copy, also once a step of the attempt stopped it
-			"takeover_selected_owner.go Node.fillsPartner: serial.quiet",
+			"takeover_selected_owner.go Node.fillsLost: machine.Coverage", // it fills its own copy, also once a step of the attempt stopped it
+			"takeover_selected_owner.go Node.fillsLost: serial.quiet",
 			"serving_gate.go closure.cancelStopped: carrier.Control",
 			"serving_gate.go closure.cancelStopped: machine.CancelFrom",
 			"serving_gate.go closure.cancelStopped: serial.quiet",
@@ -419,7 +419,7 @@ func TestWhoShowsACut(t *testing.T) {
 			"successor_roles.go succession.opens: k.view",
 			"successor_roles.go succession.trust: k.view",
 			"successor_serve.go successorServer.serves: k.view",
-			"successor_fourth.go Node.servesWithoutCopy: k.view", // whether there is one
+			"successor_replica.go Node.follows: k.view", // whether there is one
 			"successor_roles.go succession.begins: view.Inherited",
 			"successor_roles.go succession.opens: view.Digest",
 			"successor_roles.go succession.opens: view.Succeed",
@@ -515,8 +515,8 @@ func TestWhoShowsACut(t *testing.T) {
 		"refused: a snapshot, a checkpoint": {
 			"snapshot_gate.go Node.SnapshotConflict: published.Newest",
 			"client_checkpoint.go cutWish.take: machine.Coverage",
-			"copy_fill.go checkpointEvidence.awaitNew: machine.Coverage",     // which copies to fill
-			"takeover_selected_owner.go Node.fillsPartner: machine.Coverage", // the same, for the controller of a takeover
+			"copy_fill.go checkpointEvidence.awaitNew: machine.Coverage",  // which copies to fill
+			"takeover_selected_owner.go Node.fillsLost: machine.Coverage", // the same, for the controller of a takeover
 			"copy_fill.go copyFiller.fillGone: machine.Coverage",
 			"client_checkpoint.go cutWish.take: published.Newest",
 			"client_checkpoint.go cutWish.take: view.CheckpointState",

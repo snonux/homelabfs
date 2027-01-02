@@ -183,6 +183,8 @@ type retentionGC struct {
 	found func(replica record.Launch, stream record.OriginStream, c olderCheckpoint)
 	// room runs write, which appends a release to o.Stream, if the disk has room for it. nil: always.
 	room func(target gcTarget, write func() error) error
+	// wrote gets each new release in o.Stream (own_frames.go), or is nil.
+	wrote func(ref record.NormalRef, frame []byte)
 }
 
 // errTrimAndRetirement refuses both ways to a trim (startRetention, newCatchUp) beside
@@ -678,7 +680,7 @@ func (t *gcTrim) config(src *segment.OriginSource, backend segment.Backend, d gc
 	if t.g.room != nil {
 		room = func(write func() error) error { return t.g.room(t.target, write) }
 	}
-	return retention.TrimConfig{WriteRelease: room, Self: t.g.self, Own: t.g.src, OwnStream: o.Stream, Target: src, TargetStream: t.stream(), Backend: backend,
+	return retention.TrimConfig{WriteRelease: room, Wrote: t.g.wrote, Self: t.g.self, Own: t.g.src, OwnStream: o.Stream, Target: src, TargetStream: t.stream(), Backend: backend,
 		Intents: o.Intents, IntentDir: o.IntentDir, Through: d.through, OtherRelease: t.g.releases,
 		Leases: passLease{retention.Grant{Lease: t.ev.Lease, Authority: t.hash, Checkpoint: t.ev.Checkpoint, Streams: []retention.StreamGrant{d.grant}}},
 		Discharge: retention.DischargeFunc(func(_ context.Context, release record.NormalRef) ([]record.Launch, error) {

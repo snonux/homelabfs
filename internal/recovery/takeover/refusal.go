@@ -28,6 +28,7 @@ const (
 	BlockOnA         = "COMMAND_ON_A"
 	BlockLostNotB    = "LOST_NODE_NOT_B"
 	BlockNotOnA      = "COMMAND_NOT_ON_A"
+	BlockNeverJoined = "LOST_NODE_NEVER_JOINED"
 	BlockNotInS      = "NODE_NOT_IN_S"
 	BlockCopies      = "NOT_THREE_COPIES"
 	BlockVolumes     = "MORE_THAN_ONE_VOLUME"
@@ -307,7 +308,7 @@ func (s Stand) needs() string {
 	case !s.Over && (strings.HasPrefix(s.Reason, openAfterC3) || strings.HasPrefix(s.Reason, NewCommand)):
 		return "a person: this attempt waits for good, detail says for whom. See to that launch, then give takeover-start again and name this attempt (--supersede). " + RestartCost
 	case !s.Over && strings.HasPrefix(s.Reason, WaitsForApproval):
-		return "a person: write the approval that controller.approval names, below approval/ in the directory of all_origin_takeover_fence_dir at this node. It lets the fence broker stop exactly that launch of that guest, for this attempt, once. The attempt then goes on by itself. To give it up: takeover-end. " + RestartCost
+		return "a person: write the approval that controller.approval names, below approval/ in the directory of all_origin_takeover_fence_dir at this node. It lets the fence broker stop exactly that launch of that guest, for this attempt, once. The attempt then goes on by itself. If it asks again for the same guest, the broker could not stop that, as its disk or its kernel hangs (UNKNOWN): switch the guest off at its host first, and then approve once more. To give it up: takeover-end. " + RestartCost
 	case !s.Over:
 		return "nothing while it runs: it tries again by itself. To give it up: takeover-end. " + RestartCost
 	case s.Finished:

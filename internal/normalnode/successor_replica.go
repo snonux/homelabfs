@@ -81,6 +81,15 @@ func (n *Node) FollowSuccessor(ctx context.Context, etcd ActivationReader) (bool
 
 func (n *Node) follows(ctx context.Context, etcd ActivationReader, c AuthorityChoice) error {
 	t, a := n.takeover, c.Authority
+	n.takesKeepers(a)
+	if n.keepsNone(a) { // before the join: a start that waits for it has not been the one that may serve
+		if err := n.takesBase(ctx, a, c.Hash); err != nil {
+			return err
+		}
+		if k := n.repl.roles.succeeds(c.Hash); k == nil || k.view == nil {
+			return errNoBaseYet
+		}
+	}
 	unjoined := n.join(ctx, a, c.Hash)     // as before any install: the next takeover may have to stop this very launch
 	unbased := n.takesBase(ctx, a, c.Hash) // also if something holds this node, as it can take part in a takeover
 	if on, _ := a.Runs(); on {
@@ -187,7 +196,7 @@ func (n *Node) takesBase(ctx context.Context, a record.NormalAuthority, hash rec
 	}
 	base, err := n.takeover.successors.base(hash)
 	if err == nil && base != nil {
-		roles.inherited.Store(&succession{hash: hash, view: base, limits: settingsOf(roles.cfg).limits})
+		roles.inherited.Store(&succession{hash: hash, view: base, limits: settingsOf(roles.cfg).limits, gone: keepersBeside(a, n.repl.local.Node)})
 	}
 	return err
 }

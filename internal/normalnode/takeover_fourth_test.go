@@ -45,7 +45,8 @@ func TestNoNewLaunchOfTheFourthNodeJoinsBehindThePromise(t *testing.T) {
 		w.installs(n)
 	}
 	h := w.hosts[2]
-	if _, err := d.TakeoverRuns(w.route(d))(t.Context(), h.auth); err == nil {
+	pair := [2]record.Launch{{Node: id(4), Incarnation: b.lifetime.Identity().Incarnation}, {Node: id(2), Incarnation: c.lifetime.Identity().Incarnation}}
+	if _, err := d.TakeoverRuns(w.route(d))(t.Context(), h.auth, pair); err == nil {
 		t.Error("D reads the launches for an attempt")
 	}
 	if err := d.TakeoverSettleFloors(w.route(d))(t.Context(), FloorWords{New: true}); err == nil {
@@ -71,7 +72,7 @@ func TestNoNewLaunchOfTheFourthNodeJoinsBehindThePromise(t *testing.T) {
 	if said := w.brings(c, 5, d1); said.State != record.FenceTold {
 		t.Fatalf("the attempt waits for it: %+v", said)
 	}
-	runs, err := c.TakeoverRuns(w.route(c))(t.Context(), h.auth)
+	runs, err := c.TakeoverRuns(w.route(c))(t.Context(), h.auth, pair)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +147,7 @@ func TestWhichCopiesATakeoverKnows(t *testing.T) {
 	if err := takeover.KnowsCopies(four); err != nil {
 		t.Fatal(err)
 	}
-	if got := lostWithPartner(four); !slices.Equal(got, []record.UUID{id(5), id(4)}) {
+	if got := keptByLost(four, four.OwnerPartner.Node); !slices.Equal(got, []record.UUID{id(5), id(4)}) {
 		t.Errorf("A brings the journals of %v to its disk", got)
 	}
 	for name, change := range map[string]func(*record.NormalAuthority){
