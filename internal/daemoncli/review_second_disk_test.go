@@ -32,13 +32,17 @@ func TestReviewSecondDiskWithSessionsThatEnd(t *testing.T) {
 	s.run(retentionServeOptions)
 	root := s.root(3)
 	stop, done := make(chan struct{}), make(chan struct{})
+	each := 400 * time.Millisecond
+	if proofRace { // on a loaded machine a write and the new session before it took longer than that, and 34 went through in 2 minutes
+		each = 2 * time.Second
+	}
 	go func() {
 		defer close(done)
 		for i := 0; ; i++ {
 			select {
 			case <-stop:
 				return
-			case <-time.After(400 * time.Millisecond):
+			case <-time.After(each):
 			}
 			peer := []int{1, 2, 1, 0}[i%4]
 			if id := s.session(3, peer); id.Valid() {
