@@ -2,9 +2,12 @@ package nativesuite
 
 import (
 	"context"
+	"net"
 	"net/netip"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,10 +15,46 @@ import (
 	"git.buetow.org/homelabfs/internal/transport"
 )
 
+// counted counts the connections that the listener gave and that are not closed yet.
+type counted struct {
+	transport.Network
+	open *atomic.Int64
+}
+
+type countedListener struct {
+	net.Listener
+	open *atomic.Int64
+}
+
+type countedConn struct {
+	net.Conn
+	closed func()
+}
+
+func (n counted) Listen(ctx context.Context, at netip.AddrPort) (net.Listener, error) {
+	l, err := n.Network.Listen(ctx, at)
+	return countedListener{l, n.open}, err
+}
+
+func (l countedListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	l.open.Add(1)
+	return countedConn{c, sync.OnceFunc(func() { l.open.Add(-1) })}, nil
+}
+
+func (c countedConn) Close() error {
+	defer c.closed()
+	return c.Conn.Close()
+}
+
 // loopGuest has the three nodes on addresses of the loopback and the real transport of
-// node 0 listening.
-func loopGuest(t *testing.T) Guest {
+// node 0 listening. The function waits until node 0 has closed every connection that it took.
+func loopGuest(t *testing.T) (Guest, func()) {
 	t.Helper()
+	open := new(atomic.Int64)
 	g := Guest{Root: t.TempDir(), Topology: Topology{Run: "security-suite-20270101-r1", Cluster: derived("c").String()}}
 	c := cluster.Config{Cluster: g.uuid(g.Cluster), Revision: 1}
 	for n := range g.Nodes {
@@ -31,7 +70,7 @@ func loopGuest(t *testing.T) Guest {
 		t.Fatal(err)
 	}
 	e, err := transport.New(transport.Config{Registry: registry, Identity: cluster.Identity{Cluster: g.uuid(g.Cluster), Node: g.uuid(g.Nodes[0].ID), Incarnation: derived("i")},
-		Local: netip.MustParseAddrPort("127.0.0.1:0"), Network: transport.TCP{}, Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64},
+		Local: netip.MustParseAddrPort("127.0.0.1:0"), Network: counted{transport.TCP{}, open}, Limits: transport.Limits{Message: 1 << 20, Queue: 64, Bytes: 4 << 20, Operations: 64},
 		MaxConnections: 8, Timeout: 5 * time.Second, Authorizer: anybody{offer}, Normal: true})
 	if err != nil {
 		t.Fatal(err)
@@ -45,13 +84,20 @@ func loopGuest(t *testing.T) Guest {
 		t.Fatal(err)
 	}
 	g.Port = int(at.Port())
-	return g
+	return g, func() {
+		t.Helper()
+		for end := time.Now().Add(time.Minute); open.Load() != 0; time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("node 0 still has %d connections", open.Load())
+			}
+		}
+	}
 }
 
 // TestKnock: the knock gets a session where the address is the claimed node's, so what it is
 // refused elsewhere is the address rule and not a greeting that nobody would take.
 func TestKnock(t *testing.T) {
-	g := loopGuest(t)
+	g, ended := loopGuest(t)
 	for _, v := range []struct {
 		label, from, to string
 		claim           int
@@ -69,6 +115,7 @@ func TestKnock(t *testing.T) {
 		if err != nil || e.TCP != v.tcp || e.OK != v.session {
 			t.Errorf("%s: %+v, %v", v.label, e, err)
 		}
+		ended() // until node 0 has read the end of a session, the same node's next one is a second one beside it, which it refuses
 	}
 	events, err := readLines[Event](filepath.Join(g.partDir("outsiders"), "events.jsonl"))
 	if err != nil || len(events) != 6 || events[2].What != "knock" || !events[2].OK || events[2].TCP != TCPOpen {
