@@ -49,6 +49,9 @@ type Config struct {
 	Open func(dir, copyDir string) (*filestore.Copied, error)
 	// Read reads that store without its lock. Only Run needs it.
 	Read func(dir, copyDir string) (fencebroker.Reader, error)
+	// Standing says that the guests run already and that somebody else started them, as on the lab. This host then only draws the names of
+	// launches, and never starts, stops, pauses or slows one: each call for that fails. So nothing it says proves an end.
+	Standing bool
 	// Inventory is what the broker looks at before it stops a guest. Nil finds what the members of the enrolment say.
 	Inventory fencebroker.Collateral
 }
@@ -74,6 +77,9 @@ type Approval struct {
 	Target       codec.Target
 	nonce        record.Hash // of the one request that used it
 }
+
+// errStanding is the answer to each call that would do something to a guest of somebody else.
+var errStanding = errors.New("fencehost: these guests are not this host's to start, stop, pause or slow")
 
 // New takes VMs that are off: an end that nobody watched from the start is never proven.
 func New(cfg Config) (*Host, error) {
@@ -102,7 +108,7 @@ func New(cfg Config) (*Host, error) {
 	h.kernel.Store(&fencebroker.Kernel{Host: sha256.Sum256(name[:]), Boot: boot})
 	for _, name := range cfg.Names {
 		g := &guest{name: name, dir: filepath.Join(cfg.VMs, name), id: draw()}
-		if running, err := g.processes(); err != nil || len(running) != 0 {
+		if running, err := g.processes(); !cfg.Standing && (err != nil || len(running) != 0) {
 			return nil, errors.Join(fmt.Errorf("fencehost: %s runs already: %v", name, running), err)
 		}
 		h.guests = append(h.guests, g)
@@ -171,6 +177,9 @@ func (h *Host) recordStart(t codec.Target) error {
 // PowerCut is the power cut of the host: all VMs lose their power at once, and the host and its broker start again. Nobody saw how a
 // VM ended, so no stop of these launches is ever proven. That the host started again is what proves their end.
 func (h *Host) PowerCut() error {
+	if h.cfg.Standing {
+		return errStanding
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, g := range h.guests {
@@ -191,6 +200,9 @@ func (h *Host) Allowlist() []byte { return slices.Clone(h.allowlist) }
 
 // Plan approves a run: any of the VMs may be stopped in it, with the roles that the members have. The broker process starts again with it.
 func (h *Host) Plan(run, recovery record.UUID, plan record.Hash) error {
+	if h.cfg.Standing {
+		return errStanding
+	}
 	p := fencebroker.Plan{Run: run, Recovery: recovery, Form: codec.Form1, PlanSHA256: plan}
 	for _, g := range h.guests {
 		p.Targets = append(p.Targets, fencebroker.PlanTarget{VM: g.id, Collateral: g.member.Roles})
@@ -296,6 +308,13 @@ func (h *Host) Start(ctx context.Context, name string) (codec.Target, error) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if h.cfg.Standing {
+		if g.launch.Launch != (record.UUID{}) {
+			return codec.Target{}, errStanding // it runs in the launch of the first call
+		}
+		g.launch = codec.NodeLaunch{Node: g.member.Node, Incarnation: draw(), Launch: draw()}
+		return g.target(), nil
+	}
 	if _, err := os.Stat(g.dir + "/seeded"); err != nil {
 		return codec.Target{}, fmt.Errorf("fencehost: start it once by vm.sh, as its first start is two: %w", err)
 	}
@@ -386,6 +405,9 @@ func (h *Host) SlowDisk(ctx context.Context, name string, each int) error {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if h.cfg.Standing {
+		return errStanding
+	}
 	return tell(ctx, g.socket(), h.cfg.Call, fmt.Sprintf(`{"execute":"block_set_io_throttle","arguments":{"device":"virtio1","bps":0,"bps_rd":0,"bps_wr":0,"iops":%d,"iops_rd":0,"iops_wr":0}}`, each))
 }
 

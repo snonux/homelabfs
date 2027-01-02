@@ -11,7 +11,7 @@ the real mesh with its keys, routes and filter rules is not here.
 
 ## The answer, 2026-12-29 and 30
 
-All parts held: `interface-key` in run `20261230-r6`, the others in run `20261229-r10`. Each knock that reached the port
+All parts held: `interface-key` in run `20261230-r6`, `stateful` and `stateful-six` in run `20270101-r5`, the others in run `20261229-r10`. Each knock that reached the port
 is in the security log of the node that refused it.
 
 | Part | Verdict | Seen |
@@ -19,6 +19,7 @@ is in the security log of the node that refused it.
 | `outsiders` | HELD | the port is open on the tunnel address alone; no outsider gets a session. TCP is refused from the LAN, the wire and the uplink; WireGuard drops a source that is not the sender's; the foreign WireGuard peer reaches the port and gets an EOF |
 | `tunnel-loss` | HELD, with the filter below | sessions end, nothing in clear, no other address; they return when `wg0` does, also after it was destroyed. **Without the filter, n1 sends in clear through its default route** once `wg0` is gone: about 110 packets in 45 s, 26 of them with data in one run and none in two others |
 | `routes-moved` | HELD, with the filter | sessions end, nothing in clear. **Without it both nodes go on in clear over the private wire** (50 to 90 packets with data at each) |
+| `stateful`, `stateful-six` | HELD, with the filter below | beside rules that keep state the `block` lines **alone** let 237 (IPv6: 350) packets with data go in clear over the private wire, and 126 (62) through the default route once `wg0` was gone, 26 (25) with data. With the two `pass` lines, or with the host's own rules bound to `wg0`: none of any kind, in both cases. Sessions came back each time, and pf had bound every open connection to `wg0` |
 | `interface-key` | HELD, **without the filter** | after a loss of `wg0` or a moved route no packet with data in clear later than 2 s. In the 2 s: none when idle; under load 4 packets with 2.5 KB, the last after 0.2 s (in run `20261230-r4` 9 and 4 packets at two nodes, 8.3 KB, 0.4 s). **The same load without the key: about 60 packets with data later than 2 s after `wg0` was gone, 460 to 660 at each node with the routes moved.** The log has each loss and return, all are READY again by themselves, and it is silent while all is well, over IPv4 and IPv6. A start without `wg0` is refused and leaves nothing |
 | `locked-key` | HELD | the daemon refuses both starts and leaves nothing on the plain parent of the dataset. The wrong key opens nothing; with the right one all 9 journals come back byte-equal |
 | `replay` | HELD | n0 refuses the lifetime of the snapshot from n1's own address, and takes the present one. The rolled back daemon gets no session, and neither n0 nor n1 is READY |
@@ -59,16 +60,14 @@ pass quick on wg0 inet  from 10.78.0.0/24 to 10.78.0.0/24 keep state (if-bound)
 pass quick on wg0 inet6 from fd78::/64 to fd78::/64 keep state (if-bound)
 ```
 
-**The two `pass` lines are not in the suite.** It has no other rules, so nothing keeps state there, and the `block`
-lines are enough. A host whose rules keep state (`pass` does so by default) needs them: pf looks for a state before it
-reads a rule, and a state holds on every card. Without them 15 of 15 packets of an open connection left in clear beside
-the `block` lines ([one VM, 2026-12-31](Runbooks/05-mesh.md#what-was-tried-in-a-vm)). They allow everything between tunnel
+**The two `pass` lines are for a host whose rules keep state** (`pass` does so by default). pf looks for a state before it
+reads a rule, and a state holds on every card, so there the `block` lines alone let an open connection go on in clear. The parts
+`stateful` and `stateful-six` show both; the other parts have no rules but the `block` lines, so nothing keeps state there, and these are enough. The `pass` lines allow everything between tunnel
 addresses on `wg0`; on a host with narrower rules leave them out and give each rule that passes
 traffic by `wg0` `keep state (if-bound)`; one without a card (`pass out quick all`) needs such a copy `on wg0` before it. How to load all of it: [runbook 05](Runbooks/05-mesh.md).
 
 The sysctl `net.inet.ip.rfc1122_strong_es=1` alone is not enough: no session came up over the wrong
-route, but packets still went out in clear. None had data in that run; what an open connection still
-has to send would (this is concluded, not seen). Nothing in HomelabFS sets or checks these rules.
+route, but packets still went out in clear, in one run without data, in another (2027-01-01) 37 and 38 packets with data at the two nodes. Nothing in HomelabFS sets or checks these rules.
 
 **The key is the second line behind them.** Set `all_origin_replication_interface` to `wg0` as well: where a rule
 is missing or was flushed, it is a matter of moments, not of the time until somebody notices. It replaces no
@@ -104,6 +103,7 @@ and no session came, the part also needs the refusal in n0's security log, with 
 | `outsiders` | SEC01, SEC10 | probes from the LAN, the wire, the uplink, IPv6 on an IPv4 cluster, a LAN source sent into the tunnel, the other WireGuard peer, a node's address borrowed by that peer, a forwarded source with and without NAT, and n2 as a second n1 in its present lifetime | the same probe from n2's address, as n2, gets a session |
 | `tunnel-loss` | SEC03 | the daemons start while `wg0` of n1 is down; it comes up; it is destroyed and made again. tcpdump on both cards of n0 and n1. Then once without the filter | tcpdump sees a probe in clear |
 | `routes-moved` | SEC03 | the routes between the nodes' tunnel addresses go over the private wire: with no filter, with `rfc1122_strong_es` alone, with the filter. A source that has n1's address | the run without the filter: tcpdump sees data |
+| `stateful`, `stateful-six` | SEC03 | over IPv4, and over IPv6: f3's manner of rules, which keep state, behind the lines above: the `block` lines alone; with the two `pass` lines; without these on a host that lets only the daemon's port in by `wg0`, with its own rules bound to `wg0`. For each: the daemons start, the routes between n0 and n1 move while n1 sends n0 1000 frames, and come back; then `wg0` of n1 is destroyed and made again. pf says to which card it bound each open connection | the `block` lines alone: if nothing goes on in clear there, the part is `INCONCLUSIVE` |
 | `interface-key` | SEC03 | the daemons have the key, and no filter is on. A start with `wg0` of n1 down, then without it; a healthy time; `wg0` of n1 destroyed and made again; the routes of `routes-moved` there and back; both once more while n1 sends 1000 frames to n0; a healthy time over IPv6 | tcpdump has to see probes without data on both cards at the end; the same under load without the key, by hand |
 | `locked-key` | SEC09 | n0's control directory on an encrypted dataset; key unloaded: the daemon is started with its mountpoint there and without it. A raw send goes to n2, with a wrong key, then with the right one | the decrypted stream has the node ID in clear |
 | `replay` | SEC10 | n1's state goes back to a snapshot of its lifetime before. A probe from its address claims that lifetime, then its daemon starts with the authority of that time | the same probe with the present lifetime gets a session; with a new authority all three deliver |
@@ -121,6 +121,7 @@ security log in ordinary operation, where it ought to be quiet. It decides nothi
 - **A probe from the machine of the VMs, or from the internet.** QEMU gives it no way to that port. The
   probe `uplink` asks at n0's own address there instead.
 - **Client I/O** during a fault: no client writes. The frames are seeded, as in the native suite.
+- **Data once `wg0` is gone, in the control of `stateful`.** An idle connection then sends in clear, with data only now and then. Each packet counts there.
 - **n2 and the rolled back n1:** READY of n0 and n1 says that they have no session with each other. n2's
   READY does not depend on n1.
 - **An attacker on the LAN who answers for n1's address too.** The probe with n1's address gets no answer,
@@ -131,7 +132,7 @@ security log in ordinary operation, where it ought to be quiet. It decides nothi
 ## How to run it
 
 ```sh
-tools/cloud/security-suite.sh                              # all parts, about 60 minutes
+tools/cloud/security-suite.sh                              # all parts, about 100 minutes
 tools/cloud/security-suite.sh --parts outsiders,replay     # mesh runs always
 ```
 

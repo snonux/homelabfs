@@ -25,6 +25,8 @@ var SecurityParts = []Part{
 	{"outsiders", []string{"SEC01", "SEC10"}, checkOutsiders},
 	{"tunnel-loss", []string{"SEC03"}, checkTunnelLoss},
 	{"routes-moved", []string{"SEC03"}, checkRoutesMoved},
+	{"stateful", []string{"SEC03"}, checkStateful},
+	{"stateful-six", []string{"SEC03"}, checkStateful},
 	{"interface-key", []string{"SEC03"}, checkInterfaceKey},
 	{"locked-key", []string{"SEC09"}, checkLockedKey},
 	{"replay", []string{"SEC10"}, checkReplay},
@@ -207,6 +209,81 @@ func checkRoutesMoved(c *Check) {
 	c.quiet("open", "strong", "guarded")
 	c.allGood("home")
 	c.frames()
+}
+
+// keptRules are the filters of stateful: each has the block lines of docs/lab/Runbooks/05-mesh.md before rules that keep
+// state. With nothing else the states float: that is the control, and it has to leak.
+var keptRules = []struct {
+	name   string
+	floats bool
+}{{"blocks", true}, {"lines", false}, {"narrow", false}}
+
+func checkStateful(c *Check) {
+	var troubled []string
+	had := c.seededBy()
+	for i, rules := range keptRules {
+		had(i + 1)
+		moved, gone := rules.name+"-moved", rules.name+"-gone"
+		troubled = append(troubled, moved, gone)
+		if at, ok := c.changed(1, moved); ok {
+			c.underWay(moved, at)
+		}
+		for _, fault := range []string{moved, gone} {
+			if rules.floats {
+				c.leaks(fault)
+			} else {
+				c.keptIn(fault)
+			}
+			c.allGood(fault + "-back")
+			for n := range Nodes {
+				c.bound(n, fault+"-back", rules.floats)
+			}
+		}
+	}
+	c.quiet(troubled...)
+	c.frames()
+}
+
+// bound: the open connections of node n have their states on wg0 alone, or in the control on every card.
+func (c *Check) bound(n int, stage string, floats bool) {
+	if floats {
+		c.count(n, "floating-"+stage, some, c.unproven)
+		return
+	}
+	c.count(n, "bound-"+stage, some, c.unproven)
+	c.count(n, "floating-"+stage, zero, c.fail)
+}
+
+// leaks: behind rules that do not hold, an open connection went on in clear. Without that the silence behind the
+// others proves nothing. Where the routes move, a load is under way, so data has to be there. An idle node without its wg0 is soon left with the
+// ends of its connections, which need not have any, so there each packet counts, as it does behind the others.
+func (c *Check) leaks(fault string) {
+	kind := "data-"
+	if strings.HasSuffix(fault, "-gone") {
+		kind = "clear-"
+	}
+	for _, n := range losers(fault) {
+		c.count(n, kind+fault, some, c.unproven)
+	}
+}
+
+// keptIn: nothing was in clear at either end, no session was left, and the rules had packets to stop.
+func (c *Check) keptIn(fault string) {
+	for _, n := range []int{0, 1} {
+		c.count(n, "clear-"+fault, zero, c.fail)
+	}
+	for _, n := range losers(fault) {
+		c.count(n, "cut-"+fault, some, c.unproven)
+	}
+	c.apart(fault)
+}
+
+// losers are the nodes that lose their way: both when the routes move, node 1 when its wg0 goes.
+func losers(fault string) []int {
+	if strings.HasSuffix(fault, "-gone") {
+		return []int{1}
+	}
+	return []int{0, 1}
 }
 
 func checkLockedKey(c *Check) {

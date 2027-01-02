@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -51,8 +52,8 @@ type labVMs struct {
 
 // vm is a command of tools/cloud/vm.sh.
 func (v *labVMs) vm(ctx context.Context, args ...string) *exec.Cmd {
-	c := exec.CommandContext(ctx, "../../tools/cloud/vm.sh", args...) //nolint:gosec // the names come from who runs the test
-	c.WaitDelay = 10 * time.Second                                    // a killed ssh must not hold this test by its pipe
+	c := exec.CommandContext(ctx, vmScript(), args...) //nolint:gosec // the names come from who runs the test
+	c.WaitDelay = 10 * time.Second                     // a killed ssh must not hold this test by its pipe
 	return c
 }
 
@@ -145,12 +146,21 @@ func startLabVMs(t *testing.T, export func(*Config, string)) *labVMs {
 func newLabVMs(t *testing.T, export func(*Config, string)) *labVMs {
 	t.Helper()
 	names := strings.Fields(os.Getenv("HFS_M1_VMS"))
+	if len(names) == 3 && standing() {
+		names = append(names, "") // the rows that run there need no fourth
+	}
 	if len(names) != 4 {
 		t.Skip("HFS_M1_VMS does not name four VMs (A, B, C, client): run tools/cloud/three-nodes.sh")
 	}
-	v := &labVMs{export: export, names: [4]string(names), volume: uuidN(7), port: 7640, dir: "/hfsdata0/m1-" + time.Now().UTC().Format("20060102-150405"),
+	v := &labVMs{export: export, names: [4]string(names), volume: uuidN(7), port: 7640, dir: "/" + rowPool() + "/m1-" + time.Now().UTC().Format("20060102-150405"),
 		labProcesses: &labProcesses{catchUpCluster: &catchUpCluster{serveCluster: placesFor(t, 3)}}}
+	if standing() {
+		v.logsIn = path.Join(os.Getenv(guestsLogs), path.Base(v.dir))
+	}
 	for m, name := range names {
+		if name == "" {
+			continue
+		}
 		out, err := v.vm(t.Context(), "address", name).Output()
 		if err != nil {
 			t.Fatalf("no VM %s: %v", name, err)
@@ -184,6 +194,9 @@ func (v *labVMs) start() {
 // build builds the daemon for FreeBSD and the client for this Linux.
 func (v *labVMs) build() {
 	v.t.Helper()
+	if v.bin = os.Getenv(guestsBuilt); v.bin != "" {
+		return
+	}
 	v.bin = v.t.TempDir()
 	for command, system := range map[string]string{"homelabfs": "freebsd", "hfs-m1-client": "linux"} {
 		c := exec.CommandContext(v.t.Context(), "go", "build", "-tags="+v.tags, "-ldflags=-s -w", "-o", v.bin+"/", "./cmd/"+command) //nolint:gosec // two fixed names
@@ -220,6 +233,7 @@ func (v *labVMs) configure() *etcdMembers {
 	e := v.etcd
 	if e == nil { // no other volume has one
 		e = startEtcdMembers(v.t, max(1, v.members))
+		v.brings(e)
 	}
 	ca, cert, key := e.pki.client(v.t)
 	for m := range v.configs {
@@ -228,7 +242,7 @@ func (v *labVMs) configure() *etcdMembers {
 		c.AllOriginNFSLabClient = v.addresses[3]
 		c.AllOrigin, c.AllOriginAuthority, c.AllOriginCluster, c.AllOriginPort = true, filepath.Join(c.ControlDir, "authority"), v.dir+"/cluster.json", v.port
 		for _, endpoint := range e.endpoints {
-			c.AllOriginEtcdEndpoints = append(c.AllOriginEtcdEndpoints, strings.Replace(endpoint, "127.0.0.1", hostFromVM, 1))
+			c.AllOriginEtcdEndpoints = append(c.AllOriginEtcdEndpoints, strings.Replace(endpoint, "127.0.0.1", etcdFromVM(), 1))
 		}
 		c.AllOriginEtcdCA, c.AllOriginEtcdCert, c.AllOriginEtcdKey = v.dir+"/ca.pem", v.dir+"/etcd.crt", v.dir+"/etcd.key"
 	}
