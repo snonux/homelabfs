@@ -37,7 +37,9 @@ Status: 2026-12-30. Items 1 to 6 and 8 are built, off by default ([the key](17-t
 
 5. **When a start is due.** Also when half of the view's claims or versions are taken, or of the bytes that the files leave (the receipts of the changes
    take them, `Store.HalfFull`), and something was published behind the last start, however little A's stream grew. A full view says "not yet" (`UNAVAILABLE`) and not `NO_SPACE`, to a write and to a transaction, while a start may still come. It says `NO_SPACE`
-   once the last step failed: B has not answered for a minute, the bound of part 18 is reached, frames are missing, the start cannot be read, or something kept the claims for a minute. Any other error of the turn says it at once; damage to the frames of a later slot is only reported.
+   once no step went well for a minute: B has not answered, each try lacks the same frames or fails (as with a start that cannot be read), or something keeps the claims. It says it at once if the bound of part 18 is reached or the start contradicts the view.
+   *The minute* is there because A tries each second while its view is full, and the copies of a node that is back, or a busy disk, can take longer than that. Two tries that lacked the same were once enough, and so clients got `NO_SPACE` beside a C that was catching up
+   (`TestAFullViewWaitsForACopyThatIsBehind`). Damage to the frames of a later slot is only reported.
    The same holds if only the receipts are in the way (`logicalview.ErrReceipts`): a write that would fit without them hears "not yet", and a start is due from then on. A transaction keeps its
    answer for good under its number, so it is not begun while less than 4 KiB are free (an eighth of a smaller limit) and a start would give some back. It waits for one start only: beside a client that writes on, some receipts are always there.
    A large write has no such right, so near the limit it can hear "not yet" for as long as others write. What does not fit without any receipt is `NO_SPACE` at once.

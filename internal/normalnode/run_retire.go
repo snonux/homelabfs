@@ -64,19 +64,20 @@ func (c *CatchUp) retireBelow(ctx context.Context, r *catchUpRound, at keepstore
 		s.retired, s.keeps = at.Serial, time.Time{}
 		s.stuck.Store(false)
 		return damage // of a later slot: the next turn meets it
-	case errors.Is(err, errKept):
+	case ctx.Err() != nil: // the round ends, and no try of it says more
+		return err
+	case errors.Is(err, errContradiction):
+		s.broken = err
+		s.stuck.Store(true)
+	default: // the next try may do it
 		if s.keeps.IsZero() {
 			s.keeps = time.Now()
 		}
-		if time.Since(s.keeps) < cmp.Or(c.roles.runs.starts.pause, startPause) {
-			return nil // the next try may do it
+		if time.Since(s.keeps) >= cmp.Or(c.roles.runs.starts.pause, startPause) {
+			s.stuck.Store(true)
+		} else if errors.Is(err, errKept) {
+			return nil
 		}
-		s.stuck.Store(true)
-	default:
-		if errors.Is(err, errContradiction) {
-			s.broken = err
-		}
-		s.stuck.Store(true)
 	}
 	return err
 }
@@ -217,7 +218,7 @@ func (c *closure) giveUpBelow(ctx context.Context, b *belowStart) error {
 }
 
 // roomBelowStarts reports whether a full view of A may expect room from the next start. The Machine
-// asks it under A's stream lock. It is false where no start is made or the last step to one failed,
+// asks it under A's stream lock. It is false where no start is made, or for long no step to one went well,
 // as with a B that does not answer.
 func (r *Replication) roomBelowStarts(hash record.Hash) bool {
 	starts := r.roles.cfg.runs.starts
