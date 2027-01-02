@@ -138,9 +138,9 @@ func TestReview9nCComesBackFromFarBehind(t *testing.T) {
 		t.Fatal(err)
 	}
 	if proofRace {
-		// Behind the outage C proves the starts that it missed. One write waited for over 4 minutes for that (2027-01-02), without
-		// the race detector for some seconds.
-		x.patience = 30 * time.Minute
+		// Behind the outage C proves the starts that it missed. One write waited for over 10 minutes for that on a loaded machine (2027-01-02),
+		// without the race detector for some seconds: A needs 3 s for a start of 400 slots then.
+		x.patience, x.limit = 30*time.Minute, 30*time.Minute
 	}
 	name := "file"
 	for n := range 160 {
