@@ -176,6 +176,7 @@ func TestALackIsTheSameWhateverItsText(t *testing.T) {
 		w.more()
 		w.room(5)
 	}
+	w.until("an agreed start", func() bool { _, ok := w.stores[roleA].Agreed(); return ok })
 	w.more()
 	c := w.svc[roleA]
 	r := c.current()
