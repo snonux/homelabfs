@@ -1,12 +1,14 @@
 package olddir
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -298,13 +300,19 @@ func (r *reader) whole() error {
 	return nil
 }
 
+func byBytes(x, y record.UUID) int { return bytes.Compare(x[:], y[:]) }
+
 // own wants each journal of which something here names a frame that a launch of this directory wrote. One of a launch that is not of this directory was
 // on a disk that is lost. So was one of a launch that disk-fill recorded on a new disk, if it found nothing of the journal at the other nodes: a promise
-// names the last frame of its node, and that can be one that nobody else ever got. Of what another node has a copy, the plan wants it here (planning.written).
+// names the last frame of its node, and that can be one that nobody else ever got. The statement says so for the plan, which
+// finds such a journal as a copy of another node too (planning.written).
 func (r *reader) own() error {
 	lost, brought, err := cluster.FilledLost(r.h.d.Control)
 	if err != nil {
 		return unread(r.h.d.Control, err)
+	}
+	if len(lost) > 0 {
+		r.s.Filled = &rollback.StatedFill{Launches: slices.SortedFunc(maps.Keys(lost), byBytes), Journals: slices.SortedFunc(maps.Keys(brought), byBytes)}
 	}
 	for stream, last := range r.named.written {
 		if lost[last.Creator.Incarnation] && !brought[stream.Journal] {

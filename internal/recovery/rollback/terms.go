@@ -38,6 +38,8 @@ type Directory struct {
 	// the plan that this one supersedes, which named the directory, or that of the active authority if no plan did (planning.vanished). A new
 	// directory of that plan has no statement, and that of an active authority neither.
 	Gone record.Hash
+	// Uncounted says that it is beside the directories that there have to be: no rollback named its statement, and the node has a new disk in its place.
+	Uncounted bool `json:",omitempty"`
 }
 
 func (d Directory) gone() bool { return d.Gone != record.Hash{} }

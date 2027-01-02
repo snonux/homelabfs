@@ -322,7 +322,7 @@ func (p *planning) covered() error {
 	for _, n := range p.set.Admitted {
 		have := 0
 		for _, d := range p.agreed.Directories {
-			if d.Node == n && (d.Gone != p.agreed.Active || d.Whole != record.Hash{}) { // one of vanished has no statement, and counts as none
+			if d.Node == n && !d.Uncounted {
 				have++
 			}
 		}
@@ -337,7 +337,7 @@ func (p *planning) covered() error {
 }
 
 // written wants each journal that somebody has a copy of from the launch that wrote it. A lost disk and one that is gone have none, and a node may
-// have removed those of an authority that ended.
+// have removed those of an authority that ended. A new disk that disk-fill made has only those journals of the lost one that it brought.
 func (p *planning) written() error {
 	for _, x := range p.creators {
 		if !x.Copy || x.Last.Kind == record.NormalLossRecoveryKind { // B and C begin their copy with the record of a rollback, before A has it
@@ -345,13 +345,18 @@ func (p *planning) written() error {
 		}
 		for i, s := range p.Statements {
 			if s.Node != x.Last.Creator.Node || !slices.Contains(s.Launches, x.Last.Creator.Incarnation) || p.isGone(p.wholes[i]) ||
-				slices.ContainsFunc(s.Streams, func(own StatedStream) bool { return !own.Copy && own.Stream == x.Stream }) || p.cleared(s, x.Stream) {
+				slices.ContainsFunc(s.Streams, func(own StatedStream) bool { return !own.Copy && own.Stream == x.Stream }) || p.cleared(s, x.Stream) || s.lacks(x) {
 				continue
 			}
 			return fmt.Errorf("%w: node %s wrote journal %s in epoch %d, another node has a copy of it, and the statement of its directory does not have it. Its journals are not whole", fsapi.Stale, s.Node, x.Stream.Journal, x.Stream.Epoch)
 		}
 	}
 	return nil
+}
+
+// lacks: the launch that wrote the journal had a disk that is lost, and disk-fill did not bring it, so nobody can have taken it away since.
+func (s Statement) lacks(x StatedStream) bool {
+	return s.Filled != nil && slices.Contains(s.Filled.Launches, x.Last.Creator.Incarnation) && !slices.Contains(s.Filled.Journals, x.Stream.Journal)
 }
 
 func (p *planning) cleared(s Statement, stream record.OriginStream) bool {

@@ -243,23 +243,8 @@ func readHandover(ctx context.Context, r io.Reader, authority record.Hash, take 
 	if in.err != nil {
 		return out, in.err
 	}
-	line := []record.Hash{authority}
-	named := record.Hash{}
-	if t := out.takeover; t != nil {
-		before, of, err := t.Lineage()
-		if err != nil {
-			return out, err
-		}
-		if of != authority {
-			return out, fmt.Errorf("%w: they are of authority %x, and this is %x", ErrHandover, of[:4], authority[:4])
-		}
-		line, named = append(before, of), t.Start
-	}
 	if count == 0 {
-		if out.takeover == nil || named != (record.Hash{}) {
-			return handover{}, fmt.Errorf("%w: the start is missing", ErrHandover)
-		}
-		return out, nil
+		return out, belongs(out.takeover, nil, record.Hash{}, authority)
 	}
 	used := map[string]bool{}
 	start, images, err := starts.assemble(nil, frame, func(name string) ([]byte, error) {
@@ -279,14 +264,36 @@ func readHandover(ctx context.Context, r io.Reader, authority record.Hash, take 
 	if err != nil {
 		return handover{}, err
 	}
-	if len(k.line) > len(line) || !slices.Equal(k.line, line[:len(k.line)]) {
-		return handover{}, fmt.Errorf("%w: the start speaks of other authorities than the evidence", ErrHandover)
-	}
-	if len(k.line) < len(line) && start.Digest != named {
-		return handover{}, fmt.Errorf("%w: the evidence names another start", ErrHandover)
+	if err := belongs(out.takeover, &k, start.Digest, authority); err != nil {
+		return handover{}, err
 	}
 	out.start, out.images = start, images
 	return out, nil
+}
+
+// belongs is whether the evidence and the start, either of them nil if it is not there, are what Give writes for authority.
+func belongs(t *origintxn.Takeover, k *keptStart, digest, authority record.Hash) error {
+	line, named := []record.Hash{authority}, record.Hash{}
+	if t != nil {
+		before, of, err := t.Lineage()
+		if err != nil {
+			return err
+		}
+		if of != authority {
+			return fmt.Errorf("%w: they are of authority %x, and this is %x", ErrHandover, of[:4], authority[:4])
+		}
+		line, named = append(before, of), t.Start
+	}
+	switch {
+	case k == nil && (t == nil || named != record.Hash{}):
+		return fmt.Errorf("%w: the start is missing", ErrHandover)
+	case k == nil:
+	case len(k.line) > len(line) || !slices.Equal(k.line, line[:len(k.line)]):
+		return fmt.Errorf("%w: the start speaks of other authorities than the evidence", ErrHandover)
+	case len(k.line) < len(line) && digest != named:
+		return fmt.Errorf("%w: the evidence names another start", ErrHandover)
+	}
+	return nil
 }
 
 // Handed reads the evidence and the frame of the start in what Give wrote for authority, for whoever only asks what they name: nothing is kept,
@@ -323,28 +330,32 @@ func Handed(ctx context.Context, raw []byte, authority record.Hash) (t *origintx
 	if _, err := in.r.ReadByte(); in.err == nil && !errors.Is(err, io.EOF) {
 		in.err = fmt.Errorf("%w: there is more behind the end", ErrHandover)
 	}
-	if in.err == nil && count > 0 {
-		m, err := record.DecodeMixedClosureCheckpoint(frame)
-		if err != nil {
-			in.err = fmt.Errorf("%w: %w", ErrHandover, err)
-		}
-		start = &m
-	}
 	if in.err == nil {
-		var of record.Hash
-		if out.takeover != nil {
-			_, of, in.err = out.takeover.Lineage()
-		} else if start != nil {
-			of = start.Manifest.Authority
-		}
-		if in.err == nil && of != authority {
-			in.err = fmt.Errorf("%w: they are of authority %x, and this is %x", ErrHandover, of[:4], authority[:4])
-		}
+		start, in.err = startOf(out.takeover, frame, count > 0, authority)
 	}
 	if in.err != nil {
 		return nil, nil, fmt.Errorf("keepstore: %w", in.err)
 	}
 	return out.takeover, start, nil
+}
+
+func startOf(t *origintxn.Takeover, frame []byte, there bool, authority record.Hash) (*record.MixedClosureCheckpoint, error) {
+	if !there {
+		return nil, belongs(t, nil, record.Hash{}, authority)
+	}
+	m, err := record.DecodeMixedClosureCheckpoint(frame)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrHandover, err)
+	}
+	digest, err := record.MixedClosureCheckpointDigest(m)
+	if err != nil {
+		return nil, err
+	}
+	k, err := keptOf(origintxn.Start{Checkpoint: m, Digest: digest})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrHandover, err)
+	}
+	return &m, belongs(t, &k, digest, authority)
 }
 
 // IsHandover is whether raw begins as what Give writes.

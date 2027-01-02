@@ -123,7 +123,7 @@ func (p *planning) vanished() error {
 	switch {
 	case !slices.Contains(p.set.Admitted, p.Gone):
 		return fmt.Errorf("%w: node %s is none of this volume", fsapi.NotFound, p.Gone)
-	case len(p.earlier) > 0:
+	case len(p.agreed.Supersedes) > len(p.takeovers): // also one that only a mark knows, as etcd is an older one
 		return fmt.Errorf("%w: this plan supersedes a rollback. Give the plan of that one too, which says what was on the disk of node %s", fsapi.Invalid, p.Gone)
 	}
 	here := func(l record.Launch) bool {
@@ -146,7 +146,7 @@ func (p *planning) vanished() error {
 	if len(lost) == 0 {
 		return fmt.Errorf("%w: each launch of node %s that could still have a right is in a statement, so nothing of it is gone", fsapi.NotFound, p.Gone)
 	}
-	d := Directory{Node: p.Gone, Gone: p.agreed.Active}
+	d := Directory{Node: p.Gone, Gone: p.agreed.Active, Uncounted: true}
 	for l := range lost {
 		d.Launches = append(d.Launches, l.Incarnation)
 	}

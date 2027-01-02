@@ -151,7 +151,7 @@ statement of the last time (an abandoned new directory needs none), and `rollbac
 `and the disk of NODE is gone`. Type it only if that is so, and never start a daemon on that disk again. One node at most ([why](#a-disk-that-is-lost)).
 
 **The partner's disk died, and then the sequencer's daemon ended too:** no takeover begins any more. Give the node a new disk by `takeover-base --new-disk` ([steps 2 and 3](../spec/Takeover/24-a-new-disk.md#for-the-operator)), start its daemon once and
-stop it, then steps 1 to 8 with `rollback-plan --gone NODE` and no `--superseded-plan`. The text to type ends with the same words.
+stop it (a volume that was rolled back before refuses that command: then a directory of `node-init` alone, which was tried in memory only), then steps 1 to 8 with `rollback-plan --gone NODE` and no `--superseded-plan`. The text to type ends with the same words.
 
 ## As built with R6
 
@@ -293,7 +293,7 @@ of a write that a client was told of ([Takeover, part 24](../spec/Takeover/24-a-
 each authority that names them, and did not end before the active one, has its *sequencer* in a statement. The proof is the hash of the active authority, and the words are those of rule 2. *Why it is safe:* every commit and every
 read goes through that one launch, which has ended, as its statement holds the lifetime lock, and its directory gets shut. A takeover takes the disks of two nodes, and both others get shut, so nothing else of them may be gone.
 If the lost disk turns up again, its daemon can do nothing alone. The plan is refused if a sequencer has no statement, if nothing of the node is gone, for
-a journal of an unknown authority, and for a plan that supersedes a rollback (then rule 2). What only the lost disk had is in no count of lost writes. The node needs a statement all the same: of a *new* disk, that was started once.
+a journal of an unknown authority, and for a plan that supersedes a rollback (then rule 2). What only the lost disk had is in no count of lost writes. The node needs a statement all the same: of a *new* disk, that was started once. The command does not check that no takeover can begin: that is the operator's to know, and where one can, it loses less.
 
 An abandoned **new** directory of that node (rule 2) may be gone as well, without a statement, if the superseded rollback was not committed: a daemon forms only once etcd names its authority, so it never served. If it was committed, it may have
 served, and the way on is a takeover. An old directory that is lost behind the commit needs nothing: it was shut and retired.

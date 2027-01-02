@@ -79,7 +79,7 @@ func TestLabRollbackSetCutThreeVMs(t *testing.T) {
 	x.finishes(x.begins(""), func() {})
 	during.next()
 	r.leads = 1
-	if st := r.phase(first.id, "ABORTED"); *st.Outcome != "INCOMPLETE" || *st.AbortReason != "restart" || !st.Pinned {
+	if st := r.phase(first.id, "ABORTED"); *st.Outcome != "INCOMPLETE" || *st.AbortReason != "restart" || st.Pinned { // no CUT, so no pins
 		t.Fatalf("%+v: %s, %s", st, *st.Outcome, *st.AbortReason)
 	}
 	r.same()

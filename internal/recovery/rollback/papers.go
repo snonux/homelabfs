@@ -41,8 +41,12 @@ type Statement struct {
 	Kept          *record.SeenActivation // what the node keeps of the last takeover, with every authority before it
 	Shut          []record.UUID          // the transitions whose mark or retirement is there
 	Cleared       []record.Hash          // the authorities whose journals went from the disk as a whole, below a start that the nodes agreed on
+	Filled        *StatedFill            `json:",omitempty"` // disk-fill made this directory in place of a lost one
 	LeftOut       []string               // names that are no files, as the socket of a killed daemon
 }
+
+// StatedFill is what the mark of disk-fill says of a lost disk: its launches, and the journals of them that were brought, each ascending.
+type StatedFill struct{ Launches, Journals []record.UUID }
 
 // Digest is what an order names, and what a shut compares. The same directory has the same one before and behind a shut and a retirement, with the socket of a killed
 // daemon and without it, and whichever set the command was asked about. So it leaves out Set, Shut and LeftOut, and what the loss of a retirement
