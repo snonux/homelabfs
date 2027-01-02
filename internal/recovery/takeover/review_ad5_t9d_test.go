@@ -185,7 +185,7 @@ func TestReviewT9cdTheSelectedSlotHasTheTimeOfALook(t *testing.T) {
 		return was(ctx, a, v, lost)
 	}
 	s := w.atC()
-	s.clock.round = 20 * time.Millisecond
+	s.clock.rounds(20 * time.Millisecond)
 	for i := range 2 {
 		if _, err := s.Start(t.Context(), w.command()); !slices.Equal(names(err), []string{BlockDiscovery}) {
 			t.Fatal(err)
@@ -198,7 +198,7 @@ func TestReviewT9cdTheSelectedSlotHasTheTimeOfALook(t *testing.T) {
 		}
 	}
 	close(free)
-	s.clock.round = 0
+	s.clock.rounds(0)
 	for until := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
 		if _, err := s.Start(t.Context(), w.command()); err == nil {
 			return

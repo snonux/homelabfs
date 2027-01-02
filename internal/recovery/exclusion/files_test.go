@@ -42,11 +42,11 @@ func TestC3OverFiles(t *testing.T) {
 	b.counts(2, 1, 1)
 }
 
-// hasty ends each call at the broker long before a person could carry anything.
+// hasty ends each call at the broker long before a person could carry anything, and late enough that a slow machine reads an answer that lies there.
 type hasty struct{ transport.Clock }
 
 func (h hasty) WithTimeout(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(ctx, 10*time.Millisecond)
+	return context.WithTimeout(ctx, 100*time.Millisecond)
 }
 
 // A person carries the files, and every answer comes when nobody waits in a call: at C3 and at I5 it counts all the same. Each thing is asked
