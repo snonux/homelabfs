@@ -29,6 +29,8 @@ type Takeover struct {
 	Lost        []record.Hash
 	// LostPartners has its own place in the bytes that keepstore writes, and only if it has an entry.
 	LostPartners []record.Hash
+	// LostThirds too, and it came later.
+	LostThirds []record.Hash
 }
 
 // TakeoverOf is the evidence in in. It is worth handing on only once a Recover from in was right.
@@ -39,7 +41,7 @@ func TakeoverOf(in RecoverInput) (Takeover, error) {
 		return Takeover{}, fmt.Errorf("%w: a checkpoint or its archives in the evidence of a takeover", ErrUnsupported)
 	}
 	t := Takeover{Successor: in.Successor, Predecessors: in.Predecessors, Baseline: in.Baseline,
-		Journals: in.Journals, Equivalents: in.Equivalents, Gone: in.Gone, Witnesses: in.Witnesses, Lost: in.Lost, LostPartners: in.LostPartners}
+		Journals: in.Journals, Equivalents: in.Equivalents, Gone: in.Gone, Witnesses: in.Witnesses, Lost: in.Lost, LostPartners: in.LostPartners, LostThirds: in.LostThirds}
 	if in.Start != nil {
 		t.Start, t.Baseline = in.Start.Digest, record.Hash{} // the start has the history's hash
 	}
@@ -63,7 +65,7 @@ func (t Takeover) Check() error {
 			return fmt.Errorf("%w: a sealed disk of an authority that is none of the predecessors", ErrContradiction)
 		}
 	}
-	if slices.ContainsFunc(slices.Concat(t.Lost, t.LostPartners), func(h record.Hash) bool { return !slices.Contains(lineage, h) }) {
+	if slices.ContainsFunc(slices.Concat(t.Lost, t.LostPartners, t.LostThirds), func(h record.Hash) bool { return !slices.Contains(lineage, h) }) {
 		return fmt.Errorf("%w: a lost disk of an authority that is none of the predecessors", ErrContradiction)
 	}
 	for _, e := range t.Equivalents {
@@ -136,7 +138,7 @@ func (t Takeover) Evidence(start *Start) (RecoverInput, error) {
 		return RecoverInput{}, fmt.Errorf("%w: the takeover began at another start", ErrContradiction)
 	}
 	return RecoverInput{Predecessors: t.Predecessors, Successor: t.Successor, Baseline: t.Baseline, Start: start,
-		Journals: t.Journals, Equivalents: t.Equivalents, Gone: t.Gone, Witnesses: t.Witnesses, Lost: t.Lost, LostPartners: t.LostPartners}, nil
+		Journals: t.Journals, Equivalents: t.Equivalents, Gone: t.Gone, Witnesses: t.Witnesses, Lost: t.Lost, LostPartners: t.LostPartners, LostThirds: t.LostThirds}, nil
 }
 
 // Running is the evidence for a RecoverPrefix of the successor, which runs now. own are its frames

@@ -31,16 +31,8 @@ func (o *Origin) Resume(ctx context.Context) error {
 		return nil
 	}
 	defer leave()
-	again := o.again
-	o.again = nil
-	for _, op := range again {
-		if op.closed() {
-			continue
-		}
-		if err := o.resend(ctx, op); err != nil {
-			return err
-		}
-	}
+	// The barriers first: an operation may stand behind the frame of a lost one, and its DURABLE covers that frame too. If
+	// this node is lost then, M must have it, else its copy of the stream has a gap for good.
 	ends := o.ends
 	o.ends = nil
 	for _, id := range ends {
@@ -48,6 +40,16 @@ func (o *Origin) Resume(ctx context.Context) error {
 			return err
 		}
 		if err := o.sendCancel(ctx, id); err != nil {
+			return err
+		}
+	}
+	again := o.again
+	o.again = nil
+	for _, op := range again {
+		if op.closed() {
+			continue
+		}
+		if err := o.resend(ctx, op); err != nil {
 			return err
 		}
 	}
@@ -98,6 +100,11 @@ func (o *Origin) resend(ctx context.Context, op *operation) error {
 		}
 		return o.choose(ctx, op, choiceDecline, nil) // the first try had no room
 	case Committed, Declined:
+		if o.uncovered(op) {
+			last := len(op.own) - 1
+			o.waits(op, op.own[last])
+			return o.sendOwn(ctx, op.own[:last])
+		}
 		return o.sendOwn(ctx, op.own)
 	}
 	return nil

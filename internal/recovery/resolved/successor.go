@@ -13,7 +13,7 @@ import (
 var ErrSuccessor = errors.New("resolved: not the successor of this attempt")
 
 // Successor is the authority behind old (I1): everything of old, but with the epoch of the promise p, the configuration that was
-// reserved with it, the two nodes that reported, and the fences by which the lost one is over: that is A, or B if A stays in its launch. The setting and the manifest version stay. Whoever
+// reserved with it, the two nodes that reported, and the fences by which the lost one is over: that is A, or B or the third node if A stays in its launch. The setting and the manifest version stay. Whoever
 // installs it builds it by this too, as the recovery on both disks names it.
 func Successor(old record.NormalAuthority, p record.TransitionPromise, configuration record.UUID, pair [2]record.Launch, fences []record.Hash) (none record.NormalAuthority, err error) {
 	hash, err := record.NormalAuthorityHash(old)
@@ -27,8 +27,8 @@ func Successor(old record.NormalAuthority, p record.TransitionPromise, configura
 	case configuration == record.UUID{} || configuration == old.Volumes[0].Configuration:
 		return none, fmt.Errorf("%w: no configuration of its own", ErrSuccessor)
 	case pair[0] == old.Sequencer:
-		if pair[1].Node == old.OwnerPartner.Node || pair[1].Node == old.Sequencer.Node {
-			return none, fmt.Errorf("%w: a sequencer that stays needs another partner", ErrSuccessor)
+		if pair[1].Node == old.Sequencer.Node { // B stays too if the third node is the lost one
+			return none, fmt.Errorf("%w: a sequencer that stays needs a partner", ErrSuccessor)
 		}
 	case pair[0].Node != old.OwnerPartner.Node || pair[1].Node == old.Sequencer.Node:
 		return none, fmt.Errorf("%w: the next sequencer has to be the old partner, and then the old sequencer has no part, or the launch of the old sequencer itself", ErrSuccessor)

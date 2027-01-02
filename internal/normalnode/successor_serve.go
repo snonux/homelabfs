@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sync"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
+	"git.buetow.org/homelabfs/internal/recovery/survey"
 )
 
 var (
@@ -376,9 +378,12 @@ func (v *successorServer) inherits(ctx context.Context, r *serveRun, p record.Tr
 	return k, nil
 }
 
-func goneOf(a record.NormalAuthority, gone []record.Launch) (out []record.UUID) {
+// goneOf are the nodes that nobody waits for under a, the successor: those of gone, and each one without a copy. Behind a takeover that one had no
+// right, so if it stayed away since, gone names no launch of it.
+func goneOf(a record.NormalAuthority, gone []record.Launch) []record.UUID {
+	out := survey.NoCopy(a)
 	for _, l := range gone {
-		if l.Node != a.Sequencer.Node && l.Node != a.OwnerPartner.Node {
+		if !slices.Contains(out, l.Node) && l.Node != a.Sequencer.Node && l.Node != a.OwnerPartner.Node {
 			out = append(out, l.Node)
 		}
 	}

@@ -72,6 +72,7 @@ column.
 | [21. The command](Transactions/21-the-command.md) | `homelabfs transaction` at A: numbers that make asking again safe, one session for all, the answers (r15) |
 | [22. The room of removed files](Transactions/22-removed-files.md) | files that end with their last name beside transactions: the authority, the IDs of new objects, the images of a start (r15) |
 | [23. No end of the ledger](Transactions/23-no-end-of-the-ledger.md) | proposal: what ends a volume after 32,768 changes, and the five steps that lift it (r15) |
+| [24. A snapshot set with transactions](Transactions/24-a-set-with-transactions.md) | built, off by default: the set takes an agreed start, and the volume goes back to it (or3) |
 
 ## Section map
 

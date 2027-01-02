@@ -36,7 +36,7 @@ func newTakeoverFirst(t *testing.T, edit func(m int, c *Config, o *serveOptions)
 // newTakeoverFirstBut starts daemon other in a process of its own, which a test can kill.
 func newTakeoverFirstBut(t *testing.T, other int, edit func(m int, c *Config, o *serveOptions)) *takeoverFirst {
 	t.Helper()
-	x := &takeoverFirst{orderedFirst: unstartedFirst(t)}
+	x := &takeoverFirst{orderedFirst: unstartedFirstOf(t, labNodes)}
 	x.other = other
 	x.etcd.withRoles(t)
 	x.startAll(func(m int, c *Config, o *serveOptions) {

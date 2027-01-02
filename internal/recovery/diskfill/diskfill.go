@@ -115,8 +115,11 @@ func Hold(ctx context.Context, in Input) (_ *Held, retErr error) {
 	if a.Cluster != in.Cluster || !slices.Contains(a.Admitted, in.Node) {
 		return nil, refused("the authority %x is not of this node's cluster, or does not admit it", h.hash)
 	}
+	if len(a.Admitted) != 3 {
+		return nil, refused("the authority %x admits %d nodes: one of them keeps no copy, and no fill knows its writes yet (docs/design/Fourth-node.md). If this is A or B, a takeover without this node makes it the third one, and then it needs no fill", h.hash, len(a.Admitted))
+	}
 	third := a.OwnerPartner.Node
-	if h.unserved = in.NewDisk && h.successor && len(a.Admitted) == 3 && in.Node == a.OwnerPartner.Node; h.unserved {
+	if h.unserved = in.NewDisk && h.successor && in.Node == a.OwnerPartner.Node; h.unserved {
 		third = thirdOf(a)
 	}
 	if !h.unserved && (in.Node == a.Sequencer.Node || in.Node == a.OwnerPartner.Node) {

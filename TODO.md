@@ -37,7 +37,7 @@ FreeBSD VMs with a Rocky VM as the client (`tools/cloud/three-nodes.sh`).
 A clean start with an empty volume is enough. No restart with data, no takeover,
 no trim, no snapshots. A node that cannot rejoin stays out and says so. The key
 is off by default. After M1, in this order: a kernel mount instead of the test
-client, restart with data, takeover (`ad5`), resync (`hb5`), the suite `205`.
+client, restart with data, takeover (`ad5`), the suite `205`.
 
 Before new work: `tools/cloud/suite.sh` on `main`, see
 [Handoff state](docs/Handoff-state.md).
@@ -62,13 +62,6 @@ None of them blocks M1. Do not wait for an answer; take the default.
   A stock Linux kernel mounts the volume in VMs, and node C comes back with its data after a power cut under load, again and again, and ends the change that it had open, at whatever step ([Lab mount](docs/design/Lab-mount.md)). With retirement beside the mount the volume goes on after 63 or 255 changes, [for some thousands](docs/design/Lab-mount.md#a-volume-that-goes-on), also [with that return](docs/design/Lab-mount.md#on-a-volume-that-goes-on).
 - Next: a return of A or B, which needs `ad5`. From the audit (D1): A takes no write of its own clients, by choice. With `all_origin_nfs_lab_partner` (off) B has a mount too, and clients at A and B [go on without C](docs/design/Lab-mount-without-C.md); if C dies within a write, they wait for a new partner set. Two guests [mount the volume](docs/design/Lab-mount.md#two-guests), each from its own address.
 
-### hb5: Resync: a node that fell behind starts from a snapshot and catches up
-
-[notes](docs/todo-notes/hb5.md)
-
-- State: Started, off by default. An operator can have a lagging replica [fetch A's checkpoint](docs/spec/Checkpoints.md#ask-a-replica-to-resync) (`all_origin_replica_resync`), also while clients write through the lab mount. The replica's daemon builds its view from that checkpoint, goes on to A's newest change and gives the digest (`all_origin_replica_inspect`), the same as A's; shown with three real daemons. The digests can also be compared behind a takeover, a cold start and the return of a node, and the lab mount goes on after a restart of C or of all nodes, by `takeover-start`.
-- Next: A resync beside a takeover (`all_origin_takeover`) stays refused; it is needed with the first trim. Beside a node C that comes back (`all_origin_nfs_lab_restart`) a resync is refused, since only A keeps C's data there. A resync cures lag, not a copy that stopped on a disk error. Before the first trim: see the notes; their last entries list what is open.
-
 ### ad5: Takeover: another node takes over when the owner fails
 
 [notes](docs/todo-notes/ad5.md) · needs `9d5`
@@ -86,7 +79,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
   A recovery proves a 3.5 checkpoint that A made while it went on, also with A's own view (5f, `CheckpointInside`, off, no caller). The history up to a slot of an A that still runs is read without a seal (6a, `RecoverPrefix`, off, no caller), and a recovery can begin there and read only what lies behind it (6b, version 3 of the start with its images, and one behind the other in the same authority, off, no caller). What a takeover began from is one record that A keeps on B's disk and its own before it serves (6b2, `keepstore.Takeovers`, off; the way to a third node waits for `9d5` and `ad5`). A start keeps its table of operations outside its frame, up to 2^20 of them (6c, off). A node makes such a start from its own frames, finds the same one as every other node, and keeps it with its images (6d, `startproof`, `normalnode.startProver`, `keepstore.Starts`). The catch-up joins the nodes: A makes one start at a time, each node proves it from its own disk, and that all agree is durable.
 - Next: The steps of [part 12](docs/spec/Transactions/12-a-checkpoint-while-a-runs.md), the trim below a start on which all nodes agree (6e), are built, off: a recovery begins at such a start (item 16), and each node trims its journals and copies below it (item 17). Old starts, records of takeovers and journals of an authority that is over go too ([part 13](docs/spec/Transactions/13-what-goes-behind-a-start.md)). A's view gives up what lies below an agreed start, so it no longer fills for good ([part 15](docs/spec/Transactions/15-memory-below-a-start.md), off), and so do the phase frames in the memory of A and B. A node with a new disk or store takes a start and the evidence of the takeover from another one ([part 14](docs/spec/Transactions/14-a-start-for-another-node.md), off, no command yet). A handoff behind a start stays refused until `lz3` needs it. In a daemon both survivors run a recovery (`ad5`), and a takeover with transactions, and the way of its evidence to a third node, are built, off ([part 16](docs/spec/Transactions/16-the-takeover-of-a-daemon.md)): a B that lives writes what it kept in memory into its journal before its report (7a, off), and both nodes of the pair make the evidence without the disk of A (7b, first half, off) and choose, write and check by it what the successor begins with (7c, off), serve behind the takeover, and the plan refuses only what no successor could be made of (7d, off), and `takeover-base` brings the third node what it needs (7e, off); all of it works behind a trim too, from the later agreed start of the two nodes (7b, second half, off). The key `all_origin_transactions` ([part 17](docs/spec/Transactions/17-the-key.md)) turns this on, off by default: three real daemons decide transactions between the writes of two nodes and go on over agreed starts. `all_origin_takeover` goes with it: three real daemons and etcd take over, twice, and the lost node comes back between. While a third node is away, also behind a takeover, writing goes on up to a bound, by starts that A and B alone keep ([part 18](docs/spec/Transactions/18-one-node-away.md)); also if it was cut off right behind a write of its own; but if A waits for its word at that moment, all writing waits until that node is back or a takeover (its item 8). A volume also comes back once B's daemon was started again, or behind a power cut of all nodes: `takeover-journals` at the lost node writes the file that B needs ([part 19](docs/spec/Transactions/19-the-disk-of-the-lost-node.md)). The daemons trim their journals below the agreed starts ([part 20](docs/spec/Transactions/20-the-trim-in-a-daemon.md)), so a volume that took more than 256 MiB can still be taken over. A person at A asks with the command `homelabfs transaction` ([part 21](docs/spec/Transactions/21-the-command.md)), and NFS clients can mount such a volume at A and at C (part 17, item 9); the mount at C goes on over a takeover with `all_origin_nfs_lab_takeover` (part 16, item 11). If B is lost for good, C becomes the partner of the A that runs ([Takeover part 23](docs/spec/Takeover/23-a-new-partner.md#with-transactions)). Next: nothing within one volume. To ask from another node waits for `8w3`: within one volume a rename of a client is one write already, and NFS has no call for more.
 - Removed and replaced files give their room back with `all_origin_nameless_end` beside the key, for a new volume ([part 22](docs/spec/Transactions/22-removed-files.md), 2027-01-01, off by default). Without it a lab volume of 64 KiB is full for good after about 45 of them.
-- Known limit: a volume takes 32,768 changes in its whole life, about 10,900 saves. With both keys above it is 32,768 until the next restart or takeover, and then as many again. What is left to lift it is step 4 of [part 23](docs/spec/Transactions/23-no-end-of-the-ledger.md).
+- A volume with both keys above has no last change any more ([part 23](docs/spec/Transactions/23-no-end-of-the-ledger.md), off by default). Known limit of every other volume: 32,768 changes in its whole life, about 10,900 saves.
 
 ### 9b5: Snapshot barrier in the daemon
 
@@ -95,13 +88,6 @@ None of them blocks M1. Do not wait for an answer; take the default.
 - State: Started. Coordinated captures and the refusal while held are tested. The storage acknowledges by itself: `homelabfs snapshot hold` ([the hold tool](docs/spec/Backup-policy/05-hold-tool.md)), tested with three daemons on real ZFS in one emulated VM.
 - Done too: `all_origin_snapshot_checkpoints` (off by default) starts the checkpoint producer in `replication-serve` ([the key](docs/spec/Checkpoints-W3-producer.md#the-key)). With `all_origin_client_io` too, a client's write waits up to 3 s while a snapshot is taken ([how](docs/spec/Checkpoints-W3-producer.md#beside-clients)). The kernel mount (`all_origin_nfs_lab_mount`) runs beside it: changes come again after the release, and reads can wait behind them.
 - Next: A restart with data, which waits for `9d5`.
-
-### 8r3: Journal retention that respects every replica, and resync of lagging ones
-
-[notes](docs/todo-notes/8r3.md) · needs `hb5`
-
-- State: Its parts are the tasks `hb5` and `rc5`.
-- Next: Close it when `hb5` is done; check its goal in the notes first.
 
 ### mb5: Launch guard: a VM starts only where its volume is allowed
 
@@ -112,7 +98,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 ### 205: Native suite: failures, recovery and durability with three real nodes
 
-**lab** · [notes](docs/todo-notes/205.md) · needs `9d5`, `ad5`, `hb5`
+**lab** · [notes](docs/todo-notes/205.md) · needs `9d5`, `ad5`
 
 - State: Driver and judge done ([run sheet](docs/lab/Native-suite.md)); its 8 parts held on three FreeBSD VMs. With writing clients, a takeover and a resync, seventeen rows have tests that run in VMs (`tools/cloud/rows.sh`): all of R, F and D04 and D05 but F01's own (`tools/cloud/takeover.sh`), each within the limits that the run sheet names.
 - Next: Of F05 a fourth node is left (`nr3`); a dead one comes back on a new disk (row `NewDisk`). The last step is the lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md). That f2 is out is stated there by `facts --no-target`.
@@ -183,22 +169,22 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/m15.md) · needs `205`
 
-- State: **Three nodes get a new build one after the other, with one pause for the clients** ([Upgrade](docs/Upgrade.md), `TestLabUpgradeThreeVMs`, 2027-01-01): B without any, C and A by one takeover. The three are never all down. `--version-gate` works on such a volume too. Later formats and another volume are refused by name and left as they are (`tools/cloud/mixed-versions.sh`).
-- Next: The lab (M03), behind T16 of `ad5`. Not possible today: an upgrade without any pause, as a C that started again gets its right only by a takeover. Not tried: with transactions, and a way back behind the takeover.
+- State: **Three nodes get a new build one after the other, with one pause for the clients** ([Upgrade](docs/Upgrade.md), `TestLabUpgradeThreeVMs`, 2027-01-01): B without any, C and A by one takeover. With transactions it is one pause for all three. Behind the takeover the way back to the older build is the same again, with one more pause, if that build reads all. The three are never all down. `--version-gate` works on such a volume too. Later formats and another volume are refused by name and left as they are (`tools/cloud/mixed-versions.sh`).
+- Next: The lab (M03), behind T16 of `ad5`. Not possible today: an upgrade without any pause, as a C that started again gets its right only by a takeover.
 
 ### n15: Move a volume's replica to another node: wiring
 
 **lab** · [notes](docs/todo-notes/n15.md) · needs `205`
 
 - State: **If B is lost, C becomes the partner of the A that runs** (`takeover-start --owner-stays`, [Takeover part 23](docs/spec/Takeover/23-a-new-partner.md), off by default, 2026-12-31; with transactions on the volume too since 2027-01-01), by the steps of a takeover and with its pause. That is all that three nodes need. A move to a fourth node is not wired: A can stop its new grants and answer `I6` (`Replication.Quiesce`), and nobody asks it. The conditions are in the last table of [Takeover part 17](docs/spec/Takeover/17-moving-a-replica.md#conditions-for-n15); N1, N2, N7 and N8 are kept, the last three in the library.
-- Next: A fourth node, in the [slices of its design page](docs/design/Fourth-node.md), with `nr3`: slices 1 and 2 are built (`authority-first --d`, also `--ordered`, 2027-01-01), next is slice 3, the takeover. Behind them N3 to N6 and N9, and the [places that know three nodes only](docs/spec/Takeover/17-moving-a-replica.md#where-the-code-knows-three-nodes-only). Judged 2027-01-01: weeks of work, not before 2027-01-05. A dead node does not need it.
+- Next: A fourth node, in the [slices of its design page](docs/design/Fourth-node.md), with `nr3`: slices 1 to 3c are built (`authority-first --d`, a write of D waits for the disk of B or C, a takeover of four nodes, and D serves behind it; 2027-01-01), next is slice 4: the mount at D. Behind them N3 to N6 and N9, and the [places that know three nodes only](docs/spec/Takeover/17-moving-a-replica.md#where-the-code-knows-three-nodes-only). Judged 2027-01-01: weeks of work, not before 2027-01-05. A dead node does not need it.
 
 ### nr3: Admit a new node and change a replica set
 
 [notes](docs/todo-notes/nr3.md) · needs `n15`
 
 - State: Specified and modelled ([part 3](docs/spec/Takeover/03-fr3-promotion-and-admission.md#joint-node-and-replica-set-admission-nr3), and [part 17](docs/spec/Takeover/17-moving-a-replica.md) beside the rules of a takeover). An unwired controller and its simulations exist (`internal/recovery/placement`); no daemon calls them. **A dead disk is replaced without them** (2027-01-01, off by default): the node keeps its ID and comes back on a new, empty disk, by `takeover-base --new-disk` or `disk-fill --new-disk` ([part 24](docs/spec/Takeover/24-a-new-disk.md)).
-- Next: A fourth node with an ID of its own, by the [slices](docs/design/Fourth-node.md) (1 and 2 are built), with `n15`; conditions N1 to N9 of part 17. Smaller, of part 24: the third node on a volume with transactions, and a new guest or host, which needs a new store of the broker. N2, N7 and N8 are kept in the unwired code since 2026-12-27; the table there says what the wiring still owes them.
+- Next: A fourth node with an ID of its own, by the [slices](docs/design/Fourth-node.md) (1 to 3c are built), with `n15`; conditions N1 to N9 of part 17. Smaller, of part 24: a new guest or host, which needs a new store of the broker. N2, N7 and N8 are kept in the unwired code since 2026-12-27; the table there says what the wiring still owes them.
 
 ### o15: Security: event log, recovery level for admins, tests SEC01, 03, 09, 10
 
@@ -224,11 +210,12 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 ### or3: Snapshot from outside: barrier, checked restore, rollback
 
-[notes](docs/todo-notes/or3.md) · needs `8r3`
+[notes](docs/todo-notes/or3.md)
 
 - State: The barrier is built (`9b5`, `cb5`), and the check of a set (nothing calls it). The rollback is built and reviewed, off by default (R1 to R6 of [the design](docs/design/Rollback-in-the-daemon.md)): with `all_origin_restored` three new daemons begin with the files of a set, by `rollback-check`, `-state`, `-plan`, `-approve`, `-run`, `-shut`, `-retire` and `-install`. Shown in three VMs with real ZFS and a Linux client, also behind an older etcd ([seen](docs/design/Rollback-in-the-daemon.md#seen-in-vms)).
 - Also: `snapshot pack`, `seal` and `key` [make a set to keep](docs/spec/Backup-policy/06-pack-and-seal.md) out of a held one, and the rollback takes it.
-- Next: Nothing that is ready. A set with transactions is refused. `8r3` is only a check. Small, and with a review of its own: a rollback when the disk of the partner is gone and no takeover is possible (`nr3`, last note), and `rollback-state` at a node with a new disk, which can refuse for the name in an old promise ([part 24](docs/spec/Takeover/24-a-new-disk.md#what-it-does-not-cover)).
+- Also: a volume with transactions gets sets and goes back to one ([part 24](docs/spec/Transactions/24-a-set-with-transactions.md)).
+- Next: Nothing that is ready. `8r3` is only a check. Small, and with a review of its own: a rollback when the disk of the partner is gone and no takeover is possible (`nr3`, last note), and `rollback-state` at a node with a new disk, which can refuse for the name in an old promise ([part 24](docs/spec/Takeover/24-a-new-disk.md#what-it-does-not-cover)).
 
 ### nv3: Snapshot, restore and recovery bundle for the canary
 
@@ -389,4 +376,6 @@ before this version is done. What is merged of them stays as it is, off by defau
 - `6m5` (2026-12-29): a start of 3,500 files takes 3.8 s instead of 16.5 s, and [real power cuts](docs/lab/Power-cut-starts.md#6-result) on ZFS at a start, a stop and a removal lost nothing.
 - `zb5` (2026-12-29): readers on two workers at once, several volumes and certificates, tried with a real Kubernetes in VMs ([results](docs/lab/results/20261229-csi-vms/about.txt)); subtree views stay unbuilt.
 - `rr3` (2027-01-01): every format and protocol has a version and a rule for what a reader does with another one ([Versioning](docs/spec/Versioning.md)); mixed builds run in one cluster, and a later or foreign state is refused and left as it is. The upgrade itself is `m15`.
+- `hb5` (2027-01-01): a lagging replica fetches A's checkpoint and catches up ([resync](docs/spec/Checkpoints.md#ask-a-replica-to-resync)), and a third node that is gone for good is given up by one command and comes back, also on a new disk ([Takeover part 25](docs/spec/Takeover/25-a-third-node-given-up.md)); all off by default. A resync beside a takeover stays refused: no daemon trims there, and on volumes with transactions that command takes its place.
+- `8r3` (2027-01-01): a trim keeps what any of the three nodes still needs, and nobody falls behind without an operator's word; its goal is held against what runs in [the notes](docs/todo-notes/8r3.md).
 - `ov3` (2027-01-01): deployment, restore, a cut-off owner with takeover, and removal of a disposable volume by plans that a person approves: `hfs-lab canary-*`, off by default ([its page](docs/Canary-exercises.md)). All passed in VMs, with the power-off too (`tools/cloud/canary.sh`, 28 and 23 min). The run on real hosts is `pv3`.

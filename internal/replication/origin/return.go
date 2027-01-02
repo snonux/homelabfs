@@ -67,7 +67,7 @@ func (o *Origin) Return(session record.UUID, cut *record.SelectedRef) error {
 		o.block(fmt.Errorf("%w: the memory recipient returned without slot %d, which was published", ErrBlocked, newest.Slot.Serial))
 		return o.blocked
 	}
-	o.cfg.Session, o.again, o.ends = session, nil, nil
+	o.cfg.Session, o.again, o.ends, o.waiting = session, nil, nil, nil // Resume looks again at each choice
 	for _, op := range o.ops {
 		if !op.closed() { // never without Config.Resume
 			o.again = append(o.again, op)

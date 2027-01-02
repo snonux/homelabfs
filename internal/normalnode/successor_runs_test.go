@@ -108,7 +108,7 @@ func (x *choosingRuns) serves(asks [2]ActivatedSuccessor) (old *Replication, err
 	}
 	old = x.nodes[roleA].r
 	if x.stays {
-		old = x.nodes[roleB].r
+		old = x.nodes[x.lost()].r
 	}
 	for pair, id := range x.net.b.sessions {
 		for _, i := range pair {

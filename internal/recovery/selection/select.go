@@ -21,6 +21,7 @@ type closure struct {
 	direct     bool // its own sealed report (or A's seal naming the successor's reports)
 	report     Coverage
 	equivalent bool // an accepted equivalent; it never proves absence
+	noCopy     bool // that with FrontierNoCopy
 }
 
 type state struct {

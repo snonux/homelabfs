@@ -24,6 +24,7 @@ var roleOwner = fsapi.Cred{UID: 1000, GID: 1000}
 // is queued and delivered after its sender returns (the Carrier contract),
 // with the header of the session the two nodes negotiated.
 type roleBus struct {
+	ids      [roles]operationIDs // of the claims, under an authority that names its objects
 	w        *simWorld
 	queue    []func() error
 	sessions map[[2]int]fsapi.UUID
@@ -250,6 +251,13 @@ func (b *roleBus) claim(o int, name string) (record.Request, Planning) {
 		Credentials: record.Credentials{UID: roleOwner.UID, GID: roleOwner.GID},
 		Document: record.RequestDocument{Class: 2, Internal: &record.InternalRequest{Version: 1, NamespaceVolume: v.Volume, View: w.view,
 			ID: record.RequestID{Session: fsapi.SessionID{Principal: fsapi.Principal{Realm: sim.UUID(w.seed, "realm"), Subject: "u"}, Anchor: v.Volume, Nonce: sim.UUID(w.seed, "nonce/"+name)}, Number: 1}}}}
+	if w.authority.NamesObjects() { // as a client does it: the next number of this node's row, and the new object has it too
+		id, err := b.ids[o].next()
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		wire.Operation, alloc.Allocation = id, id
+	}
 	b.claims[wire.Operation] = wire
 	command := fsapi.Command{Operation: fsapi.Create, Mount: v.Volume, Parent: root, Name: name, Mode: 0o644, Flags: fsapi.OpenFlags{Access: fsapi.WriteOnly, Create: true, Exclusive: true}}
 	return wire, Planning{Command: command, Cred: roleOwner, Allocation: alloc}

@@ -78,6 +78,12 @@ type SenderConfig struct {
 	Dial     Dialer
 	Credits  *admission.Budget
 	Batch    int
+	// DialPatience, if not zero, is how long a pass waits for its dials. One that takes longer
+	// goes on behind the pass, and a later pass takes its session: so a replica that answers
+	// nothing does not hold up the others. Zero, the default, waits as long as the pass may last.
+	DialPatience time.Duration
+	// Dialed, which goes with it, hears of each dial that brought a session, maybe behind its pass. It must not wait.
+	Dialed func()
 }
 
 // PassReport is the result of one pass. Lag and Obligations cover only the
@@ -139,6 +145,7 @@ type Sender struct {
 	// launch, stream). It is evidence for Derive, not a delivery record.
 	checkpoints map[pairKey][]byte
 	lag         []Lag
+	dials       map[record.UUID]*lateDial // with DialPatience (dial.go)
 }
 
 // NewSender validates the configuration. It reads nothing until Pass.
@@ -166,6 +173,7 @@ func (s *Sender) SetReplicas(replicas []record.Launch) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cfg.Replicas = slices.Clone(replicas)
+	_ = s.endDials(replicas)
 	for node, sess := range s.sessions {
 		if !slices.Contains(replicas, sess.launch) {
 			_ = sess.peer.Close()
@@ -191,7 +199,7 @@ func (s *Sender) Lag() []Lag {
 func (s *Sender) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var err error
+	err := s.endDials(nil)
 	for node, sess := range s.sessions {
 		err = errors.Join(err, sess.peer.Close())
 		delete(s.sessions, node)
@@ -302,6 +310,9 @@ func (s *Sender) heldObligations(obs []Obligation) []Obligation {
 // connect opens a session to every replica lifetime other than this node
 // that has none. A dial failure is reported and retried next pass.
 func (s *Sender) connect(ctx context.Context, rep *PassReport) {
+	if s.cfg.DialPatience > 0 {
+		s.startDials(ctx)
+	}
 	for _, r := range s.cfg.Replicas {
 		if r.Node == s.cfg.Self.Node {
 			continue
@@ -310,7 +321,7 @@ func (s *Sender) connect(ctx context.Context, rep *PassReport) {
 			continue
 		}
 		s.drop(r.Node, nil)
-		p, err := s.cfg.Dial(ctx, r)
+		p, err := s.dial(ctx, r)
 		if err != nil {
 			rep.Disconnected = append(rep.Disconnected, r)
 			continue

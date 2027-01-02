@@ -22,6 +22,7 @@ type txnCluster struct {
 	number      uint64
 	at          int                     // the daemon that is A
 	replacement fsapi.ReplacementPolicy // of each rename; zero is NoReplace
+	generation  []string                // more flags of the command (commands)
 }
 
 // tells logs why the sessions of each daemon ended, and what the daemons said.
@@ -344,13 +345,13 @@ func TestTheKeyOfTransactions(t *testing.T) {
 		"C's restart":    func(c *Config) { withLabMount(c, "127.0.0.1:20490"); c.AllOriginNFSLabRestart = true },
 		"a large volume": func(c *Config) { withLabMount(c, "127.0.0.1:20490"); c.AllOriginNFSLabLarge = true },
 		"a mount over a takeover without the keys of one": func(c *Config) { withLabMount(c, "127.0.0.1:20490"); c.AllOriginNFSLabTakeover = true },
-		"a transition":    func(c *Config) { c.AllOriginReadiness, c.AllOriginTransition = true, true },
-		"accepted loss":   func(c *Config) { c.AllOriginAcceptLoss = true },
-		"placement":       func(c *Config) { c.AllOriginPlacement = true },
-		"inspection":      func(c *Config) { c.AllOriginReplicaInspect = true },
-		"trim":            func(c *Config) { c.Trim = true },
-		"a rollback":      func(c *Config) { c.AllOriginRestored = true },
-		"a replica fetch": func(c *Config) { c.AllOriginReplicaResync = true },
+		"a transition":                        func(c *Config) { c.AllOriginReadiness, c.AllOriginTransition = true, true },
+		"accepted loss":                       func(c *Config) { c.AllOriginAcceptLoss = true },
+		"placement":                           func(c *Config) { c.AllOriginPlacement = true },
+		"inspection":                          func(c *Config) { c.AllOriginReplicaInspect = true },
+		"trim":                                func(c *Config) { c.Trim = true },
+		"a rollback without the gate in etcd": func(c *Config) { c.AllOriginRestored = true },
+		"a replica fetch":                     func(c *Config) { c.AllOriginReplicaResync = true },
 	} {
 		c := good
 		change(&c)
@@ -368,6 +369,14 @@ func TestTheKeyOfTransactions(t *testing.T) {
 		t.Fatal(err)
 	}
 	if r := serveReplication(ends, nil, nil); r.Transactions == nil || r.Client.Checkpoints != nil {
+		t.Fatalf("%+v", r)
+	}
+	sets := good // what a set takes in place of a checkpoint is in docs/spec/Transactions/24-a-set-with-transactions.md
+	sets.AllOriginSnapshotHolder = testHolder
+	if err := checkW1Keys(sets, true); err != nil {
+		t.Fatal(err)
+	}
+	if r := serveReplication(sets, nil, nil); r.Transactions == nil || !r.SnapshotGate || r.Client.Checkpoints != nil {
 		t.Fatalf("%+v", r)
 	}
 	mount := good

@@ -340,11 +340,14 @@ func (n *Node) startReplication(ctx context.Context, c ReplicationConfig, cluste
 	}
 	if (n.takeover != nil || c.OrderedReplica) && c.Roles != nil {
 		roles := *c.Roles
-		roles.rights = n.rightsUnder
+		roles.rights, roles.successors = n.rightsUnder, n.takeover != nil
 		c.Roles = &roles
 	}
 	if err := attachConfigured(r, c); err != nil {
 		return err
+	}
+	if r.roles != nil && n.takeover != nil && n.takeover.successors != nil {
+		r.roles.restoredBase = n.takeover.successors.base
 	}
 	if c.SnapshotGate {
 		if c.Roles == nil {

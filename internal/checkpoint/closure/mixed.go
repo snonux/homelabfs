@@ -3,6 +3,7 @@ package closure
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 
@@ -39,14 +40,48 @@ func (ix *index) decisions(m *record.ClosureCheckpoint, v View) error {
 	return err
 }
 
-func (ix *index) txnGraph(v View) (*TxnGraph, error) {
-	graph := make([]record.RecoveryNode, 0, len(ix.frames))
-	for ref, raw := range ix.frames {
+// withoutBooks are the frames and what each names, without those of a snapshot set and of a rollback: no slot rests on them, and they can name
+// a frame of an authority before, as the end of a set does that a takeover cut short. With them goes each word of a receiver that its copy
+// goes up to one.
+func (ix *index) withoutBooks() (map[record.NormalRef][]byte, map[record.NormalRef][]record.NormalRef, error) {
+	frames, names := maps.Clone(ix.frames), make(map[record.NormalRef][]record.NormalRef, len(ix.frames))
+	books, words := map[record.NormalRef]bool{}, map[record.NormalRef]bool{}
+	for ref, raw := range frames {
 		r, err := record.DecodeNormal(raw)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		graph = append(graph, record.RecoveryNode{Frame: ref, Dependencies: typedDeps(r.Payload)})
+		names[ref] = typedDeps(r.Payload)
+		switch r.Payload.(type) {
+		case record.SnapshotBarrier, record.SnapshotHoldAck, record.BackupRelease, record.NormalLossRecovery:
+			books[ref] = true
+		case record.NormalFrontier:
+			words[ref] = true
+		}
+	}
+	for more := len(books) > 0; more; { // a copy can end with the word of another receiver
+		more = false
+		for ref := range words {
+			if !books[ref] && slices.ContainsFunc(names[ref], func(r record.NormalRef) bool { return books[r] }) {
+				books[ref], more = true, true
+			}
+		}
+	}
+	for ref := range books {
+		delete(frames, ref)
+		delete(names, ref)
+	}
+	return frames, names, nil
+}
+
+func (ix *index) txnGraph(v View) (*TxnGraph, error) {
+	frames, names, err := ix.withoutBooks()
+	if err != nil {
+		return nil, err
+	}
+	graph := make([]record.RecoveryNode, 0, len(frames))
+	for ref, names := range names {
+		graph = append(graph, record.RecoveryNode{Frame: ref, Dependencies: names})
 	}
 	slices.SortFunc(graph, func(a, b record.RecoveryNode) int { return compareRefs(a.Frame, b.Frame) })
 	issued := v.Cut.Slot.Serial
@@ -57,7 +92,7 @@ func (ix *index) txnGraph(v View) (*TxnGraph, error) {
 		issued = max(issued, g.Slot.Serial)
 	}
 	cut := v.Cut
-	return &TxnGraph{Recovery: record.NormalRecovery{Authority: v.Authority, IssuedThrough: issued, Selected: &cut, Graph: graph}, Frames: ix.frames, Start: ix.start}, nil
+	return &TxnGraph{Recovery: record.NormalRecovery{Authority: v.Authority, IssuedThrough: issued, Selected: &cut, Graph: graph}, Frames: frames, Start: ix.start}, nil
 }
 
 func typedDeps(payload any) []record.NormalRef {

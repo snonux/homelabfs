@@ -49,13 +49,14 @@ A refused message ends its session, as at every gated origin. The next session i
 | Path | Right |
 | --- | --- |
 | `HandleGrant`, `HandleAcceptance`, `HandleSelection`, `HandlePublished` | yes |
-| `Submit`, `SubmitOn`, `Resume` | yes |
+| `Submit`, `SubmitOn`, `Resume`, `SecondDisk` | yes |
 | `SubmitBarrier`, `HandleBarrier`, `HandleBarrierDone` | yes |
 | `Cancel`, `Drain` | no: they can write a DECLINE and nothing else |
 | `HandleCancelReply`, `Refused` | no: *A holds no grant*. For a barrier that failed: *A holds no cut*, and it is dropped |
 | `Wait`, `WaitBarrier` | they wake at the stop, and tell what the paths above noted |
 | `Status`, `BarrierStatus`, `Outcome`, `Unresolved`, `Blocked` | no: they tell what was noted, and `Outcome` only what is done |
 | `Own`, `Newest` (r15 4d-4g part 2: A's own origin beside A's Machine) | no: `Own` gives the bytes of frames that the origin synced before, as evidence for A's closure, and `Newest` the newest slot that was published to it. Neither writes, and neither is an answer; the Machine that they feed asks its own right |
+| `AnsweredBelow` (r15, [part 23 of the transactions](../Transactions/23-no-end-of-the-ledger.md)) | no: it tells the A of one authority before which slot this origin awaits no answer of it. A word that comes late meets no round of that authority any more, or an A that is stopped |
 | `Away`, `Return`, `Revoke`, `Forget`, `ForgetAnswered` | no: they write and tell nothing. `Return` lifts no stop |
 | the origin of the transaction service (`origintxn.Origin`) | yes, for each step of the service, [below](#transactions-at-a). Its refusal of a grant that is not its own is a DECLINE, and has the right too |
 | the successor's DECLINE for an old grant (`recovery.Machine`), and before it the fragment of a grant that never reached this disk (`stageFrame`), only for one that the seal has as unresolved | none: it acts under the successor. No daemon runs it |

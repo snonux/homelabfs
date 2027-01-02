@@ -19,7 +19,7 @@ import (
 // TakeoverSelected gives the selection certificate of the highest slot of volume that is in a durable, verified copy of a journal
 // of the sequencer at this node, or in the journal itself if this node is the sequencer (selectedHere), and false if there is none. Under a successor without a slot, whose base this node has, it is the first
 // frame of an own journal instead (openedUnder).
-func (n *Node) TakeoverSelected(ctx context.Context, a record.NormalAuthority, volume record.UUID) (ref record.NormalRef, ok bool, err error) {
+func (n *Node) TakeoverSelected(ctx context.Context, a record.NormalAuthority, volume, lost record.UUID) (ref record.NormalRef, ok bool, err error) {
 	c := n.catchUp.Load()
 	if c == nil {
 		return ref, false, errors.New("normalnode: this node keeps no copies")
@@ -33,7 +33,7 @@ func (n *Node) TakeoverSelected(ctx context.Context, a record.NormalAuthority, v
 		}
 	}()
 	if a.Sequencer.Node == c.self.Node {
-		return n.selectedHere(ctx, a)
+		return n.selectedHere(ctx, a, lost)
 	}
 	before, still := c.still()
 	if !still {

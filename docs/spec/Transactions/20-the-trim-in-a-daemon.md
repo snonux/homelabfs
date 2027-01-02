@@ -15,7 +15,8 @@ Status: 2026-12-31. Built, on with `all_origin_transactions` and without a key o
    | --- | --- |
    | replica, membership | The nodes of an authority stay the same, and a pass is only for the installed one. The next authority has journals of its own, and those of before go by [part 13](13-what-goes-behind-a-start.md), item 4, which wants every node with a copy to be in it. `all_origin_transition` and `_placement` are excluded |
    | catch-up, transfer | What a node of the authority lacks is held by its own receiver checkpoint, as in every trim. A resync, an inspection, `disk-fill` and a planned handoff are excluded |
-   | snapshot, backup, point in time | They need a checkpoint, and there is none. `all_origin_restored` is excluded too |
+   | snapshot, backup | A set is restored from its own snapshots, which have the start at its cut ([part 24](24-a-set-with-transactions.md)) |
+   | point in time | It needs a checkpoint, and there is none |
    | recovery | A takeover reads a node's report and frames only behind a promise of that node, and then it has no pass. It begins at the later agreed start of the pair, and each node trims below its own ([part 16](16-the-takeover-of-a-daemon.md), item 6). A plan that reads while a trim runs says what it could not read, and asks again |
 
    **Whoever lifts one of these exclusions gives a survey for it here first.**
@@ -49,7 +50,7 @@ Status: 2026-12-31. Built, on with `all_origin_transactions` and without a key o
 
 7. **What changes for an operator.**
    - `journal-repair-tail` refuses a disk from its first trim on (part 13, item 4). A node with a torn journal is replaced by a takeover.
-   - A node whose disk is lost within an authority that trimmed cannot follow in it again (part 14, item 5): a takeover goes on without that node, and it is back under the next authority with the base. Until then every agreed start is that of before, so nothing more is trimmed.
+   - A node whose disk is lost within an authority that trimmed cannot follow in it again (part 14, item 5): a takeover goes on without that node, and it is back under the next authority with the base. Until then every agreed start is that of before, so nothing more is trimmed. If it is the third node, that takeover is [one command at A](../Takeover/25-a-third-node-given-up.md), and A and B run on.
 
 Checked with three real daemons: `TestTheDaemonsTrimBelowTheirStarts` (trims while clients write and plans run, a takeover, the lost node comes back, and the journals of the first authority go), all tests of a takeover with transactions, with trims all the time, and
 `TestATakeoverBehindMoreThanAReportTakes` (`HFS_TRIM_LONG=1`, some minutes, with the limits of a daemon). In one process: `TestTheTrimOfADaemonBelowItsStarts`, `TestAStopsWhenANodeIsAwayForLong/disk`, `TestWhatATrimLeavesFitsAReport`, `TestRoll…`. Attacks: `TestReview9a…`.

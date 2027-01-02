@@ -61,8 +61,10 @@ type takeoverVMs struct {
 	built          func()                           // called once the programs are built, or nil
 	plain          bool                             // the daemon is homelabfs itself and not this test binary
 	restartFlags   string                           // of a daemon that is started again
+	launcher       string                           // what follows homelabfs in the name of the program that reads the launch of a guest
 	earlier        [3]string                        // what the launches of the daemon before the present one said: the writes of their clients count for good
 	said           syncBuffer                       // by the fence host
+	hangs          func()                           // called when the broker could not stop the guest, before the next approval; or nil
 	sees           func(step string, confirmed int) // each look at the attempt: its step, and what x.at had confirmed before
 }
 
@@ -230,7 +232,7 @@ func (x *takeoverVMs) handsIn(m int) {
 func (x *takeoverVMs) saysLaunch(m int) {
 	x.t.Helper()
 	x.on(m, nil, "mount -t tmpfs -o mode=755 tmpfs "+x.dir+"/guest")
-	x.homelabfs(m, "guest-launch --out "+x.dir+"/guest/launch")
+	x.on(m, nil, strings.TrimSpace(x.program())+x.launcher+" guest-launch --out "+x.dir+"/guest/launch")
 	started, err := x.fences.Target(x.names[m])
 	want, err2 := exclusion.EncodeGuest(started)
 	if is := x.on(m, nil, "cat "+x.dir+"/guest/launch"); errors.Join(err, err2) != nil || !bytes.Equal(is, want) {
@@ -833,6 +835,12 @@ func (x *takeoverVMs) finishes(attempt string, wait func()) {
 	x.comesTo(attempt, "the end", func(c *admin.TakeoverController) bool {
 		if a := c.Approval; a != nil && !did[a.File] { // one for each guest that the broker is asked about
 			did[a.File] = true
+			if a.Number > 8 {
+				x.t.Fatalf("approval %d, and the broker still proves no end: %+v", a.Number, c)
+			}
+			if x.hangs != nil && a.Number == 2 {
+				x.hangs()
+			}
 			x.approves(*a, attempt)
 		}
 		return c.Over
