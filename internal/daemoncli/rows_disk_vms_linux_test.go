@@ -179,9 +179,7 @@ func (x *takeoverVMs) endsWhole(first coord.Observation) {
 	type journal struct{ origin, name string }
 	frames := func(m int, tree string) map[journal]map[uint64]string {
 		got := map[journal]map[uint64]string{}
-		// Not sha256(1): with many files it can say "Invalid argument" for a whole one (FreeBSD 15.1, seen here on 2027-01-01).
-		out := x.on(m, nil, "find "+x.dir+"/control/normal-journal/"+tree+" -name 's*.hfsn' -exec openssl dgst -sha256 -r {} +")
-		for line := range strings.Lines(string(out)) {
+		for line := range strings.Lines(string(x.on(m, nil, "find "+x.dir+"/control/normal-journal/"+tree+" -name 's*.hfsn' -exec sha256 -r {} +"))) {
 			sum, file, _ := strings.Cut(strings.TrimSpace(line), " ")
 			parts := strings.Split(file, "/")
 			number, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimPrefix(parts[len(parts)-1], "s"), ".hfsn"), 10, 64)
