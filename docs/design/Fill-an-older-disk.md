@@ -107,8 +107,10 @@ ran under (the authority) is compared as of any other disk. Each frame of C that
 
 **The chain of starts.** With `all_origin_takeover` only the first start has `--ordered-formation-dir`. Each restart is an ordinary one: it has a record, but no place in the chain, and nothing under that key asks for one. So:
 - every start that a disk, a join record, a grant of A or the mark of an earlier fill names has to be on a disk of C that is named, or the fill is refused;
-- a start with a place there gets it here too (a node that once ran with `--ordered-restart-port` has more than one). All others are only recorded, also behind an ordinary start on this disk. The next ordinary start goes on; an ordered one is refused;
+- a start with a place there gets it here too (a node that once ran with `--ordered-restart-port` has more than one). All others are only recorded, also behind an ordinary start on this disk. The next ordinary start goes on; an ordered one is refused behind an ordinary one;
 - a chain that is not whole refuses the fill, on this disk and on each that is named: the place can be the last trace of a start. Two chains that went different ways give each other nothing.
+
+*Left (the review's second look):* a disk that was made by `--new-disk` has no chain, and naming a disk with one by `--own` is refused there, with a wrong reason ("from within the first start"). And two named disks whose chains fork, which only a fill by a build of 2027-01-01 can have made, can refuse the fill for good; then begin anew from the same snapshot.
 
 *2027-01-02.* Since 2027-01-01 a fill was refused if the older disk itself had an ordinary start behind it, which `TestLabOlderDiskThreeVMs` found. A single start without a place was then taken for one that was cut off, and got one; the [review](../reviews/REVIEW-jr3-ordinary-starts.md) showed where that led.
 
