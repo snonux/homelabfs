@@ -239,8 +239,8 @@ func (h *Held) records(ctx context.Context, p Plan) (retErr error) {
 		return err
 	}
 	for _, id := range p.Launches {
-		if len(p.later.Starts) > 0 {
-			break // they are among those
+		if starts(p.later, id) {
+			continue
 		}
 		if err := cluster.AddLaunch(ctx, control, cluster.Identity{Cluster: h.in.Cluster, Node: h.in.Node, Incarnation: id}); err != nil {
 			return err

@@ -138,6 +138,41 @@ func LaterLaunches(ctx context.Context, disk, last *vfs.OS, self Identity) (l La
 	return l, nil
 }
 
+// ChainAndOthers compares them too, for starts of which not each has a place in the chain. With all_origin_takeover that is the rule: only the first
+// start is an ordered one. One chain has to be the beginning of the other. l are the starts that the chain of last has and that of disk lacks; others
+// are those of last without a place. Nobody knows the order of these.
+func ChainAndOthers(ctx context.Context, disk, last *vfs.OS, self Identity) (l Later, others map[fsapi.UUID]bool, err error) {
+	whole, others, err := launchChain(ctx, last, self)
+	if err != nil {
+		return l, nil, err
+	}
+	mine, ids, err := launchChain(ctx, disk, self)
+	if err != nil {
+		return l, nil, err
+	}
+	if n := min(len(mine), len(whole)); !slices.Equal(mine[:n], whole[:n]) {
+		return l, nil, errors.New("the two chains of starts went different ways")
+	}
+	for _, one := range whole {
+		delete(others, one.Incarnation)
+	}
+	if len(whole) <= len(mine) {
+		return l, others, nil
+	}
+	l = Later{Starts: whole[len(mine):], number: len(mine) + 1}
+	for _, one := range mine {
+		delete(ids, one.Incarnation)
+	}
+	delete(ids, l.Starts[0].Incarnation) // of a fill that was stopped between its two records
+	if len(ids) > 0 {
+		return Later{}, nil, errors.New("the chain of starts goes on there, and this disk has a start that is not in it")
+	}
+	if len(mine) > 0 {
+		l.before = mine[len(mine)-1]
+	}
+	return l, others, nil
+}
+
 // launchChain reads the chain of starts, and the starts that have a record. What a stopped fill did not publish does not count.
 func launchChain(ctx context.Context, disk *vfs.OS, self Identity) (chain []Identity, ids map[fsapi.UUID]bool, err error) {
 	published := func(dir string) ([]vfs.Entry, error) {
