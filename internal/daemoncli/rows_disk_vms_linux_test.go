@@ -179,8 +179,8 @@ func (x *takeoverVMs) endsWhole(first coord.Observation) {
 	type journal struct{ origin, name string }
 	frames := func(m int, tree string) map[journal]map[uint64]string {
 		got := map[journal]map[uint64]string{}
-		for line := range strings.Lines(string(x.on(m, nil, "find "+x.dir+"/control/normal-journal/"+tree+" -name 's*.hfsn' -exec sha256 -r {} +"))) {
-			sum, file, _ := strings.Cut(strings.TrimSpace(line), " ")
+		for line := range strings.Lines(string(x.on(m, nil, "find "+x.dir+"/control/normal-journal/"+tree+" -name 's*.hfsn'"+eachSum))) {
+			sum, file, _ := strings.Cut(strings.TrimSpace(line), " *")
 			parts := strings.Split(file, "/")
 			number, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimPrefix(parts[len(parts)-1], "s"), ".hfsn"), 10, 64)
 			if err != nil || len(parts) < 3 {
