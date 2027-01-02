@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -202,7 +203,30 @@ func TestRvTxnSetsUnderLoad(t *testing.T) {
 	stop()
 	last := s.x.changes("file 1", 150)
 	s.x.x.shows(1, last, "149")
+	s.rests()
 	s.s.set(0xe6).captured()
+}
+
+// rests waits until no old journal file goes any more behind the changes: a copy of a live directory is no snapshot.
+func (s *txnSets) rests() {
+	s.t.Helper()
+	files := func() (out []string) {
+		for _, c := range s.x.configs {
+			_ = filepath.WalkDir(c.ControlDir, func(name string, _ fs.DirEntry, err error) error { // one that goes meanwhile is a change too
+				out = append(out, name)
+				return nil
+			})
+		}
+		return out
+	}
+	began, last, since := time.Now(), files(), time.Now()
+	s.x.p.await("the end of the trims", func() bool {
+		if now := files(); !slices.Equal(now, last) {
+			last, since = now, time.Now()
+		}
+		return time.Since(since) > 2*time.Second
+	})
+	s.t.Logf("%d files, at rest after %v", len(last), time.Since(began))
 }
 
 // Behind a rollback A is lost before anybody wrote. It comes back, the nodes agree on starts for many changes, and then B is lost, which leads.
