@@ -241,7 +241,7 @@ func TestPlanBlocksOfTransactions(t *testing.T) {
 			at := record.AgreedStart{Serial: 1, Digest: record.Hash{1}}
 			f.disk.runs.starts, f.disk.runs.other = &record.FactsStarts{Agreed: &at}, &record.FactsStarts{Kept: []record.AgreedStart{at}}
 			cuts := []record.SourceCut{{Stream: s.stream, Through: 7, Last: &record.NormalRef{Sequence: 7}}}
-			if f.disk.reachesCuts(cuts) == nil { // so startsOf leaves it out
+			if f.disk.reachesCuts(t.Context(), cuts) == nil { // so startsOf leaves it out
 				f.disk.runs.starts.Kept = f.disk.runs.other.Kept
 			}
 		}), []string{BlockTransaction}},
@@ -266,13 +266,13 @@ func TestPlanBlocksOfTransactions(t *testing.T) {
 	if p := f.plan(time.Unix(0, 0)); len(p.Blocks) != 0 {
 		t.Fatalf("trimmed below the agreed start: %+v", p)
 	}
-	if err := f.disk.reachesCuts(f.disk.start); err != nil {
+	if err := f.disk.reachesCuts(t.Context(), f.disk.start); err != nil {
 		t.Fatalf("the frame at the cut is there: %v", err)
 	}
 	for name, edit := range map[string]func(*planStream){"it ends before": func(s *planStream) { s.end = 6 }, "it begins behind": func(s *planStream) { s.first, s.end = 8, 9 }, "another journal": func(s *planStream) { s.stream.Journal = planID(51) }} {
 		had := *s
 		edit(s)
-		if f.disk.reachesCuts(f.disk.start) == nil {
+		if f.disk.reachesCuts(t.Context(), f.disk.start) == nil {
 			t.Errorf("%s, and the start counts", name)
 		}
 		*s = had

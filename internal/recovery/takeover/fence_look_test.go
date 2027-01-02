@@ -31,7 +31,7 @@ func TestADiskThatHangsInTheLookOfC3IsAWait(t *testing.T) {
 			return b.tells(ctx, a, pair)
 		}
 		s := w.sit(launch(nodeC, lifeC), newDisk(t, 1, vfs.Lose, vfs.Lose))
-		s.clock.round = 100 * time.Millisecond
+		s.clock.rounds(100 * time.Millisecond)
 		a := s.start(w.command())
 		hangs.Store(true)
 		if got := s.waits(a); got != "WAITING(discovery)" {

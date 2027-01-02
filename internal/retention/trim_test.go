@@ -280,6 +280,44 @@ func TestTrimReleasesWholeSealedInstances(t *testing.T) {
 	}
 }
 
+type unlinkHook struct {
+	segment.Backend
+	before func(name string)
+}
+
+func (u unlinkHook) Unlink(ctx context.Context, name string) error {
+	u.before(name)
+	return u.Backend.Unlink(ctx, name)
+}
+
+// Before the first file goes, the source says to everybody who asks it that its frames are released, and no frame more. A trim that
+// takes nothing says nothing.
+func TestTrimSaysWhatItReleases(t *testing.T) {
+	f := newTrimFixture(t, vfs.Lose)
+	bounds := func(want uint64) {
+		t.Helper()
+		if first, next, err := f.src.BoundsWithin(t.Context()); err != nil || first != want || next < 9 {
+			t.Fatalf("%d to %d, %v, not from %d", first, next, err, want)
+		}
+	}
+	files := 0
+	cfg := f.config(unlinkHook{f.sim, func(string) { files++; bounds(7) }})
+	f.blockers = []record.Launch{{Node: uid(3), Incarnation: uid(4)}}
+	if _, err := Trim(f.ctx, cfg); !errors.Is(err, ErrNotDischarged) {
+		t.Fatal(err)
+	}
+	bounds(1)
+	f.blockers = nil
+	if res, err := Trim(f.ctx, cfg); err != nil || res.Through != 6 || files != 8 {
+		t.Fatalf("%+v, %d files, %v", res, files, err)
+	}
+	bounds(7)
+	if err := f.src.Reopen(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	bounds(7)
+}
+
 func readSim(t *testing.T, sim *vfs.Simulator, name string) []byte {
 	t.Helper()
 	file, err := sim.Open(context.Background(), name, os.O_RDONLY, 0)

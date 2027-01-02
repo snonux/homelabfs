@@ -44,11 +44,20 @@ func (s *OriginSource) EachDecodedBackIn(ctx context.Context, first, last uint64
 	return 0, nil
 }
 
-// BoundsWithin gives the verified suffix, which ends before next. It waits for a running append no longer than ctx.
+// Releases says that a trim takes the files of the frames below first now, as its anchor is on the disk. Those files are gone
+// before Reopen moves the view, and until then nobody else could tell a released frame from a lost one.
+func (s *OriginSource) Releases(first uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.released = max(s.released, first)
+}
+
+// BoundsWithin gives the verified suffix, which ends before next, without what a running trim releases. It waits for a running append
+// no longer than ctx.
 func (s *OriginSource) BoundsWithin(ctx context.Context) (first, next uint64, err error) {
 	if err := ctxlock.Lock(ctx, &s.mu); err != nil {
 		return 0, 0, err
 	}
 	defer s.mu.Unlock()
-	return s.first, s.next, nil
+	return max(s.first, s.released), s.next, nil
 }
