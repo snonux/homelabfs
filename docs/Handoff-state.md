@@ -20,21 +20,30 @@ Leave the 24-hour canary until the end. No production migration or NFS retiremen
 **Since the handoff:** M1 is reached, on one Linux host and in three FreeBSD VMs; what is
 open is in [TODO.md](../TODO.md) under `9d5`. The rest of this page is the state at the handoff.
 
-**Race run of `internal/normalnode` and `internal/daemoncli` only**, 1 January, on the one commit
-`44136171c`, main after PR 174 (4 CPUs, two machines, `HFS_CL5_LONG=1 HFS_ALL_KILLS=1`): of 4,349 tests 4,260 passed,
-84 were skipped and 5 were red. None showed a lost write or a wrong answer; one showed a step that was needlessly slow.
-All pass since, on later code or run again alone.
-- `TestReviewKeyCAwayAndBack`: node C came back 2,263 slots behind and caught up in steps that took too long for the
-  test with the race detector. C read up to 67 MB of the journals for such a step and now reads 3 MB (PR 182).
-- `TestReview9gRenamesNearTheBrim` asks for 10 renames in 15 s. With the race detector it got 1 to 11, without it 15
-  and 16. It has more time with the race detector (PR 182).
-- `TestAThirdNodeEndsWithItsGrant` tried 40 times to cut C off at the right moment and always missed it. It now chooses
-  the moment by the time that a write of C takes on this machine (PR 182).
-- `TestTheJournalsOfASuccessor` read before the first write of the new authority (PR 181).
-- Only the runner: `TestReviewHb5N7aInspectionsAllThroughTwoTakeovers` met a socket path that the runner made one
-  character too long.
+**Race run of `internal/normalnode` and `internal/daemoncli` only**, 1 and 2 January, on the one commit
+`7cfdb707b`, main after PR 189 (4 CPUs, two machines, `HFS_CL5_LONG=1 HFS_ALL_KILLS=1`): of 4,433 tests 4,316
+passed, 97 were skipped and 20 were red. None showed a lost write or a wrong answer.
+The machines were up to twice as slow as at the run before. The same test took the same 317 s with the code of that day
+and with this one, so the product did not become slower.
+- Limits that were too short for such a machine: `TestReviewKeyCAwayAndBack`, `TestTheDaemonsTrimBelowTheirStarts`,
+  `TestASyncMeetsTransactions` (PR 213), `TestReview9mTrimsWithSyncs`, `TestAnAnswerFromTheHistoryBehindATakeover`,
+  `TestReview9gRenamesNearTheBrim`, `TestReviewShowsAnOldAnswerPassesTheFloor`, `TestReviewReturnWhenFull`,
+  `TestDeliveredBarrierWrite` (PR 211), `TestReview6d2HowOftenAWaitingNodeTries` (PR 216),
+  `TestReview9nEachChangeOnceOverManyOutages` (PR 222).
+- The test's client was silent for more than 6 minutes, after which an export closes the connection; it connects again
+  now, as a kernel's client does: `TestAMountWithTransactionsGoesOnWhileAnOwnerStays`, `TestReview9nCComesBackFromFarBehind`.
+- `TestReviewKeyTakesOnlyTheseKeys` has the list of the keys that go with transactions; two had been added since.
+- `TestReviewT66i2bWithoutTheKey` counted a goroutine of the test before it; it waits for its end now.
+- Faults of the tests that the other thread found: `TestAllNodesShowTheSameDataOverTwoTakeovers` and
+  `TestReviewClientsCutsAtTheGate` (PR 216), `TestLabMountBeyondItsView` (PR 211), `TestReviewA2ForgetBehindTheAnswer`
+  (PR 217), `TestTheFilesAloneAreNoDiskOfTheThirdNode` (a socket path that was too long, PR 222).
+- One test led to a pause in the product: a trim held the lock that every write of its node waits for while it read the
+  node's whole own journal. That took 4.5 s without the race detector on a loaded machine with 50 MB in the journal, and
+  up to 15 s with it; connections, which end after 30 s, held. The trim reads the journal before it takes the lock now.
+  Without that, `TestReviewKeyCAwayAndBack` lost its connections about once a minute on a loaded machine.
 
-The runs before it: `987329680` (after PR 150) had 18 red tests of 4,238, none through a fault of the product (PR 160,
+The runs before it: `44136171c` (after PR 174) had 5 red tests of 4,349, one of them because C caught up in steps that
+took needlessly long (PR 180, 181 and 182). `987329680` (after PR 150) had 18 red tests of 4,238, none through a fault of the product (PR 160,
 163, 165, 166, 170, 171 and 172). `1f64d883e` (after PR 127) had 21 of 4,023, none through a fault of the product, though one
 was found beside them (PR 140). `858a9545d` (after PR 107) had 22 of 3,801, one through a fault of the product (PR 122).
 All are repaired.
@@ -52,6 +61,11 @@ Review the carrier, listener and driver before use. Then prove both directions
 before and after a clean B stop, first on Linux, then on three disposable VMs.
 
 ## Suite runs since the handoff
+
+**1 January, `7cfdb707b`** (after PR 189), with the race detector and the same settings as below: all 132 Go packages
+with tests other than `internal/normalnode` and `internal/daemoncli`: 7,581 tests passed, 78 were skipped, one was red:
+`TestFreeBSDPackageInventory` of the root package, whose list of the package's files lacked one that PR 175 had added
+(PR 217). The mount tests and eight modules of the tools' tests that the changes can affect: all green.
 
 **1 January, `44136171c`** (after PR 174), with the race detector and the same settings as below: all 130 Go packages
 with tests other than `internal/normalnode` and `internal/daemoncli`: 7,481 tests passed, 77 were skipped, four were red.

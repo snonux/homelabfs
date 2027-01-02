@@ -38,9 +38,9 @@ one minute) it:
    the eleven E4 floors and the highest sequence that may go: never beyond a
    floor, the safety window, the checkpoint cut or its contiguous archive;
 6. has the lease holder verify the archived bytes (`VerifyArchive`);
-7. inside `Exclusive` (no other append) runs `retention.Trim` (RC20), then
-   `OriginSource.Reopen` if the trim changed anything; the sender rescans from
-   the new base.
+7. reads its own stream for its releases (`retention.ScanReleases`, seconds for a full journal), then inside
+   `Exclusive` (every append waits) runs `retention.Trim` (RC20), which reads only what came since, then
+   `OriginSource.Reopen` if the trim changed anything; the sender rescans from the new base.
 
 Trim appends a `SourceRelease` frame and unlinks only once every replica's
 durable checkpoint reaches that frame. So the first pass that finds a

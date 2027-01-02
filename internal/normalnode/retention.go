@@ -475,10 +475,12 @@ func (t *gcTrim) run(ctx context.Context, in delivery.Input, src *segment.Origin
 		return false, err
 	}
 	var reopened bool
+	cfg := t.config(src, t.g.o.Backend, d, in.Replicas)
+	cfg.Scan = t.scan(ctx)
 	err = t.g.o.Exclusive(ctx, func() error {
 		var err error
 		t.g.clean = nil
-		p.trim, err = retention.Trim(ctx, t.config(src, t.g.o.Backend, d, in.Replicas))
+		p.trim, err = retention.Trim(ctx, cfg)
 		if !p.trim.Changed {
 			return err
 		}
@@ -672,6 +674,16 @@ func blockers(rep retention.Report, grant retention.StreamGrant, stream record.O
 		out = append(out, retention.Reason{Category: c, Stream: stream, Unknown: true, Detail: "category unknown or not surveyed"})
 	}
 	return out
+}
+
+// scan reads the loop's own stream before the pass takes its lock: every write of this node waits for that lock, and with 50 MB in the
+// journal the read took 4.5 s on a loaded machine. If it fails, the trim reads the stream itself and says what is wrong.
+func (t *gcTrim) scan(ctx context.Context) *retention.ReleaseScan {
+	s, err := retention.ScanReleases(ctx, t.g.src, t.stream())
+	if err != nil {
+		return nil
+	}
+	return s
 }
 
 func (t *gcTrim) config(src *segment.OriginSource, backend segment.Backend, d gcDecision, replicas []record.Launch) retention.TrimConfig {

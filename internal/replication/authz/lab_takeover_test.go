@@ -151,3 +151,50 @@ func TestALabFrontendGoesOn(t *testing.T) {
 		}
 	}
 }
+
+// A fourth node, which keeps no copy, has clients of its own under each authority. Nobody passes a call on to it or takes one from it, and its session is
+// with the sequencer alone. Its authority is taken only by a frontend that goes on over a takeover.
+func TestAFourthNodeHasClientsOfItsOwn(t *testing.T) {
+	first := authority()
+	d := record.Launch{Node: id(77), Incarnation: id(78)}
+	first.Volumes = append([]record.NormalVolume(nil), first.Volumes...)
+	first.Volumes[0].Epoch = 1
+	three := append([]record.UUID(nil), first.Volumes[0].Replicas...)
+	first.Admitted = append(append([]record.UUID(nil), three...), d.Node)
+	next := first
+	next.Volumes = append([]record.NormalVolume(nil), first.Volumes...)
+	next.Volumes[0].Epoch++
+	for name, c := range map[string]struct {
+		auth             record.NormalAuthority
+		sender, receiver record.Launch
+		writes, passing  bool
+	}{
+		"D at first":           {first, d, first.Sequencer, true, false},
+		"D behind a takeover":  {next, d, next.Sequencer, true, false},
+		"A to D":               {first, first.Sequencer, d, true, false}, // the roles refuse a REQUEST of A
+		"A to D behind it":     {next, next.Sequencer, d, false, false},
+		"D to C":               {first, d, nodeC, false, false},
+		"D to B":               {first, d, nodeB, false, false},
+		"C beside D":           {first, nodeC, first.Sequencer, true, true},
+		"the third, behind it": {next, nodeC, next.Sequencer, false, false},
+	} {
+		for _, partner := range []bool{false, true} {
+			v := view{auth: &installed{authority: c.auth}, goesOn: true, partnerToo: partner, sender: c.sender, receiver: c.receiver}
+			if v.clientsNode() != c.writes || v.passesOn() != c.passing {
+				t.Errorf("%s: writes %v, passes on %v", name, v.clientsNode(), v.passesOn())
+			}
+		}
+	}
+	five := first
+	five.Admitted = append(append([]record.UUID(nil), first.Admitted...), id(79))
+	old := first
+	old.Admitted = three
+	for name, c := range map[string]struct {
+		auth         record.NormalAuthority
+		goesOn, want bool
+	}{"three": {old, false, true}, "four": {first, false, false}, "four that goes on": {first, true, true}, "five": {five, true, false}} {
+		if takesFrontend(c.auth, c.goesOn) != c.want {
+			t.Errorf("%s: not %v", name, c.want)
+		}
+	}
+}

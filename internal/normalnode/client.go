@@ -252,6 +252,9 @@ func (n *Node) prepareClient(c ReplicationConfig) (ReplicationConfig, error) {
 	if k.partner {
 		roles.barrierLimit += syncsBehind // of a second origin (keptSyncs)
 	}
+	if k.survives {
+		roles.barrierLimit += syncsBehind // of a fourth node, which only such a mount has
+	}
 	if k.barriers {
 		n.repl.auth.AdmitClientBarriers()
 	}

@@ -80,7 +80,7 @@ func TestReview9gRenamesNearTheBrim(t *testing.T) {
 			done <- n
 		}()
 		went, refused, longest := 0, map[string]int{}, time.Duration(0)
-		for began := time.Now(); time.Since(began) < 15*time.Second || proofRace && went < 10 && time.Since(began) < 5*time.Minute; {
+		for began := time.Now(); time.Since(began) < 15*time.Second || proofRace && went < 10 && time.Since(began) < 20*time.Minute; {
 			s.number++
 			to := "g" + itoa(int(s.number%10))
 			q, asked := s.request(s.number, at, to), time.Now()

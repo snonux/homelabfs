@@ -151,6 +151,8 @@ type TrimConfig struct {
 	// WriteRelease runs write, which appends a new release to Own, or refuses before it: then
 	// nothing is written, Own stays usable and the next trim tries again. nil always runs it.
 	WriteRelease func(write func() error) error
+	// Scan, when set, is ScanReleases of Own for TargetStream from before the caller's lock, for this trim alone.
+	Scan *ReleaseScan
 	// Wrote gets each release that Own took, before any later frame of Own. It must not wait.
 	Wrote func(ref record.NormalRef, frame []byte)
 }

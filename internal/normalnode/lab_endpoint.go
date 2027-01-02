@@ -2,7 +2,6 @@ package normalnode
 
 import (
 	"context"
-	"slices"
 	"sync"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -69,16 +68,24 @@ func (c *Client) LabEndpoint() (*LabEndpoint, error) {
 	return e, nil
 }
 
-// toC returns A's READY session with C, the third node beside A and B. The
+// labC is C under a: the third node that keeps a copy, beside A and B. A fourth node keeps none, and serves its own clients only.
+func labC(a record.NormalAuthority) (record.UUID, bool) {
+	if !threeCopies(&a) {
+		return record.UUID{}, false
+	}
+	for _, node := range a.Volumes[0].Replicas {
+		if node != a.Sequencer.Node && node != a.OwnerPartner.Node {
+			return node, true
+		}
+	}
+	return record.UUID{}, false
+}
+
+// toC returns A's READY session with C (labC). The
 // pointer names the registration: a later session with the same ID is not it.
 func (r *labRoute) toC(a record.NormalAuthority) (*carrierLink, error) {
-	if len(a.Admitted) != 3 || !slices.Equal(a.Admitted, a.Volumes[0].Replicas) {
-		return nil, ErrNotReady
-	}
-	for _, node := range a.Admitted {
-		if node != a.Sequencer.Node && node != a.OwnerPartner.Node {
-			return r.to(node)
-		}
+	if node, ok := labC(a); ok {
+		return r.to(node)
 	}
 	return nil, ErrNotReady
 }
