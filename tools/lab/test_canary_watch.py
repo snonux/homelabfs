@@ -2148,7 +2148,8 @@ class VmScript(unittest.TestCase):
         for d in re.findall(r'files in (\S+)', out):
             self.addCleanup(shutil.rmtree, d, True)
         self.assertEqual(Path(env['FAKE'], 'date-set').read_text().split(), ['7', '-7'], out)
-        deadline = time.time() + 15  # the watcher's next look sees its stop
+        # The watcher's next look sees its stop. One look may wait 30 s for a ps (PS_S); at a load of 10 the end came after 14.6 s.
+        deadline = time.time() + 60
         while time.time() < deadline:
             left = subprocess.run(['pgrep', '-af', re.findall(r'files in (\S+)', out)[0]], capture_output=True, text=True).stdout
             if not left:
