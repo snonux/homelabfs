@@ -17,7 +17,9 @@ package normalnode
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 	"time"
 	"weak"
@@ -330,22 +332,41 @@ func (k *keptStream) read(ctx context.Context, s *planStream, slotOnly bool, now
 	if err != nil {
 		return err
 	}
-	s.first, s.end = first, next-1
-	k.within(first, next)
-	if err := k.stands(ctx, s); err != nil {
-		return err
+	s.end = next - 1
+	for {
+		s.first = first
+		k.within(first, next)
+		at, err := k.readDown(ctx, s, slotOnly, now, says)
+		if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		// A trim can have taken that frame since the bounds were asked, and then it is no frame of s any more. Without one it is lost.
+		var late error
+		if first, _, late = s.src.BoundsWithin(ctx); late != nil {
+			return late // the time was over before the source could say which it is
+		}
+		if at >= first {
+			return err
+		}
 	}
-	for n := next - 1; n >= first; {
+}
+
+// readDown is read between s.first and s.end. With an error, at is the frame that could not be read.
+func (k *keptStream) readDown(ctx context.Context, s *planStream, slotOnly bool, now time.Time, says func([]byte, record.NamedFrame) (frameFacts, error)) (at uint64, err error) {
+	if err := k.stands(ctx, s); err != nil {
+		return s.end, err
+	}
+	for n := s.end; n >= s.first; {
 		f, below := k.at(n)
 		if f != nil {
 			if slotOnly && f.slotAt > 0 {
-				return nil
+				return 0, nil
 			}
 			n = f.first - 1
 			continue
 		}
 		named := false
-		at, err := s.src.EachDecodedBackIn(ctx, max(first, below+1), n, func(raw []byte, f record.NamedFrame) (bool, error) {
+		at, err := s.src.EachDecodedBackIn(ctx, max(s.first, below+1), n, func(raw []byte, f record.NamedFrame) (bool, error) {
 			one, err := says(raw, f)
 			if err != nil {
 				return false, err
@@ -360,13 +381,13 @@ func (k *keptStream) read(ctx context.Context, s *planStream, slotOnly bool, now
 			if !onlyTheEnd(err) {
 				k.spans = slices.DeleteFunc(k.spans, func(f keptFacts) bool { return f.first < at })
 			}
-			return err
+			return at, err
 		}
 		if named {
-			return nil
+			return 0, nil
 		}
 	}
-	return nil
+	return 0, nil
 }
 
 // at is the span that has frame n, or nil and the last frame below n that is kept.

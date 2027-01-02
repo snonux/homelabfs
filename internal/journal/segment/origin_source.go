@@ -60,6 +60,7 @@ type OriginSource struct {
 	worked     bool            // see EndWork
 	progress   *originProgress // of a look that goes on later (OriginLooks), else nil
 	held       *heldFrames     // see OriginLooks.Hold; nil holds none
+	released   uint64          // see Releases; zero for none
 	err        error
 }
 

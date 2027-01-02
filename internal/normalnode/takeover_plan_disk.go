@@ -72,6 +72,7 @@ type planStream struct {
 	facts          frameFacts
 	stands         bool // what the looks before kept of it was held against the disk in this look
 	err            error
+	rest           error              // what of err is not about a trimmed beginning (readBeside)
 	absent         bool               // there is no copy of any stream of this node (withoutCopy)
 	own            bool               // of this node; only a look at journals that nobody opened says it
 	cut            *segment.OwnCutEnd // what a cut left behind through, at a node that takes that for a frame that was never written
@@ -131,6 +132,18 @@ type planDisk struct {
 
 	// words is what the own streams confirm of each other one. Only lookUnopened asks: an open receiver knows it.
 	words map[record.OriginStream][]record.NormalRef
+}
+
+// planBase is what stands for the frames that a trim released.
+type planBase struct {
+	checkpoint    *planCheckpoint
+	checkpointErr error
+	unverified    int64
+	start         []record.SourceCut
+}
+
+func (d *planDisk) restsOn(b planBase) {
+	d.checkpoint, d.checkpointErr, d.unverified, d.start = b.checkpoint, b.checkpointErr, b.unverified, b.start
 }
 
 type planCheckpoint struct {
@@ -223,19 +236,25 @@ func (n *Node) planDiskFrom(ctx context.Context, a record.NormalAuthority, hash 
 	}
 	now, still := c.still() // before the checkpoint is read: a round after that can install a newer one and trim behind it
 	kept.begins(hash, now.installs)
-	if n.repl != nil { // so too
-		if at, ok, _ := n.repl.roles.agreedOf(hash); ok { // planRuns has the error
-			d.start = at.Sources()
+	base := func() (b planBase) { // so too
+		if n.repl != nil {
+			if at, ok, _ := n.repl.roles.agreedOf(hash); ok { // planRuns has the error
+				b.start = at.Sources()
+			}
 		}
+		b.checkpoint, b.checkpointErr = n.planCheckpoint(ctx, a, hash, kept.current())
+		b.unverified = kept.check.Left()
+		return b
 	}
-	d.checkpoint, d.checkpointErr = n.planCheckpoint(ctx, a, hash, kept.current())
-	d.unverified = kept.check.Left()
+	d.restsOn(base())
 	lost, _ := c.lostFrames(ctx) // now, in case that the time is over behind the journals
 	if still {
 		c.lookUnopened(ctx, a, hash, now, &d)
 	} else {
-		d.streams, d.unknown = c.planStreams(ctx, a, kept.current())
-		d.readAll(ctx, hash)
+		d.readBeside(base, func(d *planDisk) {
+			d.streams, d.unknown = c.planStreams(ctx, a, kept.current())
+			d.readAll(ctx, hash)
+		})
 	}
 	d.readAside(ctx, c.journals.backend, a)
 	var err error
@@ -295,10 +314,15 @@ func (d *planDisk) readAll(ctx context.Context, hash record.Hash) {
 	for i := range d.streams {
 		d.read(ctx, &d.streams[i], hash, true)
 	}
+	base := planBase{checkpoint: d.checkpoint, start: d.start}
 	for i := range d.streams {
 		s := &d.streams[i]
-		if d.read(ctx, s, hash, false); s.first > 1 && !d.covers(s.stream, s.first-1) {
-			s.err = errors.Join(s.err, errPlanTrimmed)
+		if d.read(ctx, s, hash, false); s.first > 1 && !base.covers(s.stream, s.first-1) {
+			if s.rest = s.err; onlyTheEnd(d.checkpointErr) { // nobody knows yet how far the checkpoint goes
+				s.doubts(errPlanTime)
+			} else {
+				s.err = errors.Join(s.err, errPlanTrimmed)
+			}
 		}
 	}
 	d.passesAbsent()
@@ -306,10 +330,44 @@ func (d *planDisk) readAll(ctx context.Context, hash record.Hash) {
 	d.holdCuts()
 }
 
+// trimsBeside is how many looks a plan makes at journals that are trimmed meanwhile.
+const trimsBeside = 3
+
+// readBeside looks at journals that a trim of this node can release frames of meanwhile. It looks again if that trim rested on a later
+// checkpoint or agreed start than the look: what was read of the frames is kept, so the next one is short. base is what there is at
+// the moment of its call. A beginning that this does not cover either is released without any reason, and stays a doubt.
+func (d *planDisk) readBeside(base func() planBase, look func(*planDisk)) {
+	clean := *d
+	for n := 1; ; n++ {
+		look(d)
+		trimmed := func(s planStream) bool { return errors.Is(s.err, errPlanTrimmed) }
+		if !slices.ContainsFunc(d.streams, trimmed) {
+			return
+		}
+		later := base()
+		if slices.ContainsFunc(d.streams, func(s planStream) bool {
+			return trimmed(s) && !later.covers(s.stream, s.first-1) && !onlyTheEnd(later.checkpointErr)
+		}) {
+			return
+		}
+		if n == trimsBeside {
+			for i := range d.streams {
+				if s := &d.streams[i]; trimmed(*s) {
+					s.err, s.unread = s.rest, max(s.unread, 1)
+					s.doubts(errPlanTime)
+				}
+			}
+			return
+		}
+		*d = clean
+		d.restsOn(later)
+	}
+}
+
 // covers is whether the checkpoint has the stream up to frame n, or the last agreed start with transactions. An older one than the trim
 // does not.
-func (d *planDisk) covers(stream record.OriginStream, n uint64) bool {
-	return d.checkpoint != nil && sourcesReach(d.checkpoint.sources, stream, n) || sourcesReach(d.start, stream, n)
+func (b planBase) covers(stream record.OriginStream, n uint64) bool {
+	return b.checkpoint != nil && sourcesReach(b.checkpoint.sources, stream, n) || sourcesReach(b.start, stream, n)
 }
 
 func sourcesReach(sources []record.SourceCut, stream record.OriginStream, n uint64) bool {
