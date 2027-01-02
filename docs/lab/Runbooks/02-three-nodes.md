@@ -194,7 +194,7 @@ CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go test -c -trimpath -o "$B/rows/daemon-
 
 - **Step 3**: the same `plan` with `--rows "$B/rows"` at its end. `facts` then wants 20 GiB free on f3 instead of 8.
 - **Steps 6 and 7**: name the parts, for example `$N window --run $R --parts row-etcd-and-links,row-slow-replica --apply`. They need no part `etcd`, and can stand beside those of window 1.
-  A part takes MINUTES, and is ended after 45 minutes. **No new part starts later than 75 minutes after Rocky's stop. With the last part, the clean-up and the stops Rocky can be down for two and a half hours.** Take two or three parts for one window.
+  In the emulated VMs the slow copy took 10 minutes, etcd and links 11, the full disk 20, the broken disk 23 and the slow pair 28; a part is ended after 45 minutes. **No new part starts later than 75 minutes after Rocky's stop. With the last part, the clean-up and the stops Rocky can be down for two and a half hours.** Take two or three parts for one window.
   Each part looks first for 20 GiB on f3, as its three files of up to 4 GiB stay until the review.
 - **The workstation is part of the test**: the etcd runs in it, and the guests reach it through ssh. If its network goes, the part fails, and that says nothing about HomelabFS.
 - The good end of a part: `PART row-full-disk HELD (a part of D01, not the row)`. The whole test is in `parts/NAME/test.log`, the daemons' logs in `parts/NAME/nodeN`. On a failure begin with the last line `..._test.go:LINE:` before the first `daemon N on hfs-testN`.
