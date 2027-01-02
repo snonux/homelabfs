@@ -116,9 +116,9 @@ func (c *CloseConfig) bounded(clock transport.Clock) *CloseConfig {
 		ok  bool
 	}
 	out, volumes := *c, &oneLook[slot]{clock: clock}
-	out.Selected = func(ctx context.Context, a record.NormalAuthority, v record.UUID) (record.NormalRef, bool, error) {
+	out.Selected = func(ctx context.Context, a record.NormalAuthority, v, lost record.UUID) (record.NormalRef, bool, error) {
 		got, err := volumes.at(ctx, v, func(ctx context.Context) (slot, error) {
-			ref, ok, err := c.Selected(ctx, a, v)
+			ref, ok, err := c.Selected(ctx, a, v, lost)
 			return slot{ref, ok}, err
 		})
 		return got.ref, got.ok, err
@@ -132,8 +132,8 @@ func (e *Exclusion) bounded(clock transport.Clock) *Exclusion {
 		return e
 	}
 	out, looks, domains := *e, &oneLook[struct{}]{clock: clock}, &oneLook[[]fence.Domain]{clock: clock}
-	out.Domains = func(ctx context.Context, a record.NormalAuthority) ([]fence.Domain, error) {
-		return domains.at(ctx, a.Closure, func(ctx context.Context) ([]fence.Domain, error) { return e.Domains(ctx, a) })
+	out.Domains = func(ctx context.Context, a record.NormalAuthority, pair [2]record.Launch) ([]fence.Domain, error) {
+		return domains.at(ctx, a.Closure, func(ctx context.Context) ([]fence.Domain, error) { return e.Domains(ctx, a, pair) })
 	}
 	out.Look = func(ctx context.Context, a record.NormalAuthority, pair [2]record.Launch) error {
 		_, err := looks.at(ctx, a.Closure, func(ctx context.Context) (struct{}, error) { return struct{}{}, e.Look(ctx, a, pair) })

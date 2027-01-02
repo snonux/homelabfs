@@ -181,17 +181,23 @@ type Basis struct {
 	Own     selection.OwnWrites
 }
 
-// GaveUpPartner is whether the attempt goes on without the owner partner of a, beside a sequencer that lives. Check holds that against the reports.
-func (b Basis) GaveUpPartner(a record.NormalAuthority) bool {
-	return slices.ContainsFunc(b.GivenUp, func(l record.Launch) bool { return l.Node == a.OwnerPartner.Node })
+// GaveUpBeside is the node without which the attempt goes on beside a sequencer of a that lives, false if it is the sequencer that is given up
+// or nobody. One without a copy does not count: it is given up in every attempt. Check holds that against the reports.
+func (b Basis) GaveUpBeside(a record.NormalAuthority) (record.UUID, bool) {
+	none := NoCopy(a)
+	i := slices.IndexFunc(b.GivenUp, func(l record.Launch) bool { return !slices.Contains(none, l.Node) })
+	if i < 0 || b.GivenUp[i].Node == a.Sequencer.Node {
+		return record.UUID{}, false
+	}
+	return b.GivenUp[i].Node, true
 }
 
-// proof is what stands for the launch l that is given up: one of the owner partner, of a node without a copy, or of the sequencer.
+// proof is what stands for the launch l that is given up: one of a node beside a sequencer that lives, of a node without a copy, or of the sequencer.
 func (b Basis) proof(a record.NormalAuthority, l record.Launch) selection.FrontierBasis {
-	switch {
-	case slices.Contains(NoCopy(a), l.Node):
+	if slices.Contains(NoCopy(a), l.Node) {
 		return selection.FrontierNoCopy
-	case b.GaveUpPartner(a):
+	}
+	if _, beside := b.GaveUpBeside(a); beside {
 		return selection.FrontierLostPartner
 	}
 	return selection.FrontierLostSequencer
@@ -250,13 +256,13 @@ func (b Both) Check(a record.NormalAuthority, p record.TransitionPromise) error 
 		said = append(said, r.Records...)
 	}
 	attempt := b.Attempt(a, p)
-	if b.Basis.GaveUpPartner(a) {
+	if _, beside := b.Basis.GaveUpBeside(a); beside {
 		err := attempt.lostPartner(said)
 		if b.Basis.Own != selection.OwnUnknown {
 			err = errors.Join(err, fmt.Errorf("%w: a word about clients of a sequencer that is not lost", ErrNotProven))
 		}
 		if err != nil {
-			return fmt.Errorf("%w: what is said to be proven of the lost owner partner is not so by the reports: %w", ErrPair, err)
+			return fmt.Errorf("%w: what is said to be proven of the node that is lost beside its sequencer is not so by the reports: %w", ErrPair, err)
 		}
 		return nil
 	}

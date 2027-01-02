@@ -210,6 +210,33 @@ func TestATakeoverFarBehindARollbackWithTransactions(t *testing.T) {
 	s.takes(0xd9)
 }
 
+// Behind a rollback C is given up under a held set, before the nodes agreed on a start with a change of now. A stays what it was, ends the set, and
+// goes on from the files of the set that the volume went back to. It has each answer, and sets of its own.
+func TestCIsGivenUpBehindARollbackWithTransactions(t *testing.T) {
+	x, s := goneBack(t, 0x87)
+	s.makes(2, 1, 2)
+	first := s.moved("file 0", "moved 0")
+	held := s.s.set(0xdb)
+	s.s.hold(held.id, s.s.auth)
+	s.losesC()
+	s.stopOne(2)
+	s.givesCUp()
+	s.follows(0)
+	s.x.p.await("the first write", func() bool { return s.serves[0].node.Replication().FirstWriteWait() == nil })
+	if st := s.ended(held.id); *st.Outcome != "INCOMPLETE" {
+		t.Fatalf("%+v", st)
+	}
+	s.x.firstRead(1)
+	s.x.x.register()
+	s.x.repeats(1, "file 0", "moved 0", first)
+	s.discards(0xdb, "INCOMPLETE")
+	s.makes(2, 1)
+	s.moved("file 1", "moved 1")
+	x.has(1)
+	s.takes(0xdc)
+	s.moved("file 2", "moved 2")
+}
+
 // Behind a rollback, and behind a takeover after it, the command does nothing under a number of which nobody said that it is of now: it may be done
 // already, as its first rename is in the set. With the generation, which the answer names, the numbers begin again at 1.
 func TestTheTransactionCommandBehindARollback(t *testing.T) {

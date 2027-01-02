@@ -20,6 +20,7 @@ const (
 	UnknownDiskOfA         = "DISK_OF_A"
 	UnknownLifeOfA         = "WHETHER_A_RUNS"
 	UnknownLifeOfB         = "WHETHER_B_RUNS"
+	UnknownLifeOfC         = "WHETHER_C_RUNS"
 	UnknownBroker          = "BROKER"
 	UnknownOther           = "OTHER_NODE"
 	UnknownPartner         = "WHETHER_THE_OTHER_NODE_RUNS"
@@ -35,7 +36,10 @@ func (f planFacts) notKnown() []admin.PlanLine {
 	l := planLines{}
 	const later = "nothing can be done now; the takeover finds it when the volume is closed already, and then waits for good"
 	lost := "A"
-	if f.ownerStays() {
+	if f.ownerStays() && f.losesThird() {
+		lost = "C"
+		l.add(UnknownLifeOfC, "see to C by its host; only a proof of its stop counts", "%s", f.lifeOf(lost))
+	} else if f.ownerStays() {
 		lost = "B"
 		l.add(UnknownLifeOfB, "see to B by its host; only a proof of its stop counts", "%s", f.lifeOf(lost))
 	} else {

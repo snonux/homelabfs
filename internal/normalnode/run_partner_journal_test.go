@@ -25,23 +25,36 @@ type keeping struct {
 	*powerWorld
 	control *vfs.Simulator // of B
 	ofC     *vfs.Simulator // the same of C
+	ofA     *vfs.Simulator // and of an A that stays
 	old     record.NormalAuthority
 	promise record.TransitionPromise
 	b       record.Launch
 	before  *origintxn.Takeover // what old began from, nil for the first authority
 	stays   bool                // A stays, and B is the lost node
+	third   bool                // A stays and so does B, and C is the lost node
+}
+
+// lost is the role of the node that is lost.
+func (k *keeping) lost() int {
+	switch {
+	case k.third:
+		return roleC
+	case k.stays:
+		return roleB
+	}
+	return roleA
 }
 
 // pairRoles are the two nodes of a takeover, the next sequencer first.
 func (k *keeping) pairRoles() []int {
-	if k.stays {
-		return []int{roleA, roleC}
-	}
-	return []int{roleB, roleC}
+	return slices.DeleteFunc([]int{roleA, roleB, roleC}, func(role int) bool { return role == k.lost() })
 }
 
 func (k *keeping) lostLaunch() record.Launch {
-	if k.stays {
+	switch {
+	case k.third:
+		return k.nodes[roleC].launch
+	case k.stays:
 		return k.old.OwnerPartner
 	}
 	return k.old.Sequencer
@@ -67,14 +80,14 @@ func newKeeping(t *testing.T, seed uint64, renames int, own bool) *keeping {
 func (k *keeping) over(t *testing.T) *keeping {
 	t.Helper()
 	k.old, k.b, k.promise = k.authority, k.nodes[roleB].launch, attemptOver(t, k.authority)
-	for _, d := range []**vfs.Simulator{&k.control, &k.ofC} {
+	for _, d := range []**vfs.Simulator{&k.control, &k.ofC, &k.ofA} {
 		var err error
 		if *d, err = vfs.NewSimulator(vfs.Config{DataLoss: vfs.Lose, NamespaceLoss: vfs.Lose}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if k.stays {
-		return k // B has nobody who could
+	if k.lost() == roleB {
+		return k // it has nobody who could
 	}
 	if _, err := k.journals().Journal(t.Context(), k.ownOf()); err != nil { // a node that serves has one
 		t.Fatal(err)
@@ -98,7 +111,10 @@ func (k *keeping) report() *nodeReport { return k.reportOf(roleB) }
 func (k *keeping) reportOf(role int) *nodeReport {
 	k.t.Helper()
 	repl, self, control := k.nodes[role].r, k.nodes[role].launch, k.control
-	if role == roleC {
+	switch role {
+	case roleA:
+		control = k.ofA
+	case roleC:
 		control = k.ofC
 	}
 	still, err := NewReplication(self, nil) // the look is that of a node whose catch-up has no round

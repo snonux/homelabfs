@@ -70,7 +70,7 @@ func (w *whole) excludes(self record.Launch, disk *vfstest.Cut, asks *participan
 		}
 	}
 	e, err := exclusion.New(exclusion.Config{Asks: asks, Broker: w.rig.Client(), Allowlist: w.rig.Allowlist, Orders: w.rig, Clock: ticking{w.rig.Clock},
-		Runs: func(context.Context, record.NormalAuthority) ([]exclusion.Run, error) {
+		Runs: func(context.Context, record.NormalAuthority, [2]record.Launch) ([]exclusion.Run, error) {
 			return slices.Clone(w.runs), nil
 		},
 		Creators: func(context.Context, record.NormalAuthority) ([]record.Launch, error) { return nil, nil },

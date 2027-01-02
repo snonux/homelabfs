@@ -39,7 +39,7 @@ func (l *wholeLab) ownerStays() string {
 	if err != nil || r.Attempt == "" || r.Node != l.configs[0].NodeID {
 		l.t.Fatalf("%+v, %v", r, err)
 	}
-	if !strings.Contains(warned, "daemons of A and of C") || strings.Contains(warned, "of B and of C") || !strings.Contains(warned, "A and C read all their journals") {
+	if !strings.Contains(warned, "daemons of A and of the node that is not lost") || strings.Contains(warned, "of B and of C") || !strings.Contains(warned, "A and the other node that stays read all their journals") {
 		l.t.Fatal(warned)
 	}
 	return r.Attempt
@@ -138,10 +138,6 @@ func (l *wholeLab) comesBackFrom(from, m int, hash record.Hash) {
 	if err != nil || len(r.Files) != 2 {
 		l.t.Fatalf("%+v, %v", r, err)
 	}
-	l.mu.Lock()
-	l.rig.Boot(l.node(m), byte(60+m), true)
-	l.mu.Unlock()
-	l.boots(m, l.configs[m].AllOriginTakeoverGuestLaunch)
 	l.p.ontoCopy(m)
 	for _, name := range r.Files {
 		raw, err := os.ReadFile(name)
@@ -150,6 +146,16 @@ func (l *wholeLab) comesBackFrom(from, m int, hash record.Hash) {
 			l.t.Fatal(err)
 		}
 	}
+	l.startsUnder(m, hash)
+}
+
+// startsUnder starts the guest of node m again, and its daemon, until it has every frame of the pair under the authority hash.
+func (l *wholeLab) startsUnder(m int, hash record.Hash) {
+	l.t.Helper()
+	l.mu.Lock()
+	l.rig.Boot(l.node(m), byte(60+m+3*len(l.p.lives[m])), true) // a number of its own for each start
+	l.mu.Unlock()
+	l.boots(m, l.configs[m].AllOriginTakeoverGuestLaunch)
 	l.p.starts(m)
 	l.p.await("node "+itoa(m)+" under the successor", func() bool {
 		_, has, ok := l.serves[m].node.Replication().InstalledAuthority()
@@ -157,14 +163,14 @@ func (l *wholeLab) comesBackFrom(from, m int, hash record.Hash) {
 	})
 }
 
-// A stays the owner twice, first when B is lost and then when C is, each time beside the node that came back. Then A is lost too, and an
+// A stays the owner three times: when B is lost, when C is, which is its partner by then, and when C is lost once more as the third node. Then A is lost too, and an
 // ordinary takeover goes on from there. Every file of every authority is there at the end.
-func TestAnOwnerStaysTwiceAndIsLostThen(t *testing.T) {
+func TestAnOwnerStaysThreeTimesAndIsLostThen(t *testing.T) {
 	l := newWholeLab(t)
 	p := l.p
 	was := launchOf(l.serves[0])
 	files := []string{"of1", "of2"}
-	for i, lost := range []int{1, 2} {
+	for i, lost := range []int{1, 2, 2} { // the last one is no partner any more
 		stays := 3 - lost
 		l.mu.Lock()
 		l.at, l.lost = 0, l.node(lost)
@@ -220,7 +226,7 @@ func TestAnOwnerStaysTwiceAndIsLostThen(t *testing.T) {
 			t.Errorf("%s at C: %v", name, err)
 		}
 	}
-	l.nowStops(1, 1, 1)
+	l.nowStops(1, 1, 2)
 }
 
 // What --owner-stays does not allow is refused before anything is written.
@@ -237,7 +243,7 @@ func TestWhatAnOwnerThatStaysRefuses(t *testing.T) {
 		want string
 	}{
 		"C is not the place":        {2, owner(1), takeover.BlockNotOnA},
-		"C is not the partner":      {0, owner(2), takeover.BlockLostNotB},
+		"nobody knows that node":    {0, slices.Concat(owner(1)[:3], []string{uuidN(99).String()}, owner(1)[4:]), takeover.BlockLostNotB},
 		"A cannot be lost and stay": {0, owner(0), takeover.BlockLostNotB},
 		"without the flag":          {0, l.withoutB(), takeover.BlockLostNode},
 	} {

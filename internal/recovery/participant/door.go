@@ -236,8 +236,8 @@ func (d *Door) askShown(ctx context.Context, from record.Launch, r Request) (Res
 	if c, knows := d.node.closures[r.Closes[0].Predecessor]; knows && r.Closure != (record.UUID{}) && r.Closure != c.Authority.Closure {
 		return Response{}, fmt.Errorf("%w: a header with closure %v, and the predecessor is of %v", ErrInvalid, r.Closure, c.Authority.Closure)
 	}
-	if c, knows := d.node.closures[r.Closes[0].Predecessor]; knows && r.Trigger == transition.TriggerReplace && from != c.Authority.Sequencer {
-		return Response{}, fmt.Errorf("%w: the partner alone is replaced, and launch %v that asks is not the sequencer %v", ErrInvalid, from, c.Authority.Sequencer)
+	if c, knows := d.node.closures[r.Closes[0].Predecessor]; knows && r.Trigger.Stays() && from != c.Authority.Sequencer {
+		return Response{}, fmt.Errorf("%w: the sequencer stays, and launch %v that asks is not the sequencer %v", ErrInvalid, from, c.Authority.Sequencer)
 	}
 	// All four steps are answered alike at a held node and at one that serves (6i-6): its roles have the very
 	// rights that the step stops and closes, and count the grants of A where C2 reads them.

@@ -45,7 +45,7 @@ One volume, as everywhere with these keys. The sets themselves are in [the barri
 
 Checked with three real daemons and a real etcd: `TestASnapshotSetHasTheTransactions`, `TestATakeoverWithTransactionsEndsAHeldSet`, `TestAVolumeWithTransactionsGoesBackToASet`,
 `TestATakeoverFarBehindARollbackWithTransactions`, `TestARollbackByItsCommandsWithTransactions`, `TestARollbackOfAPackedSetWithTransactions`, `TestNoStatementOverADamagedStart`,
-`TestTheTransactionCommandBehindARollback`, and the reviewer's `TestRvTxn*` ([report](../../reviews/REVIEW-or3-rollback.md#snapshot-sets-with-transactions)). The other tests
+`TestTheTransactionCommandBehindARollback`, `TestCIsGivenUpBehindARollbackWithTransactions`, and the reviewer's `TestRvTxn*` ([report](../../reviews/REVIEW-or3-rollback.md#snapshot-sets-with-transactions)). The other tests
 of a rollback pass with transactions too (`HFS_TAKEOVER_TRANSACTIONS=1`), but for those of a cold start and of `disk-fill`, which such a volume refuses. Over simulated disks: `TestASnapshotSetIsCutAtAStartOfAllNodes`,
 `TestACutWaitsForEachNodesStart`, `TestACutIsOfOneInstall`.
 In three FreeBSD VMs with real ZFS and a Linux client: `TestLabRollbackTransactionsThreeVMs` ([seen](../../design/Rollback-in-the-daemon.md#seen-in-vms)). Not tried: a power cut in the middle of the cut, and a disk that gets full then.

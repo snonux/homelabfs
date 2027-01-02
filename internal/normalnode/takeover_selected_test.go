@@ -33,7 +33,7 @@ func (u *unopened) certificate(s record.OriginStream, n, slot uint64) (raw []byt
 func TestTheSelectedSlotOfAnUnopenedNode(t *testing.T) {
 	u := newUnopened(t)
 	selected := func(ctx context.Context) (record.NormalRef, bool, error) {
-		return u.n.TakeoverSelected(ctx, u.auth, id(13))
+		return u.n.TakeoverSelected(ctx, u.auth, id(13), u.auth.Sequencer.Node)
 	}
 	if ref, ok, err := selected(t.Context()); ok || err != nil {
 		t.Fatalf("a copy with no certificate: %+v, %v", ref, err)
@@ -50,7 +50,7 @@ func TestTheSelectedSlotOfAnUnopenedNode(t *testing.T) {
 	if ref, ok, err := selected(t.Context()); !ok || err != nil || ref != want {
 		t.Fatalf("%+v, %v, %v, want %+v", ref, ok, err, want)
 	}
-	if _, _, err := u.n.TakeoverSelected(t.Context(), u.auth, id(14)); err == nil {
+	if _, _, err := u.n.TakeoverSelected(t.Context(), u.auth, id(14), u.auth.Sequencer.Node); err == nil {
 		t.Error("another volume")
 	}
 	u.c.beginning = true

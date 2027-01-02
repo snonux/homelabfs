@@ -82,10 +82,13 @@ func readLineages(in RecoverInput) (order []*lineage, copies []Equivalent, err e
 		if len(order) == 0 && in.inside != nil {
 			c.begins(in.inside)
 		}
-		c.lost, c.lostB = slices.Contains(in.Lost, hash), slices.Contains(in.LostPartners, hash)
+		c.lost = slices.Contains(in.Lost, hash)
+		if err := c.givesUpBesideA(slices.Contains(in.LostPartners, hash), slices.Contains(in.LostThirds, hash)); err != nil {
+			return nil, nil, err
+		}
 		e.chains[hash], order = c, append(order, c)
 	}
-	if slices.ContainsFunc(slices.Concat(in.Lost, in.LostPartners), func(h record.Hash) bool { return e.chains[h] == nil }) {
+	if slices.ContainsFunc(slices.Concat(in.Lost, in.LostPartners, in.LostThirds), func(h record.Hash) bool { return e.chains[h] == nil }) {
 		return nil, nil, fmt.Errorf("%w: a lost disk of an authority that was never installed before", ErrContradiction)
 	}
 	held, err := e.sources(in)
@@ -399,10 +402,10 @@ func (c *lineage) covered(in RecoverInput) error {
 			}
 			return fmt.Errorf("%w: no journal of the admitted origin %x", ErrWaiting, node[:4])
 		}
-		m := memoryHolder(c.authority, node)
-		if c.lostB && m == c.authority.Sequencer {
-			continue // it reported itself, and goes on
+		if c.givenUp != nil {
+			continue // A reported itself, and goes on. What B has in memory of A's work is in A's journal
 		}
+		m := memoryHolder(c.authority, node)
 		if m == c.authority.Sequencer && !slices.Contains(in.Gone, m) {
 			return fmt.Errorf("%w: launch %x of node %x, the old A, may still hold choices of origin %x. There is no seal of it: what it acted on is in its own journal. Once a takeover has stopped it, not before, start that node again; the launch is then handed in as ended", ErrWaiting, m.Incarnation[:4], m.Node[:4], node[:4])
 		}

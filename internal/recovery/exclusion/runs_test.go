@@ -174,7 +174,7 @@ func TestDomainsSayWhenTheyCannotTell(t *testing.T) {
 		b := newBench(t)
 		c := b.attempt(9)
 		set(b)
-		if out, err := b.exc.Domains(t.Context(), b.auth); err == nil {
+		if out, err := b.exc.Domains(t.Context(), b.auth, [2]record.Launch{daemonB, daemonC}); err == nil {
 			t.Error(what, out)
 		}
 		b.waits(c, 2, "discovery", "exclusion: ")
