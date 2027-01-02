@@ -17,8 +17,8 @@ import (
 )
 
 // runs are those of Config, each launch once, and only if nothing says that one is missing.
-func (e *Excluder) runs(ctx context.Context, a record.NormalAuthority) ([]Run, error) {
-	told, err := e.cfg.Runs(ctx, a)
+func (e *Excluder) runs(ctx context.Context, a record.NormalAuthority, pair [2]record.Launch) ([]Run, error) {
+	told, err := e.cfg.Runs(ctx, a, pair)
 	if err != nil {
 		return nil, fmt.Errorf("exclusion: which launches ran is not known: %w", err)
 	}
@@ -70,12 +70,12 @@ func runOf(runs []Run, l record.Launch) (Run, bool) {
 }
 
 // Domains implements takeover.Exclusion.
-func (e *Excluder) Domains(ctx context.Context, a record.NormalAuthority) ([]fence.Domain, error) {
+func (e *Excluder) Domains(ctx context.Context, a record.NormalAuthority, pair [2]record.Launch) ([]fence.Domain, error) {
 	hash, err := record.NormalAuthorityHash(a)
 	if err != nil {
 		return nil, err
 	}
-	runs, err := e.runs(ctx, a)
+	runs, err := e.runs(ctx, a, pair)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +120,7 @@ func waitCommand(node record.UUID, format string, args ...any) error {
 // guests are the guest launches behind c.Open. A launch that no stop can ever close is a wait before anything is asked: no
 // guest is stopped for an attempt that cannot go on.
 func (e *Excluder) guests(ctx context.Context, c takeover.Case) ([]guest, error) {
-	runs, err := e.runs(ctx, c.Authority)
+	runs, err := e.runs(ctx, c.Authority, c.Pair)
 	if err != nil {
 		return nil, takeover.WaitFor("discovery", err)
 	}

@@ -20,8 +20,11 @@ const BlockNotCold = "NOT_A_COLD_START"
 const NeedsCold = "a person: that B has lost its RAM. If only its daemon was started again and its guest runs on, or if the guests of all earlier launches were stopped by the fence broker, or their host started again since, give the command with --cold: it wants a proof of each such end. Else have the broker stop the guest first, and start it again under its grant: that helps only if the launch that the old daemon ran in is still the present one of the guest, as the broker records no other. If TRANSACTION is refused beside this, do what that one says first: the volume has transactions, and what B's earlier launch knew of them has to come from the disk of the lost node"
 
 // trigger is what the attempt is for everybody who hears of it. Etcd, both logs, each request and the manifest have it.
-func (c Command) trigger() transition.Trigger {
+// a is the authority that ends.
+func (c Command) trigger(a record.NormalAuthority) transition.Trigger {
 	switch {
+	case c.OwnerStays && c.LostNode != a.OwnerPartner.Node:
+		return transition.TriggerThird
 	case c.OwnerStays:
 		return transition.TriggerReplace
 	case c.Cold:
@@ -44,7 +47,7 @@ func (l *lines) coldPair(s *seen, here, there Facts) {
 	}
 }
 
-// Equivalents is SurveyConfig.Equivalents for a sequencer that gives no report, or for a partner beside a sequencer that lives. A B that lives says whether it accepted a write of the
+// Equivalents is SurveyConfig.Equivalents for a sequencer that gives no report, or for another node beside a sequencer that lives. A B that lives says whether it accepted a write of the
 // sequencer's own clients, and no other word is taken in its place. Behind a cold start there is none, so it rests on noOwnClients: no
 // build that can have run under any authority of this daemon lets a sequencer serve a client. Whoever changes that has to pass false.
 // Under an authority with transactions each of them is such work, so nothing rests on that word, and kept reads what B wrote of its
@@ -52,7 +55,7 @@ func (l *lines) coldPair(s *seen, here, there Facts) {
 func Equivalents(noOwnClients bool, kept func(context.Context, Survey) (survey.KeptWord, error)) func(context.Context, Survey) ([]selection.Equivalent, error) {
 	return func(ctx context.Context, s Survey) ([]selection.Equivalent, error) {
 		if s.OwnerStays {
-			return withoutPartner(s)
+			return besideOwner(s)
 		}
 		if on, _ := s.Authority.Runs(); on {
 			return WithoutSequencer(false, kept)(ctx, s)

@@ -29,7 +29,7 @@ func closing(t *testing.T) *world {
 	t.Helper()
 	w := newWorld(t)
 	n := uint64(0)
-	w.close = &CloseConfig{Selected: func(_ context.Context, a record.NormalAuthority, v record.UUID) (record.NormalRef, bool, error) {
+	w.close = &CloseConfig{Selected: func(_ context.Context, a record.NormalAuthority, v, _ record.UUID) (record.NormalRef, bool, error) {
 		n++
 		if v != id(volume) || a.Closure != id(23) {
 			t.Errorf("asked for volume %v of closure %v", v, a.Closure)
@@ -158,7 +158,7 @@ func TestNoTakeoverWithoutASelectedSlot(t *testing.T) {
 	w := closing(t)
 	var ok bool
 	var bad error
-	w.close.Selected = func(context.Context, record.NormalAuthority, record.UUID) (record.NormalRef, bool, error) {
+	w.close.Selected = func(context.Context, record.NormalAuthority, record.UUID, record.UUID) (record.NormalRef, bool, error) {
 		return frame(launch(nodeA, lifeA), record.NormalSelectionKind, 3), ok, bad
 	}
 	s := w.atC()
@@ -185,7 +185,7 @@ func TestThePromiseWaitsForItsCertificate(t *testing.T) {
 	w := closing(t)
 	s, calls := w.atC(), 0
 	certificate := frame(launch(nodeA, lifeA), record.NormalSelectionKind, 3)
-	w.close.Selected = func(context.Context, record.NormalAuthority, record.UUID) (record.NormalRef, bool, error) {
+	w.close.Selected = func(context.Context, record.NormalAuthority, record.UUID, record.UUID) (record.NormalRef, bool, error) {
 		switch calls++; calls { // after the start, D1 and D5
 		case 4:
 			return record.NormalRef{}, false, errors.New("the disk")

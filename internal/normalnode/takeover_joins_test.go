@@ -282,6 +282,11 @@ func TestWhoseJoinRecordANodeTakes(t *testing.T) {
 
 func (w *fenceWorld) route(n *Node) TakeoverRoute { return n.takeover.fence.route }
 
+// pair are the nodes of two hosts as an attempt names them.
+func (w *fenceWorld) pair(i, j int) [2]record.Launch {
+	return [2]record.Launch{{Node: id(byte(i))}, {Node: id(byte(j))}}
+}
+
 // B and C each find every launch that had a right, also with A gone and after restarts. It is an error if one of the two does not
 // say its records.
 func TestTheRunsOfBothNodesOfThePair(t *testing.T) {
@@ -290,9 +295,15 @@ func TestTheRunsOfBothNodesOfThePair(t *testing.T) {
 	for _, n := range []*Node{a, b, first} {
 		w.installs(n)
 	}
-	// A leads only an attempt that gives B up (task n15): it reads its own records and those of C, and B's is at one of the two.
-	if got, err := a.TakeoverRuns(w.route(a))(t.Context(), w.hosts[2].auth); err != nil || len(got) != 3 {
-		t.Fatalf("at A: %+v, %v", got, err)
+	// A leads an attempt that gives B up, or C (tasks n15 and hb5): it reads its own records and those of the other one that stays, and the lost
+	// one's is at one of the two.
+	for _, beside := range []int{2, 4} {
+		if got, err := a.TakeoverRuns(w.route(a))(t.Context(), w.hosts[2].auth, w.pair(3, beside)); err != nil || len(got) != 3 {
+			t.Fatalf("at A beside %d: %+v, %v", beside, got, err)
+		}
+	}
+	if got, err := b.TakeoverRuns(w.route(b))(t.Context(), w.hosts[2].auth, w.pair(3, 2)); err == nil {
+		t.Fatalf("at a node that is given up: %+v", got)
 	}
 	want := []participant.Join{w.joinOf(a, 3), w.joinOf(b, 4), w.joinOf(first, 2)}
 	w.stop[3]()
@@ -301,7 +312,7 @@ func TestTheRunsOfBothNodesOfThePair(t *testing.T) {
 	w.installs(c)
 	want = append(want, w.joinOf(c, 2))
 	runs := func(n *Node) ([]exclusion.Run, error) {
-		return n.TakeoverRuns(w.route(n))(t.Context(), w.hosts[2].auth)
+		return n.TakeoverRuns(w.route(n))(t.Context(), w.hosts[2].auth, w.pair(4, 2))
 	}
 	for _, n := range []*Node{b, c} {
 		got, err := runs(n)
@@ -540,7 +551,7 @@ func TestAFenceThatIsNotOfThisNode(t *testing.T) {
 		}
 	}
 	n := newHeldNode(t, &TakeoverOptions{Pause: time.Nanosecond}).start()
-	_, runs := n.TakeoverRuns(TakeoverRoute{})(t.Context(), record.NormalAuthority{})
+	_, runs := n.TakeoverRuns(TakeoverRoute{})(t.Context(), record.NormalAuthority{}, [2]record.Launch{})
 	_, creators := n.TakeoverCreators()(t.Context(), record.NormalAuthority{})
 	_, floors := n.TakeoverFloors(TakeoverRoute{})(id(2))
 	for _, err := range []error{runs, creators, floors, n.TakeoverSettleFloors(TakeoverRoute{})(t.Context(), FloorWords{New: true})} {

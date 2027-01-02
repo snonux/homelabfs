@@ -26,9 +26,9 @@ func TestADiskThatHangsInTheLookOfC3IsAWait(t *testing.T) {
 			}
 		}
 		w.close.Exclusion.Look = func(context.Context, record.NormalAuthority, [2]record.Launch) error { hang("look"); return nil }
-		w.close.Exclusion.Domains = func(ctx context.Context, a record.NormalAuthority) ([]fence.Domain, error) {
+		w.close.Exclusion.Domains = func(ctx context.Context, a record.NormalAuthority, pair [2]record.Launch) ([]fence.Domain, error) {
 			hang("domains")
-			return b.tells(ctx, a)
+			return b.tells(ctx, a, pair)
 		}
 		s := w.sit(launch(nodeC, lifeC), newDisk(t, 1, vfs.Lose, vfs.Lose))
 		s.clock.round = 100 * time.Millisecond

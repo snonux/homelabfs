@@ -49,7 +49,7 @@ Status: 2026-12-31. Built, on with `all_origin_transactions` and without a key o
 
 7. **What changes for an operator.**
    - `journal-repair-tail` refuses a disk from its first trim on (part 13, item 4). A node with a torn journal is replaced by a takeover.
-   - A node whose disk is lost within an authority that trimmed cannot follow in it again (part 14, item 5): a takeover goes on without that node, and it is back under the next authority with the base. Until then every agreed start is that of before, so nothing more is trimmed.
+   - A node whose disk is lost within an authority that trimmed cannot follow in it again (part 14, item 5): a takeover goes on without that node, and it is back under the next authority with the base. Until then every agreed start is that of before, so nothing more is trimmed. If it is the third node, that takeover is [one command at A](../Takeover/25-a-third-node-given-up.md), and A and B run on.
 
 Checked with three real daemons: `TestTheDaemonsTrimBelowTheirStarts` (trims while clients write and plans run, a takeover, the lost node comes back, and the journals of the first authority go), all tests of a takeover with transactions, with trims all the time, and
 `TestATakeoverBehindMoreThanAReportTakes` (`HFS_TRIM_LONG=1`, some minutes, with the limits of a daemon). In one process: `TestTheTrimOfADaemonBelowItsStarts`, `TestAStopsWhenANodeIsAwayForLong/disk`, `TestWhatATrimLeavesFitsAReport`, `TestRoll…`. Attacks: `TestReview9a…`.
