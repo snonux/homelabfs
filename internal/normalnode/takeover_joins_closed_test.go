@@ -54,9 +54,9 @@ func TestNoNewLaunchOfAJoinsBehindThePromise(t *testing.T) {
 	w.stop[3]()
 	w.promises(c, 2)
 	runs := func() int {
-		got, err := c.TakeoverRuns(w.route(c))(t.Context(), w.hosts[2].auth)
+		got, err := c.TakeoverRuns(w.route(c))(t.Context(), w.hosts[2].auth, w.pair(4, 2))
 		for end := time.Now().Add(20 * time.Second); err != nil && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-			got, err = c.TakeoverRuns(w.route(c))(t.Context(), w.hosts[2].auth) // the other node can just open a session of its own
+			got, err = c.TakeoverRuns(w.route(c))(t.Context(), w.hosts[2].auth, w.pair(4, 2)) // the other node can just open a session of its own
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -163,36 +163,44 @@ func TestJoinsStayClosedUnderASuccessor(t *testing.T) {
 }
 
 // asksToReplace is D3 of the attempt that the promise of w is of, in which A stays.
-func (w *fenceWorld) asksToReplace(n *Node, m byte) {
+func (w *fenceWorld) asksToReplace(n *Node, m byte, by transition.Trigger) {
 	w.t.Helper()
 	ask := w.hosts[m].ask(n, participant.StepGate)
-	ask.Trigger, ask.Key.Attempt, ask.Key.Instance = transition.TriggerReplace, id(90), id(m) // that of the promise
-	ctx := context.WithValue(context.WithValue(w.t.Context(), askedAttempt{}, ask.Key.Attempt), ownerStays{}, true)
+	ask.Trigger, ask.Key.Attempt, ask.Key.Instance = by, id(90), id(m) // that of the promise
+	ctx := context.WithValue(context.WithValue(w.t.Context(), askedAttempt{}, ask.Key.Attempt), ownerStays{}, by)
 	if _, err := w.hosts[m].steps(n).Ask(ctx, w.hosts[2].auth.Sequencer, ask); err != nil {
 		w.t.Fatal(err)
 	}
 }
 
-// A stays and B is the lost node. Behind both promises no new launch of B joins, C still can, and at C that is over with its promise of a
-// takeover without A: a cold start of B and C needs the record of B.
-func TestNoNewLaunchOfTheLostPartnerJoinsBehindThePromise(t *testing.T) {
+// A stays and B or C is the lost node. Behind both promises no new launch of that one joins, the other one still can, and at that it is over with its
+// promise of a takeover without A: a cold start of B and C needs the record of the lost one.
+func TestNoNewLaunchOfTheLostNodeJoinsBehindThePromise(t *testing.T) {
+	t.Run("B", func(t *testing.T) { closedToTheLost(t, 4, 2, transition.TriggerReplace) })
+	t.Run("C", func(t *testing.T) { closedToTheLost(t, 2, 4, transition.TriggerThird) })
+}
+
+func closedToTheLost(t *testing.T, lost, stays byte, by transition.Trigger) {
 	w := newFenceWorld(t)
 	a, b, c := w.start(3), w.start(4), w.start(2)
 	for _, n := range []*Node{a, b, c} {
 		w.installs(n)
 	}
-	first := b.repl.local
-	w.stop[4]()
-	w.promises(a, 3) // A leads only such an attempt, and C knows it by what it answered at D3
-	w.promises(c, 2)
-	w.stop[2]()
-	c = w.start(2) // here only a node that is held has steps
-	_, _ = c.InstallAuthority()
-	w.asksToReplace(c, 2)
+	first, other := map[byte]*Node{4: b, 2: c}[lost].repl.local, map[byte]*Node{4: b, 2: c}[stays]
+	w.stop[lost]()
+	w.promises(a, 3) // both know it by what they answered at D3
+	w.promises(other, stays)
+	w.stop[stays]()
+	w.stop[3]()
+	a, other = w.start(3), w.start(stays) // here only a node that is held has steps
+	_, _ = a.InstallAuthority()
+	_, _ = other.InstallAuthority()
+	w.asksToReplace(a, 3, by)
+	w.asksToReplace(other, stays, by)
 	runs := func() int {
-		got, err := a.TakeoverRuns(w.route(a))(t.Context(), w.hosts[2].auth)
+		got, err := a.TakeoverRuns(w.route(a))(t.Context(), w.hosts[2].auth, w.pair(3, int(stays)))
 		for end := time.Now().Add(20 * time.Second); err != nil && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-			got, err = a.TakeoverRuns(w.route(a))(t.Context(), w.hosts[2].auth)
+			got, err = a.TakeoverRuns(w.route(a))(t.Context(), w.hosts[2].auth, w.pair(3, int(stays)))
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -200,22 +208,22 @@ func TestNoNewLaunchOfTheLostPartnerJoinsBehindThePromise(t *testing.T) {
 		return len(got)
 	}
 	before := runs()
-	again := w.start(4)
+	again := w.start(lost)
 	w.waits(again, "JOINS_CLOSED")
 	if again.repl.Installed() || runs() != before {
 		t.Fatalf("%d launches, before %d", runs(), before)
 	}
-	for _, n := range []*Node{a, c} {
-		if said := w.brings(n, 4, again.repl.local); said.State != record.FenceNotSaid {
+	for _, n := range []*Node{a, other} {
+		if said := w.brings(n, lost, again.repl.local); said.State != record.FenceNotSaid {
 			t.Fatalf("%+v", said)
 		}
-		if said := w.brings(n, 4, first); said.State != record.FenceTold {
+		if said := w.brings(n, lost, first); said.State != record.FenceTold {
 			t.Fatalf("the record of the launch that had rights is not confirmed any more: %+v", said)
 		}
-		if said := w.brings(n, 2, record.Launch{Node: id(2), Incarnation: id(77)}); said.State != record.FenceTold {
-			t.Fatalf("C cannot be started again: %+v", said)
+		if said := w.brings(n, stays, record.Launch{Node: id(stays), Incarnation: id(77)}); said.State != record.FenceTold {
+			t.Fatalf("the other one cannot be started again: %+v", said)
 		}
-		if of, err := n.joinsEndOf(w.hosts[2].auth, w.hosts[2].hash()); of != id(4) || !errors.Is(err, ErrJoinsClosed) {
+		if of, err := n.joinsEndOf(w.hosts[2].auth, w.hosts[2].hash()); of != id(lost) || !errors.Is(err, ErrJoinsClosed) {
 			t.Fatalf("%v, %v", of, err)
 		}
 	}
@@ -224,10 +232,10 @@ func TestNoNewLaunchOfTheLostPartnerJoinsBehindThePromise(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r, err := c.Promises().Promise(t.Context(), later.auth, p, later.grants); err != nil || r.Outcome != promise.Accepted {
+	if r, err := other.Promises().Promise(t.Context(), later.auth, p, later.grants); err != nil || r.Outcome != promise.Accepted {
 		t.Fatal(r, err)
 	}
-	if said := w.brings(c, 4, again.repl.local); said.State != record.FenceTold {
+	if said := w.brings(other, lost, again.repl.local); said.State != record.FenceTold {
 		t.Fatalf("behind the promise of a takeover without A: %+v", said)
 	}
 }

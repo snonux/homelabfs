@@ -32,7 +32,7 @@ func goneWorld(t testing.TB, seed uint64, gone, last, steps int, second bool) *h
 		does(nB+h.r.IntN(nO), 5)
 	}
 	does(last, steps)
-	if gone == nB { // fillsPartner: A brings its own copies up to the last choice that it selected, from its memory
+	if gone == nB { // fillsLost: A brings its own copies up to the last choice that it selected, from its memory
 		h.sync(nA)
 		for _, w := range h.writes {
 			for w.origin != nA && w.origin != nC && (w != h.writes[len(h.writes)-1] || steps >= 4) && uint64(len(h.nodes[nA].copies[w.origin])) < w.choice {
@@ -78,7 +78,7 @@ func (h *history) givesUp(gone int) (Attempt, []Report) {
 		h.t.Fatal(err)
 	}
 	b := Both{Reports: out, Basis: BasisOf(proven)}
-	if len(b.Basis.GivenUp) != 2 || b.Basis.GaveUpPartner(h.auth) != (gone == nB) {
+	if node, beside := b.Basis.GaveUpBeside(h.auth); len(b.Basis.GivenUp) != 2 || beside != (gone == nB) || beside && node != launchOf(nB).Node {
 		h.t.Fatalf("%+v of %+v", b.Basis, proven)
 	}
 	if err := b.Check(h.auth, h.promise()); err != nil {
@@ -192,5 +192,25 @@ func TestWhatANodeWithoutACopyNeeds(t *testing.T) {
 	}
 	if got := NoCopy(h.auth); !slices.Equal(got, []record.UUID{launchOf(nO).Node}) {
 		t.Fatal(got)
+	}
+}
+
+// Beside a fourth node only B is given up by an A that stays. The disk of C can have the only second copy of a choice of O.
+func TestTheThirdNodeIsNotGivenUpBesideAFourth(t *testing.T) {
+	t.Parallel()
+	h := goneWorld(t, 3, nB, nC, 5, true)
+	a, reports := h.givesUp(nB)
+	a.Authority.OwnerPartner = launchOf(nC) // so the node that is gone has no role
+	var said []record.OriginCloseReport
+	for _, r := range reports {
+		said = append(said, r.Records...)
+	}
+	missing := []record.Launch{launchOf(nB), launchOf(nO)}
+	if _, err := LostPartner(a, missing, said); err == nil {
+		t.Fatal("it is given up")
+	}
+	a.Authority.Admitted = slices.DeleteFunc(slices.Clone(a.Authority.Admitted), func(n record.UUID) bool { return n == launchOf(nO).Node })
+	if _, err := LostPartner(a, missing[:1], said); err != nil {
+		t.Fatal("without the fourth node it can be: ", err)
 	}
 }

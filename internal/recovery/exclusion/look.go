@@ -16,7 +16,7 @@ import (
 // still close it: none can have given that for an attempt that has not begun. What it says of recorded stops comes last, as that alone
 // does not count for a volume that is closed already.
 func (e *Excluder) Look(ctx context.Context, a record.NormalAuthority, pair [2]record.Launch) error {
-	runs, err := e.runs(ctx, a)
+	runs, err := e.runs(ctx, a, pair)
 	if err != nil {
 		return takeover.WaitFor("discovery", err)
 	}

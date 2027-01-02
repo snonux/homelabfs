@@ -28,8 +28,9 @@ const reasonAsksDamaged = "ask-log-damaged"
 type CloseConfig struct {
 	// Selected gives the selection certificate of the last selected slot of a volume of which this node
 	// durably holds a verified copy, and false if it has none. Under a successor without a slot it can be the first frame of a journal. The promise lists it (part 7, P1e). It proves
-	// no close, and it is no end of the selected cut.
-	Selected func(context.Context, record.NormalAuthority, record.UUID) (record.NormalRef, bool, error)
+	// no close, and it is no end of the selected cut. The last argument is the lost node: a sequencer that stays brings its copy of that node's journals up to the
+	// slot first.
+	Selected func(ctx context.Context, a record.NormalAuthority, volume, lost record.UUID) (record.NormalRef, bool, error)
 	// Exclusion is C3. Nil ends the attempt behind C2.
 	Exclusion *Exclusion
 	// Survey is S1 to S5 with L1 to M4 and I1 to V1 behind it, and needs Exclusion. Nil ends the attempt behind C4. Who
@@ -43,12 +44,12 @@ func (c *CloseConfig) whole() bool {
 
 // selected: without a selected slot there is no promise, and so no takeover. That is refused before
 // anything is reserved or stopped.
-func (l *lines) selected(ctx context.Context, cfg *CloseConfig, a record.NormalAuthority) {
+func (l *lines) selected(ctx context.Context, cfg *CloseConfig, a record.NormalAuthority, lost record.UUID) {
 	if cfg == nil {
 		return
 	}
 	for _, v := range a.Volumes {
-		switch _, ok, err := cfg.Selected(ctx, a, v.Volume); {
+		switch _, ok, err := cfg.Selected(ctx, a, v.Volume, lost); {
 		case err != nil:
 			l.add(BlockDiscovery, "see to this node", "this node cannot say what was selected last in volume %s: %v", v.Volume, err)
 		case !ok:
@@ -151,7 +152,7 @@ func (a *Attempt) promises(ctx context.Context) ([]participant.Close, error) {
 	}
 	p := record.TransitionPromise{Transition: a.id, PredecessorAuthority: a.cmd.Authority, RegistryRevision: asked.Found.Revision, Epoch: asked.Reserved.Epoch, Term: asked.Reserved.Term}
 	for _, v := range a.seen.authority.Volumes { // one, as the look allows no more
-		ref, ok, err := a.c.cfg.Close.Selected(ctx, a.seen.authority, v.Volume)
+		ref, ok, err := a.c.cfg.Close.Selected(ctx, a.seen.authority, v.Volume, a.cmd.LostNode)
 		if err == nil && !ok {
 			err = errors.New("the certificate that D1 found is gone")
 		}

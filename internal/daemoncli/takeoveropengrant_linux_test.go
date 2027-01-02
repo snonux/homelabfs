@@ -60,32 +60,41 @@ func TestAThirdNodeEndsWithItsGrant(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			waits := func() error { return l.serves[0].node.Replication().SlotWait() }
-			for try := 0; waits() == nil; try++ {
-				if try == 40 {
-					t.Fatal("C never had a grant")
-				}
-				comes()
-				l.p.moves(2)
-				heard := time.Now()
-				l.p.moves(2)
-				// C has just heard of a write. It gets the grant of the next one within about the time that each of these took, whatever this machine is busy with.
-				time.Sleep(time.Since(heard) / proofWrites * time.Duration(1+try*3%7) / 8)
-				if err := os.WriteFile(mark, nil, 0o600); err != nil {
-					t.Fatal(err)
-				}
-				time.Sleep(700 * time.Millisecond)                   // for what was on its way
-				for before := l.p.acknowledged(1); waits() == nil; { // up to 5 s, or B goes on, so C had none
-					time.Sleep(700 * time.Millisecond)
-					if l.p.acknowledged(1) != before {
-						break
-					}
-				}
-			}
-			t.Log(waits())
+			l.cutsWithAGrant(2, mark)
 			goes(l, comes)
 		})
 	}
+}
+
+// cutsWithAGrant cuts node m off, B or C, whose network hears of mark and is slow, while it has a grant for one of the writes that its client makes.
+// It stays cut off.
+func (l *wholeLab) cutsWithAGrant(m int, mark string) {
+	l.t.Helper()
+	waits := func() error { return l.serves[0].node.Replication().SlotWait() }
+	for try := 0; waits() == nil; try++ {
+		if try == 40 {
+			l.t.Fatal("it never had a grant")
+		}
+		if err := os.Remove(mark); err != nil && !errors.Is(err, os.ErrNotExist) {
+			l.t.Fatal(err)
+		}
+		l.p.moves(m)
+		heard := time.Now()
+		l.p.moves(m)
+		// It has just heard of a write. It gets the grant of the next one within about the time that each of these took, whatever this machine is busy with.
+		time.Sleep(time.Since(heard) / proofWrites * time.Duration(1+try*3%7) / 8)
+		if err := os.WriteFile(mark, nil, 0o600); err != nil {
+			l.t.Fatal(err)
+		}
+		time.Sleep(700 * time.Millisecond)                       // for what was on its way
+		for before := l.p.acknowledged(3 - m); waits() == nil; { // up to 5 s, or the other goes on, so it had none
+			time.Sleep(700 * time.Millisecond)
+			if l.p.acknowledged(3-m) != before {
+				break
+			}
+		}
+	}
+	l.t.Log(waits())
 }
 
 // slowNet makes each word of a node late, so its slot of the order is open nearly all the time.
