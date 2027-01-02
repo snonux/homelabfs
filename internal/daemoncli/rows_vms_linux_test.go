@@ -88,8 +88,8 @@ func (x *takeoverVMs) confirmed(m int) int {
 func (x *takeoverVMs) quiet(why string, nodes ...int) {
 	x.t.Helper()
 	time.Sleep(rowLives)
-	var before [3]int
-	var asked [3]rowAlive
+	var before [4]int
+	var asked [4]rowAlive
 	for _, m := range nodes {
 		before[m], asked[m] = x.confirmed(m), x.alive(m)
 	}

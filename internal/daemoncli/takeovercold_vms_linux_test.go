@@ -89,7 +89,7 @@ func TestLabTakeoverColdThreeVMs(t *testing.T) {
 func TestLabTakeoverHostCutThreeVMs(t *testing.T) {
 	x := newTakeoverVMs(t)
 	x.ready()
-	x.gone = [3]bool{true, true, true}
+	x.gone = [4]bool{true, true, true}
 	if err := x.fences.PowerCut(); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestLabTakeoverSuccessorColdThreeVMs(t *testing.T) {
 	x.at, x.lost, x.next = 0, 1, 2
 	x.until("a plan of A without a block", x.unblocked)
 
-	x.gone = [3]bool{true, true, true}
+	x.gone = [4]bool{true, true, true}
 	if err := x.fences.PowerCut(); err != nil {
 		t.Fatal(err)
 	}
