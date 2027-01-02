@@ -1,6 +1,7 @@
 package daemoncli
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -41,12 +42,21 @@ func (w *wholeLab) sets() *snapshotLab {
 	return l
 }
 
-// makes has clients of the daemons in make n names.
+// makes has clients of the daemons in make n names. A daemon whose look at etcd is late, or whose session
+// is being renewed, takes no call and says UNAVAILABLE: nothing was done, and the client asks again. If it was, the name exists by then.
 func (l *snapshotLab) makes(n int, in ...int) {
 	l.t.Helper()
 	for i := range n {
 		m, name := in[i%len(in)], fmt.Sprint("file ", len(l.want))
-		l.s.c.must(m, createCommand(l.s.c.root(m), name))
+		var err error
+		l.p.await("daemon "+itoa(m)+" takes a call", func() bool {
+			_, err = l.s.c.call(m, clientRoot, createCommand(l.s.c.root(m), name))
+			return !errors.Is(err, fsapi.Unavailable)
+		})
+		if err != nil {
+			l.t.Fatalf("daemon %d, %q: %v; the carriers: %v, %v, %v", m, name, err,
+				l.serves[0].node.Carrier().LastError(), l.serves[1].node.Carrier().LastError(), l.serves[2].node.Carrier().LastError())
+		}
 		l.want[name] = true
 	}
 }
@@ -62,6 +72,7 @@ func (l *snapshotLab) takenOver() {
 	}
 	l.follows(1)
 	l.p.await("the first write", func() bool { return l.serves[1].node.Replication().FirstWriteWait() == nil })
+	l.p.await("a cut to capture", func() bool { return l.serves[1].node.SnapshotConflict() == nil }) // what was recovered is published a moment later
 	if holds := l.serves[1].node.Replication().SnapshotHolds(); len(holds) != 0 {
 		l.t.Fatalf("holds %v", holds)
 	}
