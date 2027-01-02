@@ -66,7 +66,9 @@ Status: 2027-01-01. **All five steps are built**, for a volume with both keys (`
    earlier life does not come again (`TestNamelessHistoriesWithIDsInRows`); three real daemons over a takeover (`TestATakeoverKeepsTheRoomOfRemovedFiles`).
    For step 4, with room for 60, 150 or 200 answers in place of 32,768: PUBLISHED of a write of each node is lost, all agree on starts above it, and the three answers stay until a new session gives them (`TestAnAwaitedAnswerStays`, red without the
    word of the origins); random sessions, transactions, lost messages, trims and a second life (`TestRandomMixWhileAnswersGo`); late results and old readers (`answers_drop_test.go`); three real daemons with more changes than there is room for, before and
-   behind a takeover (`TestChangesBeyondTheRoomForAnswers`: 55 answers after 294 changes). One long run over 32,768 changes is still to come.
+   behind a takeover (`TestChangesBeyondTheRoomForAnswers`: 55 answers after 294 changes). One long run with the daemon's own limits
+   made 33,768 changes in three real daemons (an object is made, written and renamed over another one, in turn from A and B), then a takeover and 60 more (`TestAVolumeGoesOnBehindItsOldEnd`, `HFS_LONG_CHANGES=1`; 83 minutes on a machine with other load). A never kept more than
+   72 answers at the eight looks. The heap of the three together was 19 to 51 MiB, in no order, and the disk of B had 4 to 12 MiB (2027-01-01).
 
 6. **What it cost.** No message and no file got a new form. The manifest says what the entries and that field mean.
 

@@ -188,7 +188,7 @@ func TestChangesBeyondTheRoomForAnswers(t *testing.T) {
 // in memory and on a disk does not grow with them.
 func TestAVolumeGoesOnBehindItsOldEnd(t *testing.T) {
 	if os.Getenv("HFS_LONG_CHANGES") == "" {
-		t.Skip("HFS_LONG_CHANGES=1 runs it: half an hour")
+		t.Skip("HFS_LONG_CHANGES=1 runs it: over an hour, with -timeout 110m")
 	}
 	const changes, looks = ledgerLimit + 1000, 8
 	l := newTxnLabWith(t, endsNames, func(o *serveOptions) { o.trimPause, o.journals = 0, segment.OriginLimits{} })
