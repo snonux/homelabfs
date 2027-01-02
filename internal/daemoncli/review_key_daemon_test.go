@@ -189,6 +189,11 @@ func TestReviewKeyCAwayAndBack(t *testing.T) {
 	s := newTxnCluster(t)
 	mark := filepath.Join(t.TempDir(), "cut")
 	o := txnServeOptions()
+	if proofRace {
+		// A trim of a copy reads the node's own journal under the receiver's lock, and no frame is taken meanwhile. Behind the return of C
+		// that took 4.5 s without the race detector and over a minute with it, so the sessions ended again and again (2027-01-02).
+		o.timeout = 10 * time.Minute
+	}
 	o.network = func(c Config, below transport.Network) transport.Network {
 		if c.NodeID == s.configs[2].NodeID {
 			return cutNet{below, mark}
