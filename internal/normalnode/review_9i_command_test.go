@@ -207,7 +207,7 @@ func TestReview9iAPathOfManyComponents(t *testing.T) {
 	}
 	ask := transactAsk{r: rename9i(1, path, "/b")}
 	id := fsapi.UUID{6: 0x40, 8: 0x80}
-	if _, err := ask.request(transactSession(id, id), id); err != nil {
+	if _, err := ask.request(transactSession(id, id, id), id); err != nil {
 		t.Errorf("the socket takes %d components, the service does not: %v", fsapi.MaxPathComponents+1, err)
 	}
 }

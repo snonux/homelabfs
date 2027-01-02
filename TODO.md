@@ -214,7 +214,8 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 - State: The barrier is built (`9b5`, `cb5`), and the check of a set (nothing calls it). The rollback is built and reviewed, off by default (R1 to R6 of [the design](docs/design/Rollback-in-the-daemon.md)): with `all_origin_restored` three new daemons begin with the files of a set, by `rollback-check`, `-state`, `-plan`, `-approve`, `-run`, `-shut`, `-retire` and `-install`. Shown in three VMs with real ZFS and a Linux client, also behind an older etcd ([seen](docs/design/Rollback-in-the-daemon.md#seen-in-vms)).
 - Also: `snapshot pack`, `seal` and `key` [make a set to keep](docs/spec/Backup-policy/06-pack-and-seal.md) out of a held one, and the rollback takes it.
-- Next: Nothing that is ready. A set with transactions is refused. Small, and with a review of its own: a rollback when the disk of the partner is gone and no takeover is possible (`nr3`, last note), and `rollback-state` at a node with a new disk, which can refuse for the name in an old promise ([part 24](docs/spec/Takeover/24-a-new-disk.md#what-it-does-not-cover)).
+- Also: a volume with transactions gets sets and goes back to one ([part 24](docs/spec/Transactions/24-a-set-with-transactions.md)).
+- Next: Nothing that is ready. `8r3` is only a check. Small, and with a review of its own: a rollback when the disk of the partner is gone and no takeover is possible (`nr3`, last note), and `rollback-state` at a node with a new disk, which can refuse for the name in an old promise ([part 24](docs/spec/Takeover/24-a-new-disk.md#what-it-does-not-cover)).
 
 ### nv3: Snapshot, restore and recovery bundle for the canary
 

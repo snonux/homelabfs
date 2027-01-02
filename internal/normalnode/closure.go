@@ -163,8 +163,11 @@ func (s *roleState) used(a record.NormalAuthority) ([]fsapi.UUID, error) {
 	return h.history.Used(), nil
 }
 
-// captured captures this node's committed state, and names it.
+// captured captures this node's committed state, and names it. The first authority behind a rollback begins with the files of that in its place.
 func (s *roleState) captured(ctx context.Context, a record.NormalAuthority) (snapshot storage.Snapshot, limits storage.Limits, hash record.Hash, err error) {
+	if on, _ := a.Runs(); on && record.RestoredAuthority(a) {
+		return s.restoredFiles(ctx, a)
+	}
 	if ac, ok := s.cfg.Committed.(AuthorityCommitted); ok {
 		snapshot, limits, err = ac.BaselineFor(ctx, a)
 	} else {

@@ -19,7 +19,6 @@ import (
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
 	"git.buetow.org/homelabfs/internal/recovery/survey"
-	"git.buetow.org/homelabfs/internal/recovery/takeover"
 )
 
 // ErrKeepsCopies: this launch came behind a takeover, and only keeps copies under this authority.
@@ -211,7 +210,7 @@ func (n *Node) TakeLateBase() error {
 	defer n.installMu.Unlock()
 	hash, ok := n.repl.installedHash()
 	a, installed, _, still := n.repl.installedAt()
-	if on, _ := a.Runs(); ok && still && installed == hash && on && !takeover.First(a) && n.repl.roles != nil {
+	if on, _ := a.Runs(); ok && still && installed == hash && on && !beginsLineage(a) && n.repl.roles != nil {
 		return n.takeover.late.takes(hash, time.Now(), func() error { return n.takesRuns(context.Background(), hash) })
 	}
 	if !ok || !n.repl.onlyCopies(hash) {

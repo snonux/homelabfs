@@ -48,6 +48,30 @@ func (c ClosureCapturer) Capture(ctx context.Context, id record.UUID) (Capture, 
 	return out, nil
 }
 
+// FromStart is FromCheckpoint for a start inside an authority with transactions. What a set is restored from is in its own snapshots, and
+// the nodes trim below a later start of the running volume as without a set. So the floor of each stream is the frame at the cut, which
+// stays until then, and not the first one that the start covers.
+func FromStart(c record.MixedClosureCheckpoint) (Capture, error) {
+	d, err := record.MixedClosureCheckpointDigest(c)
+	if err != nil {
+		return Capture{}, err
+	}
+	m := c.Manifest
+	if c.Mixed.Inside == nil || c.Mixed.Start == nil || len(m.Volumes) == 0 || len(m.Sources) == 0 || len(m.Unresolved) > 0 {
+		return Capture{}, errors.New("barrier: no whole start inside an authority")
+	}
+	out := Capture{Authority: m.Authority, Checkpoint: d}
+	for _, v := range m.Volumes {
+		out.Cuts = append(out.Cuts, record.NormalCut{Volume: v.Volume, Selected: v.Cut})
+	}
+	for _, s := range m.Sources {
+		out.Floors = append(out.Floors, snapshot.Floor{Stream: s.Stream, Floor: max(s.Through, 1)})
+	}
+	snapshot.SortCuts(out.Cuts)
+	snapshot.SortFloors(out.Floors)
+	return out, nil
+}
+
 // FromCheckpoint derives the CUT values of a verified closure checkpoint:
 // its digest D, its authority, one NormalCut per volume cut and one SNAPSHOT
 // floor per source stream at the stream's archive Anchor (the first sequence
