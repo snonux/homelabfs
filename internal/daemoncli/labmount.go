@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -102,15 +103,22 @@ const labNoAuthority = "all_origin_nfs_lab: this node ran before and has no auth
 // labWaitsFor is what the export of a node waits for that ran before, with all_origin_nfs_lab_takeover.
 func labWaitsFor(c Config) (labState, error) {
 	behind, err := normalnode.HasSuccessorFiles(c.AllOriginAuthority)
-	if err != nil || behind {
+	if err != nil {
 		return labBehind, err
 	}
 	a, ok, err := normalnode.LoadAuthorityFile(c.AllOriginAuthority)
+	isD := err == nil && ok && len(a.Volumes) == 1 && !slices.ContainsFunc(a.Volumes[0].Replicas, func(n fsapi.UUID) bool { return n.String() == c.NodeID })
 	switch {
+	case behind && isD:
+		return labDBehind, nil
+	case behind: // what the file of before says does not matter any more
+		return labBehind, nil
 	case err != nil:
 		return labAgain, err
 	case !ok:
 		return labAgain, fmt.Errorf(labNoAuthority, c.AllOriginAuthority)
+	case isD:
+		return labDAgain, nil
 	case a.Sequencer.Node.String() == c.NodeID:
 		return labAAgain, nil
 	case a.OwnerPartner.Node.String() == c.NodeID:
@@ -145,6 +153,11 @@ func (l *labNFS) saysWhy(log *slog.Logger) {
 	case labBehind:
 		log.Warn("lab NFS: this node started again behind a takeover. It keeps copies, and its export stays closed until the next takeover names this start. " +
 			"If no node serves the volume now, give takeover-start (docs/spec/Takeover part 21). Clients with a hard mount here hang until then")
+	case labDAgain:
+		log.Warn("lab NFS: this node, D, which keeps no copy, started again. The others go on without it, unless it went down within a write of its own. Clients with a hard mount here hang until a takeover. " + labStopFirst +
+			"Then give takeover-start at node C, or at A with --owner-stays. Each of them gives up one of the other nodes too, and stops its guest (docs/design/Fourth-node.md)")
+	case labDBehind:
+		log.Info("lab NFS: this node, D, which keeps no copy, started behind a takeover. Its export opens by itself if this is its first start there, once it has the files of takeover-base and its sessions")
 	default:
 		return
 	}

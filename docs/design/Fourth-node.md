@@ -2,7 +2,7 @@
 
 > **What:** the order in which a fourth node is built, each slice useful or at least safe alone, and what each one leaves closed. Tasks `n15` and `nr3`.
 > **When:** before work on a cluster of four nodes, `authority-first --d`, `ADMIT` or `PLACEMENT`.
-> **Sections:** What a fourth node is; The order; Slice 1; Slice 2; Slice 3a; Slice 3b; Slice 3c; How a node is taken in; What a takeover needs of D; Open. The text decides; the rules of a move are in [Takeover part 17](../spec/Takeover/17-moving-a-replica.md).
+> **Sections:** What a fourth node is; The order; Slice 1; Slice 2; Slice 3a; Slice 3b; Slice 3c; Slice 4; How a node is taken in; What a takeover needs of D; Open. The text decides; the rules of a move are in [Takeover part 17](../spec/Takeover/17-moving-a-replica.md).
 
 *Decided 2027-01-01 under the owner's delegation, the safest default each time; the owner may override.* It is not said yet whether this belongs to the first version, so nothing else waits for it. A node that is dead, or a machine that is to be replaced, **needs none of this:** the new one takes over the ID ([Takeover part 24](../spec/Takeover/24-a-new-disk.md)).
 
@@ -23,7 +23,7 @@ Each slice is merged alone. Until its own slice comes, each thing refuses four n
 | 3a | **Built.** A write of D counts only once B or C has it on its disk | - |
 | 3b | **Built.** A takeover of four nodes, and by it a C that starts again with its data | - |
 | 3c | **Built.** D takes writes again behind a takeover | - |
-| 4 | The lab mount at D | the other keys of `checkFourthKeys`; `Authorizer.Install` with a frontend |
+| 4 | **Built.** The lab mount at D | - |
 | 5 | `ADMIT`: D is taken into a volume that has three nodes and runs | there is no command |
 | 6 | `PLACEMENT`: a copy moves from C to D | there is no command |
 
@@ -33,7 +33,7 @@ Each slice is merged alone. Until its own slice comes, each thing refuses four n
 
 - **Nothing in the core had to change.** With four real daemons on one host D writes and reads, its journal is byte for byte at A, B and C, and it keeps no copy of anybody. If D or B is away between two writes, the others go on (`fourth_node_test.go`).
 - `authority-first` takes `--d`, a fourth configuration or identity file. The static registry has to have four nodes then. Three files of such a registry would have passed for all of it, so a node there writes its identity file in format 3, and each command takes only the format that fits the number of its files.
-- **Such a volume is for trials only.** It has no mount and no transactions, and retirement and checkpoints only beside the keys of a takeover: `authority-first` refuses a daemon with such a key (`checkFourthKeys`).
+- **Such a volume is for trials only.** It has no transactions, a mount only as [slice 4](#slice-4) says, and retirement and checkpoints only beside the keys of a takeover: `authority-first` refuses a daemon with such a key (`checkFourthKeys`).
 - *As with three nodes:* a D that is cut off in the middle of its own write stops the writes of all, since its slot stays open. Without a takeover that is for good.
 
 ## Slice 2
@@ -96,6 +96,20 @@ A successor gives rights to its own pair and keeps the other nodes as keepers of
 - *Not done, possible:* the same for the returned A. What it writes would rest on its own disk, which the survey behind the next loss does not read as that of a node with rights. So it is a change of the survey and not only of this rule.
 
 **Shown** with four real daemons (`takeoverfourth_linux_test.go`): D serves behind a takeover, also while the former A starts again, more writes than the sequencer has room for without checkpoints; its last ones, on the disk of the former A alone, are there behind the loss of B and D at once; it serves behind the second takeover too, beside an A that stays, and on a new, empty disk. A second launch of it serves nobody, and C writes on. **Not shown:** VMs.
+
+## Slice 4
+
+D has an export of the [lab mount](Lab-mount.md), like C. Guests mount there, read and write, and see what the clients of the other nodes did.
+
+- **Only with a mount that goes on over a takeover:** `all_origin_nfs_lab`, `_mount` and `_takeover` at all four nodes, with what they need. `all_origin_nfs_lab_partner` may be there too. Each node has its own listen address. `authority-first` refuses `all_origin_nfs_lab_restart` and `_large` beside them, as with three nodes.
+- **D serves its own clients and nobody else's.** A hands the calls of its clients to C, or with the partner key to C or B, never to D (`labC`, `passesOn`). D could take them under the same rules; it would bring nothing while C or B is there, and without both D takes no write either.
+- D opens its export after C: the first change of the volume, the mode of its root, is C's.
+- **A sync of D** is what a sync of C is, a frame on D's disk and in A's memory. It needs no second disk: each change that it covers had one before it was acknowledged ([slice 3a](#slice-3a)). A has room for the open syncs of one node more.
+- **D is cut off in the middle of its own write or sync:** the writes of all wait, as with C. A daemon that is *stopped* ends it first.
+- **Over a takeover.** D's guest is always stopped, so a mount at D is not served until D is back with the files of `takeover-base`. A hard mount waits so long, and goes on with the same handles. A call that was under way is repeated by the kernel at the new start, which knows nothing of it: one that was done can be told `EXIST` or `NOENT`, as after a restart of any NFS server.
+- **Another start of D under the same authority** opens no export, and D says so, in its log and in `status` (`BLOCKED`, with the reason). Under a first authority it says that only a takeover opens it again. Under a successor its *first* start opens it by itself, and a later one says that the right is used up ([slice 3c](#slice-3c)). Each of these takeovers gives up one of the other nodes too and stops its guest: so plan it, nobody else waits for D.
+
+**Shown** with four real daemons and an NFS client of the tests (`labfourth_linux_test.go`): clients at all four nodes write beside each other, without C, and without C and D; the mount at D over two takeovers, with a later start of D between them; A and D cut off within writes and lost at once, with each change that D's client was told of; a D that starts again under the first authority. **Not shown:** a kernel client, VMs, `all_origin_snapshot_holder` with a cut while D writes.
 
 ## How a node is taken in
 

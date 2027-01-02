@@ -2,6 +2,7 @@ package normalnode
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -115,7 +116,8 @@ func (c *closure) checkSyncHolder(ctx context.Context, now time.Time, limit time
 // Only the oldest held sync may have changes before it that are retired and that it does not
 // count as covered: those that were in C's queue before it (syncsBehind). So there are no more
 // held syncs than claims and those, and a full view refuses the change first. With two origins that mount
-// (ClientOptions.LabPartner) this holds for each, and the claims are those of both together, so A has room for syncsBehind twice.
+// (ClientOptions.LabPartner) this holds for each, and the claims are those of both together, so A has room for syncsBehind twice,
+// and once more for a fourth node, whose clients mount there.
 func (c *closure) keptSyncs() int {
 	if c.copies != nil {
 		return len(c.recipient.HeldBarriers())
@@ -130,6 +132,9 @@ func (r *Replication) submitBarrier(ctx context.Context, h record.ControlHeader,
 	}
 	if c.syncRoute == nil || h.Sender.Node != q.Origin.Origin {
 		return fsapi.Unsupported
+	}
+	if r.gaveUp(h.Sender.Node) && !r.claimed(h.Sender) { // as a REQUEST (SessionCarrier.request)
+		return fmt.Errorf("normalnode: a sync of node %v, which a takeover gave up: %w", h.Sender.Node, ErrKeepsCopies)
 	}
 	wait := r.FirstWriteWait() != nil
 	err = c.sequence(ctx, func(ctx context.Context) error {

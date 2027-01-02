@@ -25,20 +25,25 @@ type labState int32
 const (
 	labStarts labState = iota // no export yet
 	labServes
-	labAway   // at A: node C is gone and may come back
-	labEnded  // for good
-	labNoPart // this node is B
-	labAlone  // at C: no session with a leading node
-	labNobody // at A, with all_origin_nfs_lab_partner: neither B nor C takes calls
-	labAgain  // this node, C, started again, and no takeover came since
-	labAAgain // the same at A
-	labBAgain // the same at B, without which A and C go on
-	labBehind // the same, behind a takeover
+	labAway    // at A: node C is gone and may come back
+	labEnded   // for good
+	labNoPart  // this node is B
+	labAlone   // at C: no session with a leading node
+	labNobody  // at A, with all_origin_nfs_lab_partner: neither B nor C takes calls
+	labAgain   // this node, C, started again, and no takeover came since
+	labAAgain  // the same at A
+	labBAgain  // the same at B, without which A and C go on
+	labBehind  // the same, behind a takeover
+	labDAgain  // D, the fourth node, which keeps no copy, started again, and no takeover came since
+	labDBehind // D started behind a takeover. It serves if it is its first start there
+	labDLater  // and it was not
 )
 
 // labWaits are the wait reasons of a volume that is not served here.
 var labWaits = map[labState]string{labStarts: "the lab export has not started", labAway: "node C is gone", labEnded: "the lab run is over", labAlone: "there is no leading node", labNobody: "neither of the other nodes takes calls",
-	labAgain: labAgainReason, labAAgain: labAgainReason, labBAgain: "this node is B and started again: A and C go on without it. If they do not serve, nothing is served until a takeover-start", labBehind: "this node started again behind a takeover, and serves only behind the next one"}
+	labAgain: labAgainReason, labAAgain: labAgainReason, labBAgain: "this node is B and started again: A and C go on without it. If they do not serve, nothing is served until a takeover-start", labBehind: "this node started again behind a takeover, and serves only behind the next one",
+	labDAgain: "this node is D and started again: the others go on without it, and nothing is served here until a takeover-start", labDBehind: "this node is D and started behind a takeover: it serves once it has the base and its session, if this is its first start there",
+	labDLater: "another start of this node, D, had the right to serve behind this takeover: this one serves only behind the next one"}
 
 const labAgainReason = "this node started again: nothing is served here until a takeover-start"
 

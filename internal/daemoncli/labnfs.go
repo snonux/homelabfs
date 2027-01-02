@@ -320,6 +320,13 @@ func (l *labNFS) run(ctx context.Context, s *replicationServe) {
 // waits at A.
 func (l *labNFS) start(ctx context.Context, s *replicationServe) error {
 	r, client := s.node.Replication(), s.node.Client()
+	if client.NoRight() != nil {
+		if labState(l.facts.state.Load()) != labDLater {
+			s.log.Warn("lab NFS: another start of this node, D, had the right to serve behind this takeover, so the export of this one stays closed. The others go on without it. Clients with a hard mount here hang until the next takeover (docs/design/Fourth-node.md)")
+		}
+		l.facts.saw(labDLater)
+		return nil
+	}
 	if r.Ready() != nil || r.FirstWriteWait() != nil {
 		return nil
 	}

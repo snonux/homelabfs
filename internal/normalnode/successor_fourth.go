@@ -97,6 +97,14 @@ func (r *Replication) leavesJournal(a record.NormalAuthority, hash record.Hash) 
 	return r.onlyCopies(hash) && slices.Contains(survey.NoCopy(a), r.local.Node)
 }
 
+// NoRight is ErrNotFirstLaunch on such a launch, which never becomes ready, and nil on any other.
+func (c *Client) NoRight() error {
+	if a, hash, _, ok := c.repl.installedAt(); ok && c.repl.leavesJournal(a, hash) {
+		return ErrNotFirstLaunch
+	}
+	return nil
+}
+
 // claimLocked notes at A that l, the first launch of a node without a copy that says so, has a right again. Such a launch says that it looked at its
 // disk (EarlierDataChecked), and one without a right never does. It holds as long as the authority is installed here. A has no second launch under
 // it, so nobody forgets it.
