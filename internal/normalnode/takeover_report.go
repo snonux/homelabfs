@@ -50,7 +50,8 @@ type nodeReport struct {
 	current   record.UUID     // the journal of this launch
 	lifetimes []record.Launch // every start of this node, this one too
 	lostRAM   bool
-	kept      *keptSet // what this launch kept in memory of the sequencer's transactions; nil for none
+	spare     record.UUID // the node that may be taken in (Node.spare)
+	kept      *keptSet    // what this launch kept in memory of the sequencer's transactions; nil for none
 	journals  *SharedJournals
 	seals     reportSeals
 	look      func(context.Context) planDisk
@@ -116,7 +117,7 @@ func (n *Node) newReport(ctx context.Context, a record.NormalAuthority, p record
 	hash := p.PredecessorAuthority
 	self := record.Launch{Node: id.Node, Incarnation: id.Incarnation}
 	r := &nodeReport{authority: a, promise: p, self: self, current: c.roles.Journal, journals: c.journals, seals: reportSeals{n.takeover.root, p.Transition},
-		now: time.Now, remembers: &n.takeover.reports,
+		now: time.Now, remembers: &n.takeover.reports, spare: n.spare(a),
 		settings: settingsOf(c.roles), roles: n.repl.roles, base: n.repl.roles.succeeds(hash), successors: n.takeover.successors, noSuccessor: n.takeover.noSuccessor, server: n.takeover.serving(), handed: &n.takeover.handed}
 	r.look = r.looksAt(n, hash)
 	if n.takeover.successors != nil {

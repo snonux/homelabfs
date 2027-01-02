@@ -51,7 +51,8 @@ func startOrderedFormation(t *testing.T) (*serveCluster, serveOptions, record.No
 // Carry the files without calling any of the formation or readiness APIs.
 func carryOrderedRecords(t *testing.T, s *serveCluster, kind string) {
 	t.Helper()
-	for i, src := range s.serves {
+	serves := s.serves[:len(s.admitted())]
+	for i, src := range serves {
 		name := formationFile(src.node.Identity().Node, kind)
 		from := filepath.Join(src.opts.formationDir, name)
 		var raw []byte
@@ -63,7 +64,7 @@ func carryOrderedRecords(t *testing.T, s *serveCluster, kind string) {
 			raw = data
 			return true
 		})
-		for j, dst := range s.serves {
+		for j, dst := range serves {
 			if i == j {
 				continue
 			}

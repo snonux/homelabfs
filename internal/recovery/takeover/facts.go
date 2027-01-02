@@ -134,6 +134,9 @@ func Distinct(launches []record.Launch) []record.Launch {
 func (f Facts) Message(ask record.UUID) record.TakeoverFacts {
 	f = f.bounded()
 	m := record.TakeoverFacts{Ask: ask, State: record.FactsTold, By: f.By, Room: f.Room, Gate: f.Gate, Etcd: f.Etcd, Registry: f.Registry, Epoch: f.Epoch, Term: f.Term, Answered: f.Answered, Launches: f.Launches, Work: f.Work, Asks: f.Asks, Activated: f.Activated, Space: f.Space, Starts: f.Starts, Ends: f.Ends}
+	if f.Spare != (record.UUID{}) {
+		m.Spare = &f.Spare
+	}
 	if f.Authority.Cluster != (record.UUID{}) {
 		raw, err := record.EncodeNormalAuthority(f.Authority)
 		if err == nil && len(raw) > record.MaxFactsAuthority {
@@ -172,6 +175,9 @@ func factsOf(m record.TakeoverFacts) (Facts, error) {
 		return Facts{}, fmt.Errorf("that node could not say it: %s", reasonText(m.Detail))
 	}
 	f := Facts{By: m.By, Members: m.Members, Room: m.Room, Gate: m.Gate, Etcd: m.Etcd, Registry: m.Registry, Epoch: m.Epoch, Term: m.Term, Answered: m.Answered, Launches: m.Launches, Work: m.Work, Asks: m.Asks, Activated: m.Activated, Space: m.Space, Starts: m.Starts, Ends: m.Ends}
+	if m.Spare != nil {
+		f.Spare = *m.Spare
+	}
 	if len(m.Authority) > 0 {
 		var err error
 		if f.Authority, err = record.DecodeNormalAuthority(m.Authority); err != nil {

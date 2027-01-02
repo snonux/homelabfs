@@ -68,6 +68,7 @@ const (
 	BlockNoGate           = "NO_ETCD_GATE"
 	BlockOlderBuild       = "OLDER_BUILD"
 	BlockNoSelected       = "NEEDS_OPERATOR(no-selected-slot)"
+	BlockAdmit            = "NODE_NOT_ADMITTED"
 	BlockKept             = "REGISTRY_BEHIND_KEPT"
 	BlockNotLive          = "NAMED_ATTEMPT_NOT_LIVE"
 	BlockOtherNode        = "ATTEMPT_OF_ANOTHER_NODE"

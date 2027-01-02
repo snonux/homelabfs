@@ -2,7 +2,7 @@
 
 > **What:** the order in which a fourth node is built, each slice useful or at least safe alone, and what each one leaves closed. Tasks `n15` and `nr3`.
 > **When:** before work on a cluster of four nodes, `authority-first --d`, `ADMIT` or `PLACEMENT`.
-> **Sections:** What a fourth node is; The order; Slice 1; Slice 2; Slice 3a; Slice 3b; Slice 3c; Slice 4; How a node is taken in; What a takeover needs of D; Open. The text decides; the rules of a move are in [Takeover part 17](../spec/Takeover/17-moving-a-replica.md).
+> **Sections:** What a fourth node is; The order; Slice 1; Slice 2; Slice 3a; Slice 3b; Slice 3c; Slice 4; Slice 5; How a node is taken in; What a takeover needs of D; Open. The text decides; the rules of a move are in [Takeover part 17](../spec/Takeover/17-moving-a-replica.md).
 
 *Decided 2027-01-01 under the owner's delegation, the safest default each time; the owner may override.* It is not said yet whether this belongs to the first version, so nothing else waits for it. A node that is dead, or a machine that is to be replaced, **needs none of this:** the new one takes over the ID ([Takeover part 24](../spec/Takeover/24-a-new-disk.md)).
 
@@ -24,7 +24,7 @@ Each slice is merged alone. Until its own slice comes, each thing refuses four n
 | 3b | **Built.** A takeover of four nodes, and by it a C that starts again with its data | - |
 | 3c | **Built.** D takes writes again behind a takeover | - |
 | 4 | **Built.** The lab mount at D | - |
-| 5 | `ADMIT`: D is taken into a volume that has three nodes and runs | there is no command |
+| 5 | **Built.** `ADMIT`: D is taken into a volume that has three nodes and runs, if its place was prepared | - |
 | 6 | `PLACEMENT`: a copy moves from C to D | there is no command |
 
 *Why in this order, and not the admission first:* an admission of a node with which nothing else works would take a healthy volume into a state that has no takeover. Whoever begins with four nodes on a disposable volume risks nothing, and each later slice is tried on it.
@@ -114,6 +114,36 @@ D has an export of the [lab mount](Lab-mount.md), like C. Guests mount there, re
 
 **No snapshot sets yet.** The review found that a set of four nodes ends `CAPTURED` and does not restore: the journal of D is no part of it, and the restore looks for D's stream in own journals only, not in the copies at B and C. So `all_origin_snapshot_holder` is refused with four nodes since then. The cure is a restore that reads the copies.
 
+## Slice 5
+
+`takeover-start --admit NODE`: the successor of that takeover admits one node more, which keeps no copy. Off as every takeover is, and refused before anything is stopped unless the place of that node was prepared.
+
+**The prepared place.** The static cluster file, the policy in etcd and the allowlist of the fence broker name four nodes from the first start on, and the first authority admits three of them. D's machine has to be known by then, and its daemon need not run. *Why not later:*
+
+- **The allowlist of a broker cannot grow.** A new one is a new store of the broker, with a new authority of the volume ([Takeover part 21](../spec/Takeover/21-a-node-that-comes-back.md)). A D that is admitted and not in the allowlist could never be stopped, so the volume would have no takeover any more.
+- **Nothing raises the registry of a running cluster** ([part 12](../spec/Takeover/12-participant-messages.md#the-registry-revision)). With the place prepared there is nothing to raise.
+
+*So a volume that began with three nodes and no place cannot take a fourth one in.* A new volume can, with the files of the old one copied by a client.
+
+**How it is built:**
+
+- **A place gives no right.** The transport admits who the *authority* admits. A daemon of D that runs before has no authority, no session and no client.
+- **A node says which place it knows** (`TakeoverFacts.Spare`, `normalnode/spare.go`): the one node that its registry admits and its authority does not, and only if its own allowlist has a guest for it. Both nodes of the pair have to say the node of the command, else `NODE_NOT_ADMITTED`. A node of an older build says none. The policy in etcd has to name it too, as nothing changes a policy later, and each takeover compares it with the authority.
+- **Each of the pair checks the successor by what it knows itself** (`resolved.CheckSuccessor`): the nodes of before, or those and its own place. So no controller can bring another one in, and none goes by that.
+- **Nobody asks D for anything.** It has no launch under the authority that ends, and its guest is not stopped. What D does behind the commit is the rule of [slice 3c](#slice-3c): its first launch under the successor serves.
+- **The policy may name one node more than an authority of three** (`takeover/etcd.go`). Its members stay those three.
+- **Every daemon of a registry of four nodes refuses the keys that four nodes cannot have** (`checkFourthRegistry`), also before D is in: behind the admission it would be too late.
+- *With transactions:* refused, as all of four nodes is.
+
+**What the operator does:**
+
+1. Write the static cluster file with four nodes, and the allowlist with four guests. The broker needs a statement of D's guest too (`homelabfs fence-statement`), so that guest exists. Its daemon may be off. **The file with the allowlist is byte for byte the same at the broker and at each node, and nobody edits it later to make a place:** a node cannot see that its file is not the broker's, and then an attempt waits at C3 with the volume closed ("allowlist digest"), with `--admit` or without.
+2. `authority-first --ordered --spare D`, with the configurations or the identity files of A, B and C. Then `authority-register --spare D`. The rest is as with three nodes. Without `--spare` both refuse such a registry.
+3. **To take D in, any takeover does:** one that is needed anyway, or `--owner-stays` with a healthy volume. Add `--admit D` to `takeover-start`. All clients have a pause, as in every takeover. **One of the others is given up, and its guest is stopped.** It comes back as [part 21](../spec/Takeover/21-a-node-that-comes-back.md) says, keeps copies, and serves no clients until a later takeover takes it into the pair. So with a healthy volume the clients of C move to D, and no machine is won; that comes only when a copy can move (slice 6) or when a returned node serves again.
+4. Stop D's daemon if it runs. Give D an empty control directory with its ID (`node-init --node-id`), and the files of `takeover-base --new-disk` from a node of the new pair, mode 0600. Then start it. **That start is the one that serves;** a second one serves nobody until the next takeover ([slice 3c](#slice-3c)). Its place is used up: it is one of four now, with [all that is said of D](#slice-3b).
+
+**Shown** with real daemons, etcd and the state machine of the broker (`takeoveradmit_linux_test.go`): A lost and D taken in by the same takeover, D writes, and behind the loss of B the next one stops D's guest and has each of its writes; an A that stays and gives C up for it, and C comes back; a first takeover without D and the second one with it, while D's daemon ran before; the commands of the operator; what is refused. The independent review adds (`review_fourth5_linux_test.go`): a controller that ends at each of several steps, and a next command with `--admit` the other way round; cold starts with `--admit` and behind the commit; a D that never comes over two takeovers; cut links under writes of D, and then the loss of D and the sequencer at once; files that are missing, old, or come to a daemon that runs; a long life with a place and no D; the lab mount at a D that was taken in. **Not shown:** VMs, a real broker with four guests, an A that stays and dies in the middle of such an attempt.
+
 ## How a node is taken in
 
 Two ways were compared for slice 5.
@@ -121,7 +151,7 @@ Two ways were compared for slice 5.
 1. *The steps `I6` to `I8` of [part 3](../spec/Takeover/03-fr3-promotion-and-admission.md#joint-node-and-replica-set-admission-nr3).* A stops new grants only, and there is nearly no pause. It needs five new messages, sessions with a node outside of S, and kinds 28 and 29 at a serving node.
 2. *The steps of a takeover that exist, with an A that stays* (`--owner-stays`, [part 23](../spec/Takeover/23-a-new-partner.md)). It has a pause of minutes. The close, the survey, the successor and the new rights of an A in its running process are all there and reviewed.
 
-**Chosen for a first version: the second.** D needs no session before the commit: it holds nothing that a survey could ask for. It gets the successor and its base as files, like a node on a new disk. What is new is that nobody is lost in such an attempt, and that the successor has one node more. The first way stays the plan for a later version, as part 17 has it.
+**Chosen for a first version: the second.** D needs no session before the commit: it holds nothing that a survey could ask for. It gets the successor and its base as files, like a node on a new disk. What is new is that the successor has one node more. The first way stays the plan for a later version, as part 17 has it.
 
 ## What a takeover needs of D
 

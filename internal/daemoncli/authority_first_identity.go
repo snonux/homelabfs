@@ -129,14 +129,15 @@ func registryHash(m cluster.Config) (string, error) {
 // this authority installed, that their disks hold no earlier data
 // (TestFirstIdentityOfAnEndedLaunch). The files need no list of the admitted
 // nodes: each node found itself admitted in a registry of three, or of four by the
-// format of the file (identifyFirst), so as many distinct ones of the same registry are all of it.
-func identifiedAuthority(names []string, ordered bool) (record.NormalAuthority, error) {
+// format of the file (identifyFirst), so as many distinct ones of the same registry are all of it, or with
+// --spare all but the one that is named.
+func identifiedAuthority(names []string, ordered bool, spare spareNode) (record.NormalAuthority, error) {
 	var zero record.NormalAuthority
 	ids, launches := make([]firstNode, len(names)), make([]record.Launch, len(names))
 	var m cluster.Config
 	for i, name := range names {
 		var err error
-		if ids[i], err = readFirstIdentity(name, ordered, len(names)); err == nil {
+		if ids[i], err = readFirstIdentity(name, ordered, len(names)+spare.count()); err == nil {
 			m.Cluster, launches[i], err = ids[i].parse()
 		}
 		if err == nil {
@@ -145,6 +146,9 @@ func identifiedAuthority(names []string, ordered bool) (record.NormalAuthority, 
 		if err != nil {
 			return zero, fmt.Errorf("identity file %s: %w", name, err)
 		}
+	}
+	if err := spare.beside(launches); err != nil { // that the registry has it is for authority-register to see: the files have its hash only
+		return zero, err
 	}
 	m.Revision = ids[0].Revision
 	return newFirstAuthority(Config{VolumeID: ids[0].Volume, AllOriginPromiseGeneration: ids[0].Promise, AllOriginNamelessEnd: ids[0].Ends, AllOriginTransactions: ids[0].transactions}, m, launches)

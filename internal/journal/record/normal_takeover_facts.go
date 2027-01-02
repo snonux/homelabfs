@@ -53,6 +53,9 @@ type TakeoverFacts struct {
 	Starts *FactsStarts `wire:"tail"`
 	// Ends show a disk that was set back, nil if the node does not know all of its journals and starts. A node that says them has Asks.
 	Ends *FactsEnds `wire:"tail"`
+	// Spare is the one node that this one's registry and its fence broker's allowlist have and the authority does not admit: a takeover can
+	// take it in. Nil for none, or for a build from before that is said. A node that says one has Asks.
+	Spare *UUID `wire:"tail"`
 }
 
 // FactsEnds is what a node has of its own journals, and what it knows of those of others. If another node knows more of its journals or
@@ -152,7 +155,7 @@ const (
 
 func validateFacts(v TakeoverFacts) error {
 	if v.State != FactsTold {
-		if len(v.Authority)+len(v.Members)+len(v.Blocks)+len(v.Answered)+len(v.Launches)+len(v.Work) > 0 || v.Room || v.Gate || v.Etcd|v.Registry|v.Epoch|v.Term != 0 || v.Asks != 0 || v.Activated != nil || v.Space != nil || v.Starts != nil || v.Ends != nil {
+		if len(v.Authority)+len(v.Members)+len(v.Blocks)+len(v.Answered)+len(v.Launches)+len(v.Work) > 0 || v.Room || v.Gate || v.Etcd|v.Registry|v.Epoch|v.Term != 0 || v.Asks != 0 || v.Activated != nil || v.Space != nil || v.Starts != nil || v.Ends != nil || v.Spare != nil {
 			return failure("TakeoverFacts.State: facts of a node that told none")
 		}
 		if v.State == FactsRefused && v.Detail != "" {
@@ -181,6 +184,8 @@ func validateFacts(v TakeoverFacts) error {
 		return v.Starts.check()
 	case v.Ends != nil && v.Asks == 0:
 		return failure("TakeoverFacts.Ends: of a node that knows no ask")
+	case v.Spare != nil && (v.Asks == 0 || !v.Spare.Valid()):
+		return failure("TakeoverFacts.Spare: no node, or of a node that knows no ask")
 	case len(v.Authority) == 0:
 		return nil
 	}
