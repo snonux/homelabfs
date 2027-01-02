@@ -44,7 +44,8 @@ func TestReviewNamelessAnotherIDIsDenied(t *testing.T) {
 	root := w.image().Root
 	for _, role := range []int{roleC, roleA} {
 		before := w.image()
-		q, p := w.net.b.claim(role, "old") // its object is no operation
+		q, p := w.net.b.claim(role, "old")
+		p.Allocation.Allocation = sim.UUID(2290, "another"+string(rune('0'+role))) // not the one of the operation
 		c := reviewLaterCreate("old")
 		c.Mount, c.Parent = p.Command.Mount, root
 		intent, err := intentOf(c, p.Allocation, nil)

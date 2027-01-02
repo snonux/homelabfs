@@ -86,13 +86,15 @@ func TestAReleaseThatEndsSessionsIsLeftOut(t *testing.T) {
 	p := newTellingPair(t, 9112, 2)
 	p.releases(4)
 	d := p.tr[roleB].toldTo(p.w.nodes[roleC].launch.Node)
+	d.mu.Lock() // the bulk connection of the other node asks beside this
 	d.on(p.link())
 	d.writes(p.stream(roleB, "own"))
 	for range releaseTries {
 		if !d.triesRelease(4) {
-			t.Fatal("left out too early")
+			t.Error("left out too early")
 		}
 	}
+	d.mu.Unlock()
 	p.releases(5)
 	p.tr[roleB].tellBefore(t.Context(), p.link())
 	p.keeps(2, 3, 5)
@@ -173,9 +175,11 @@ func TestReleasesAmongCheckpoints(t *testing.T) {
 	p.cks = append(p.cks, p.cks[1]) // its place
 	p.write(1)
 	d := b.toldTo(p.w.nodes[roleC].launch.Node)
+	d.mu.Lock() // the bulk connection of the other node asks beside this
 	d.on(p.link())
 	d.writes(p.stream(roleB, "own"))
 	d.tries = map[uint64]int{4: releaseTries}
+	d.mu.Unlock()
 	for range 3 {
 		b.tellBefore(t.Context(), p.link())
 		b.push(t.Context(), p.cks[len(p.cks)-1:])
