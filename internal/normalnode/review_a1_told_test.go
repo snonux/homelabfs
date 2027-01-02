@@ -103,7 +103,7 @@ func TestReviewA1ToldIsWhatTheSuccessorHas(t *testing.T) {
 				}
 				has := namesOf(start)
 				old, hash := record.Hash{8}, record.Hash{9}
-				r := &Replication{authority: &record.NormalAuthority{}, hash: hash, roles: &roleState{}}
+				r := &Replication{authority: &record.NormalAuthority{RecoveryGeneration: m.authority.RecoveryGeneration, Volumes: m.authority.Volumes}, hash: hash, roles: &roleState{}}
 				r.roles.inherited.Store(&succession{hash: hash, before: []record.Hash{old}, runs: &inheritedRuns{start: start}})
 				mount := &LabMount{client: &Client{ctx: t.Context(), repl: r}}
 				for id, name := range names {
