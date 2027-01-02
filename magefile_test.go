@@ -32,6 +32,7 @@ func TestFreeBSDPackageInventory(t *testing.T) {
 	want := map[string]entry{
 		"/usr/local/bin/homelabfs":               program,
 		"/usr/local/etc/rc.d/homelabfs":          program,
+		"/usr/local/etc/rc.d/homelabfs_launch":   program,
 		"/usr/local/libexec/homelabfs_supervise": program,
 		"/usr/local/share/doc/homelabfs/LICENSE": doc,
 		"/usr/local/share/doc/homelabfs/NOTICES": doc,
