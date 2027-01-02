@@ -41,10 +41,13 @@ func (o *Origin) SecondDisk(ctx context.Context) error {
 	defer leave()
 	for id, frame := range o.waiting {
 		op := o.ops[id]
-		if o.uncovered(op) {
+		if op != nil && o.uncovered(op) {
 			continue
 		}
 		delete(o.waiting, id)
+		if op == nil { // answered without it, and so decided: A needs it no more. No way there is known
+			continue
+		}
 		if err := o.sendOwn(ctx, [][]byte{frame}); err != nil {
 			return err
 		}

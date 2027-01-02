@@ -520,7 +520,7 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		Room: func(size int, frame receiver.CopyFrame) bool {
 			return c.roles.room.with(c.hold()).sparesCopy(context.Background(), size, frame)
 		},
-		Opens:  c.follows && onlyCopiesUnder(a, c.self.Node),
+		Opens:  c.follows && onlyCopiesUnder(a, c.self.Node) && !c.repl.leavesJournal(a, r.hash),
 		Mends:  c.roles.Resync,
 		Pinned: c.repl.pinFull}) // refuses nothing without runs (run_partner_pin.go)
 	if err != nil {
