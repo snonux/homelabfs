@@ -55,7 +55,7 @@ Status: 2027-01-01. **All five steps are built**, for a volume with both keys (`
    does not look at it (item 4: all three nodes need this build first); if it joins all the same, its starts get other digests than A's as soon as a launch has two operations, and without a common start nothing goes.
 
    **What the limit is now.** The view takes no change while A has 32,768 answers (512 bytes each) that it must keep (`NO_SPACE`, `replication-lag` shows it). While all nodes are there, that is a few dozen. While one is away it says nothing, so each answer stays;
-   but then the bounds of [part 18](18-one-node-away.md) come first, after some 2,700 slots. A node that is there, and one of whose calls never ends, holds the answers
+   but then the bounds of [part 18](18-one-node-away.md) come first, after some 2,700 slots. That holds for a third node that was [given up](../Takeover/25-a-third-node-given-up.md) and has not come back too, as the starts behind that takeover wait for it again. Once back, it says its word although it only keeps copies. A node that is there, and one of whose calls never ends, holds the answers
    up too, and then no other bound comes first. From 2,688 slots on A reports `WAITING(answers)` with the node and the slot; if that node is not away, a new session of it with A (a short cut of its network) or a takeover ends it. Its daemon must not be started again for that: with transactions it would be no member of this authority any more ([part 18](18-one-node-away.md)). It holds nothing else up: what B's memory roles gave up
    counts as soon as B keeps the start. The view also takes no more objects at a time than the next one has room for in its baseline; objects that ended do not count. Its memory (64 or 512 KiB) is full long before that, at over 1 KiB for an object.
 
@@ -66,7 +66,10 @@ Status: 2027-01-01. **All five steps are built**, for a volume with both keys (`
    earlier life does not come again (`TestNamelessHistoriesWithIDsInRows`); three real daemons over a takeover (`TestATakeoverKeepsTheRoomOfRemovedFiles`).
    For step 4, with room for 60, 150 or 200 answers in place of 32,768: PUBLISHED of a write of each node is lost, all agree on starts above it, and the three answers stay until a new session gives them (`TestAnAwaitedAnswerStays`, red without the
    word of the origins); random sessions, transactions, lost messages, trims and a second life (`TestRandomMixWhileAnswersGo`); late results and old readers (`answers_drop_test.go`); three real daemons with more changes than there is room for, before and
-   behind a takeover (`TestChangesBeyondTheRoomForAnswers`: 55 answers after 294 changes). One long run over 32,768 changes is still to come.
+   behind a takeover (`TestChangesBeyondTheRoomForAnswers`: 55 answers after 294 changes). One long run with the daemon's own limits
+   made 33,768 changes in three real daemons (an object is made, written and renamed over another one, in turn from A and B), then a takeover and 60 more (`TestAVolumeGoesOnBehindItsOldEnd`, `HFS_LONG_CHANGES=1`; 83 minutes on a machine with other load). A never kept more than
+   72 answers at the eight looks. The heap of the three together was 19 to 51 MiB, in no order, and the disk of B had 4 to 12 MiB (2027-01-01). In three VMs with a Linux client:
+   `TestLabTakeoverMountTransactionsThreeVMs` passes on this build, 49 rounds over a takeover of 8 min 28 s (emulated, 2027-01-02). The full race suite has not run on it yet.
 
 6. **What it cost.** No message and no file got a new form. The manifest says what the entries and that field mean.
 
