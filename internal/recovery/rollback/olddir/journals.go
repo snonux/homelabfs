@@ -15,6 +15,7 @@ import (
 
 	"git.buetow.org/homelabfs/internal/checkpoint/baseline"
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
+	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/journal/segment"
@@ -298,9 +299,17 @@ func (r *reader) whole() error {
 }
 
 // own wants each journal of which something here names a frame that a launch of this directory wrote. One of a launch that is not of this directory was
-// on a disk that is lost.
+// on a disk that is lost. So was one of a launch that disk-fill recorded on a new disk, if it found nothing of the journal at the other nodes: a promise
+// names the last frame of its node, and that can be one that nobody else ever got. Of what another node has a copy, the plan wants it here (planning.written).
 func (r *reader) own() error {
+	lost, brought, err := cluster.FilledLost(r.h.d.Control)
+	if err != nil {
+		return unread(r.h.d.Control, err)
+	}
 	for stream, last := range r.named.written {
+		if lost[last.Creator.Incarnation] && !brought[stream.Journal] {
+			continue
+		}
 		if stream.Origin != r.h.d.Node || !r.launches[last.Creator.Incarnation] || r.journals.aside[stream] || r.cleared(stream) ||
 			slices.ContainsFunc(r.s.Streams, func(s rollback.StatedStream) bool { return s.Stream == stream }) {
 			continue

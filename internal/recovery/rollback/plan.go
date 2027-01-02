@@ -51,7 +51,8 @@ type PlanInput struct {
 	Served     []record.Hash // authorities with a finished formation whose writes the operator gives up on purpose
 	Supersedes []record.UUID
 	Transition record.UUID // random
-	// Gone is the node with a directory that is lost, or zero, and Replaced the plan that named that directory, which this one supersedes.
+	// Gone is the node with a directory that is lost, or zero, and Replaced the plan that named that directory, which this one supersedes. Without
+	// Replaced it is the disk of a volume that no takeover can open any more (vanished).
 	Gone     record.UUID
 	Replaced Planned
 	Now      time.Time
@@ -314,10 +315,14 @@ func (p *planning) authorities() error {
 func (p *planning) covered() error {
 	// C has no launch in etcd. But each rollback that made new directories made one on each node. A takeover made none.
 	least := 1 + len(p.agreed.Supersedes) - len(p.takeovers)
+	p.wrote()
+	if err := p.vanished(); err != nil {
+		return err
+	}
 	for _, n := range p.set.Admitted {
 		have := 0
 		for _, d := range p.agreed.Directories {
-			if d.Node == n {
+			if d.Node == n && (d.Gone != p.agreed.Active || d.Whole != record.Hash{}) { // one of vanished has no statement, and counts as none
 				have++
 			}
 		}

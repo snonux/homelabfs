@@ -226,11 +226,50 @@ func FilledUnserved(dir string) (map[string]bool, error) {
 	return out, err
 }
 
+// FilledLost are the launches whose own disk is gone, as disk-fill made a new one in its place. Each journal of them in brought has frames here: what
+// another disk had of it. Nothing is here of any other one, and nobody has it.
+func FilledLost(dir string) (launches, brought map[fsapi.UUID]bool, err error) {
+	launches, brought = map[fsapi.UUID]bool{}, map[fsapi.UUID]bool{}
+	marks, err := filled(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, m := range marks {
+		if !m.NewDisk {
+			continue
+		}
+		for _, text := range slices.Concat(m.Launches, m.Silent) { // one that was stopped and given again names in the first only what it still lacked
+			id, err := fsapi.ParseUUID(text)
+			if err != nil {
+				return nil, nil, fmt.Errorf("%s: launch %q: %w", m.name, text, err)
+			}
+			launches[id] = true
+		}
+		for _, j := range m.Journals {
+			id, err := fsapi.ParseUUID(j.Journal)
+			if err != nil {
+				return nil, nil, fmt.Errorf("%s: journal %q: %w", m.name, j.Journal, err)
+			}
+			if j.Ends > 0 {
+				brought[id] = true
+			}
+		}
+	}
+	return launches, brought, nil
+}
+
 type filledMark struct {
 	name      string
 	Authority string   `json:"authority"`
 	Attempts  []string `json:"attempts"`
 	Unserved  bool     `json:"never_served"`
+	NewDisk   bool     `json:"new_disk"`
+	Launches  []string `json:"launches"`
+	Silent    []string `json:"launches_without_a_frame"`
+	Journals  []struct {
+		Journal string `json:"journal"`
+		Ends    uint64 `json:"ends"`
+	} `json:"journals"`
 }
 
 func filled(dir string) (out []filledMark, err error) {

@@ -289,6 +289,67 @@ func readHandover(ctx context.Context, r io.Reader, authority record.Hash, take 
 	return out, nil
 }
 
+// Handed reads the evidence and the frame of the start in what Give wrote for authority, for whoever only asks what they name: nothing is kept,
+// and of the files of the start no more is read than that the sum is right. t is nil without evidence, and start, whose
+// operations stay out, without a start.
+func Handed(ctx context.Context, raw []byte, authority record.Hash) (t *origintxn.Takeover, start *record.MixedClosureCheckpoint, _ error) {
+	in := &handoverReader{ctx: ctx, r: bufio.NewReader(bytes.NewReader(raw)), sum: sha256.New()}
+	size := int64(len(raw))
+	if string(in.some(int64(len(handoverMagic)), size)) != handoverMagic && in.err == nil {
+		in.err = fmt.Errorf("%w: another form", ErrHandover)
+	}
+	var out handover
+	in.evidence(in.number(), &out, func(r io.Reader, n int64) (t origintxn.Takeover, err error) {
+		if n > size {
+			return t, fmt.Errorf("%w: a length of %d is more than there is", ErrHandover, n)
+		}
+		all := make([]byte, n)
+		if _, err := io.ReadFull(r, all); err != nil {
+			return t, fmt.Errorf("%w: they end too early", ErrHandover)
+		}
+		return decodeTakeover(all)
+	})
+	var frame []byte
+	count := in.number()
+	for i := int64(0); i < count && in.err == nil; i++ {
+		if part := in.some(in.number(), size); i == 0 {
+			frame = part
+		}
+	}
+	want := in.sum.Sum(nil)
+	if got := in.some(sha256.Size, sha256.Size); in.err == nil && (!bytes.Equal(got, want)) {
+		in.err = fmt.Errorf("%w: the sum at the end is another one", ErrHandover)
+	}
+	if _, err := in.r.ReadByte(); in.err == nil && !errors.Is(err, io.EOF) {
+		in.err = fmt.Errorf("%w: there is more behind the end", ErrHandover)
+	}
+	if in.err == nil && count > 0 {
+		m, err := record.DecodeMixedClosureCheckpoint(frame)
+		if err != nil {
+			in.err = fmt.Errorf("%w: %w", ErrHandover, err)
+		}
+		start = &m
+	}
+	if in.err == nil {
+		var of record.Hash
+		if out.takeover != nil {
+			_, of, in.err = out.takeover.Lineage()
+		} else if start != nil {
+			of = start.Manifest.Authority
+		}
+		if in.err == nil && of != authority {
+			in.err = fmt.Errorf("%w: they are of authority %x, and this is %x", ErrHandover, of[:4], authority[:4])
+		}
+	}
+	if in.err != nil {
+		return nil, nil, fmt.Errorf("keepstore: %w", in.err)
+	}
+	return out.takeover, start, nil
+}
+
+// IsHandover is whether raw begins as what Give writes.
+func IsHandover(raw []byte) bool { return bytes.HasPrefix(raw, []byte(handoverMagic)) }
+
 // handoverReader reads up to the first error. A length is no reason to ask for that much memory before the bytes came.
 type handoverReader struct {
 	ctx context.Context

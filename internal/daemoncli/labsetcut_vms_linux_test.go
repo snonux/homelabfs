@@ -20,7 +20,7 @@ func (r *vmRollback) cutsIn(id byte, m int, cut func()) *evidenceSet {
 	t.Helper()
 	time.Sleep(10 * time.Second) // the starts that the changes before asked for are made
 	starts := r.dir + "/control/transactions/starts"
-	c := r.vm(t.Context(), "ssh", r.names[m], "n=$(ls "+starts+"); echo looks; while [ \"$(ls "+starts+")\" = \"$n\" ]; do :; done; echo now")
+	c := r.vm(t.Context(), "ssh", r.names[m], "n=$(ls -R "+starts+"); echo looks; for i in $(jot 4000); do [ \"$(ls -R "+starts+")\" = \"$n\" ] || { echo now; exit 0; }; done; echo never")
 	out, err := c.StdoutPipe()
 	if err == nil {
 		err = c.Start()
@@ -55,7 +55,7 @@ func (r *vmRollback) cutsIn(id byte, m int, cut func()) *evidenceSet {
 func (r *vmRollback) looksAt(set record.UUID, m int) {
 	r.t.Helper()
 	phases, _, _, _ := r.phases(m, set)
-	r.t.Logf("%s has the phases %v of set %s, and these starts:\n%s", r.names[m], phases, set, r.on(m, nil, "ls -l "+r.dir+"/control/transactions/starts | tail -n 8"))
+	r.t.Logf("%s has the phases %v of set %s, and these starts:\n%s", r.names[m], phases, set, r.on(m, nil, "ls -lT "+r.dir+"/control/transactions/starts/*; date"))
 	if slices.Contains(phases, vmCaptured[2]) {
 		r.t.Errorf("%s has the release of a set that was cut", r.names[m])
 	}

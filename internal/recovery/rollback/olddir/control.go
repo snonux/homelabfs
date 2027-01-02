@@ -13,6 +13,7 @@ import (
 	"git.buetow.org/homelabfs/internal/cluster"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
 	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
@@ -149,7 +150,22 @@ func (r *reader) authorityData(suffix string, raw []byte) error {
 	return errors.New("this version does not know the name")
 }
 
+// base takes what the authority successor began with: the view of the two disks, or with transactions the evidence and a start
+// (internal/normalnode: successor_runs_base.go). Both are in the stores of the node too, unless a person brought the file and no daemon took it yet.
 func (r *reader) base(successor record.Hash, raw []byte) error {
+	if keepstore.IsHandover(raw) {
+		t, start, err := keepstore.Handed(r.ctx, raw, successor)
+		if err != nil {
+			return err
+		}
+		if t != nil {
+			r.named.carrier(*t)
+		}
+		if start != nil {
+			r.named.value(*start)
+		}
+		return nil
+	}
 	v, err := nextview.ReadBase(raw, successor)
 	if err != nil {
 		return err
