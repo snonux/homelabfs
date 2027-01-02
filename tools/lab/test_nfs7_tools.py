@@ -13,6 +13,7 @@ was cut short, the mount pin, and the f3 side of the hard-mount watchdog
     python3 -B -m unittest discover -s tools/lab -p 'test_nfs7_*.py' -v
 """
 from pathlib import Path
+import fcntl
 import hashlib
 import json
 import os
@@ -880,6 +881,11 @@ class RockyRealProc(unittest.TestCase):
     def setUp(self):
         if not Path('/proc/self/mountinfo').exists():
             self.skipTest('no Linux /proc here')
+        # Every process of this machine counts, so the mounts that one of these tests holds would
+        # be a pin for another one beside it: one at a time, over all test processes.
+        alone = os.open(__file__, os.O_RDONLY)
+        self.addCleanup(os.close, alone)
+        fcntl.flock(alone, fcntl.LOCK_EX)
         self.r = Rig(self, 'nfs7-rocky.sh', ROCKY_FAKES)
         rocky_host(self.r)
         self.r.text = self.r.text.replace('\nPROC=$ROOT/proc\n', '\nPROC=/proc\n', 1)
