@@ -87,7 +87,14 @@ func TestReviewReturnAfterRefusedCalls(t *testing.T) {
 
 // The volume is full, C comes back, and a sync still works.
 func TestReviewReturnWhenFull(t *testing.T) {
+	if proofRace { // C's start took 7 s on a loaded machine, and behind the 4 s of the lab A gives up
+		testOrderedOptions = func(_ int, o *serveOptions) { o.timeout = defaultServeOptions.timeout }
+		t.Cleanup(func() { testOrderedOptions = nil })
+	}
 	x, m, o := restartLab(t)
+	if proofRace {
+		o.timeout, x.limit = defaultServeOptions.timeout, 2*time.Minute
+	}
 	file := x.create(0, "file")
 	st := uint32(0)
 	n := 0

@@ -120,8 +120,13 @@ func TestW1TheReplyBesideAStop(t *testing.T) {
 		close(done)
 		wg.Wait()
 		r.net.settle()
-		if s := a.adminTransactions(); s.PartnerWait == nil && s.Restart == "" {
-			silent++
+		// The sweep of the stopped A stops its origin, and runs for itself: on a loaded machine it was later than this look once.
+		says := func() bool { s := a.adminTransactions(); return s.PartnerWait != nil || s.Restart != "" }
+		for end := time.Now().Add(gcWait); !says(); time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				silent++
+				break
+			}
 		}
 	}
 	if both != 0 || silent != 0 {
