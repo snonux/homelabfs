@@ -530,7 +530,17 @@ func (s *evidenceSet) ack(x admin.SnapshotAllowlistEntry) error {
 func (s *evidenceSet) captured() {
 	t := s.e.t
 	t.Helper()
-	s.e.hold(s.id, s.e.auth)
+	if proofRace && s.e.configs[s.e.leads].AllOriginTransactions {
+		for n := byte(1); !s.e.inTime(s.id, s.e.auth); n++ {
+			if n > 8 {
+				t.Fatalf("no set is in time\n%s", s.e.logs[s.e.leads])
+			}
+			t.Logf("set %s was late", s.id)
+			s.id[14] = n
+		}
+	} else {
+		s.e.hold(s.id, s.e.auth)
+	}
 	for _, x := range s.e.allow.Entries {
 		if err := s.ack(x); err != nil {
 			t.Fatal(err)

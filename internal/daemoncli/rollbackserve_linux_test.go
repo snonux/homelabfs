@@ -265,7 +265,14 @@ func (x *rolling) has(nodes ...int) {
 		root := x.s.c.root(m)
 		for i := range len(x.want) + 6 {
 			name := "file " + itoa(i)
-			_, err := x.s.c.call(m, clientRoot, fsapi.Command{Operation: fsapi.Lookup, Parent: root, Name: name, Unreferenced: true})
+			look := func() error {
+				_, err := x.s.c.call(m, clientRoot, fsapi.Command{Operation: fsapi.Lookup, Parent: root, Name: name, Unreferenced: true})
+				return err
+			}
+			err := look()
+			for end := time.Now().Add(30 * time.Second); errors.Is(err, fsapi.Unavailable) && time.Now().Before(end); err = look() { // a client asks again
+				time.Sleep(20 * time.Millisecond)
+			}
 			if x.want[name] && err != nil || !x.want[name] && !errors.Is(err, fsapi.NotFound) {
 				x.t.Fatalf("daemon %d, %q (in the set or made since: %t): %v", m, name, x.want[name], err)
 			}

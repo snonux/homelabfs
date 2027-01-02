@@ -29,11 +29,12 @@ func TestReviewA2ForgetBehindTheAnswer(t *testing.T) {
 	var begun atomic.Int64
 	var clients sync.WaitGroup
 	var changes, again, most atomic.Int64
+	look := func() { most.Store(max(most.Load(), int64(c.open.Load()))) }
 	call := func(q fsapi.Command) fsapi.Errno {
 		q.Mount = w.root.Home
 		for {
 			r := w.mount.call(t.Context(), fsapi.Cred{}, q)
-			most.Store(max(most.Load(), int64(c.open.Load())))
+			look()
 			if r.Code != fsapi.Unavailable || w.mount.Failed() {
 				return r.Code
 			}
@@ -69,6 +70,7 @@ func TestReviewA2ForgetBehindTheAnswer(t *testing.T) {
 			w.net.settle()
 			w.ac = w.net.open(roleA, roleC)
 		}
+		look() // here too: on a loaded machine none of the 72 answers came beside a doubt
 		g.Open(hash)
 		select {
 		case <-done:
@@ -82,10 +84,14 @@ func TestReviewA2ForgetBehindTheAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := w.syncDir(); s.Code != fsapi.OK { // the forget of the CREATE is over once the next job has run
-		t.Fatal(s.Code)
+	ops := 0
+	for try := 0; try == 0 || ops > 1 && try < 20; try++ {
+		if s := w.syncDir(); s.Code != fsapi.OK { // the forget of the CREATE is over once the next job has run, which can be behind this answer
+			t.Fatal(s.Code)
+		}
+		time.Sleep(time.Duration(try) * 10 * time.Millisecond)
+		ops = reflect.ValueOf(o).Elem().FieldByName("ops").Len()
 	}
-	ops := reflect.ValueOf(o).Elem().FieldByName("ops").Len()
 	t.Logf("%d changes and syncs, %d asked again, %d flaps with %d cuts, up to %d in doubt, %d operations kept", changes.Load(), again.Load(), flaps, cuts, most.Load(), ops)
 	if ops > 1 || most.Load() == 0 {
 		t.Error("operations stay, or none was in doubt")

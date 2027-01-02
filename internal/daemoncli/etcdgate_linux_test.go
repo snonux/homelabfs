@@ -276,8 +276,18 @@ func TestEtcdGateReservationMeanwhile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.ctl.Reserve(t.Context(), coord.ReserveRequest{Attempt: uuidN(60), Controller: coord.Launch(l.launch(1)), Trigger: coord.TriggerSequencer,
-		Members: []coord.MemberRevision{{Volume: uuidN(7), Revision: look.Grant.Revision}}, Predecessors: []string{hexHash(l.hash)}, PolicyRevision: s.Revision}); err != nil {
+	request := coord.ReserveRequest{Attempt: uuidN(60), Controller: coord.Launch(l.launch(1)), Trigger: coord.TriggerSequencer,
+		Members: []coord.MemberRevision{{Volume: uuidN(7), Revision: look.Grant.Revision}}, Predecessors: []string{hexHash(l.hash)}, PolicyRevision: s.Revision}
+	_, err = l.ctl.Reserve(t.Context(), request)
+	for range 10 { // without an answer, which took more than 5 s on a loaded machine, etcd knows what became of it
+		if !errors.Is(err, coord.ErrUnavailable) {
+			break
+		}
+		if _, err = l.ctl.GetAttempt(t.Context(), request.Attempt); errors.Is(err, coord.ErrNotFound) {
+			_, err = l.ctl.Reserve(t.Context(), request)
+		}
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	l.comes(0, etcdgate.Superseded)

@@ -49,7 +49,7 @@ func TestReviewCb5FullViewBehindASetGetsRoomSoon(t *testing.T) {
 				}
 				time.Sleep(20 * time.Millisecond)
 			}
-			t.Fatalf("no room within 6 s: %d claims, %+v", len(w.claims()), w.p.observed())
+			t.Fatalf("no room within a minute: %d claims, %+v", len(w.claims()), w.p.observed())
 		})
 	}
 }
@@ -125,7 +125,8 @@ func TestReviewCb5FullViewBehindAnAbortedSet(t *testing.T) {
 			if err := gate.Open(t.Context(), w.authority.Closure); err != nil {
 				t.Fatal(err)
 			}
-			for began := time.Now(); time.Since(began) < 6*time.Second; time.Sleep(20 * time.Millisecond) {
+			// far below the interval of an hour; on a loaded machine it took more than 6 s with the race detector
+			for began := time.Now(); time.Since(began) < time.Minute; time.Sleep(20 * time.Millisecond) {
 				if len(w.live()) < 16 {
 					t.Logf("room after %v", time.Since(began))
 					return

@@ -141,6 +141,32 @@ func (s *snapshotCluster) awaitPhase(set record.UUID, phase string) admin.Snapsh
 
 func (s *snapshotCluster) hold(set record.UUID, auth record.NormalAuthority) {
 	s.t.Helper()
+	s.requested(set, auth)
+	s.awaitPhase(set, "HELD")
+}
+
+// inTime asks for set too. false: with transactions a set waits until each node has the start at its last slot. With the race detector a node that is behind
+// needs more than the 30 s, which are the most that a request can name. The set ends whole then, and an operator asks for another one.
+func (s *snapshotCluster) inTime(set record.UUID, auth record.NormalAuthority) bool {
+	s.t.Helper()
+	s.requested(set, auth)
+	late := false
+	s.await("an end or HELD of "+set.String(), func() bool {
+		r, _ := s.status(s.leads, set)
+		if r.Status == nil {
+			return false
+		}
+		late = r.Status.AbortReason != nil && *r.Status.AbortReason == "cut-timeout"
+		return late || r.Status.Phase == "HELD" || r.Status.Outcome != nil
+	})
+	if !late {
+		s.awaitPhase(set, "HELD")
+	}
+	return !late
+}
+
+func (s *snapshotCluster) requested(set record.UUID, auth record.NormalAuthority) {
+	s.t.Helper()
 	s.await("the barrier is accepted", func() bool { // a new service answers step-running until it is open
 		r, err := s.request(s.leads, set, auth)
 		if err != nil && r.Refusal != barrier.RefuseStepRunning {
@@ -148,7 +174,6 @@ func (s *snapshotCluster) hold(set record.UUID, auth record.NormalAuthority) {
 		}
 		return err == nil
 	})
-	s.awaitPhase(set, "HELD")
 }
 
 // retried repeats do for as long as the daemon answers that the caller should:
