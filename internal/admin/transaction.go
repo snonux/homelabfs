@@ -48,6 +48,8 @@ const (
 
 // TransactionRequest names a transaction by its number, which the caller chooses and nobody else may use: all requests of the command on a volume
 // belong to one session, as a volume has room for 16 of those in its whole life. The same request again has the same outcome. From and To are only there for a rename or a link: paths from the root of the volume. Replace is only there for a rename.
+// Generation is the recovery generation that the number is of. It has to be there once the volume went back to a snapshot set, and then the numbers
+// begin again at 1: without it a command from before would be done a second time.
 type TransactionRequest struct {
 	Version   int    `json:"version"`
 	Operation string `json:"operation"`
@@ -57,6 +59,8 @@ type TransactionRequest struct {
 	From      string `json:"from,omitempty"`
 	To        string `json:"to,omitempty"`
 	Replace   bool   `json:"replace,omitempty"`
+
+	Generation string `json:"generation,omitempty"`
 }
 
 // The states of a Transaction. TransactionRefused did nothing. With Claimed it never will under this number; without, the number is as good as
@@ -71,6 +75,10 @@ const (
 	TransactionRetired = "retired"
 )
 
+// TransactionRolledBack is the reason of an unknown one that is not of the present recovery generation, which Transaction.Generation names: the volume
+// went back to a snapshot set since, or may have. Nothing was asked or done.
+const TransactionRolledBack = "rolled_back"
+
 // Transaction is the outcome under a number. Reason is there for refused, aborted and unknown. Claimed: the number is used for good, by this
 // request or, with the reason number_taken, by another one.
 // Object is the file or directory that a committed one moved or linked.
@@ -81,6 +89,7 @@ type Transaction struct {
 	Claimed        bool   `json:"claimed"`
 	Object         string `json:"object,omitempty"`
 	RetiredThrough uint64 `json:"retired_through,omitempty"`
+	Generation     string `json:"generation,omitempty"` // only with TransactionRolledBack
 }
 
 // TransactionAudit is what an audit event of the operation adds. State is only there behind the hook.
@@ -99,6 +108,8 @@ func (a Transaction) answers(r TransactionRequest) error {
 	switch {
 	case a.Number != r.Number:
 		return errors.New("the answer is about another transaction")
+	case (a.Generation != "") != (a.State == TransactionUnknown && a.Reason == TransactionRolledBack):
+		return errors.New("a recovery generation without that reason, or the reason without one")
 	case checkEnum("state", a.State, []string{TransactionCommitted, TransactionRefused, TransactionAborted, TransactionPending, TransactionUnknown, TransactionRetired}) != nil:
 		return fmt.Errorf("the state %q is not known here", a.State)
 	case r.Do == TransactRetire && a.State == TransactionRetired && a.RetiredThrough < r.Number:
@@ -125,6 +136,12 @@ func decodeTransaction(raw []byte) (TransactionRequest, error) {
 	case TransactStatus, TransactCancel, TransactRetire:
 	default:
 		return r, fmt.Errorf("admin: a transaction cannot do %q", r.Do)
+	}
+	if r.Generation != "" {
+		wants = strings.Replace(wants, "number", "generation number", 1)
+		if err := checkUUID(r.Generation); err != nil {
+			return r, err
+		}
 	}
 	if strings.Join(keys, " ") != wants || r.Version != protocolVersion || r.Operation != OpTransaction || r.Replace && r.Do != TransactRename {
 		return r, fmt.Errorf("admin: transaction to %s needs exactly %s", r.Do, strings.ReplaceAll(wants, " ", ", "))

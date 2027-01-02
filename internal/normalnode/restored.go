@@ -91,6 +91,9 @@ func (n *Node) beginsRestored(ctx context.Context, a record.NormalAuthority) err
 		return fmt.Errorf("normalnode: the first frames under a rollback: %w", err)
 	}
 	k := &succession{hash: hash, view: base, limits: settingsOf(n.repl.roles.cfg).limits, restored: true}
+	if on, _ := a.Runs(); on { // the two frames are this authority's own, so no look at the disk says any more that it begins here (roleState.begin)
+		k.view, k.rolled, k.runs = nil, base, &inheritedRuns{begun: true, start: &runStart{hash: hash}}
+	}
 	for _, raw := range start.Predecessors {
 		p, err := record.DecodeNormalAuthority(raw)
 		if err != nil {

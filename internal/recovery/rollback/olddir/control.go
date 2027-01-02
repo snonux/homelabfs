@@ -85,6 +85,8 @@ func (r *reader) entry(e fs.DirEntry) error {
 		return r.attempts(name, participant.CheckDir)
 	case base == transition.Directory:
 		return r.attempts(name, transition.CheckDir)
+	case base == normalnode.TransactionsDirectory:
+		return r.transactions(name)
 	case isPlain(base):
 		return r.tree(name, r.note)
 	}

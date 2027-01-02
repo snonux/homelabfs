@@ -107,8 +107,8 @@ func (r *nodeReport) makesWithRuns(ctx context.Context, b bothDisks, q record.Re
 
 // evidenceFor is pairEvidence behind what r's authority itself began from.
 func (r *nodeReport) evidenceFor(ctx context.Context, b bothDisks, next record.NormalAuthority) (none origintxn.Takeover, err error) {
-	if takeover.First(r.authority) {
-		if r.settings.empty == nil {
+	if beginsLineage(r.authority) {
+		if takeover.First(r.authority) && r.settings.empty == nil {
 			return none, endsHere("no-base", errors.New("only the lost sequencer knew the root of its empty volume"))
 		}
 		_, _, baseline, err := r.roles.captured(ctx, r.authority)

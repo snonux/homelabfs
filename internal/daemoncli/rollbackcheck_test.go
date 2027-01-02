@@ -14,6 +14,7 @@ import (
 	"git.buetow.org/homelabfs/internal/checkpoint/closure"
 	"git.buetow.org/homelabfs/internal/checkpoint/closurestore"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/origintxn/keepstore"
 	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/recovery/rollback"
 	"git.buetow.org/homelabfs/internal/snapshot/restore"
@@ -39,6 +40,32 @@ func (s *evidenceSet) toCheck() (string, restore.Input) {
 	}
 	in.Checkpoint, in.CheckpointInputs = nil, closure.Inputs{Authority: s.auth}
 	return target, in
+}
+
+// controls are the received control directories of in.
+func (s *evidenceSet) controls(in restore.Input) map[record.UUID]keepstore.Backend {
+	s.e.t.Helper()
+	out := map[record.UUID]keepstore.Backend{}
+	for _, c := range in.Components {
+		for _, e := range s.e.allow.Entries {
+			if e.Dataset == c.Dataset && e.Role == "control" {
+				out[c.Node] = openRoot(s.e.t, c.Target)
+			}
+		}
+	}
+	return out
+}
+
+// view is what the received set gives a rollback.
+func (s *evidenceSet) view(in restore.Input) *nextview.View {
+	s.e.t.Helper()
+	limits := serveViewLimits
+	limits.Ledger = ledgerLimit
+	v, _, err := rollback.Check(s.e.t.Context(), in, s.controls(in), limits)
+	if err != nil {
+		s.e.t.Fatal(err)
+	}
+	return v
 }
 
 // A set of a volume whose claims mostly left the view becomes the view that a rollback begins with: every name from before the set and none
@@ -67,7 +94,7 @@ func TestARestoredViewHasTheSetAndNothingAfterIt(t *testing.T) {
 	limits.Ledger = ledgerLimit
 	target, in := set.toCheck()
 	before := readTree(t, target)
-	v, out, err := rollback.Check(t.Context(), in, limits)
+	v, out, err := rollback.Check(t.Context(), in, set.controls(in), limits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +189,7 @@ func TestARestoredViewHasTheSetAndNothingAfterIt(t *testing.T) {
 	} {
 		target, in := set.toCheck()
 		damage(&in, set.journalOfA(target))
-		if v, _, err := rollback.Check(t.Context(), in, limits); err == nil || v != nil {
+		if v, _, err := rollback.Check(t.Context(), in, nil, limits); err == nil || v != nil {
 			t.Errorf("%s: %v", name, err)
 		} else {
 			t.Logf("%s: %v", name, err)
@@ -171,7 +198,7 @@ func TestARestoredViewHasTheSetAndNothingAfterIt(t *testing.T) {
 	_, in = set.toCheck()
 	small := limits
 	small.Ledger = 1
-	if _, _, err := rollback.Check(t.Context(), in, small); err == nil {
+	if _, _, err := rollback.Check(t.Context(), in, nil, small); err == nil {
 		t.Error("a ledger for one ID took them all")
 	}
 }

@@ -54,7 +54,12 @@ func newRolling(t *testing.T) *rolling {
 // newRollingBehind does more with the volume before all daemons go down.
 func newRollingBehind(t *testing.T, more func(l *snapshotLab)) *rolling {
 	t.Helper()
-	l := newSnapshotLab(t)
+	return rollingOf(newSnapshotLab(t), more)
+}
+
+// rollingOf is newRollingBehind for the volume of l.
+func rollingOf(l *snapshotLab, more func(l *snapshotLab)) *rolling {
+	l.t.Helper()
 	l.makes(7, 1, 2)
 	kept := maps.Clone(l.want)
 	set := l.s.set(0xc1)
@@ -63,14 +68,8 @@ func newRollingBehind(t *testing.T, more func(l *snapshotLab)) *rolling {
 	l.makes(5, 1, 2)
 	more(l)
 	l.stop()
-	limits := serveViewLimits
-	limits.Ledger = ledgerLimit
-	v, _, err := rollback.Check(t.Context(), in, limits)
-	if err != nil {
-		t.Fatal(err)
-	}
-	l.limit = 30 * time.Second
-	x := &rolling{snapshotLab: l, view: v, before: l.auth, received: in, target: target}
+	l.limit = max(l.limit, 30*time.Second)
+	x := &rolling{snapshotLab: l, view: set.view(in), before: l.auth, received: in, target: target}
 	x.want = kept
 	return x
 }

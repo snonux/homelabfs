@@ -48,7 +48,7 @@ func (o *CatchUpOptions) belowStarts(runs *runsConfig) error {
 	case o.BelowStarts < 0 || o.Retention != nil || runs == nil || runs.starts == nil:
 		return errors.New("normalnode: a trim below the agreed starts needs transactions and no other way to trim")
 	}
-	o.Retention = &CatchUpRetention{Leases: &startLeaser{starts: runs.starts.store, survey: nothingElse, holds: noHolds{}}, Interval: o.BelowStarts}
+	o.Retention = &CatchUpRetention{Leases: &startLeaser{starts: runs.starts.store, survey: nothingElse, holds: noHolds{}}, Interval: o.BelowStarts, Records: o.Snapshots}
 	return nil
 }
 
@@ -60,7 +60,7 @@ func (o *CatchUpOptions) belowStarts(runs *runsConfig) error {
 //     A node that left with the one before holds nothing: the next authority has journals of its own.
 //   - Catch-up, transfer: what a node of the authority lacks is held by its own receiver checkpoint. One that comes back takes a
 //     start and no older frame. What A passes on of a node that is gone (run_gone.go) lies above the agreed start.
-//   - Snapshot, backup, point in time: there are none without checkpoints.
+//   - Snapshot, backup: what a set is restored from is in its own snapshots (run_snapshot.go). Point in time: there is none without checkpoints.
 func nothingElse(context.Context, record.UUID) ([]retention.Pin, []retention.Category, error) {
 	return nil, []retention.Category{retention.CategoryReplica, retention.CategoryMembership, retention.CategoryCatchUp, retention.CategoryTransfer,
 		retention.CategorySnapshot, retention.CategoryBackup, retention.CategoryPITR}, nil

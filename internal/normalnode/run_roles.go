@@ -373,8 +373,8 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 	if s.cfg.room == nil {
 		return fmt.Errorf("normalnode: runs without the room of A's disk, which the client path with its free space has: %w", fsapi.Unsupported)
 	}
-	if s.order.repl.snapshot != nil {
-		return fmt.Errorf("normalnode: runs beside the snapshot barrier, which does not wait for a transaction: %w", fsapi.Unsupported)
+	if s.order.repl.snapshot != nil && s.cfg.runs.starts == nil {
+		return fmt.Errorf("normalnode: runs beside the snapshot barrier without the starts that a set is cut at: %w", fsapi.Unsupported)
 	}
 	begins, err := s.beginning(a)
 	if err != nil {
@@ -404,7 +404,7 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 		}
 		gate.disk, r.gate = s.cfg.room, gate // the room that everything else that writes asks too
 		gate.c.CleanLimit, gate.c.Later, gate.c.PhaseBytes = s.cfg.runs.cleanLimit, r.later, cmp.Or(s.cfg.runs.phases, phaseMemory)
-		gate.c.StopAt = r.stopAt
+		gate.c.StopAt, gate.c.Snapshot = r.stopAt, s.order.repl.snapshotStop
 		if r.order, err = memory.NewOneOrder(s.local, a, m.Baseline, machine.Last); err != nil {
 			return err
 		}
