@@ -42,7 +42,7 @@ const (
 // labWaits are the wait reasons of a volume that is not served here.
 var labWaits = map[labState]string{labStarts: "the lab export has not started", labAway: "node C is gone", labEnded: "the lab run is over", labAlone: "there is no leading node", labNobody: "neither of the other nodes takes calls",
 	labAgain: labAgainReason, labAAgain: labAgainReason, labBAgain: "this node is B and started again: A and C go on without it. If they do not serve, nothing is served until a takeover-start", labBehind: "this node started again behind a takeover, and serves only behind the next one",
-	labDAgain: "this node is D and started again: the others go on without it, and nothing is served here until a takeover-start", labDBehind: "this node is D and started behind a takeover: it serves once it has the base and its session, if this is its first start there",
+	labDAgain: "this node is D and started again: nothing is served here until it has the files of takeover-base of a takeover that came meanwhile, or until a takeover-start", labDBehind: "this node is D and started behind a takeover: it serves once it has the base and its session, if this is its first start there",
 	labDLater: "another start of this node, D, had the right to serve behind this takeover: this one serves only behind the next one"}
 
 const labAgainReason = "this node started again: nothing is served here until a takeover-start"

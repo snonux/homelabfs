@@ -97,7 +97,7 @@ func frontEndStays(c Config) bool { return hasLabNFSKey(c) && !c.AllOriginNFSLab
 
 // labNoAuthority refuses a node that ran before and has no authority. Its export would stay closed for good: only a takeover opens it, and
 // that needs a volume in which something was written.
-const labNoAuthority = "all_origin_nfs_lab: this node ran before and has no authority (%s), so it stays out: before the volume is made the lab export takes only the first start of three empty nodes, " +
+const labNoAuthority = "all_origin_nfs_lab: this node ran before and has no authority (%s), so it stays out: before the volume is made the lab export takes only the first start of empty nodes, " +
 	"and no takeover can help. Its data is kept. If this node had an authority before, put that file back. If the volume was never made, a new run needs a new control_dir on every node"
 
 // labWaitsFor is what the export of a node waits for that ran before, with all_origin_nfs_lab_takeover.
@@ -154,7 +154,8 @@ func (l *labNFS) saysWhy(log *slog.Logger) {
 		log.Warn("lab NFS: this node started again behind a takeover. It keeps copies, and its export stays closed until the next takeover names this start. " +
 			"If no node serves the volume now, give takeover-start (docs/spec/Takeover part 21). Clients with a hard mount here hang until then")
 	case labDAgain:
-		log.Warn("lab NFS: this node, D, which keeps no copy, started again. The others go on without it, unless it went down within a write of its own. Clients with a hard mount here hang until a takeover. " + labStopFirst +
+		log.Warn("lab NFS: this node, D, which keeps no copy, started again. The others go on without it, unless it went down within a write of its own. Clients with a hard mount here hang until then. " +
+			"If another node took over meanwhile, which stops this guest too, bring the files of takeover-base from it, and the export opens by itself. If none did, only a takeover opens it. " + labStopFirst +
 			"Then give takeover-start at node C, or at A with --owner-stays. Each of them gives up one of the other nodes too, and stops its guest (docs/design/Fourth-node.md)")
 	case labDBehind:
 		log.Info("lab NFS: this node, D, which keeps no copy, started behind a takeover. Its export opens by itself if this is its first start there, once it has the files of takeover-base and its sessions")

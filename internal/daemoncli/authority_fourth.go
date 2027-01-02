@@ -21,6 +21,9 @@ func checkFourthKeys(c Config) error {
 			return errors.New("a volume of four nodes cannot have " + k.name + " yet (docs/design/Fourth-node.md)")
 		}
 	}
+	if c.AllOriginSnapshotHolder != "" {
+		return errors.New("a volume of four nodes cannot have all_origin_snapshot_holder yet: a set of it would end CAPTURED and could not be restored (docs/design/Fourth-node.md)")
+	}
 	if hasLabNFSKey(c) && (!c.AllOriginNFSLab || !c.AllOriginNFSLabMount || !c.AllOriginNFSLabTakeover) {
 		return errors.New("a volume of four nodes cannot have all_origin_nfs_lab or all_origin_nfs_lab_mount without all_origin_nfs_lab_takeover (docs/design/Fourth-node.md)")
 	}

@@ -79,7 +79,7 @@ A takeover with four admitted nodes, off without the [keys of a whole takeover](
 
 **Shown** with four real daemons, a real etcd and the real state machine of the broker (`takeoverfourth_linux_test.go`): A lost under a D that lives and writes; A and D lost together; B and D lost together while A stays, with writes of D that only B had confirmed; two takeovers in a row; a cold start with and without D; a D that stays away over two takeovers, and comes back on an empty disk; a D that started again before, or in the middle of the attempt, in the same guest and in a new one; links of D cut at random under writes, and then A, or B and D, lost at once (`review_fourth3b_linux_test.go`); the formation by the operator's commands. Each write that a client was told of is there. **Not shown:** VMs, a real broker with four guests, more than some 100 writes behind a takeover, all the keys that are allowed beside each other.
 
-*Refused with four nodes, by name:* transactions, the return by the ordered port, `disk-fill`, a volume that begins with a snapshot set (`all_origin_restored`), and `all_origin_replica_resync`.
+*Refused with four nodes, by name:* transactions, the return by the ordered port, `disk-fill`, snapshot sets (`all_origin_snapshot_holder`, [why](#slice-4)), a volume that begins with one (`all_origin_restored`), and `all_origin_replica_resync`.
 
 ## Slice 3c
 
@@ -105,11 +105,14 @@ D has an export of the [lab mount](Lab-mount.md), like C. Guests mount there, re
 - **D serves its own clients and nobody else's.** A hands the calls of its clients to C, or with the partner key to C or B, never to D (`labC`, `passesOn`). D could take them under the same rules; it would bring nothing while C or B is there, and without both D takes no write either.
 - D opens its export after C: the first change of the volume, the mode of its root, is C's.
 - **A sync of D** is what a sync of C is, a frame on D's disk and in A's memory. It needs no second disk: each change that it covers had one before it was acknowledged ([slice 3a](#slice-3a)). A has room for the open syncs of one node more.
-- **D is cut off in the middle of its own write or sync:** the writes of all wait, as with C. A daemon that is *stopped* ends it first.
+- **D is cut off in the middle of its own write or sync:** the writes of all wait, as with C. A daemon that is *stopped* ends it first, **but not while D has neither B nor C:** then its choice waits for a second disk. So heal the link first, or give a takeover.
+- **Without B and C** D reads and takes no change. Its `status` says `SERVING` all the same.
 - **Over a takeover.** D's guest is always stopped, so a mount at D is not served until D is back with the files of `takeover-base`. A hard mount waits so long, and goes on with the same handles. A call that was under way is repeated by the kernel at the new start, which knows nothing of it: one that was done can be told `EXIST` or `NOENT`, as after a restart of any NFS server.
-- **Another start of D under the same authority** opens no export, and D says so, in its log and in `status` (`BLOCKED`, with the reason). Under a first authority it says that only a takeover opens it again. Under a successor its *first* start opens it by itself, and a later one says that the right is used up ([slice 3c](#slice-3c)). Each of these takeovers gives up one of the other nodes too and stops its guest: so plan it, nobody else waits for D.
+- **Another start of D under the same authority** opens no export, and D says so, in its log and in `status` (`BLOCKED`, with the reason). Under a first authority it asks for the files of `takeover-base` of a takeover that came meanwhile, or for one. Under a successor its *first* start opens it by itself, and a later one says that the right is used up ([slice 3c](#slice-3c)). Each of these takeovers gives up one of the other nodes too and stops its guest: so plan it, nobody else waits for D.
 
-**Shown** with four real daemons and an NFS client of the tests (`labfourth_linux_test.go`): clients at all four nodes write beside each other, without C, and without C and D; the mount at D over two takeovers, with a later start of D between them; A and D cut off within writes and lost at once, with each change that D's client was told of; a D that starts again under the first authority. **Not shown:** a kernel client, VMs, `all_origin_snapshot_holder` with a cut while D writes.
+**Shown** with four real daemons and an NFS client of the tests (`labfourth_linux_test.go`): clients at all four nodes write beside each other, without C, and without C and D; the mount at D over two takeovers, with a later start of D between them; A and D cut off within writes and lost at once, with each change that D's client was told of; a D that starts again under the first authority. The independent review adds (`review_fourth4_linux_test.go`): syncs of D that only D and A had before A, B, or one of them and D are lost; links of D cut at random under writes at three mounts; D with B or C alone; a stale launch of D that sends a sync; the formation by the operator's commands. **Not shown:** a kernel client, VMs.
+
+**No snapshot sets yet.** The review found that a set of four nodes ends `CAPTURED` and does not restore: the journal of D is no part of it, and the restore looks for D's stream in own journals only, not in the copies at B and C. So `all_origin_snapshot_holder` is refused with four nodes since then. The cure is a restore that reads the copies.
 
 ## How a node is taken in
 
@@ -137,6 +140,7 @@ Two ways were compared for slice 5.
 
 ## Open
 
+- A restore of a snapshot set that takes D's journal from the copies ([slice 4](#slice-4)).
 - Whether D's journal on its own disk may be trimmed by the rule of the three copies. It looks so by the code (`retention.Trim` takes the replicas), and is not shown.
 - A new, empty disk for A, B or C of such a volume (`takeover-base --new-disk`) is not tried. For D it is shown. For a C that is the third node already there is no command at all: `disk-fill` refuses four nodes, `--owner-stays` gives up B only, and a takeover that loses A needs C's disk.
 - What is left that holds three: [the list](../spec/Takeover/17-moving-a-replica.md#where-the-code-knows-three-nodes-only).
