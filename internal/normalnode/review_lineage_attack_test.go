@@ -27,7 +27,7 @@ func overTheirs(t *testing.T, seed uint64, edit func(map[string]string)) (w *ret
 	if edit != nil {
 		edit(files)
 	}
-	statedSettings.Store(seed, record.Hash{5})
+	statedSettings.Store(seed, record.SettingsManifest(false)) // the one before says nothing
 	t.Cleanup(func() { statedSettings.Delete(seed) })
 	w = newRetireWorld(t, seed, 1)
 	w.disk.Simulator = diskWith(t, files)
