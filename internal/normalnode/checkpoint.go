@@ -337,8 +337,11 @@ func (n *Node) CheckpointObservation() (CheckpointObservation, bool) {
 // CheckpointCapturer captures for a snapshot barrier of the install
 // generation, whose gate the barrier holds. The gated producer always publishes a
 // new checkpoint, and the one beside clients unless the current one has every slot
-// (setCapture). Without a producer it is nil.
+// (setCapture). With transactions it is a start at the last slot (run_snapshot.go). Without a producer it is nil.
 func (n *Node) CheckpointCapturer(generation uint64) barrier.Capturer {
+	if n.repl.snapshot != nil && n.repl.roles != nil && n.repl.roles.cfg.runs != nil && n.repl.roles.cfg.runs.starts != nil {
+		return runCapturer{n, generation}
+	}
 	if n.checkpoints == nil || n.repl.snapshot == nil {
 		return nil
 	}
@@ -614,7 +617,8 @@ func (e *checkpointEvidence) streams() []CheckpointStream {
 // complete requires a stream of every admitted node, and every stream of the
 // current checkpoint again: one that went missing is not one that ended. A node that a
 // takeover gave up may never come back, and has no change under the successor if it does. So nobody waits
-// for its stream; one that is there counts. Without its producer p an inventory knows of no takeover.
+// for its stream; one that is there counts. The fourth node can have changes (claimLocked). Without its
+// stream the capture then fails at the first slot of it, for want of its frames. Without its producer p an inventory knows of no takeover.
 func (e *checkpointEvidence) complete() error {
 	nodes := map[record.UUID]bool{}
 	for _, s := range e.streams() {

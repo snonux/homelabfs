@@ -113,6 +113,7 @@ func TestTransactionStrictRequest(t *testing.T) {
 	for name, change := range map[string]func(map[string]any){
 		"another version": set("version", 2), "no number": func(m map[string]any) { delete(m, "number") }, "number 0": set("number", 0), "no volume": set("volume", ""),
 		"another word": set("do", "remove"), "one path": func(m map[string]any) { delete(m, "to") }, "more": set("session", inspectVolume), "a false replace": set("replace", false),
+		"no generation": set("generation", ""), "a generation that is none": set("generation", "second"),
 		"a link that replaces": func(m map[string]any) { m["do"], m["replace"] = "link", true }, "a status with paths": set("do", "status"),
 		"a relative path": set("from", "a"), "the root": set("to", "/"), "up": set("to", "/a/../b"), "here": set("to", "/./b"), "two slashes": set("to", "/a//b"), "a slash at the end": set("to", "/a/"),
 		"a zero byte": set("to", "/a\x00"), "a long name": set("to", "/"+strings.Repeat("n", 256)), "a long path": set("to", strings.Repeat("/nnnnnnn", 129)),
@@ -132,6 +133,9 @@ func TestTransactionStrictRequest(t *testing.T) {
 		t.Fatalf("%d calls", calls.Load())
 	}
 	if got := raws(t, c, line(set("replace", true))); !strings.Contains(got, `"committed"`) {
+		t.Error(got)
+	}
+	if got := raws(t, c, line(set("generation", inspectVolume))); !strings.Contains(got, `"committed"`) {
 		t.Error(got)
 	}
 	longest := strings.Repeat("/"+strings.Repeat("\x01", 127), 8) // each byte takes six in JSON

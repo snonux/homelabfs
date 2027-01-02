@@ -50,7 +50,7 @@ func (c *CatchUp) startTrims(ctx context.Context, a record.NormalAuthority, r *c
 	c.looked(nil)
 	r.trims = &retentionGC{o: RetentionOptions{Stream: r.own.Stream(), Journal: c.roles.Journal, Backend: c.journals.backend, Intents: c.journals.backend, IntentDir: reclaimDirectory,
 		Leases: o.Leases, Exclusive: r.own.Exclusive, WindowFrames: o.WindowFrames, ReleaseTimeout: o.ReleaseTimeout, Records: o.Records},
-		self: c.self, repl: c.repl, sender: r.delivery.sender, src: r.own.OriginSource, generation: r.generation, checkpoints: c.transport.table.checkpoint, within: c.transport.table.within, found: c.transport.table.found, releases: r.release, room: c.releaseRoom(r)}
+		self: c.self, repl: c.repl, sender: r.delivery.sender, src: r.own.OriginSource, generation: r.generation, checkpoints: c.transport.table.checkpoint, within: c.transport.table.within, found: c.transport.table.found, releases: r.release, room: c.releaseRoom(r), wrote: c.journals.frames.wrote}
 	return nil
 }
 
@@ -310,11 +310,14 @@ func (t *gcTrim) runCopy(ctx context.Context, in delivery.Input, p *gcPass) erro
 	if err != nil || d.through == 0 {
 		return err
 	}
+	scan := t.scan(ctx)
 	return t.g.o.Exclusive(ctx, func() error {
 		t.g.clean = nil
 		err := rcv.TrimCopy(ctx, t.stream(), func(src *segment.OriginSource, copies segment.Backend) (bool, error) {
 			var err error
-			p.trim, err = retention.Trim(ctx, t.config(src, copies, d, in.Replicas))
+			cfg := t.config(src, copies, d, in.Replicas)
+			cfg.Scan = scan
+			p.trim, err = retention.Trim(ctx, cfg)
 			return p.trim.Changed, err
 		})
 		if _, failed := rcv.CopyEvidence(t.stream()); p.trim.Changed && failed != nil {

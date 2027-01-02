@@ -2,13 +2,15 @@ package normalnode
 
 // A node that starts behind a takeover (task ad5, T14 and T15; docs/spec/Takeover/21-a-node-that-comes-back.md): that of the lost A, or
 // one of the pair whose named launch is over. It is admitted by the successor, which does not name its launch. It keeps copies, and has no
-// right that the disk with its old data could be asked about: no client, no request.
+// right that the disk with its old data could be asked about: no client, no request. Only a node without a copy can have one
+// (successor_fourth.go).
 
 import (
 	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -16,7 +18,7 @@ import (
 	"git.buetow.org/homelabfs/internal/journal/segment"
 	"git.buetow.org/homelabfs/internal/recovery/participant"
 	"git.buetow.org/homelabfs/internal/recovery/promise"
-	"git.buetow.org/homelabfs/internal/recovery/takeover"
+	"git.buetow.org/homelabfs/internal/recovery/survey"
 )
 
 // ErrKeepsCopies: this launch came behind a takeover, and only keeps copies under this authority.
@@ -78,6 +80,15 @@ func (n *Node) FollowSuccessor(ctx context.Context, etcd ActivationReader) (bool
 
 func (n *Node) follows(ctx context.Context, etcd ActivationReader, c AuthorityChoice) error {
 	t, a := n.takeover, c.Authority
+	n.takesKeepers(a)
+	if n.keepsNone(a) { // before the join: a start that waits for it has not been the one that may serve
+		if err := n.takesBase(ctx, a, c.Hash); err != nil {
+			return err
+		}
+		if k := n.repl.roles.succeeds(c.Hash); k == nil || k.view == nil {
+			return errNoBaseYet
+		}
+	}
 	unjoined := n.join(ctx, a, c.Hash)     // as before any install: the next takeover may have to stop this very launch
 	unbased := n.takesBase(ctx, a, c.Hash) // also if something holds this node, as it can take part in a takeover
 	if on, _ := a.Runs(); on {
@@ -100,6 +111,10 @@ func (n *Node) follows(ctx context.Context, etcd ActivationReader, c AuthorityCh
 			return fmt.Errorf("%w: volume %v: state %d", ErrPromiseStartup, v.Volume, st)
 		}
 	}
+	serves, err := n.servesWithoutCopy(ctx, a, c.Hash)
+	if err != nil {
+		return err
+	}
 	// Before the promise is asked, as that can be one of a takeover in which the disk was lost: then this node is never installed here.
 	if t.opens(a, c.Hash, n.repl.local.Node) {
 		if err := n.opensOwn(ctx, a); err != nil {
@@ -112,14 +127,23 @@ func (n *Node) follows(ctx context.Context, etcd ActivationReader, c AuthorityCh
 	if err := n.promises.Shut(a); err != nil {
 		return err
 	}
-	return n.repl.installOwn(ctx, a)
+	if !serves {
+		return n.repl.installOwn(ctx, a)
+	}
+	n.repl.copies.Store(nil)
+	n.repl.selfChecked(c.Hash) // A hears of it, and takes requests of this launch and of no other one (claimLocked)
+	if err := n.repl.installOwn(ctx, a); err != nil {
+		n.repl.copies.Store(&c.Hash)
+		return err
+	}
+	return n.servesInstalled(a, c.Hash)
 }
 
 // opens says whether this start has to give this node a frame of its own under a by itself. disk-fill brings all that the others have of it, and that
 // can be nothing: of the partner of an authority that never served, whose launch wrote one before the commit, and of the third node if the disk was lost
 // in a takeover before anybody had a copy. No round of the catch-up begins for either of the two (else Config.Opens does it).
 func (t *takeoverStart) opens(a record.NormalAuthority, hash record.Hash, self record.UUID) bool {
-	return t.opened != hash && (t.neverServed(a) || onlyCopiesUnder(a, self) && len(t.filled[hex.EncodeToString(hash[:])]) > 0)
+	return !slices.Contains(survey.NoCopy(a), self) && t.opened != hash && (t.neverServed(a) || onlyCopiesUnder(a, self) && len(t.filled[hex.EncodeToString(hash[:])]) > 0)
 }
 
 // opensOwn writes that frame, if no launch on this disk has one: the next takeover wants to name one (C2), and the promise too. The join record of this
@@ -133,22 +157,27 @@ func (n *Node) opensOwn(ctx context.Context, a record.NormalAuthority) error {
 	if !ok {
 		return errors.New("the journals of this node are not shared with its catch-up")
 	}
-	had, err := EarlierStreams(ctx, n.journal, a, self.Node, roles.Journal)
-	if err != nil {
+	if had, err := n.hasOwnFrame(ctx, a, shared.Shared().limits); err != nil || had {
 		return err
-	}
-	for _, s := range had {
-		switch src, _, err := (&segment.OriginLooks{}).Look(ctx, n.journal, s, shared.Shared().limits); {
-		case err != nil:
-			return err
-		case src != nil && src.Next() > 1:
-			return nil
-		}
 	}
 	if c := n.catchUp.Load(); c != nil {
 		defer c.begins()() // no look at this disk goes on beside it
 	}
 	return shared.Shared().begin(ctx, originStream(a, self.Node, roles.Journal), self)
+}
+
+// hasOwnFrame says whether any launch of this node left a frame in a journal of its own under a.
+func (n *Node) hasOwnFrame(ctx context.Context, a record.NormalAuthority, limits segment.OriginLimits) (bool, error) {
+	had, err := EarlierStreams(ctx, n.journal, a, n.repl.local.Node, n.repl.roles.cfg.Journal)
+	if err != nil {
+		return false, err
+	}
+	for _, s := range had {
+		if src, _, err := (&segment.OriginLooks{}).Look(ctx, n.journal, s, limits); err != nil || src != nil && src.Next() > 1 {
+			return err == nil, err
+		}
+	}
+	return false, nil
 }
 
 // takesBase takes what the authority hash began with, if its file is there and this node does not have it yet. Without it the node
@@ -166,7 +195,7 @@ func (n *Node) takesBase(ctx context.Context, a record.NormalAuthority, hash rec
 	}
 	base, err := n.takeover.successors.base(hash)
 	if err == nil && base != nil {
-		roles.inherited.Store(&succession{hash: hash, view: base, limits: settingsOf(roles.cfg).limits})
+		roles.inherited.Store(&succession{hash: hash, view: base, limits: settingsOf(roles.cfg).limits, gone: keepersBeside(a, n.repl.local.Node)})
 	}
 	return err
 }
@@ -181,7 +210,7 @@ func (n *Node) TakeLateBase() error {
 	defer n.installMu.Unlock()
 	hash, ok := n.repl.installedHash()
 	a, installed, _, still := n.repl.installedAt()
-	if on, _ := a.Runs(); ok && still && installed == hash && on && !takeover.First(a) && n.repl.roles != nil {
+	if on, _ := a.Runs(); ok && still && installed == hash && on && !beginsLineage(a) && n.repl.roles != nil {
 		return n.takeover.late.takes(hash, time.Now(), func() error { return n.takesRuns(context.Background(), hash) })
 	}
 	if !ok || !n.repl.onlyCopies(hash) {

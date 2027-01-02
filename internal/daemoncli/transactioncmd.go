@@ -31,6 +31,10 @@ came, run the same command again; never take a new number for it. A number that 
 another request is refused as number_taken, and one that is more than 1024 above the numbers
 that were given up (see retire) as number_too_far: so no date or random number.
 
+Once the volume went back to a snapshot, its numbers begin again at 1, and each command needs
+--generation UUID: the answer rolled_back names it. Look at the files first: what a number from
+before did is there if it was before the snapshot, and is gone if it came later.
+
 A refused rename that was not claimed did nothing, and the same command may go later. One that
 was claimed keeps its answer.
 
@@ -58,6 +62,7 @@ func runTransaction(ctx context.Context, args []string, output, stderr io.Writer
 	config := f.String("config", "", "private version 1 JSON configuration file of A")
 	volume := f.String("volume", "", "UUID of the volume")
 	number := f.Uint64("number", 0, "number of the transaction, from 1 on")
+	generation := f.String("generation", "", "recovery generation that the number is of, once the volume went back to a snapshot")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -68,7 +73,7 @@ func runTransaction(ctx context.Context, args []string, output, stderr io.Writer
 	if err != nil {
 		return err
 	}
-	r.Volume, r.Number = *volume, *number
+	r.Volume, r.Number, r.Generation = *volume, *number, *generation
 	c, err := withSockets(loadStatusConfig(ctx, *config))
 	if err != nil {
 		return err
@@ -130,6 +135,9 @@ func checkTransactionTarget(c Config, volume string) error {
 
 // notDone is the error for a script: what was asked for did not come about, or nobody knows yet.
 func notDone(r admin.TransactionRequest, got admin.Transaction) error {
+	if got.Reason == admin.TransactionRolledBack {
+		return fmt.Errorf("transaction %d: nothing was asked: the volume went back to a snapshot, and the number is not of its present generation. What became of it before that is not known here, so look at the files. For a transaction of now use --generation %s, with numbers from 1 on", r.Number, got.Generation)
+	}
 	wants := admin.TransactionCommitted
 	switch r.Do {
 	case admin.TransactStatus, admin.TransactCancel: // each answer is one

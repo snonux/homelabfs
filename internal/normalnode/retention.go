@@ -183,6 +183,8 @@ type retentionGC struct {
 	found func(replica record.Launch, stream record.OriginStream, c olderCheckpoint)
 	// room runs write, which appends a release to o.Stream, if the disk has room for it. nil: always.
 	room func(target gcTarget, write func() error) error
+	// wrote gets each new release in o.Stream (own_frames.go), or is nil.
+	wrote func(ref record.NormalRef, frame []byte)
 }
 
 // errTrimAndRetirement refuses both ways to a trim (startRetention, newCatchUp) beside
@@ -473,10 +475,12 @@ func (t *gcTrim) run(ctx context.Context, in delivery.Input, src *segment.Origin
 		return false, err
 	}
 	var reopened bool
+	cfg := t.config(src, t.g.o.Backend, d, in.Replicas)
+	cfg.Scan = t.scan(ctx)
 	err = t.g.o.Exclusive(ctx, func() error {
 		var err error
 		t.g.clean = nil
-		p.trim, err = retention.Trim(ctx, t.config(src, t.g.o.Backend, d, in.Replicas))
+		p.trim, err = retention.Trim(ctx, cfg)
 		if !p.trim.Changed {
 			return err
 		}
@@ -672,13 +676,23 @@ func blockers(rep retention.Report, grant retention.StreamGrant, stream record.O
 	return out
 }
 
+// scan reads the loop's own stream before the pass takes its lock: every write of this node waits for that lock, and with 50 MB in the
+// journal the read took 4.5 s on a loaded machine. If it fails, the trim reads the stream itself and says what is wrong.
+func (t *gcTrim) scan(ctx context.Context) *retention.ReleaseScan {
+	s, err := retention.ScanReleases(ctx, t.g.src, t.stream())
+	if err != nil {
+		return nil
+	}
+	return s
+}
+
 func (t *gcTrim) config(src *segment.OriginSource, backend segment.Backend, d gcDecision, replicas []record.Launch) retention.TrimConfig {
 	o := t.g.o
 	var room func(func() error) error
 	if t.g.room != nil {
 		room = func(write func() error) error { return t.g.room(t.target, write) }
 	}
-	return retention.TrimConfig{WriteRelease: room, Self: t.g.self, Own: t.g.src, OwnStream: o.Stream, Target: src, TargetStream: t.stream(), Backend: backend,
+	return retention.TrimConfig{WriteRelease: room, Wrote: t.g.wrote, Self: t.g.self, Own: t.g.src, OwnStream: o.Stream, Target: src, TargetStream: t.stream(), Backend: backend,
 		Intents: o.Intents, IntentDir: o.IntentDir, Through: d.through, OtherRelease: t.g.releases,
 		Leases: passLease{retention.Grant{Lease: t.ev.Lease, Authority: t.hash, Checkpoint: t.ev.Checkpoint, Streams: []retention.StreamGrant{d.grant}}},
 		Discharge: retention.DischargeFunc(func(_ context.Context, release record.NormalRef) ([]record.Launch, error) {

@@ -165,7 +165,7 @@ Where the text above was silent, *decided under the owner's delegation, the safe
   at least `n + 1` statements.
 - **Sizes of the plan.** The record of the loss takes 4096 entries of a kind, and the plan and the evidence report 4 MiB each. Both name only journals of which something is left out, and one of each directory at least. A node begins a journal at each start, so
   about 1300 starts since the set are the limit, all three nodes together. `rollback-plan` makes the record of `L6` once with placeholders, and refuses here what `L6` could not write behind `L2`.
-- **Emergency:** the policy's mode decides, and the plan's emergency revision is 0. **Transactions:** the plan sees them in the last frames, and the check of the checkpoint refuses all others.
+- **Emergency:** the policy's mode decides, and the plan's emergency revision is 0. **Transactions:** the plan takes their frames if the authority of the set has them, and then the check takes a start in place of the checkpoint ([Transactions, part 24](../spec/Transactions/24-a-set-with-transactions.md)).
 - **The proofs in the plan:** the attestation of a former launch is the digest of its statement, and at `L4` that of the shut answer. The holder of an old directory is the first launch that ran there, and its manifest the digest of all its files.
 - **The log** of `rollback-run` is one file for each entry, and each has the hash of the one before. Another plan, approval, view or answer in its directory is refused. Orders for all nodes of a step are written at once. Each call behind `L2` asks
   etcd for the hold first, and says "begin again" if it is gone or superseded. Once etcd has the commit, a call only says so.
@@ -293,7 +293,7 @@ served, and the way on is a takeover. An old directory that is lost behind the c
 
 ## What is refused
 
-A set that is not `CAPTURED` and released. A volume with transactions, or more than one volume in the closure. A node whose old
+A set that is not `CAPTURED` and released. More than one volume in the closure. A set with transactions for nodes without them, or the other way round. A node whose old
 directory cannot be read whole, or is gone but for the two cases [above](#a-disk-that-is-lost): its launches have no proof, and a rollback without them needs the broker (not in this
 version). Two daemons on one of the old directories. An emergency. A set of another cluster or closure, or one whose epoch is not below that of the **new** authority (M5).
 `all_origin_restored` without `all_origin_etcd_gate`, or with `all_origin_nfs_lab_restart` until its tests exist: C comes back by a takeover.
@@ -327,7 +327,7 @@ Openly, with the slice that builds it (M7):
 
 ## Seen in VMs
 
-`TestLabRollbackThreeVMs` (`tools/cloud/takeover.sh`; 18 min, 2026-12-31, on `eb5a9b05b`, its first run; 19 min on `b52c416ed`, with a set that `snapshot pack`, `key` and `seal` made of the held snapshots). Daemons on ZFS datasets of their own, a real etcd, the stock Linux client, and only the commands above.
+`TestLabRollbackThreeVMs` (`tools/cloud/takeover.sh`; 18 min, 2026-12-31, on `eb5a9b05b`, its first run; 19 min on `b52c416ed`, with a set that `snapshot pack`, `key` and `seal` made of the held snapshots; 17 min on `f0e7f8f41`, 2027-01-01, with the larger bound of ended authorities: commits 2 min 8 s and 2 min 4 s after the first statement). Daemons on ZFS datasets of their own, a real etcd, the stock Linux client, and only the commands above.
 
 - **A wrong set** (step 6 of S01, 2026-12-31): eight kinds are refused by `rollback-check`, each by its reason, with no file, snapshot or hold changed ([list](../todo-notes/cb5.md)).
 - **Back to the set.** Two files were written after the set; the new volume has exactly the files of the set and takes writes at A and at C. From the first statement to the commit: 1 min 49 s.
@@ -336,6 +336,10 @@ Openly, with the slice that builds it (M7):
 - **An older etcd (S02),** a copy of before the rollback, put under the running new volume: all three gates closed, no write was confirmed, and `etcd-accept` was refused at each node (`ETCD_FORGOT_WHAT_THIS_NODE_SAW`).
   A second rollback to the same set, with `--supersede` and `--served`, went through (2 min 34 s), and what the first new volume wrote counted as lost.
 - **A takeover behind it,** with A's power cut and a real broker: `FINISHED` 57 s after the command, and C's mount went on.
+
+`TestLabRollbackTransactionsThreeVMs` is the same with `all_origin_transactions` ([part 24](../spec/Transactions/24-a-set-with-transactions.md)): 13 min on `cc99d6035`, 2027-01-01. The last change
+before the set is a transaction. The new volume has the files of the set and not the move behind it; the first `homelabfs transaction` of before the rollback, given once more, does nothing (`rolled_back`); new ones go,
+also behind a takeover. Commit 2 min 21 s after the first statement, the takeover 1 min 37 s. Its first run, on `c904b28e5`, failed at `rollback-state`: no volume that had decided a transaction could be stated.
 
 Not shown there: a power cut in the middle of a rollback (each step is cut in two in one process only) and a second pool. Two rollbacks to one set, never to two sets.
 

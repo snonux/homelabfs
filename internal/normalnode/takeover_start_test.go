@@ -125,8 +125,8 @@ func (e *attemptsOver) GetAttempt(ctx context.Context, attempt fsapi.UUID) (coor
 	hash, err := record.NormalAuthorityHash(e.auth)
 	counters := cluster.History{Epoch: countersOf(attempt), CoordinatorTerm: countersOf(attempt)}
 	a := coord.Attempt{Attempt: attempt, Controller: coord.Launch{Node: asker.Node, Incarnation: asker.Incarnation}, Trigger: coord.TriggerSequencer, Predecessors: []string{hex.EncodeToString(hash[:])}}
-	if ctx.Value(ownerStays{}) != nil {
-		a.Controller, a.Trigger = coord.Launch(e.auth.Sequencer), coord.TriggerReplace
+	if by, stays := ctx.Value(ownerStays{}).(transition.Trigger); stays {
+		a.Controller, a.Trigger = coord.Launch(e.auth.Sequencer), coord.Trigger(by)
 	}
 	for _, v := range e.auth.Volumes {
 		a.Members = append(a.Members, v.Volume)

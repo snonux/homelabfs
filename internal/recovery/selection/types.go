@@ -16,7 +16,7 @@ const (
 	FrontierManifest                    // an already complete durable closure manifest
 	FrontierSurvey                      // a complete sealed survey of every used sequencer/partner ledger
 	FrontierLostSequencer               // the disk of every admitted node but the sequencer's, which is lost (Input.Lost)
-	FrontierLostPartner                 // the report of the sequencer that lives, and the disk of every admitted node but the owner partner's, which is lost (Input.LostPartner)
+	FrontierLostPartner                 // the report of the sequencer that lives, and the disk of every admitted node but one, the owner partner's or that of a node without a role, which is lost (Input.LostPartner)
 	FrontierNoCopy                      // a node without a copy, whose choices count only on the disk of one that has one (Input.NoCopy). It stands for that node alone, and for no frontier
 )
 
@@ -191,7 +191,8 @@ type Input struct {
 	Disks    []Disk
 	// Lost is set with FrontierLostSequencer only.
 	Lost *LostSequencer
-	// LostPartner is the node of the owner partner, set with FrontierLostPartner only.
+	// LostPartner is the node that is lost beside a sequencer that lives, set with FrontierLostPartner only: that of the owner partner, or one
+	// without a role (docs/spec/Takeover/25-a-third-node-given-up.md). The rule is the same for both, as the sequencer is the memory holder of both.
 	LostPartner *record.UUID
 	// NoCopy are the admitted nodes that keep no copy of the volume (no_copy.go). Their disks can be missing.
 	NoCopy []record.UUID

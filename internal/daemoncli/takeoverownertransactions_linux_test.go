@@ -149,6 +149,7 @@ func TestAMountWithTransactionsGoesOnWhileAnOwnerStays(t *testing.T) {
 	close(stop)
 	client.Wait()
 	moves(5)
+	kept.dialsAgain()
 	kept.has(one.files)
 	kept.has(map[string]string{"moved" + itoa(moved): "of before"})
 	if got := string(kept.rpc.read(t, file, 0, 4096)); got != "of before" {

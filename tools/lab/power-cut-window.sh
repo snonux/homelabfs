@@ -3,7 +3,7 @@
 # of the storage core. docs/lab/Power-cut.md binds; read it first.
 #
 #   power-cut-window.sh plan   --run RUN --bin LINUX --guest-bin FREEBSD [--daemon-bin FREEBSD] [--bound-bin FREEBSD]
-#   power-cut-window.sh facts  --run RUN [the window's options but --apply]    (read-only)
+#   power-cut-window.sh facts  --run RUN [the window's options but --apply] [--no-target REASON] (read-only; --no-target: fence-window.sh)
 #   power-cut-window.sh window --run RUN [--trim] [--undo] [--first N] [--last N] [--only-cuts | --short]
 #                             [--trimmed] [--daemon] [--bound] [--clean OLDRUN]... [--apply]
 #                             (--only-cuts: cuts and left; --short: flush as well; --clean: remove the

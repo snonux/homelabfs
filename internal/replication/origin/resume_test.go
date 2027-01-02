@@ -448,3 +448,15 @@ func TestALostBarrierSendsItsFrame(t *testing.T) {
 		}
 	}
 }
+
+// It goes before every operation in doubt: the DURABLE of one may cover it, and a node that is lost right behind that would leave a gap in M's copy.
+func TestALostBarrierGoesBeforeTheOperations(t *testing.T) {
+	w := resumeWorld(t)
+	w.o.cfg.Peer = keepingPeer{w.peer, true}
+	w.syncedBarrier(uid(0xb1))
+	w.staged(0xae, 2)
+	want := names(record.NormalBarrier{}, record.Cancel{}, record.OriginFragment{}, record.Durable{})
+	if got := names(w.back()...); !slices.Equal(got, want) {
+		t.Fatalf("sent %v, want %v", got, want)
+	}
+}

@@ -20,11 +20,11 @@ Run both first on a machine with KVM, as in [runbook 02, stage 1](02-three-nodes
 ## What it shows
 
 That a person with two short texts (`signer` and `sums_sha256`) and two directories gets every file back, by programs of the bundle alone. It does **not** show how old a set may
-be, that sets are made on time (nothing makes them by itself), or a set of several volumes or with transactions: neither can be packed.
+be, that sets are made on time (nothing makes them by itself), or a set of several volumes, which cannot be packed.
 
 ## What you need
 
-- A volume that was formed with these keys, on all three nodes from the first start on: `all_origin_snapshot_holder`, `all_origin_checkpoints`, `all_origin_admin_policy`, `all_origin_admin_recovery_dir`, and what they need
+- A volume that was formed with these keys, on all three nodes from the first start on: `all_origin_snapshot_holder`, `all_origin_checkpoints` (or `all_origin_transactions` in its place, [the same steps](../../spec/Transactions/24-a-set-with-transactions.md)), `all_origin_admin_policy`, `all_origin_admin_recovery_dir`, and what they need
   ([configuration](../../spec/Configuration.md), [the hold tool](../../spec/Backup-policy/05-hold-tool.md)). The policy names a user for Recovery who is not the daemon's.
 - `control_dir`, its `normal-journal` and `volume_dir` each on a dataset of its own, below `POOL/ROLE/hfs-run-K/`. A user other than root needs `zfs allow -u USER snapshot,hold,userprop DATASET`.
 - The allowlist of these nine datasets, written by you as [canonical JSON](../../spec/Backup-policy/02-restore-plan-and-barrier.md#dataset-allowlist-schema). No command writes it. `zfs get -Hp -o value guid,encryptionroot DATASET` gives two of the fields.
@@ -69,6 +69,7 @@ For a real answer, somebody does it who did not do A, with the two texts and the
 ## C. Back to the set
 
 Only if a run wants the volume itself back: the [commands of the rollback](../../design/Rollback-in-the-daemon.md#the-commands-in-order), with `SET` from the store. It gives up what was written since the set, by design; a person types how much. It works after step 8 of A too.
+With transactions, each later `homelabfs transaction` needs [`--generation`](../../spec/Transactions/21-the-command.md), and its numbers begin again at 1.
 
 ## When it fails, and the way back
 

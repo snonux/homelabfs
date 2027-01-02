@@ -58,6 +58,7 @@ echo "$GUEST_N zfs $*" >> "$T/zfs-calls"
 for last; do :; done
 case $1 in
 list) grep -q "^$last\$" "$T/g$GUEST_N/zfs" 2>/dev/null && echo "$last" ;;
+set) echo "$GUEST_N zfs $*" >> "$T/row-calls" ;;
 create) m=$(printf '%s\n' "$@" | sed -n 's/^mountpoint=//p'); mkdir -p "$m"; echo "$last" >> "$T/g$GUEST_N/zfs" ;;
 get) cat "$T/guest-free" 2>/dev/null || echo 16000000000 ;;
 snapshot) echo "$last" >> "$T/g$GUEST_N/zfs" ;;
@@ -95,6 +96,59 @@ SOCKSTAT = r'''#!/bin/sh
 echo 'USER COMMAND PID FD PROTO LOCAL ADDRESS FOREIGN ADDRESS'
 [ -e "$T/ns-$GUEST_N" ] || exit 0
 awk -v p="$(printf ':%04X' "$3")" '$4 == "0A" && substr($2, 9) == p {print "root", "?", "?", "?", "tcp4", $2}' /proc/self/net/tcp
+'''
+
+# What the parts row-* need: a pool that is a file, and a log of each call that changes something.
+ROWS = {
+    'zpool': r'''#!/bin/sh
+p=$T/g$GUEST_N/rowpool
+case "$*" in
+'list -H -o name hfsrow') exec test -e "$p" ;;
+'list -H -o health '*) echo ONLINE; exit ;;
+esac
+echo "$GUEST_N zpool $*" >> "$T/row-calls"
+case $1 in create) : > "$p"; mkdir -p "$T/g$GUEST_N/hfsrow" ;; export) [ ! -e "$T/busy-$GUEST_N" ] && rm -r "$p" "$T/g$GUEST_N/hfsrow" ;; esac
+''',
+    'gnop': r'''#!/bin/sh
+p=$T/g$GUEST_N/rownop
+[ "$1" != list ] || exec test -e "$p"
+echo "$GUEST_N gnop $*" >> "$T/row-calls"
+case $1 in create) : > "$p" ;; destroy) rm "$p" ;; esac
+''',
+    'mdconfig': r'''#!/bin/sh
+p=$T/g$GUEST_N/rowmd
+case $* in
+'-l -v '*) [ -e "$p" ] && echo "md77 vnode 4096M $(cat "$p")"; exit ;;
+-l*) exec test -e "$p" ;;
+esac
+echo "$GUEST_N mdconfig $*" >> "$T/row-calls"
+case $1 in -a) echo "$5" > "$p" ;; -d) rm "$p" ;; esac
+''',
+    'fsync': '#!/bin/sh\n', 'kldload': '#!/bin/sh\n', 'kldstat': '#!/bin/sh\ntest -e "$T/ipfw-$GUEST_N"\n', 'mount': '#!/bin/sh\n',
+    'ipfw': '#!/bin/sh\n[ "$1" != list ] || cat "$T/ipfw-$GUEST_N"\n', 'jot': '#!/bin/sh\n', 'nc': '#!/bin/sh\n', 'pwait': '#!/bin/sh\n', 'umount': '#!/bin/sh\n',
+}
+
+# The test of a part row-*: it starts a "daemon" on the pool of guest 0 by the way that it is given, and says what
+# go test says. $T/row-says: FAIL, or hang.
+ROW_TEST = r'''#!/bin/bash
+if [ "$1" = -test.list ]; then
+	printf 'TestLabRow%sThreeVMs\n' AllRestart EtcdAndLinks SlowReplica FullDisk BrokenDisk SlowPair
+	exit
+fi
+echo "    from $HOME/somewhere"
+for name; do :; done
+name=${name#^} name=${name%$}
+echo "=== RUN   $name"
+env | grep ^HFS_ | sort > "$T/row-env"
+for g in $HFS_M1_VMS; do "$HFS_ROWS_WAY" address "$g" && "$HFS_ROWS_WAY" ssh "$g" true || exit 9; done > "$T/row-addresses"
+mkdir -p "$T/g0/hfsrow/m1-1"; cp /usr/bin/sleep "$T/g0/hfsrow/m1-1/daemon-with-client"
+setsid "$T/g0/hfsrow/m1-1/daemon-with-client" 600 >/dev/null 2>&1 &
+says=$(cat "$T/row-says" 2>/dev/null || echo PASS)
+if [ "$says" = hang ]; then : > "$T/row-hangs"; /usr/bin/sleep 600; fi
+echo "    rows_test.go:1: as it was told"
+echo "--- $says: $name (1.00s)"
+echo "$says"
+[ "$says" = PASS ]
 '''
 
 # hfs-native in a guest, for the tests of the driver alone. fail-COMMAND makes it
@@ -143,8 +197,9 @@ class Lab(fence.Lab):
             for f in ('disk0.img', 'disk1.img', 'hfs-test%d.conf' % n):
                 write(lab / ('hfs-test%d' % n) / f, 'x')
             write(t / ('g%d/addresses' % n), '172.31.253.1%d\n' % (n + 1))
-        for name, text in (('zfs', ZFS), ('zpool', '#!/bin/sh\necho ONLINE\n'), ('ifconfig', IFCONFIG), ('route', ROUTE), ('sockstat', SOCKSTAT),
+        for name, text in (('zfs', ZFS), ('ifconfig', IFCONFIG), ('route', ROUTE), ('sockstat', SOCKSTAT),
                            ('sha256', '#!/bin/sh\nsha256sum "$2" | cut -d" " -f1\n'),
+                           *ROWS.items(),
                            ('ping', '#!/bin/sh\nfor a; do :; done\ngrep -qx "$a" "$T"/g?/addresses\n')):
             write(t / 'guest' / name, text)
         shutil.copy(NET, t / 'net.py')
@@ -159,6 +214,8 @@ class Lab(fence.Lab):
         write(t / 'homelabfs.freebsd', '#!/bin/sh\n')
         write(t / 'native', JUDGE)
         write(t / 'native.freebsd', STUB)
+        write(t / 'rows/rows.test', ROW_TEST)
+        write(t / 'rows/daemon-with-client', '#!/bin/sh\n')
         self.no_elf()
 
     def no_elf(self):
@@ -171,13 +228,13 @@ class Lab(fence.Lab):
         return subprocess.run([str(WINDOW), action, '--run', run, '--evidence', str(self.t / evidence), *args],
                               env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
 
-    def plan(self, **kw):
+    def plan(self, *args, **kw):
         t = self.t
-        return self.drive('plan', '--bin', str(t / 'real/homelabfs'), '--guest-bin', str(t / 'homelabfs.freebsd'),
+        return self.drive('plan', *args, '--bin', str(t / 'real/homelabfs'), '--guest-bin', str(t / 'homelabfs.freebsd'),
                           '--tool', str(t / 'native'), '--guest-tool', str(t / 'native.freebsd'), **kw)
 
-    def to_window(self):
-        self.ok(self.plan())
+    def to_window(self, *args):
+        self.ok(self.plan(*args))
         self.ok(self.drive('facts'))
 
     def guest(self, n, *args):

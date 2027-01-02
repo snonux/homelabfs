@@ -8,13 +8,19 @@ import (
 
 	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/logicalview"
 	"git.buetow.org/homelabfs/internal/recovery/nextview"
 	"git.buetow.org/homelabfs/internal/replication/origin"
 )
 
 func newTakeoverMount(t *testing.T, seed uint64) *labMountWorld {
 	t.Helper()
-	w := &labMountWorld{clientWorld: newClientWorldLimited(t, seed, ClientOptions{ReadTimeout: time.Second, HolderWait: testHolderWait, ReplyTimeout: gcWait, Barriers: true, LabMount: true, Retirement: true, LabTakeover: true}, ledgerLimits(2000))}
+	return newTakeoverMountLimited(t, seed, ledgerLimits(2000))
+}
+
+func newTakeoverMountLimited(t *testing.T, seed uint64, limits logicalview.Limits) *labMountWorld {
+	t.Helper()
+	w := &labMountWorld{clientWorld: newClientWorldLimited(t, seed, ClientOptions{ReadTimeout: time.Second, HolderWait: testHolderWait, ReplyTimeout: gcWait, Barriers: true, LabMount: true, Retirement: true, LabTakeover: true}, limits)}
 	var err, rootErr error
 	w.mount, err = w.clients[roleC].LabMount(t.Context())
 	w.root, rootErr = w.clients[roleC].Root()

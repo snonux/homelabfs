@@ -18,18 +18,30 @@ import (
 	"git.buetow.org/homelabfs/internal/coord"
 )
 
-const (
-	rowBallast = "hfsdata0/ballast" // a dataset that only reserves room
-	rowNop     = "vtbd1.nop"        // the disk of the pool behind a layer that can fail each read and write
+var (
+	rowBallast = rowPool() + "/ballast" // a dataset that only reserves room
+	rowNop     = rowDisk() + ".nop"     // the disk of the pool behind a layer that can fail each read and write
 )
 
 // newDiskVMs is newRowVMs with the logs of the daemons and the folders of the clients off the pool, so that a pool that stands still
 // stops neither. With nop each pool can fail (breaks).
 func newDiskVMs(t *testing.T, nop bool) *takeoverVMs {
 	t.Helper()
-	x := newRowVMs(t, func(x *takeoverVMs) {
-		x.logsIn = "/var/tmp/" + path.Base(x.dir)
-		x.prepared = func(m int) { x.on(m, nil, "mkdir -m 700 "+x.logsIn) }
+	return newDiskVMsWith(t, nop, withVMTakeover, func(*takeoverVMs) func(int) { return func(int) {} })
+}
+
+// newDiskVMsWith is newDiskVMs with other keys, and with what prepares gives for each node before its first start.
+func newDiskVMsWith(t *testing.T, nop bool, keys func(*Config, string), prepares func(*takeoverVMs) func(m int)) *takeoverVMs {
+	t.Helper()
+	x := newRowVMsWith(t, keys, func(x *takeoverVMs) {
+		if x.logsIn == "" {
+			x.logsIn = "/var/tmp/" + path.Base(x.dir)
+		}
+		prepare := prepares(x)
+		x.prepared = func(m int) {
+			x.on(m, nil, "mkdir -p -m 700 "+x.logsIn)
+			prepare(m)
+		}
 		if !nop {
 			return
 		}
@@ -37,7 +49,10 @@ func newDiskVMs(t *testing.T, nop bool) *takeoverVMs {
 		x.buildDaemon()
 		x.starts3()
 		for m := range x.configs {
-			x.on(m, nil, "kldload -n geom_nop && zpool export hfsdata0 && gnop create vtbd1 && zpool import -d /dev/"+rowNop+" hfsdata0 && zpool status hfsdata0 | grep -q "+rowNop)
+			if !standing() { // there the driver of the window made the pool on such a layer
+				x.on(m, nil, "kldload -n geom_nop && zpool export "+rowPool()+" && gnop create "+rowDisk()+" && zpool import -d /dev/"+rowNop+" "+rowPool())
+			}
+			x.on(m, nil, "zpool status "+rowPool()+" | grep -q "+rowNop)
 			t.Cleanup(func() { // before the VM is switched off, which a pool that stands still would hold up
 				if t.Failed() {
 					ctx, cancel := context.WithTimeout(context.Background(), vmStep)
@@ -67,12 +82,12 @@ func (x *takeoverVMs) leaves(m int, free uint64) {
 	x.t.Helper()
 	take := fmt.Sprintf(`zfs list %[1]s >/dev/null 2>&1 || zfs create -o mountpoint=none %[1]s
 for i in 1 2 3; do
-	have=$(zfs get -Hpo value refreservation %[1]s); avail=$(zfs get -Hpo value available hfsdata0)
+	have=$(zfs get -Hpo value refreservation %[1]s); avail=$(zfs get -Hpo value available %[3]s)
 	[ "$have" != none ] || have=0
 	[ "$avail" -le %[2]d ] || zfs set refreservation=$((have + avail - %[2]d)) %[1]s || exit 1
-	zpool sync hfsdata0
+	zpool sync %[3]s
 done
-[ "$(zfs get -Hpo value available hfsdata0)" -le %[2]d ]`, rowBallast, free)
+[ "$(zfs get -Hpo value available %[3]s)" -le %[2]d ]`, rowBallast, free, rowPool())
 	x.until("a look at the full disk of "+x.names[m], func() error {
 		if _, err := x.try(m, nil, take); err != nil { // again each time, as the node can free something meanwhile
 			return err
@@ -228,12 +243,12 @@ func (x *takeoverVMs) catchesUp(m int) {
 	})
 }
 
-const mendPool = "gnop configure -r 0 -w 0 " + rowNop + " && timeout 60 zpool clear hfsdata0"
+var mendPool = "gnop configure -r 0 -w 0 " + rowNop + " && timeout 60 zpool clear " + rowPool()
 
 func (x *takeoverVMs) pool(m int, state string) {
 	x.t.Helper()
 	x.until("the pool of "+x.names[m]+" to be "+state, func() error {
-		out, err := x.try(m, nil, "timeout 20 zpool list -Ho health hfsdata0")
+		out, err := x.try(m, nil, "timeout 20 zpool list -Ho health "+rowPool())
 		if is := strings.TrimSpace(string(out)); err == nil && is != state {
 			err = errors.New(is)
 		}
@@ -245,8 +260,10 @@ func (x *takeoverVMs) pool(m int, state string) {
 // disk hangs.
 func (x *takeoverVMs) breaks(m int) {
 	x.t.Helper()
-	x.on(m, nil, "gnop configure -e 5 -r 100 -w 100 "+rowNop)
-	x.on(m, nil, "touch /hfsdata0/broken >/dev/null 2>&1 </dev/null & true") // something to write, if the node has nothing
+	x.on(m, nil, "mkdir -p /"+rowPool()+"/broken.d && gnop configure -e 5 -r 100 -w 100 "+rowNop)
+	// Something to write, if the node has nothing. In a folder of its own: the call hangs with its folder locked, and behind the top of the pool
+	// all others would wait, also those to the clients' folders in memory.
+	x.on(m, nil, "touch /"+rowPool()+"/broken.d/$$ >/dev/null 2>&1 </dev/null & true")
 	x.pool(m, "SUSPENDED")
 	x.t.Logf("the disk of %s fails, and its pool stands still", x.names[m])
 }
@@ -304,7 +321,7 @@ func TestLabRowBrokenDiskThreeVMs(t *testing.T) {
 	goOn(0)
 	x.endsWhole(first)
 	for m := range x.configs { // what ZFS held back while it stood still is on the disk now
-		if out, err := x.tryFor(5*vmStep, m, nil, "zpool scrub -w hfsdata0 && zpool scrub -w hfsdata0 && zpool status -v hfsdata0 && zpool status hfsdata0 | grep -q 'No known data errors'"); err != nil {
+		if out, err := x.tryFor(5*vmStep, m, nil, "P="+rowPool()+"; zpool scrub -w $P && zpool scrub -w $P && zpool status -v $P && zpool status $P | grep -q 'No known data errors'"); err != nil {
 			t.Errorf("%v\n%s", err, out)
 		}
 	}
@@ -332,9 +349,7 @@ func TestLabRowSlowPairThreeVMs(t *testing.T) {
 	before := count()
 	for _, m := range []int{0, 1} {
 		fast := syncs(m)
-		if err := x.fences.SlowDisk(t.Context(), x.names[m], rowSlowDisk); err != nil {
-			t.Fatal(err)
-		}
+		x.slows(m, rowSlowDisk, guestSlowPair)
 		n, slow := count(), syncs(m)
 		t.Logf("the disk of %s is slow: 20 small writes take %v, and %v before. The clients of B and C got %v confirmations in %v, and %v before", x.names[m], slow, fast, n[1:], long, before[1:])
 		if slow < fast+2*time.Second {
@@ -356,9 +371,7 @@ func TestLabRowSlowPairThreeVMs(t *testing.T) {
 			x.rowsGoOn(client, 3)
 		}
 		x.rowsHold(2, 1)
-		if err := x.fences.SlowDisk(t.Context(), x.names[m], 0); err != nil {
-			t.Fatal(err)
-		}
+		x.slows(m, 0, 0)
 	}
 	x.until("nothing blocks a takeover", x.unblocked)
 	x.endsWhole(first)

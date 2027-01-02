@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"git.buetow.org/homelabfs/internal/admission"
 	"git.buetow.org/homelabfs/internal/fsapi"
@@ -96,21 +97,28 @@ func frontEndStays(c Config) bool { return hasLabNFSKey(c) && !c.AllOriginNFSLab
 
 // labNoAuthority refuses a node that ran before and has no authority. Its export would stay closed for good: only a takeover opens it, and
 // that needs a volume in which something was written.
-const labNoAuthority = "all_origin_nfs_lab: this node ran before and has no authority (%s), so it stays out: before the volume is made the lab export takes only the first start of three empty nodes, " +
+const labNoAuthority = "all_origin_nfs_lab: this node ran before and has no authority (%s), so it stays out: before the volume is made the lab export takes only the first start of empty nodes, " +
 	"and no takeover can help. Its data is kept. If this node had an authority before, put that file back. If the volume was never made, a new run needs a new control_dir on every node"
 
 // labWaitsFor is what the export of a node waits for that ran before, with all_origin_nfs_lab_takeover.
 func labWaitsFor(c Config) (labState, error) {
 	behind, err := normalnode.HasSuccessorFiles(c.AllOriginAuthority)
-	if err != nil || behind {
+	if err != nil {
 		return labBehind, err
 	}
 	a, ok, err := normalnode.LoadAuthorityFile(c.AllOriginAuthority)
+	isD := err == nil && ok && len(a.Volumes) == 1 && !slices.ContainsFunc(a.Volumes[0].Replicas, func(n fsapi.UUID) bool { return n.String() == c.NodeID })
 	switch {
+	case behind && isD:
+		return labDBehind, nil
+	case behind: // what the file of before says does not matter any more
+		return labBehind, nil
 	case err != nil:
 		return labAgain, err
 	case !ok:
 		return labAgain, fmt.Errorf(labNoAuthority, c.AllOriginAuthority)
+	case isD:
+		return labDAgain, nil
 	case a.Sequencer.Node.String() == c.NodeID:
 		return labAAgain, nil
 	case a.OwnerPartner.Node.String() == c.NodeID:
@@ -140,11 +148,17 @@ func (l *labNFS) saysWhy(log *slog.Logger) {
 			"Clients of A mount at C then. If another node took over meanwhile, bring the files of takeover-base from it instead" + labNoWrite)
 	case labBAgain:
 		log.Warn("lab NFS: this node, B, started again. A and C go on without it, and while they serve there is nothing to do now. Only if they do not, clients with a hard mount hang until a person acts. " + labStopFirst +
-			"Then give takeover-start at node C with --cold: without B's earlier start each takeover needs that. " +
+			"Then give takeover-start at node C with --cold: without B's earlier start each takeover from A needs that. If C is the lost node, give takeover-start at A with --owner-stays. " +
 			"If another node took over meanwhile, bring the files of takeover-base from it instead" + labNoWrite)
 	case labBehind:
 		log.Warn("lab NFS: this node started again behind a takeover. It keeps copies, and its export stays closed until the next takeover names this start. " +
 			"If no node serves the volume now, give takeover-start (docs/spec/Takeover part 21). Clients with a hard mount here hang until then")
+	case labDAgain:
+		log.Warn("lab NFS: this node, D, which keeps no copy, started again. The others go on without it, unless it went down within a write of its own. Clients with a hard mount here hang until then. " +
+			"If another node took over meanwhile, which stops this guest too, bring the files of takeover-base from it, and the export opens by itself. If none did, only a takeover opens it. " + labStopFirst +
+			"Then give takeover-start at node C, or at A with --owner-stays. Each of them gives up one of the other nodes too, and stops its guest (docs/design/Fourth-node.md)")
+	case labDBehind:
+		log.Info("lab NFS: this node, D, which keeps no copy, started behind a takeover. Its export opens by itself if this is its first start there, once it has the files of takeover-base and its sessions")
 	default:
 		return
 	}

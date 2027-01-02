@@ -27,8 +27,11 @@ So do not leave a day between the steps. Behind the takeover the third copy is b
   With `all_origin_nfs_lab_restart` instead, [C comes back by itself](design/Lab-mount.md#node-c-comes-back), but A never does, and `--version-gate` is refused there.
 - **With transactions** the order is [another one](#with-transactions), and all changes wait from the first stop to the end of the takeover.
 - **The old and the new build must know each other's records.** The notes of a release say it. In doubt try it in VMs: `HFS_UPGRADE_FROM=COMMIT` with the test below.
+  A build from before PR 209 (2027-01-02) ends up to five sessions with each newer node over the first frame of that node's journal and over each trim. Each comes back by itself.
+  And unless A and the lost node both have PR 209, `takeover-start --owner-stays` can be refused for good if that node was lost right behind one of these.
   The daemon of a build from before 2026-12-31, 19:04 (PR 156) does not say what it loaded, so the broker has no [inventory](spec/Takeover/11-broker-process.md#who-writes-the-inventory) for A's guest and cannot stop it: not by this page.
   A build from before 2026-12-31 gives its NFS clients other [file handles](design/Lab-mount.md#file-handles): they have to mount again.
+  A volume that was made with **both** `all_origin_transactions` and `all_origin_nameless_end` by a build from before PR 215 (2027-01-01) has no upgrade: newer builds refuse it, and it begins anew ([why](spec/Transactions/23-no-end-of-the-ledger.md)). The same the other way: no older build goes on with such a volume of a newer one.
 - A serves no client then ([why](spec/Takeover/21-a-node-that-comes-back.md#the-cold-start)). A mount at A moves to C first.
 - **Clients at B** ([`all_origin_nfs_lab_partner`](design/Lab-mount-without-C.md)) wait from step 2 on, as a B that started again serves nothing before the takeover. So let them mount at C first. Not tried with this page.
 - No set, rollback, fill or other takeover may be open, and `takeover-plan` on B and C has no block.

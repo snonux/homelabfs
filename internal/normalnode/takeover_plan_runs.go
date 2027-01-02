@@ -55,7 +55,7 @@ func (n *Node) planRuns(ctx context.Context, a record.NormalAuthority, hash reco
 	}
 	roles := n.repl.roles
 	p.on = true
-	if !takeover.First(a) {
+	if !beginsLineage(a) {
 		p.began, p.err = n.takeover.looks.kept.beganBytes(ctx, roles, hash)
 	}
 	if starts, gaps, err := n.takeover.looks.kept.startsOf(ctx, roles, hash, *d); err == nil {

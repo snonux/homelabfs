@@ -255,6 +255,7 @@ and excludes `all_origin_nfs_lab_restart` and `all_origin_nfs_lab_large`.
 - **A change that A did, and C could not answer** as its etcd gate had closed, is such a call in doubt too (2026-12-31; before, it ended the mount). If the successor
   does not have it, its client gets `NFS3ERR_IO`: it was done, and must not be done again.
 - **If B is the lost node** and [A stays](../spec/Takeover/23-a-new-partner.md), the mount at C goes on in the same way. With transactions the plan refuses such a takeover, and no change ends before B is back.
+- **If C is the lost node** and [A and B stay](../spec/Takeover/25-a-third-node-given-up.md), B opens its export by itself behind it. C's clients mount there. A's export ends with its session to C, unless it has [the key](Lab-mount-without-C.md).
 - **A sync is asked for again inside the daemon.** The front end calls it behind a change within one NFS
   call. A client that asked again would send the change a second time.
 - **What still ends the mount at C:** a change or a sync that failed on C's own disk (an error, or for a sync no room), that C leads itself, and a call in doubt of which nobody can say what became of it.
@@ -268,6 +269,7 @@ and excludes `all_origin_nfs_lab_restart` and `all_origin_nfs_lab_large`.
 - **The log** at C says `there is no session with a leading node`, and later `this node has a leading node again, and serves`.
   `status` says `BLOCKED` in between. Nobody starts a takeover by itself: a person does.
 - **It waits without an end** if nobody does. A hard mount hangs so long; `umount -f`, or a stop of the daemon, ends that.
+- **A fourth node** has an export too, [with conditions](Fourth-node.md#slice-4).
 - **A daemon that stops while a node leads** gives the calls that run up to 2 s for their true answers.
 - **A node that starts again** starts, but the authority names its earlier launch (`ErrSuccessorLaunch`), or for C none. So it serves and
   writes nothing until a takeover names the new one: [nodes that start again](../spec/Takeover/22-nodes-that-start-again-under-a-mount.md).
@@ -282,7 +284,7 @@ With `all_origin_admin` beside `all_origin_nfs_lab_mount` a node answers the thr
 also go to `nfs-serve`, from memory and without a change. No key of its own; without the mount all
 is as before.
 
-| Command | A and C | B |
+| Command | A and C, and B once [C was given up](../spec/Takeover/25-a-third-node-given-up.md) | B else |
 |---|---|---|
 | `nfs-status` | The address, the client (`second_client` too, if there is one), the epoch, `serving`, the counts of the connections, the inode number of the root, the SHA-256 of the running program, `logical_bytes` 65536, or 524288 [with the key](#a-larger-volume) | `enabled` false |
 | `status` | The volume with its generation, profile `disposable-lab-mount`, `SERVING`, or `BLOCKED` with the reason: not started, C is gone, closed, or over | The command fails: `admin status target mismatch` |

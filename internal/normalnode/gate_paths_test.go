@@ -147,6 +147,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"answers.go answer.acceptance: accepted.sequence",
 			"answers.go answer.cut: a.serial",
 			"answers.go answer.published: a.serial",
+			"answers.go answers.dropBelow: result.sequence",
 			"answers.go answers.finishAt: a.serial",
 			"answers.go answers.resultAt: a.serial",
 			"answers.go frameAt.ref: f.sequence",
@@ -187,6 +188,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"copy_fill.go copyFiller.fillGone: serial.Sequence",
 			"client_retire.go checkpointer.takeTurn: serial.Sequence",
 			"run_retire.go CatchUp.takeBelow: serial.Sequence",
+			"run_starts_voices.go CatchUp.dropAnswers: serial.Sequence",
 			"run_retire.go closure.forgetPhases: serial.Sequence",
 			"run_starts_voices.go CatchUp.partnerLet: machine.PartnerForgot", // a count of bytes
 			"run_starts_voices.go CatchUp.partnerLet: serial.Sequence",
@@ -244,6 +246,10 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"sync_route.go closure.finishBarrier: machine.CompleteBarrier",
 			"sync_route.go closure.finishBarrier: recipient.RetainBarrier",
 			"sync_route.go closure.keptSyncs: recipient.HeldBarriers", // in submitBarrier's c.sequence
+			"run_snapshot.go runCapturer.last: serial.Sequence",       // the last slot behind the closed gate, as snapshot_view.go
+			"run_snapshot.go runCapturer.last: machine.Head",
+			"run_snapshot.go runCapturer.last: machine.Quiescent",
+			"run_snapshot.go runCapturer.last: machine.Unfinished",
 			"snapshot_gate.go snapshotGate.drainStep: cl.sequence",
 			"snapshot_gate.go snapshotGate.drainStep: machine.DenyWaiting",
 			"snapshot_gate.go snapshotGate.drainStep: machine.Quiescent",
@@ -310,8 +316,8 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 			"ended_sessions.go closure.withdraw: serial.quiet",
 			"ended_sessions.go closure.withdrawEnded: machine.Withdraw",
 			"ended_sessions.go closure.withdrawEnded: machine.CancelBarrier",
-			"takeover_selected_owner.go Node.fillsPartner: machine.Coverage", // it fills its own copy, also once a step of the attempt stopped it
-			"takeover_selected_owner.go Node.fillsPartner: serial.quiet",
+			"takeover_selected_owner.go Node.fillsLost: machine.Coverage", // it fills its own copy, also once a step of the attempt stopped it
+			"takeover_selected_owner.go Node.fillsLost: serial.quiet",
 			"serving_gate.go closure.cancelStopped: carrier.Control",
 			"serving_gate.go closure.cancelStopped: machine.CancelFrom",
 			"serving_gate.go closure.cancelStopped: serial.quiet",
@@ -363,7 +369,7 @@ func TestWhoAsksTheStreamOfA(t *testing.T) {
 
 func TestWhoShowsACut(t *testing.T) {
 	compareUses(t, uses(t, func(x, name string) bool {
-		return x == "view" || x == "published" || name == "view" || name == "published" || name == "Coverage" || name == "Begin"
+		return x == "view" || x == "base()" || x == "published" || name == "view" || name == "published" || name == "Coverage" || name == "Begin"
 	}), map[string][]string{
 		"refused, or a denial: the origin of the write": {
 			"answers.go closure.answerAgain: a.published",
@@ -401,27 +407,28 @@ func TestWhoShowsACut(t *testing.T) {
 			"takeover_choice.go nodeReport.makesOf: r.view",
 		},
 		"the roles of a successor at V1, which begin with what the old authority left: no reply, and reads of it pass the gates of the new authority": {
-			"successor_base.go Node.WriteBase: view.WriteBase",
-			"successor_base.go Node.saveBase: view.WriteBase",
+			"successor_base.go Node.WriteBase: base().WriteBase",
+			"successor_base.go Node.saveBase: base().WriteBase",
 			"takeover_choice.go nodeReport.view: k.view",
 			"takeover_choice.go nodeReport.view: view.Digest",
 			"takeover_choice.go nodeReport.view: view.Inherited",
 			"successor_roles.go inheritedTrust.same: view.Digest",
 			"successor_roles.go inheritedTrust.same: view.Parts",
-			"closure.go roleState.view: after.view", // these ask only whether there is one: with transactions there is none
-			"successor_base.go Node.SaveBase: succeeds().view",
-			"successor_base.go Node.WriteBase: k.view",
+			"closure.go roleState.view: after.view",      // these ask only whether there is one: with transactions there is none
+			"successor_roles.go succession.base: k.view", // whose callers stand here with base()
+			"replica_base.go viewRun.provenBase: base().Digest",
+			"restored.go Node.beginsRestored: k.view", // it takes the view of a volume with transactions out, as the files that a start begins from
 			"successor_roles.go Replication.earlierAnswer: k.view",
 			"closure.go roleState.resetFor: next.view",
 			"successor_roles.go succession.replaces: k.view",
 			"successor_roles.go succession.opens: k.view",
 			"successor_roles.go succession.trust: k.view",
 			"successor_serve.go successorServer.serves: k.view",
+			"successor_replica.go Node.follows: k.view", // whether there is one
 			"successor_roles.go succession.begins: view.Inherited",
 			"successor_roles.go succession.opens: view.Digest",
 			"successor_roles.go succession.opens: view.Succeed",
-			"successor_runs.go succession.image: k.view",
-			"successor_runs.go succession.image: view.Inherited", // for the root and for the first write, which has it from no reply
+			"successor_runs.go succession.image: base().Inherited", // for the root and for the first write, which has it from no reply
 			"successor_serve.go nodeReport.viewUnder: r.view",
 			"successor_serve.go nodeReport.leaves: view.Digest",
 			"successor_serve.go nodeReport.leaves: view.Through",
@@ -447,7 +454,11 @@ func TestWhoShowsACut(t *testing.T) {
 		},
 		"nobody: A compares a message": {
 			"answers.go closure.repeated: published.complete",
+			"answers.go closure.repeated: published.has",
+			"answers.go closure.repeated: published.over",
 			"answers.go closure.repeated: published.resultAt",
+			"inbound.go closure.durable: published.has",
+			"inbound.go closure.isEvidence: published.over",
 			"inbound.go closure.durable: published.resultAt",
 			"inbound.go closure.isEvidence: published.PublishedAt",
 			"inbound.go closure.isEvidence: view.Claims",
@@ -483,6 +494,8 @@ func TestWhoShowsACut(t *testing.T) {
 			"run_retire.go closure.giveUpBelow: view.MarkBacking",
 			"run_retire.go closure.giveUpBelow: view.Retirable",
 			"run_retire.go closure.giveUpBelow: view.Retire",
+			"run_starts_voices.go CatchUp.dropAnswers: published.dropBelow",
+			"run_starts_voices.go CatchUp.dropAnswers: view.Answers",
 			"run_starts.go CatchUp.crowded: published.Newest",
 			"run_starts.go CatchUp.crowded: view.HalfFull",
 		},
@@ -506,8 +519,8 @@ func TestWhoShowsACut(t *testing.T) {
 		"refused: a snapshot, a checkpoint": {
 			"snapshot_gate.go Node.SnapshotConflict: published.Newest",
 			"client_checkpoint.go cutWish.take: machine.Coverage",
-			"copy_fill.go checkpointEvidence.awaitNew: machine.Coverage",     // which copies to fill
-			"takeover_selected_owner.go Node.fillsPartner: machine.Coverage", // the same, for the controller of a takeover
+			"copy_fill.go checkpointEvidence.awaitNew: machine.Coverage",  // which copies to fill
+			"takeover_selected_owner.go Node.fillsLost: machine.Coverage", // the same, for the controller of a takeover
 			"copy_fill.go copyFiller.fillGone: machine.Coverage",
 			"client_checkpoint.go cutWish.take: published.Newest",
 			"client_checkpoint.go cutWish.take: view.CheckpointState",

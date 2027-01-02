@@ -112,6 +112,9 @@ func Judge(part Part, record, services PartRecord) Verdict {
 	}
 	c := &Check{PartRecord: record, Services: services}
 	for n, r := range c.Nodes {
+		if !r.Present && strings.HasPrefix(part.Name, rowPart) {
+			continue // the test judges there, and its log is the record
+		}
 		if !r.Present {
 			c.missing = append(c.missing, fmt.Sprintf("node %d: no record was fetched", n))
 			continue
@@ -563,7 +566,7 @@ func checkPause(c *Check) {
 func Report(w io.Writer, dir string, only []string) (int, error) {
 	parts := Parts
 	if len(only) > 0 {
-		parts = slices.Concat(Parts, Extra)
+		parts = slices.Concat(Parts, Extra, Tests)
 	}
 	return reportOf(w, dir, only, parts, Rows)
 }

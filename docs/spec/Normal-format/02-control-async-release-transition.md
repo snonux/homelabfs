@@ -101,6 +101,8 @@ tag 11 `FormationVote` after them, bb5 tags 12 and 13, 9d5 tags 14â€“17; tags 1â
   sender's own journal (`Through` 1), if this launch wrote it. Older nodes ignore it.
   A node that names its own takes a `NormalFrontier` as PROGRESS that is older than one it has,
   and the `NormalBarrier` of a barrier whose session ended, on a later one before its `Cancel`.
+  Since 2027-01-01 the writer's own `SourceRelease` and `OriginOpen` go as PROGRESS too. They confirm nothing; the peer only keeps them to fill
+  its copy. A build before that ends the session over one, so one launch gets the same one in at most five sessions.
 - `SessionReady`: `Local` differs from `Peer`. `CheckSessionReady(ready, local,
   peer)` checks the "valid only when" rule against the exact manifest frames:
   both hashes, the same authority, closure and session in opposite directions,
@@ -240,7 +242,7 @@ key offers the feature ([Transactions, part 12](../Transactions/12-a-checkpoint-
 | 47 `OrderKnown` | `Order uuid`; `Last *SelectedRef`; `Lost bool`. B to A. `Last` names a slot of the header's authority and receiver, and is absent if `Lost` |
 | 48 `OrderCertificates` | `Certificates []bytes` (min 1, max 256): exact `SlotSelection` records of the header's authority and sender, each one naming the one before it as its predecessor. A to B |
 | 58 `OrderStart` | `Serial u64` (min 1); `Base *hash`; `Digest hash`; `Agreed *hash`. A to another node: it made the start of a recovery at that slot. `Base` is the start that it was made from; absent: the first baseline. `Agreed` is the last start that every node keeps, absent for none; the receiver notes it first |
-| 59 `OrderStartProven` | `Serial u64` (min 1); `Digest hash`: what the sender found for that slot. If it is A's digest, the sender keeps the start durably; `Below u64`: at B, its memory roles hold no slot before this one any more, else 0; `Agreed *hash`: that of the question; the sender noted this one, or a later one, as agreed. To A |
+| 59 `OrderStartProven` | `Serial u64` (min 1); `Digest hash`: what the sender found for that slot. If it is A's digest, the sender keeps the start durably; `Below u64`: at B, its memory roles hold no slot before this one any more, else 0. Where new objects have the ID of their operation (the manifest with both keys), from each node, and it also says that its origin awaits no answer for a slot before it ([part 23](../Transactions/23-no-end-of-the-ledger.md)); `Agreed *hash`: that of the question; the sender noted this one, or a later one, as agreed. To A |
 
 - **Feature.** They need `HFSNCAP` feature bit 3, so `features` = 15. On any other session
   neither side sends one, and one that arrives ends the session.

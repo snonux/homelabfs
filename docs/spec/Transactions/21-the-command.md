@@ -11,6 +11,8 @@ homelabfs transaction --config FILE --volume UUID --number N link FROM TO
 homelabfs transaction --config FILE --volume UUID --number N status|cancel|retire
 ```
 
+Once the volume went back to a snapshot set, each of them needs `--generation UUID` too (item 10).
+
 1. **Where and who.** At A, over the private admin socket (`all_origin_admin`), for the daemon's own user only, as every control there. Any other node says that it is not A.
    The transaction has the rights of that user in the volume. The audit log has each request with its paths before anything is done, and its outcome.
    A server has the operation only with `all_origin_transactions` (`admin.Config.Transact`).
@@ -21,7 +23,7 @@ homelabfs transaction --config FILE --volume UUID --number N status|cancel|retir
    256 dates or random numbers would end the transactions of the volume for good. The numbers that were given up only grow, so a number that was once taken never becomes too far.
 
 3. **One session for all** (`transactSession`). A volume has room for 16 sessions in its whole life, as closed ones count for good. A command that made one for each run would use them up on the first day.
-   So all runs share one, whose name comes from the cluster and the volume, and the numbers alone tell the transactions apart.
+   So all runs share one, whose name comes from the cluster and the volume (and behind a rollback from the generation, item 10), and the numbers alone tell the transactions apart.
    *What it costs:* two people or scripts have to agree on their numbers. If they do not, the second one is refused, and nothing is done twice or in place of another.
 
 4. **Old answers.** The service keeps at most 256 of them, over all sessions; then it refuses new transactions with `no_room`. `retire` gives up all numbers up to N, at most 1,024 in one call, and is `pending` while one of them is not decided.
@@ -57,5 +59,10 @@ homelabfs transaction --config FILE --volume UUID --number N status|cancel|retir
 9. **How long it takes.** About 50 ms beside other writes or without them: whoever asks wakes A's Machine (`TestATransactionWaitsForNoTick`; until 2026-12-31 it waited for the next look at the clock, up to 0.5 s).
    A view that is full waits for the next start, up to 5 s in a test with three daemons on one machine.
 
-Checked: `TestTheTransactionCommand` (three real daemons), `TestTheTransactionCommandBehindATakeover`, `TestTransaction…` in `internal/admin`. Beside two real mounts, at A and at C: the cases of `internal/txconformance`
+10. **Behind a rollback** the volume has the files of a snapshot set, and nothing of the sessions from before ([part 24](24-a-set-with-transactions.md)). A command of before the set, given once more, would be done a second time,
+    on files that may have other names by now. So from then on each command needs `--generation UUID`, the recovery generation of the present history, and the numbers begin again at 1. Without it, or with another one, nothing is
+    asked: the answer is `unknown` with the reason `rolled_back`, it names the generation in `generation`, and the command ends with an error, also `status`. What a number of before did is in the files if it was before the set, and is gone if it came later.
+    Takeovers keep the generation. A volume that never went back needs no flag and takes its own generation with it. *Decided 2027-01-01*, in place of a list of old numbers: one could not tell a number of after the set from a new one.
+
+Checked: `TestTheTransactionCommand` (three real daemons), `TestTheTransactionCommandBehindATakeover`, `TestTheTransactionCommandBehindARollback`, `TestTransaction…` in `internal/admin`. Beside two real mounts, at A and at C: the cases of `internal/txconformance`
 in `TestTransactionSuiteOverTwoMounts` (one process) and `TestTransactionSuiteThreeVMs` (a Linux kernel), and behind a takeover `TestLabTakeoverMountTransactionsThreeVMs`.

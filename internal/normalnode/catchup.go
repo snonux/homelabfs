@@ -52,7 +52,9 @@ type CatchUpOptions struct {
 	// BelowStarts, if not zero, is the pause between two passes of the trim below the agreed starts of a volume with
 	// transactions (retention_start.go). It needs those, and excludes Retention.
 	BelowStarts time.Duration
-	Space       SpaceSource
+	// Snapshots is this node's book of the snapshot sets, nil without one. BelowStarts lets a record of a set go that the book has.
+	Snapshots SnapshotRecords
+	Space     SpaceSource
 	// Returns: the node that is neither A nor B can come back with its data (9d5, Takeover part
 	// 20). It sends its stream to A and keeps no copy, and there is no mesh: A must be the only
 	// one that knows it, and nothing that others confirmed may lie on its disk. Every node of
@@ -404,7 +406,7 @@ func (c *CatchUp) begin(ctx context.Context, a record.NormalAuthority, generatio
 	if err != nil {
 		return err
 	}
-	r := &catchUpRound{generation: generation, volume: a.Volumes[0], starts: &startRound{hash: hash, partner: a.OwnerPartner.Node}}
+	r := &catchUpRound{generation: generation, volume: a.Volumes[0], starts: &startRound{hash: hash, partner: a.OwnerPartner.Node, answers: a.NamesObjects()}}
 	if r.own, err = c.journals.Journal(ctx, originStream(a, c.self.Node, c.roles.Journal)); err != nil {
 		return err
 	}
@@ -518,7 +520,7 @@ func (c *CatchUp) openReceiver(ctx context.Context, a record.NormalAuthority, r 
 		Room: func(size int, frame receiver.CopyFrame) bool {
 			return c.roles.room.with(c.hold()).sparesCopy(context.Background(), size, frame)
 		},
-		Opens:  c.follows && onlyCopiesUnder(a, c.self.Node),
+		Opens:  c.follows && onlyCopiesUnder(a, c.self.Node) && !c.repl.leavesJournal(a, r.hash),
 		Mends:  c.roles.Resync,
 		Pinned: c.repl.pinFull}) // refuses nothing without runs (run_partner_pin.go)
 	if err != nil {

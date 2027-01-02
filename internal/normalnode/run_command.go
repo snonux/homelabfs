@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"git.buetow.org/homelabfs/internal/admin"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/origintxn"
 )
 
@@ -26,8 +28,16 @@ const (
 
 // transactSession is the one session of the command, on whatever node A is. A volume has room for 16 sessions in its whole life, as a closed one
 // counts too, so no run of the command may make one of its own.
-func transactSession(cluster, volume fsapi.UUID) fsapi.SessionID {
-	return fsapi.SessionID{Principal: fsapi.Principal{Realm: cluster, Subject: "homelabfs transaction"}, Anchor: volume, Nonce: volume}
+//
+// Behind a rollback the history of the volume begins again, and so do the sessions: there the recovery generation is the nonce.
+func transactSession(cluster, volume, nonce fsapi.UUID) fsapi.SessionID {
+	return fsapi.SessionID{Principal: fsapi.Principal{Realm: cluster, Subject: "homelabfs transaction"}, Anchor: volume, Nonce: nonce}
+}
+
+// wentBack says whether a is the authority of a rollback, or came of one by takeovers, which keep both generations. The first
+// authority of a volume has two different ones.
+func wentBack(a record.NormalAuthority) bool {
+	return !record.FirstAuthority(a) && !slices.ContainsFunc(a.Volumes, func(v record.NormalVolume) bool { return v.Generation != a.RecoveryGeneration })
 }
 
 var transactReasons = map[fsapi.TransactionCode]string{
@@ -100,9 +110,15 @@ func (t *transactAsk) notNow() admin.Transaction {
 
 // once asks one time. Again: it may be another answer later.
 func (t *transactAsk) once(ctx context.Context) (got admin.Transaction, again bool, err error) {
-	service, view, session, err := t.node.transactService()
+	service, view, session, generation, err := t.node.transactService()
 	if err != nil {
 		return t.notNow(), true, nil
+	}
+	if had := t.r.Generation; had != generation.String() && (had != "" || session.Nonce == generation) {
+		// The number is of a history that ended, or nobody said of which. What became of it there is not known here, and it may be in the files.
+		got = t.is(admin.TransactionUnknown, admin.TransactionRolledBack)
+		got.Generation = generation.String()
+		return got, false, nil
 	}
 	register, err := fsapi.NewSessionRequest(session, t.cred)
 	if err != nil {
@@ -146,19 +162,24 @@ func (t *transactAsk) once(ctx context.Context) (got admin.Transaction, again bo
 	return got, false, err
 }
 
-// transactService is the service of the installed authority with the view and the session of the command.
-func (n *Node) transactService() (fsapi.TransactionService, fsapi.UUID, fsapi.SessionID, error) {
+// transactService is the service of the installed authority with the view and the session of the command, and the recovery generation. That is the
+// nonce of the session if the volume went back to a snapshot set.
+func (n *Node) transactService() (_ fsapi.TransactionService, view fsapi.UUID, session fsapi.SessionID, generation fsapi.UUID, _ error) {
 	service, err := n.Transactions()
 	if err != nil {
-		return nil, fsapi.UUID{}, fsapi.SessionID{}, err
+		return nil, view, session, generation, err
 	}
 	n.repl.mu.Lock()
 	defer n.repl.mu.Unlock()
 	a := n.repl.authority
 	if a == nil || len(a.Volumes) != 1 {
-		return nil, fsapi.UUID{}, fsapi.SessionID{}, ErrNotReady
+		return nil, view, session, generation, ErrNotReady
 	}
-	return service, n.repl.roles.cfg.PermissionView, transactSession(a.Cluster, a.Volumes[0].Volume), nil
+	nonce := a.Volumes[0].Volume
+	if wentBack(*a) {
+		nonce = a.RecoveryGeneration
+	}
+	return service, n.repl.roles.cfg.PermissionView, transactSession(a.Cluster, a.Volumes[0].Volume, nonce), a.RecoveryGeneration, nil
 }
 
 func (t *transactAsk) request(session fsapi.SessionID, view fsapi.UUID) (fsapi.ExecuteRequest, error) {

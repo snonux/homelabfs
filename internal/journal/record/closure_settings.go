@@ -37,7 +37,7 @@ func manifestOfRuns(namelessEnd bool) Hash {
 	if namelessEnd {
 		// The last line is the form of what such a history keeps of its operations (docs/spec/Transactions/23-no-end-of-the-ledger.md).
 		// It gets another number with each change of that form, so no node of a later build takes it for its own (nextview.CheckRuns). The builds before that line look at no number: all nodes need this one first.
-		text = "HOMELABFS-CLOSURE-SETTINGS/1\x00all_origin_nameless_end=true\ntransactions=true\noperations=2\n"
+		text = "HOMELABFS-CLOSURE-SETTINGS/1\x00all_origin_nameless_end=true\ntransactions=true\noperations=3\n"
 	}
 	return sha256.Sum256([]byte(text))
 }

@@ -77,8 +77,11 @@ func TestReviewShowsAnOldAnswerPassesTheFloor(t *testing.T) {
 		}
 	})
 	var err error
-	n := 0
-	for ; !errors.Is(err, fsapi.IO) && time.Since(begin) < 60*time.Second; n++ {
+	n, within := 0, time.Minute
+	if proofRace { // 25 writes in a minute on a loaded machine (2027-01-02), and 1 MB was still free
+		within = 10 * time.Minute
+	}
+	for ; !errors.Is(err, fsapi.IO) && time.Since(begin) < within; n++ {
 		_, err = s.call(1, clientRoot, fsapi.Command{Operation: fsapi.Write, Object: file, Data: make([]byte, 16<<10)})
 	}
 	stop.Store(true)

@@ -71,6 +71,16 @@ func (s *catchUpCluster) must(m int, c fsapi.Command) fsapi.Result {
 	return r
 }
 
+// firstRead waits until daemon m reads behind a takeover: B's or C's node makes the first write of the new authority by itself, and before it
+// nobody reads (Takeover, part 19).
+func (s *catchUpCluster) firstRead(m int) {
+	s.t.Helper()
+	s.await("the first read", func() bool {
+		_, err := s.call(m, clientRoot, fsapi.Command{Operation: fsapi.Getattr, Object: s.root(m)})
+		return err == nil
+	})
+}
+
 func (s *catchUpCluster) root(m int) fsapi.ObjectID {
 	s.t.Helper()
 	root, err := s.serves[m].node.Client().Root()

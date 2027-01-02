@@ -179,10 +179,10 @@ func TestReviewT9cdTheSelectedSlotHasTheTimeOfALook(t *testing.T) {
 	w := closing(t)
 	in, free := make(chan struct{}, 9), make(chan struct{})
 	was := w.close.Selected
-	w.close.Selected = func(ctx context.Context, a record.NormalAuthority, v record.UUID) (record.NormalRef, bool, error) {
+	w.close.Selected = func(ctx context.Context, a record.NormalAuthority, v, lost record.UUID) (record.NormalRef, bool, error) {
 		in <- struct{}{}
 		<-free
-		return was(ctx, a, v)
+		return was(ctx, a, v, lost)
 	}
 	s := w.atC()
 	s.clock.round = 20 * time.Millisecond
