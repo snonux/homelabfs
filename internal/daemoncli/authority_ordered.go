@@ -83,7 +83,7 @@ func oneFormation(id, first string) error {
 func gateNote(ctx context.Context, o firstArgs) (string, error) {
 	var t firstTerms
 	if o.identities {
-		x, err := readFirstIdentity(o.nodes[0], o.ordered, len(o.nodes))
+		x, err := readFirstIdentity(o.nodes[0], o.ordered, o.registry())
 		if err != nil {
 			return "", err
 		}

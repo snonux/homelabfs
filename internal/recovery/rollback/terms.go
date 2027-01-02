@@ -35,11 +35,18 @@ type Directory struct {
 	Whole            record.Hash // Statement.Whole: what the plan was made of
 	Launches         []record.UUID
 	// Gone, if it is not zero, says that a person gave their word that the directory is lost: it is neither shut nor retired. It is the SHA-256 of
-	// the plan that this one supersedes, which named the directory. A new directory of that plan has no statement.
+	// the plan that this one supersedes, which named the directory, or that of the active authority if no plan did (planning.vanished). A new
+	// directory of that plan has no statement, and that of an active authority neither.
 	Gone record.Hash
+	// Uncounted says that it is beside the directories that there have to be: no rollback named its statement, and the node has a new disk in its place.
+	Uncounted bool `json:",omitempty"`
 }
 
 func (d Directory) gone() bool { return d.Gone != record.Hash{} }
+
+func (d Directory) has(l record.Launch) bool {
+	return d.Node == l.Node && slices.Contains(d.Launches, l.Incarnation)
+}
 
 // Agreed are the terms with all else that the run needs and the plan has no place for. The plan has the SHA-256 of these bytes, so an approval
 // of the plan is one of this.

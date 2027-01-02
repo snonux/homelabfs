@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"git.buetow.org/homelabfs/internal/cluster"
@@ -36,8 +37,9 @@ type mark struct {
 	Launches  []string      `json:"launches,omitempty"`
 	Silent    []string      `json:"launches_without_a_frame,omitempty"`
 	NewDisk   bool          `json:"new_disk,omitempty"`
-	Attempts  []string      `json:"attempts,omitempty"`     // Plan.Attempts; cluster.FilledAttempts reads them
-	Unserved  bool          `json:"never_served,omitempty"` // Plan.Unserved; cluster.FilledUnserved reads it
+	Lost      []string      `json:"launches_of_the_lost_disk,omitempty"` // of a new disk, also those that a run before this one recorded; cluster.FilledLost reads them
+	Attempts  []string      `json:"attempts,omitempty"`                  // Plan.Attempts; cluster.FilledAttempts reads them
+	Unserved  bool          `json:"never_served,omitempty"`              // Plan.Unserved; cluster.FilledUnserved reads it
 }
 
 type markJournal struct {
@@ -61,6 +63,14 @@ func (h *Held) mark(p Plan) ([]byte, error) {
 	}
 	for _, id := range p.Launches {
 		m.Launches = append(m.Launches, id.String())
+	}
+	if h.in.NewDisk {
+		for _, id := range slices.Concat(h.marked, p.Launches) {
+			if text := id.String(); !slices.Contains(m.Lost, text) {
+				m.Lost = append(m.Lost, text)
+			}
+		}
+		slices.Sort(m.Lost)
 	}
 	for _, id := range p.Silent {
 		m.Silent = append(m.Silent, id.String())

@@ -3,12 +3,14 @@ package diskfill
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/fsapi"
 	"git.buetow.org/homelabfs/internal/journal/record"
 )
 
@@ -26,7 +28,7 @@ func (w *world) newDisk() Input {
 // A new disk gets all that the other two have, and a stop behind any of its writes leaves a disk that no daemon starts on until the same command
 // has ended. Another start can follow then.
 func TestANewDiskIsFilledBehindAStopAnywhere(t *testing.T) {
-	seen := map[string]bool{}
+	seen, lostBefore := map[string]bool{}, map[fsapi.UUID]bool(nil)
 	for stop := 0; ; stop++ {
 		w := newWorld(t)
 		w.usual()
@@ -51,6 +53,12 @@ func TestANewDiskIsFilledBehindAStopAnywhere(t *testing.T) {
 			}
 		}
 		w.whole(nil, map[byte]uint64{nodeA: 5, nodeB: 4, nodeC: 7})
+		lost, brought, e := cluster.FilledLost(in.Control) // the mark of the last run names what the first one recorded as well
+		w.ok(e)
+		if want := id(23); !lost[want] || lostBefore != nil && !maps.Equal(lost, lostBefore) || len(brought) == 0 {
+			t.Fatalf("behind stop %d the mark says %v of the lost disk, and %v before; brought is %v", stop, lost, lostBefore, brought)
+		}
+		lostBefore = lost
 		if _, err := w.fill(in, nil); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "no new disk") {
 			t.Fatalf("a full disk is called new: %v", err)
 		}

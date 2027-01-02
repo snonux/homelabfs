@@ -38,7 +38,7 @@ func TestSuccessor(t *testing.T) {
 		t.Fatalf("%+v", next)
 	}
 	for _, reporters := range [][2]record.Launch{pair, {pair[1], pair[0]}} {
-		if err := CheckSuccessor(old, next, p, reporters); err != nil {
+		if err := CheckSuccessor(old, next, p, reporters, record.UUID{}); err != nil {
 			t.Error(err)
 		}
 	}
@@ -60,7 +60,7 @@ func TestSuccessor(t *testing.T) {
 	} {
 		bad := next
 		bad.Volumes, bad.FenceLineage = slices.Clone(next.Volumes), slices.Clone(next.FenceLineage)
-		if edit(&bad); !errors.Is(CheckSuccessor(old, bad, p, pair), ErrSuccessor) {
+		if edit(&bad); !errors.Is(CheckSuccessor(old, bad, p, pair, record.UUID{}), ErrSuccessor) {
 			t.Errorf("%s is taken", name)
 		}
 	}
@@ -71,10 +71,10 @@ func TestSuccessorWithTheOldSequencer(t *testing.T) {
 	old, p, pair := closed(t)
 	for _, partner := range []record.Launch{pair[1], old.OwnerPartner, {Node: old.OwnerPartner.Node, Incarnation: id(78)}} {
 		next, err := Successor(old, p, id(27), [2]record.Launch{old.Sequencer, partner}, []record.Hash{{6}})
-		if err != nil || next.Sequencer != old.Sequencer || next.OwnerPartner != partner || CheckSuccessor(old, next, p, [2]record.Launch{partner, old.Sequencer}) != nil {
+		if err != nil || next.Sequencer != old.Sequencer || next.OwnerPartner != partner || CheckSuccessor(old, next, p, [2]record.Launch{partner, old.Sequencer}, record.UUID{}) != nil {
 			t.Fatalf("%+v, %v", next, err)
 		}
-		if err := CheckSuccessor(old, next, p, pair); partner != pair[1] && !errors.Is(err, ErrSuccessor) {
+		if err := CheckSuccessor(old, next, p, pair, record.UUID{}); partner != pair[1] && !errors.Is(err, ErrSuccessor) {
 			t.Fatalf("taken from a pair without A: %v", err)
 		}
 	}
@@ -102,6 +102,58 @@ func TestNoSuccessor(t *testing.T) {
 	} {
 		if _, err := Successor(old, x.p, id(27), x.pair, x.fences); !errors.Is(err, ErrSuccessor) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A successor takes one node in, and only the one that the node that checks it knows too. It keeps no copy, and has no role.
+func TestSuccessorTakesANodeIn(t *testing.T) {
+	old, p, pair := closed(t)
+	fences := []record.Hash{{6}}
+	for _, n := range []record.UUID{id(4), {6: 0x40, 8: 0x80}} { // behind the others, and before them
+		next, err := SuccessorWith(n, old, p, id(27), pair, fences)
+		if err != nil || len(next.Admitted) != 4 || !slices.Contains(next.Admitted, n) || !slices.Equal(next.Volumes[0].Replicas, old.Admitted) || len(old.Admitted) != 3 {
+			t.Fatalf("%+v, %v", next, err)
+		}
+		if err := CheckSuccessor(old, next, p, pair, n); err != nil {
+			t.Error(err)
+		}
+		for _, spare := range []record.UUID{{}, id(5), id(1)} {
+			if err := CheckSuccessor(old, next, p, pair, spare); !errors.Is(err, ErrSuccessor) {
+				t.Errorf("at a node that knows %v: %v", spare, err)
+			}
+		}
+		for name, edit := range map[string]func(*record.NormalAuthority){
+			"with a copy": func(a *record.NormalAuthority) { a.Volumes[0].Replicas = slices.Clone(a.Admitted) },
+			"in the place of C": func(a *record.NormalAuthority) {
+				a.Admitted = slices.DeleteFunc(a.Admitted, func(x record.UUID) bool { return x == id(3) })
+			},
+			"and one more":         func(a *record.NormalAuthority) { a.Admitted = append(a.Admitted, id(9)) },
+			"as the next partner":  func(a *record.NormalAuthority) { a.OwnerPartner = record.Launch{Node: n, Incarnation: id(44)} },
+			"with its copy, not C": func(a *record.NormalAuthority) { a.Volumes[0].Replicas[2] = n },
+		} {
+			bad := next
+			bad.Admitted, bad.Volumes = slices.Clone(next.Admitted), slices.Clone(next.Volumes)
+			bad.Volumes[0].Replicas = slices.Clone(next.Volumes[0].Replicas)
+			if edit(&bad); !errors.Is(CheckSuccessor(old, bad, p, pair, n), ErrSuccessor) {
+				t.Errorf("%s is taken", name)
+			}
+		}
+		if without, err := Successor(old, p, id(27), pair, fences); err != nil || CheckSuccessor(old, without, p, pair, n) != nil {
+			t.Errorf("a takeover that takes nobody in, beside a prepared place: %v", err)
+		}
+		if _, err := SuccessorWith(id(8), next, p, id(28), pair, fences); !errors.Is(err, ErrSuccessor) {
+			t.Errorf("a fifth node: %v", err)
+		}
+	}
+	runs := old
+	runs.ManifestSHA256 = record.RunsManifest()
+	for name, x := range map[string]struct {
+		a record.NormalAuthority
+		n record.UUID
+	}{"one that is in": {old, id(3)}, "no node": {old, record.UUID{}}, "with transactions": {runs, id(4)}} {
+		if MayAdmit(x.a, x.n) == nil {
+			t.Error(name)
 		}
 	}
 }

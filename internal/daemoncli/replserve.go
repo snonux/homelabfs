@@ -286,6 +286,9 @@ func startReplicationServe(ctx context.Context, c Config, log *slog.Logger, opts
 	if p, ok := s.network.(*transport.Pinned); ok && err == nil {
 		err = p.Ready(local.Addr()) // before this start leaves anything
 	}
+	if err == nil {
+		err = checkFourthRegistry(ctx, c, loader)
+	}
 	inventory := s.versionInventory(c)
 	if err == nil && inventory != nil {
 		err = inventory(s.registry.Cluster())

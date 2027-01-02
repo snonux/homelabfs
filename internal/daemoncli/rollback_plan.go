@@ -164,7 +164,7 @@ func parseRollbackPlan(args []string, stderr io.Writer) (planArgs, error) {
 	}
 	f.Func("served", "SHA-256 of an authority that served in a volume of an earlier rollback, or that etcd does not know, and whose writes are given up; can be repeated", listFlag(&a.served, "served"))
 	f.Func("supersede", "UUID of an earlier rollback that this one replaces, or of a takeover that can never end; can be repeated", listFlag(&a.supersedes, "supersede"))
-	f.StringVar(&a.gone, "gone", "", "UUID of the one node with a directory that is lost for good since the rollback that this one supersedes; its statement of then is given all the same")
+	f.StringVar(&a.gone, "gone", "", "UUID of the one node whose disk is lost for good, of a volume that no takeover opens any more. With --superseded-plan: lost since the rollback that this one supersedes; its statement of then is given all the same")
 	f.StringVar(&a.replaced, "superseded-plan", "", "with --gone: directory of the plan of that rollback")
 	f.StringVar(&a.out, "out", "", "new directory for the plan")
 	if err := f.Parse(args); err != nil {
@@ -173,8 +173,8 @@ func parseRollbackPlan(args []string, stderr io.Writer) (planArgs, error) {
 	if a.config == "" || a.cert == "" || a.key == "" || a.view == "" || a.checked == "" || a.out == "" || len(a.statements) == 0 || a.nodes[0] == "" || a.nodes[1] == "" || a.nodes[2] == "" || f.NArg() != 0 {
 		return a, errors.New("rollback-plan requires --config FILE --etcd-cert FILE --etcd-key FILE --view FILE --checked FILE --statement FILE for each old directory, --a FILE --b FILE --c FILE and --out DIR")
 	}
-	if (a.gone == "") != (a.replaced == "") || a.gone != "" && len(a.supersedes) == 0 {
-		return a, errors.New("rollback-plan takes --gone NODE with --superseded-plan DIR and --supersede UUID, or none of the first two")
+	if a.replaced != "" && (a.gone == "" || len(a.supersedes) == 0) {
+		return a, errors.New("rollback-plan takes --superseded-plan DIR only with --gone NODE and --supersede UUID")
 	}
 	return a, nil
 }
@@ -239,6 +239,8 @@ func planRollback(ctx context.Context, c Config, a planArgs) (_ rollback.Planned
 		if in.Gone, err = fsapi.ParseUUID(a.gone); err != nil || !in.Gone.Valid() {
 			return none, errors.Join(errors.New("--gone takes the UUID of a node"), err)
 		}
+	}
+	if a.replaced != "" {
 		if in.Replaced, err = rollback.LoadPlanned(a.replaced); err != nil {
 			return none, fmt.Errorf("--superseded-plan: %w", err)
 		}

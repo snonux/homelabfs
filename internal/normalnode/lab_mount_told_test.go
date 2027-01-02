@@ -52,7 +52,7 @@ func TestWhatACallInDoubtIsToldBehindATakeoverWithTransactions(t *testing.T) {
 
 	old, hash, between := record.Hash{8}, record.Hash{9}, record.Hash{7}
 	asks := func(operation record.UUID, before ...record.Hash) (fsapi.Errno, bool, error) {
-		r := &Replication{authority: &record.NormalAuthority{}, hash: hash, roles: &roleState{}}
+		r := &Replication{authority: &record.NormalAuthority{RecoveryGeneration: x.authority.RecoveryGeneration, Volumes: x.authority.Volumes}, hash: hash, roles: &roleState{}}
 		r.roles.inherited.Store(&succession{hash: hash, before: before, runs: &inheritedRuns{start: start}})
 		m := &LabMount{client: &Client{ctx: t.Context(), repl: r}}
 		d := &doubt{operation: operation, hash: old, origin: o}

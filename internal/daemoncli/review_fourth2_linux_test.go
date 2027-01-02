@@ -290,7 +290,7 @@ func TestReviewFourth2Registry(t *testing.T) {
 		"four, of which one is retired": {nodes(4, 3), of(ids[:4], ids[:3], 0, 1), false},
 		"two":                           {nodes(2), of(ids[:2], ids[:2], 0, 1), false},
 	} {
-		v, err := registryVolume(c.m, c.a)
+		v, err := registryVolume(c.m, c.a, spareNode{})
 		if (err == nil) != c.ok {
 			t.Errorf("%s: %v", name, err)
 			continue
@@ -323,21 +323,21 @@ func TestReviewFourth2Also(t *testing.T) {
 			Volumes: []record.NormalVolume{{Volume: uuidN(n), Generation: uuidN(n + 130), Configuration: uuidN(n + 140), Epoch: 1, Replicas: sortedIDs(of...)}}}
 	}
 	first := make(7, 0, 1, 0, 1, 2)
-	v, err := registryVolume(m, first)
+	v, err := registryVolume(m, first, spareNode{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	m.Volumes = []cluster.Volume{v}
-	got, err := withOthers(m, first, []string{writeSource(t, make(8, 3, 2, 1, 2, 3), nil), writeSource(t, make(9, 1, 3, 0, 1, 3), nil)})
+	got, err := withOthers(m, first, []string{writeSource(t, make(8, 3, 2, 1, 2, 3), nil), writeSource(t, make(9, 1, 3, 0, 1, 3), nil)}, spareNode{})
 	if err != nil || len(got.Volumes) != 3 {
 		t.Fatalf("%+v, %v", got, err)
 	}
 	three := make(8, 0, 1, 0, 1, 2)
 	three.Admitted = sortedIDs(ids[0], ids[1], ids[2])
-	if _, err := withOthers(m, first, []string{writeSource(t, three, nil)}); err == nil {
+	if _, err := withOthers(m, first, []string{writeSource(t, three, nil)}, spareNode{}); err == nil {
 		t.Error("an authority of three of the four nodes")
 	}
-	if _, err := withOthers(m, first, []string{writeSource(t, make(8, 0, 1, 0, 1, 2, 3), nil)}); err == nil {
+	if _, err := withOthers(m, first, []string{writeSource(t, make(8, 0, 1, 0, 1, 2, 3), nil)}, spareNode{}); err == nil {
 		t.Error("four copies")
 	}
 }

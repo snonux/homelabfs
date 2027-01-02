@@ -49,7 +49,7 @@ func identified(t *testing.T) (s *serveCluster, files []string, dst string) {
 
 func installFirst(t *testing.T, s *serveCluster, dst string) {
 	t.Helper()
-	for _, c := range s.configs {
+	for _, c := range s.admitted() {
 		if err := Run(t.Context(), install(configName(c), dst), io.Discard, io.Discard); err != nil {
 			t.Fatal(err)
 		}
@@ -72,7 +72,7 @@ func TestFirstIdentityInstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := firstAuthority(t.Context(), []string{configName(s.configs[0]), configName(s.configs[1]), configName(s.configs[2])}, dst+".local", false)
+	want, err := firstAuthority(t.Context(), firstArgs{nodes: []string{configName(s.configs[0]), configName(s.configs[1]), configName(s.configs[2])}, dst: dst + ".local"})
 	if err != nil {
 		t.Fatal(err)
 	}

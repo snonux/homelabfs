@@ -29,6 +29,7 @@ type registerArgs struct {
 	config, source, cert, key string
 	cluster                   fsapi.UUID
 	also                      []string // the first authorities of the other volumes of the cluster
+	spare                     spareNode
 }
 
 func parseAuthorityRegister(args []string, stderr io.Writer) (registerArgs, error) {
@@ -47,6 +48,7 @@ func parseAuthorityRegister(args []string, stderr io.Writer) (registerArgs, erro
 		a.also = append(a.also, name)
 		return nil
 	})
+	f.Var(&a.spare, "spare", "the node that authority-first got as --spare")
 	if err := f.Parse(args); err != nil {
 		return a, err
 	}
@@ -105,9 +107,9 @@ func firstInEtcd(ctx context.Context, c Config, o registerArgs) (coord.Policy, c
 	if err != nil {
 		return coord.Policy{}, coord.First{}, err
 	}
-	registry, err := registryOf(ctx, c, a)
+	registry, err := registryOf(ctx, c, a, o.spare)
 	if err == nil {
-		registry, err = withOthers(registry, a, o.also)
+		registry, err = withOthers(registry, a, o.also, o.spare)
 	}
 	if err != nil {
 		return coord.Policy{}, coord.First{}, err
@@ -186,7 +188,7 @@ func checkOwnPromise(ctx context.Context, c Config, a record.NormalAuthority) (r
 
 // registryOf is the static cluster with the authority's volume: A as primary, its partner as
 // the synchronous member. The coordinator term has no place in an authority; it begins at 1.
-func registryOf(ctx context.Context, c Config, a record.NormalAuthority) (cluster.Config, error) {
+func registryOf(ctx context.Context, c Config, a record.NormalAuthority, spare spareNode) (cluster.Config, error) {
 	m, err := (cluster.JSONFile{Path: c.AllOriginCluster}).Load(ctx)
 	if err != nil {
 		return m, err
@@ -194,7 +196,7 @@ func registryOf(ctx context.Context, c Config, a record.NormalAuthority) (cluste
 	if m.Cluster != a.Cluster || m.Revision != a.RegistryRevision || len(m.Volumes) != 0 {
 		return m, fmt.Errorf("the static cluster file has to be cluster %s at registry revision %d, without volumes", a.Cluster, a.RegistryRevision)
 	}
-	volume, err := registryVolume(m, a)
+	volume, err := registryVolume(m, a, spare)
 	if err != nil {
 		return m, err
 	}
@@ -205,7 +207,7 @@ func registryOf(ctx context.Context, c Config, a record.NormalAuthority) (cluste
 
 // withOthers adds the volumes of the other first authorities of the cluster to m, which has that of a. Each volume of a node has a
 // daemon and directories of its own, so what this node's disk says of the others is not asked here: their own registration does.
-func withOthers(m cluster.Config, a record.NormalAuthority, files []string) (cluster.Config, error) {
+func withOthers(m cluster.Config, a record.NormalAuthority, files []string, spare spareNode) (cluster.Config, error) {
 	for _, name := range files {
 		x, err := readAuthority(name)
 		if err == nil {
@@ -216,7 +218,7 @@ func withOthers(m cluster.Config, a record.NormalAuthority, files []string) (clu
 		}
 		var volume cluster.Volume
 		if err == nil {
-			volume, err = registryVolume(m, x)
+			volume, err = registryVolume(m, x, spare)
 		}
 		if err == nil && slices.ContainsFunc(m.Volumes, func(v cluster.Volume) bool {
 			return v.ID == volume.ID || v.History.Configuration == volume.History.Configuration
@@ -232,18 +234,21 @@ func withOthers(m cluster.Config, a record.NormalAuthority, files []string) (clu
 	return m, err
 }
 
-// registryVolume is the volume of a as the registry m has it.
-func registryVolume(m cluster.Config, a record.NormalAuthority) (cluster.Volume, error) {
+// registryVolume is the volume of a as the registry m has it. spare is admitted there, and not by a.
+func registryVolume(m cluster.Config, a record.NormalAuthority, spare spareNode) (cluster.Volume, error) {
+	if err := spare.in(m); err != nil {
+		return cluster.Volume{}, err
+	}
 	var admitted []fsapi.UUID
 	for _, n := range m.Nodes {
-		if n.Admission == cluster.Admitted {
+		if n.Admission == cluster.Admitted && n.ID != spare.id {
 			admitted = append(admitted, n.ID)
 		}
 	}
 	slices.SortFunc(admitted, func(x, y fsapi.UUID) int { return bytes.Compare(x[:], y[:]) })
 	v := a.Volumes[0]
 	if !slices.Equal(admitted, a.Admitted) || len(admitted) != 3 && len(admitted) != 4 {
-		return cluster.Volume{}, errors.New("the authority has to admit exactly the three admitted nodes of the static cluster file, or all four of them")
+		return cluster.Volume{}, errors.New("the authority has to admit exactly the three admitted nodes of the static cluster file, or all four of them, or with --spare the three others")
 	}
 	if len(v.Replicas) != 3 || slices.ContainsFunc(append([]fsapi.UUID{a.Sequencer.Node, a.OwnerPartner.Node}, v.Replicas...), func(n fsapi.UUID) bool {
 		return !slices.Contains(admitted, n) || !slices.Contains(v.Replicas, n)

@@ -35,6 +35,8 @@ type Command struct {
 	// StopsRecorded: the operator says that the fence broker recorded the stop of each earlier launch of a guest, or the later start behind it
 	// in the same boot of the host. The look cannot see that, and C3 asks the broker, whose word alone counts. If it has none, the attempt waits there with the volume closed.
 	StopsRecorded bool
+	// Admit is a node that the successor takes in beside those of the authority, without a copy; zero for none (admit.go).
+	Admit record.UUID
 }
 
 // Facts is what one node says of itself, of one look. What it does not know it has to name as a
@@ -68,6 +70,8 @@ type Facts struct {
 	Starts *record.FactsStarts
 	// Ends show a disk that was set back (setBack), nil if it does not know all of its journals and starts, or for a build from before that is said.
 	Ends *record.FactsEnds
+	// Spare is a node that has a place prepared and is not admitted yet, zero for none or for a build from before that is said (Command.Admit).
+	Spare record.UUID
 }
 
 // seen is what a look without a line found.
@@ -158,10 +162,12 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 		return s, l, err
 	}
 	c.fences(ctx, &l, cmd, own, s) // with all launches that are known by now
+	l.admits(cmd.Admit, s.authority, here, there)
 	l.emergency(c.cfg.Emergency(ctx))
 	// After the nodes, or a promise of a later attempt would look like an old copy of etcd.
 	s.etcd = ReadEtcd(ctx, c.cfg.Etcd, s.volume())
 	l = append(l, s.etcd.Blocks(s.authority, cmd.Authority, here.Registry)...)
+	l.policyAdmits(cmd.Admit, s.authority, s.etcd)
 	if s.etcd.Err == nil {
 		err = errors.Join(c.kept(ctx, &l, s), c.committedBefore(ctx, &l, s, here, there), c.restored(ctx, &l, s, here, there), c.live(ctx, &l, &s, cmd, own, there))
 	}

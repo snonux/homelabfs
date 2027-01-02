@@ -84,7 +84,7 @@ func checkOrderedFloors(t *testing.T, s *serveCluster, reader *coord.Client) {
 	g := grant.Grant
 	want := promise.Counter{Lineage: l, Configuration: g.History.Configuration, Epoch: g.History.Epoch, Term: g.History.CoordinatorTerm,
 		GrantRevision: uint64(grant.Revision), PolicyRevision: uint64(g.PolicyRevision)}
-	for i, srv := range s.serves {
+	for i, srv := range s.serves[:len(s.admitted())] {
 		f, err := srv.node.Promises().Floor(l)
 		if err != nil || f.Counter == nil || *f.Counter != want {
 			t.Fatalf("member %d floor %+v, want %+v: %v", i, f.Counter, want, err)

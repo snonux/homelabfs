@@ -35,8 +35,12 @@ type firstArgs struct {
 	nodes      []string // a, b, c and perhaps d: configs, or identity files
 	identities bool
 	ordered    bool // authority_ordered.go
+	spare      spareNode
 	dst        string
 }
+
+// registry is how many nodes the static registry has to have.
+func (o firstArgs) registry() int { return len(o.nodes) + o.spare.count() }
 
 func parseAuthorityFirst(args []string, stderr io.Writer) (firstArgs, error) {
 	f := flag.NewFlagSet("authority-first", flag.ContinueOnError)
@@ -47,6 +51,8 @@ func parseAuthorityFirst(args []string, stderr io.Writer) (firstArgs, error) {
 	var names [4]string
 	var fourth string
 	f.Func("d", fourthUsage, onceFlag(&fourth, "d"))
+	var spare spareNode
+	f.Var(&spare, "spare", spareUsage)
 	for i, key := range []string{"a", "b", "c", "output"} {
 		f.Func(key, "private daemon config (or identity file) for a, b, c or new authority source for output", onceFlag(&names[i], key))
 	}
@@ -57,10 +63,13 @@ func parseAuthorityFirst(args []string, stderr io.Writer) (firstArgs, error) {
 		return firstArgs{}, errors.New("authority-first requires --disposable-validation --a CONFIG --b CONFIG --c CONFIG --output FILE, or --from-identities with three identity files instead of the configs")
 	}
 	nodes := names[:3:3]
+	if fourth != "" && spare.count() != 0 {
+		return firstArgs{}, errors.New("authority-first takes --d or --spare: four nodes are the most")
+	}
 	if fourth != "" {
 		nodes = append(nodes, fourth)
 	}
-	return firstArgs{nodes: nodes, identities: *identities, ordered: *ordered, dst: names[3]}, firstOutput(names[3])
+	return firstArgs{nodes: nodes, identities: *identities, ordered: *ordered, spare: spare, dst: names[3]}, firstOutput(names[3])
 }
 
 // onceFlag takes one nonempty value: a repeated flag would silently drop a node.
@@ -89,9 +98,9 @@ func runAuthorityFirst(ctx context.Context, args []string, output, stderr io.Wri
 	}
 	var a record.NormalAuthority
 	if o.identities {
-		a, err = identifiedAuthority(o.nodes, o.ordered)
+		a, err = identifiedAuthority(o.nodes, o.ordered, o.spare)
 	} else {
-		a, err = firstAuthority(ctx, o.nodes, o.dst, o.ordered)
+		a, err = firstAuthority(ctx, o)
 	}
 	if err != nil {
 		return err
@@ -125,7 +134,8 @@ func runAuthorityFirst(ctx context.Context, args []string, output, stderr io.Wri
 	return json.NewEncoder(output).Encode(report)
 }
 
-func firstAuthority(ctx context.Context, names []string, dst string, ordered bool) (record.NormalAuthority, error) {
+func firstAuthority(ctx context.Context, o firstArgs) (record.NormalAuthority, error) {
+	names, dst, ordered := o.nodes, o.dst, o.ordered
 	var zero record.NormalAuthority
 	launches, formations, configs := make([]record.Launch, len(names)), make([]string, len(names)), make([]Config, len(names))
 	var members cluster.Config
@@ -138,9 +148,9 @@ func firstAuthority(ctx context.Context, names []string, dst string, ordered boo
 		if err := checkFirstConfig(c, configs[0], configs[:i], dst, ordered); err != nil {
 			return zero, err
 		}
-		m, err := firstRegistry(ctx, c, len(names))
-		if err == nil && len(names) == 4 {
-			err = checkFourthKeys(c)
+		m, err := firstRegistry(ctx, c, o.registry())
+		if err == nil && o.registry() == 4 {
+			err = errors.Join(checkFourthKeys(c), o.spare.in(m))
 		}
 		if err != nil {
 			return zero, err
@@ -159,10 +169,13 @@ func firstAuthority(ctx context.Context, names []string, dst string, ordered boo
 			return zero, fmt.Errorf("authority-first node %s: %w", c.NodeID, err)
 		}
 	}
+	if err := o.spare.beside(launches); err != nil {
+		return zero, err
+	}
 	return newFirstAuthority(configs[0], members, launches)
 }
 
-var errFirstRegistry = errors.New("authority-first needs one static registry with three nodes and no earlier volumes, or with --d one with four nodes")
+var errFirstRegistry = errors.New("authority-first needs one static registry with three nodes and no earlier volumes, or with --d or --spare one with four nodes")
 
 // firstRegistry wants one of these numbers of nodes.
 func firstRegistry(ctx context.Context, c Config, nodes ...int) (cluster.Config, error) {
