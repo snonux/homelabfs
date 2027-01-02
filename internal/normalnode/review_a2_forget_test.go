@@ -84,10 +84,14 @@ func TestReviewA2ForgetBehindTheAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := w.syncDir(); s.Code != fsapi.OK { // the forget of the CREATE is over once the next job has run
-		t.Fatal(s.Code)
+	ops := 0
+	for try := 0; try == 0 || ops > 1 && try < 20; try++ {
+		if s := w.syncDir(); s.Code != fsapi.OK { // the forget of the CREATE is over once the next job has run, which can be behind this answer
+			t.Fatal(s.Code)
+		}
+		time.Sleep(time.Duration(try) * 10 * time.Millisecond)
+		ops = reflect.ValueOf(o).Elem().FieldByName("ops").Len()
 	}
-	ops := reflect.ValueOf(o).Elem().FieldByName("ops").Len()
 	t.Logf("%d changes and syncs, %d asked again, %d flaps with %d cuts, up to %d in doubt, %d operations kept", changes.Load(), again.Load(), flaps, cuts, most.Load(), ops)
 	if ops > 1 || most.Load() == 0 {
 		t.Error("operations stay, or none was in doubt")
