@@ -98,7 +98,10 @@ func TestReviewTxBrim(t *testing.T) {
 		}
 	}
 	said := map[string]int{}
-	written, began, longest := 0, time.Now(), time.Duration(0)
+	written, began, longest, most := 0, time.Now(), time.Duration(0), 15*time.Second
+	if proofRace {
+		most = 3 * time.Minute // a write near the limit waits for the next start, which takes long then
+	}
 	for ; written < 25 && time.Since(began) < 40*time.Second; written++ {
 		at := time.Now()
 		for {
@@ -107,7 +110,7 @@ func TestReviewTxBrim(t *testing.T) {
 				break
 			}
 			said[err.Error()]++
-			if time.Since(at) > 15*time.Second {
+			if time.Since(at) > most {
 				t.Fatalf("write %d never goes: %v, %v", written, err, said)
 			}
 			time.Sleep(20 * time.Millisecond)
