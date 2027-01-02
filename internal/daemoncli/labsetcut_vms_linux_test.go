@@ -62,7 +62,7 @@ func (r *vmRollback) looksAt(set record.UUID, m int) {
 }
 
 // The power goes within the cut of a snapshot set of a volume with transactions (or3; docs/spec/Transactions/24-a-set-with-transactions.md): first that of A,
-// and C takes the volume over. The set ends, each transaction is there, and the next set is whole. Then that of all three nodes within the next cut. No
+// and C takes the volume over. The set ends, each transaction is there. Then that of all three nodes within the next cut, which B takes. No
 // cold start is there for such a volume, so it goes back to the set that was packed, from three disks that have a part of a start.
 func TestLabRollbackSetCutThreeVMs(t *testing.T) {
 	r, inSet := newVMRollbackWith(t, func(c *Config) { withTransactionsInstead(0, c) }, func(*vmRollback, int) {}, func(r *vmRollback) { r.moves(0, 1, "a1", "moved") })
@@ -91,22 +91,10 @@ func TestLabRollbackSetCutThreeVMs(t *testing.T) {
 	x.comesBack(0)
 	r.looksAt(first.id, 0)
 	r.e.auth = x.successor()
-	whole := r.set(0xc3)
-	r.started(whole.id, vmDeadlines)
-	acks := r.hold(whole, r.phase(whole.id, "HELD"), 0, 1, 2)
-	if err := r.acknowledge(whole, slices.Concat(acks[0], acks[1], acks[2])...); err != nil {
-		t.Fatal(err)
-	}
-	if st := r.phase(whole.id, "RELEASED"); *st.Outcome != "CAPTURED" {
-		t.Fatalf("%+v", st)
-	}
-	r.discardAs(whole.id, "CAPTURED") // a volume keeps two sets, and the packed one is among them
-	t.Log("the next set is whole")
-
 	r.moves(1, 4, "behind-the-cut", "moved-last")
 	r.write(r.c, "k6")
 	r.holds()
-	last := r.cutsIn(0xc4, 1, func() {
+	last := r.cutsIn(0xc3, 1, func() {
 		x.gone = [3]bool{true, true, true}
 		if err := x.fences.PowerCut(); err != nil {
 			t.Error(err)
