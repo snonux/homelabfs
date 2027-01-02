@@ -64,7 +64,7 @@ type PlanLine struct {
 // TakeoverFound are the facts behind a plan. Role is "A", "B", "C" (another node of S) or
 // "none". Installed says whether this node runs under the authority that is shown; if not, it
 // is the one of its authority file. A part that could not be read is not there, and Blocks or
-// NotKnown says why.
+// NotKnown says why. TakenOver says that a takeover made the authority: the first one of a volume, and one that a rollback began, have none behind them.
 type TakeoverFound struct {
 	Node            string        `json:"node"`
 	Launch          string        `json:"launch"`
@@ -72,6 +72,7 @@ type TakeoverFound struct {
 	Installed       bool          `json:"installed"`
 	Authority       string        `json:"authority,omitempty"`
 	ManifestVersion uint64        `json:"manifest_version,omitempty"`
+	TakenOver       bool          `json:"taken_over"`
 	Volumes         []PlanVolume  `json:"volumes,omitempty"`
 	A               *PlanLaunch   `json:"a,omitempty"`
 	B               *PlanLaunch   `json:"b,omitempty"`

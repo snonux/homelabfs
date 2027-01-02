@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"git.buetow.org/homelabfs/internal/admin"
 )
@@ -14,39 +15,45 @@ import (
 // Off closes the clients, waits until every write is on all three disks, and stops the daemons, the coordination and the guests, in this order.
 // A call that ended before STOPPED is given again: it goes on from what it finds, not from the name of the last phase.
 func (r *Runner) Off(ctx context.Context) (Report, error) {
+	if r.Manifest.Maintain != "" {
+		return Report{}, errOne
+	}
 	if err := r.begin(true); err != nil {
 		return Report{}, err
 	}
-	steps := []struct {
-		phase Phase
-		do    func(context.Context) error
-	}{{Planned, r.plans}, {Quiescing, r.quiesces}, {Draining, r.drains}, {StorageStopping, r.stopsStorage}, {CoordStopping, r.stopsCoordination},
-		{GuestStopping, r.stopsGuests}, {Stopped, r.allDown}}
-	at := slices.IndexFunc(steps, func(s struct {
-		phase Phase
-		do    func(context.Context) error
-	}) bool {
-		return s.phase == r.Phase
-	})
-	if at < 0 {
-		return r.report(ctx, Stopped, fmt.Errorf("%w: %s; a new power-off needs a new run", errPhase, r.Phase))
-	}
-	for _, s := range steps[at:] {
-		if err := ctx.Err(); err != nil {
-			return r.report(ctx, Stopped, fmt.Errorf("%w: %w", ErrWaiting, err))
-		}
-		if err := r.phase(s.phase); err != nil {
-			return r.report(ctx, Stopped, err)
-		}
-		if err := s.do(ctx); err != nil {
-			return r.report(ctx, Stopped, err)
-		}
-	}
-	return r.report(ctx, Stopped, r.ends())
+	return r.walk(ctx, Stopped, "a new power-off needs a new run", []step{{Planned, r.plans}, {Quiescing, r.each((*Runner).quiesces)}, {Draining, r.each((*Runner).drains)},
+		{StorageStopping, r.each((*Runner).stopsStorage)}, {CoordStopping, r.stopsCoordination}, {GuestStopping, r.stopsGuests}, {Stopped, r.allDown}})
 }
 
 // plans looks at everything before the first effect: all of it has to run, and the daemons have to serve.
 func (r *Runner) plans(ctx context.Context) error {
+	if err := r.allRuns(ctx); err != nil {
+		return err
+	}
+	if err := r.each((*Runner).serves)(ctx); err != nil {
+		return err
+	}
+	l := r.Manifest.Limits
+	return r.room(len(r.Manifest.of(Client))*l.Client, "to close the clients")
+}
+
+// serves holds that the three daemons of a volume serve, in the roles of the manifest, and that a takeover could follow.
+func (r *Runner) serves(ctx context.Context) error {
+	for _, t := range r.Manifest.of(Daemon) {
+		lag, err := r.hasVolume(ctx, t)
+		if err != nil {
+			return err
+		}
+		if lag.NotInstalled != nil || lag.EtcdGate == nil || lag.EtcdGate.State != "OPEN" {
+			return fmt.Errorf("%w: %s does not serve, so it cannot say what is durable", ErrOperator, t.Name)
+		}
+	}
+	_, err := r.roles(ctx)
+	return err
+}
+
+// allRuns holds that everything runs before the first effect, and writes down in which launch.
+func (r *Runner) allRuns(ctx context.Context) error {
 	r.Ran = map[string]string{}
 	for _, t := range r.Manifest.Targets {
 		s := r.observe(ctx, t)
@@ -54,58 +61,83 @@ func (r *Runner) plans(ctx context.Context) error {
 			continue // it closed by itself
 		}
 		if !s.known || !s.up {
-			return fmt.Errorf("%w: %s is %s; a power-off begins with a cluster that runs", ErrOperator, t.Name, s)
+			return fmt.Errorf("%w: %s is %s; this begins with a cluster that runs", ErrOperator, t.Name, s)
 		}
 		if t.Kind == Guest && isUUID(s.id) != nil { // the takeover names the guest that it stops by it
 			return fmt.Errorf("%w: observe of %s says %q; it has to say the launch that the fence broker gave the guest", ErrOperator, t.Name, s.id)
 		}
-		if t.Kind == Daemon || t.Kind == Guest {
+		if t.Kind == Daemon || t.Kind == Guest || t.Kind == Client && r.Manifest.Maintain != "" {
 			r.Ran[t.Name] = s.id
 		}
 	}
-	for _, t := range r.Manifest.of(Daemon) {
-		lag, err := r.status(ctx, t)
-		if err != nil {
-			return fmt.Errorf("%w: %s: %w", ErrOperator, t.Name, err)
-		}
-		if got := loaded(lag); got != r.Manifest.Volume {
-			return fmt.Errorf("%w: %s has volume %q, and the manifest names %s", ErrOperator, t.Name, got, r.Manifest.Volume)
-		}
-		if lag.NotInstalled != nil || lag.EtcdGate == nil || lag.EtcdGate.State != "OPEN" {
-			return fmt.Errorf("%w: %s does not serve, so it cannot say what is durable", ErrOperator, t.Name)
-		}
+	return nil
+}
+
+// hasVolume is the status of t, which has to run with the volume of the manifest.
+func (r *Runner) hasVolume(ctx context.Context, t Target) (admin.ReplicationLag, error) {
+	lag, err := r.status(ctx, t)
+	if err != nil {
+		return lag, fmt.Errorf("%w: %s: %w", ErrOperator, t.Name, err)
 	}
-	if err := r.roles(ctx); err != nil {
-		return err
+	if got := loaded(lag); got != r.Manifest.Volume {
+		return lag, fmt.Errorf("%w: %s has volume %q, and the manifest names %s", ErrOperator, t.Name, got, r.Manifest.Volume)
 	}
-	l := r.Manifest.Limits
-	return r.room(len(r.Manifest.of(Client))*l.Client, "to close the clients")
+	return lag, nil
 }
 
 // roles has the leader say who is who, and whether a takeover could follow: a cluster that cannot come back is not powered off. It also writes
 // down the last attempt that the leader knows, for that is none of this run.
-func (r *Runner) roles(ctx context.Context) error {
-	leader := r.Manifest.daemon(Leader)
+func (r *Runner) roles(ctx context.Context) (admin.TakeoverFound, error) {
+	leader := r.Manifest.leads()
 	c, err := r.controller(ctx, leader)
 	if err != nil {
-		return fmt.Errorf("%w: %s: %w", ErrOperator, leader.Name, err)
+		return admin.TakeoverFound{}, fmt.Errorf("%w: %s: %w", ErrOperator, leader.Name, err)
 	}
 	if c.State == "LOG_UNREADABLE" || c.Attempt != "" && !c.Over {
-		return fmt.Errorf("%w: %s does not say that no takeover is at work: %s %s", ErrOperator, leader.Name, c.State, c.Attempt)
+		return admin.TakeoverFound{}, fmt.Errorf("%w: %s does not say that no takeover is at work: %s %s", ErrOperator, leader.Name, c.State, c.Attempt)
 	}
 	r.Before = c.Attempt
-	bounded, cancel := context.WithTimeout(ctx, seconds(r.Manifest.Limits.Daemon))
-	defer cancel()
-	raw, failed := r.Executor.Run(bounded, leader, Plan) // it fails if something blocks, and says what
-	var p admin.TakeoverPlan
-	if err := json.Unmarshal(raw, &p); err != nil {
-		return fmt.Errorf("%w: %s gives no plan of a takeover: %w", ErrWaiting, leader.Name, errors.Join(err, failed))
+	p, failed, err := r.settledPlan(ctx, leader)
+	if err != nil {
+		return p.Found, err
 	}
 	if len(p.Blocks) != 0 || failed != nil {
-		return errors.Join(fmt.Errorf("%w: no takeover could follow, so nothing is stopped: %+v", ErrWaiting, p.Blocks), failed)
+		return p.Found, errors.Join(fmt.Errorf("%w: no takeover could follow, so nothing is stopped: %+v", ErrWaiting, p.Blocks), failed)
 	}
-	f := p.Found
-	if f.A == nil || f.B == nil || f.A.Node != r.Manifest.daemon(Sequencer).Node || f.B.Node != r.Manifest.daemon(Partner).Node || f.Node != leader.Node || !f.Installed {
+	return p.Found, r.haveRoles(p.Found, leader, r.Manifest.daemon(Sequencer).Node, r.Manifest.daemon(Partner).Node)
+}
+
+// settledPlan is takeoverPlan once nothing is in the way that passes by itself, and nothing else but names, or for as long as the limit of a daemon.
+// One look at a disk can be too short for all its journals, and the next one goes on from there.
+func (r *Runner) settledPlan(ctx context.Context, t Target, names ...string) (p admin.TakeoverPlan, failed, err error) {
+	_, ended := r.until(ctx, r.left(r.Manifest.Limits.Daemon), func() bool {
+		p, failed, err = r.takeoverPlan(ctx, t)
+		p.Blocks = slices.DeleteFunc(p.Blocks, func(l admin.PlanLine) bool { return slices.Contains(names, l.Name) })
+		return err != nil || len(p.Blocks) == 0 || slices.ContainsFunc(p.Blocks, func(l admin.PlanLine) bool { return !passes(l.Name) })
+	})
+	return p, failed, errors.Join(err, ended)
+}
+
+// passes says whether a block of a plan can be gone at the next one, without a hand of anybody.
+func passes(block string) bool {
+	return strings.HasPrefix(block, "WAITING(") || slices.Contains([]string{"DISK_HANGS", "ETCD_NO_ANSWER", "POLICY_CHANGED_MEANWHILE"}, block)
+}
+
+// takeoverPlan is what the daemon t says to a takeover with the names of the manifest. failed is that the command did not end well, as if something blocks.
+func (r *Runner) takeoverPlan(ctx context.Context, t Target) (p admin.TakeoverPlan, failed, err error) {
+	bounded, cancel := context.WithTimeout(ctx, seconds(r.Manifest.Limits.Daemon))
+	defer cancel()
+	raw, failed := r.Executor.Run(bounded, t, Plan)
+	r.reviewed(failed)
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return p, failed, fmt.Errorf("%w: %s gives no plan of a takeover: %w", ErrWaiting, t.Name, errors.Join(err, failed))
+	}
+	return p, failed, nil
+}
+
+// haveRoles holds that the plan made at the daemon t names these two nodes as the pair.
+func (r *Runner) haveRoles(f admin.TakeoverFound, t Target, sequencer, partner string) error {
+	if f.A == nil || f.B == nil || f.A.Node != sequencer || f.B.Node != partner || f.Node != t.Node || !f.Installed {
 		return fmt.Errorf("%w: the roles are not those of the manifest: A %+v, B %+v, asked at %s", ErrOperator, f.A, f.B, f.Node)
 	}
 	return nil
@@ -114,6 +146,9 @@ func (r *Runner) roles(ctx context.Context) error {
 // quiesces closes the clients. If the power went under them, there is no server any more that a mount could write to or end with: the clients are
 // left as they are, and the power-off is no clean one.
 func (r *Runner) quiesces(ctx context.Context) error {
+	if r.Left {
+		return nil
+	}
 	for _, t := range r.Manifest.of(Client) {
 		if s := r.sameDaemons(ctx); len(s.gone) == 3 {
 			return r.unclean(powerWent)
@@ -166,6 +201,9 @@ func (s same) whole() error {
 // drains waits for the cut. A daemon that went down by itself before it, with others that run, is a case for a takeover and not for a power-off:
 // what they have is not to be ended on a guess. If all are down, the power went, and all that is left is to say so.
 func (r *Runner) drains(ctx context.Context) error {
+	if r.Left {
+		return nil
+	}
 	r.Cut = nil // one of an earlier call says nothing about now
 	if err := r.save(); err != nil {
 		return err
@@ -261,6 +299,9 @@ func (r *Runner) stopsStorage(ctx context.Context) error {
 			if err := r.found(Stop, t, is); err != nil {
 				return err
 			}
+			if err := r.leaves(); err != nil {
+				return err
+			}
 			continue
 		}
 		switch {
@@ -281,8 +322,20 @@ func (r *Runner) stopsStorage(ctx context.Context) error {
 		if _, err := r.brings(ctx, t, Stop, r.Manifest.Limits.Daemon); err != nil {
 			return err
 		}
+		if err := r.leaves(); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// leaves is behind the first stop of a daemon of the volume.
+func (r *Runner) leaves() error {
+	if r.Left {
+		return nil
+	}
+	r.Left = true
+	return r.save()
 }
 
 // lastLook is right before the first stop. If anything went on since the drain, the drain begins again.
@@ -378,7 +431,12 @@ func (r *Runner) allDown(ctx context.Context) error {
 		switch {
 		case s.known && !s.up:
 		case t.Kind == Client:
-			if err := r.unclean(t.Name + " is " + s.String() + " with the cluster down"); err != nil {
+			if err := r.each(func(v *Runner, _ context.Context) error {
+				if !slices.ContainsFunc(v.Manifest.Targets, func(own Target) bool { return own.Name == t.Name }) {
+					return nil
+				}
+				return v.unclean(t.Name + " is " + s.String() + " with the cluster down")
+			})(ctx); err != nil {
 				return err
 			}
 		default:

@@ -231,12 +231,12 @@ None of them blocks M1. Do not wait for an answer; take the default.
 - State: Built by `mb5` and `ad5`, off by default: exact test guests, a signed proof before anything opens, no return without a grant; tried in VMs only.
 - Next: Nothing in VMs. A real host with two storage devices, as for `mb5`, by [runbook 06](docs/lab/Runbooks/06-takeover.md). It no longer holds `mv3` or `ov3`.
 
-### mv3: Power-off and start of the whole cluster in order
+### mv3: Power-off and start of the cluster in order, and one node away
 
 [notes](docs/todo-notes/mv3.md) · needs `lv3`, `tr3`
 
-- State: The harness is built and tried in three VMs (2026-12-31): `hfs-lab power-off` and `power-on`, [its page](docs/Power-cycle-harness.md). It stops and starts nothing without a manifest.
-- Next: The run on real hosts ([runbook 08](docs/lab/Runbooks/08-power-off-and-on.md)). Not built: rolling maintenance of one node, several volumes on the same guests.
+- State: The harness is built and tried in three VMs: `hfs-lab power-off` and `power-on` for the whole cluster ([page](docs/Power-cycle-harness.md)), and since 2027-01-01 `node-down` and `node-up` for one node while the others serve ([page](docs/One-node-away.md)), each also with several volumes on the same guests. It stops and starts nothing without a manifest.
+- Next: The runs on real hosts ([runbook 08](docs/lab/Runbooks/08-power-off-and-on.md), then [10](docs/lab/Runbooks/10-one-node-away.md)). Nothing is left in VMs.
 
 ## 4. Runs in Paul's lab
 

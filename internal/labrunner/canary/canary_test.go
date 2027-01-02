@@ -511,7 +511,7 @@ func TestReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	h, _ := m.Hash()
-	power := powercycle.State{Version: 1, Manifest: h, Run: w.s.derived("power"), Phase: powercycle.Serving, Done: true, Verified: []string{"client"}}
+	power := powercycle.State{Version: 2, Parts: map[string]*powercycle.Part{w.s.Volume: {Cut: &powercycle.Cut{}}}, Manifest: h, Run: w.s.derived("power"), Phase: powercycle.Serving, Done: true, Verified: []string{"client"}}
 	write := func(edit func(*powercycle.State)) {
 		t.Helper()
 		s := power
@@ -528,7 +528,13 @@ func TestReport(t *testing.T) {
 		{func(s *powercycle.State) { s.Phase = powercycle.Stopped }, Incomplete},
 		{func(s *powercycle.State) { s.Verified = nil }, Incomplete},
 		{func(s *powercycle.State) { s.Manifest = strings.Repeat("0", 64) }, Incomplete},
-		{func(s *powercycle.State) { s.Unclean = []string{"a guest"} }, Fail},
+		{func(s *powercycle.State) { s.Version = 1 }, Incomplete}, // that one said elsewhere what was unclean
+		{func(s *powercycle.State) { s.Parts = nil }, Incomplete},
+		{func(s *powercycle.State) { s.Parts = map[string]*powercycle.Part{uuid(t, 98): s.Parts[w.s.Volume]} }, Incomplete},
+		{func(s *powercycle.State) { s.Parts = map[string]*powercycle.Part{w.s.Volume: {}} }, Incomplete},
+		{func(s *powercycle.State) {
+			s.Parts = map[string]*powercycle.Part{w.s.Volume: {Cut: &powercycle.Cut{}, Unclean: []string{"a guest"}}}
+		}, Fail},
 	} {
 		write(x.edit)
 		is(Pass, NotRun, Pass, NotRun, x.want)

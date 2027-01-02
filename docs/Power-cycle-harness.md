@@ -2,13 +2,13 @@
 
 > **What:** the harness of `mv3`: it ends the clients, waits until every write is on all three disks, stops the daemons, etcd and the guests, and starts all of it again in order; for disposable three-node volumes only.
 > **When:** before you use or change it, or write a manifest. For a run on real hosts: [runbook 08](lab/Runbooks/08-power-off-and-on.md).
-> **Sections:** State; What it does; The manifest; The drain; How a call ends; Decided; Not shown.
+> **Sections:** State; What it does; The manifest; Several volumes; The drain; How a call ends; Decided; Not shown. One node only, while the others serve: [another page](One-node-away.md).
 > The rules are those of the [power lifecycle](spec/Power-lifecycle.md); where this page and the spec differ, "Decided" says so.
 
 ## State
 
 Built 2026-12-31 (`internal/labrunner/powercycle`). Nothing calls it by itself, no daemon knows of it, and it needs a manifest, so it is off by default. Tried with a fake cluster (an interruption before and behind each
-step, too little time, a guest that does not end, wrong targets) and once whole in three FreeBSD VMs with a Linux client (`TestLabPowerCycleThreeVMs`, 31 minutes with emulated VMs; the start alone took 19). **Never on a real host.**
+step, too little time, a guest that does not end, wrong targets) and once whole in three FreeBSD VMs with a Linux client (`TestLabPowerCycleThreeVMs`, 31 minutes with emulated VMs, the start alone 19; on 2027-01-02, behind later changes, 21 and 12). **Never on a real host.**
 
 It is no part of the power automation of production, and never will be: no `f3sctl`, no UPS, no monitor.
 
@@ -21,7 +21,7 @@ hfs-lab power-on     -manifest FILE -sha256 HASH     [-remaining 90s] [-again NA
 hfs-lab power-status -manifest FILE                  where the run is, and what runs; changes nothing. "complete" only once the last look of STOPPED or SERVING has passed
 ```
 
-It runs on a machine that is **not** one of the cluster, and keeps its state there (`state_dir`). One manifest is one run: one power-off and the start behind it.
+It runs on a machine that is **not** one of the cluster, and keeps its state there (`state_dir`). One manifest is one run: one power-off and the start behind it. The build that began a run also ends it: another one may refuse its state file.
 Behind it other nodes have the roles, so the next power-off needs a new manifest with a new `run`.
 
 | Phase | What is done, and what must be so before the next one |
@@ -69,6 +69,14 @@ Exactly three daemons (`sequencer`, `partner`, `leader`) and their three guests,
 - `power-check` refuses `kill -9`, `umount -f` and `-l`, `vm poweroff`, `destroy`, `reset`, the programs of a UPS, and every word `r2` or `rocky`. That finds a slip, not a script that hides one: **a second person reads the commands.**
 - `ID` of a guest: the UUID of its launch, as the fence broker gave it; anything else ends the power-off before the first effect. Of a daemon: its process number together with the time of its start, and the command has to look that the process is really a daemon, as an old number can belong to anybody after a boot.
 
+## Several volumes
+
+One manifest can take more volumes that have daemons of their own in the same three guests: `"also": ["UUID", ...]` beside `volume`, and a `"volume"` at each daemon and each client. Coordination and guests are for all.
+Each phase is done for one volume behind the other, and **no guest ends before the last daemon of every volume has.** The attempts of the start run beside each other: one stop of the former sequencer's guest serves all, though each attempt asks for its own approval if it came that far before the stop.
+
+**All volumes need the same roles on the same nodes,** else the manifest is refused: the start of each has the guest of its former sequencer stopped, and with other roles that ends a node that another volume has just begun to lead on.
+Volumes with other roles get the same ones by [taking a node out](One-node-away.md#several-volumes) and bringing it back, as it comes back as the third one of every volume: for two volumes at most two nodes. What the manifest does not name the harness does not know: a daemon of a volume that is left out dies with its guest.
+
 ## The drain
 
 It is complete when two looks at all three daemons say the same, with two passes of each between them, so that one pass began behind the last write:
@@ -111,7 +119,6 @@ Under the owner's delegation, the safest default each time; the owner may overri
 ## Not shown
 
 - A real host, a real UPS, a loss of power of the harness's own machine.
-- Rolling maintenance of one node at a time: not built.
-- Several volumes on the same three guests: one manifest is one volume, and the guests must not end before all are drained.
+- More than two volumes at once.
 - That the whole cut is on the disks before the takeover begins: a daemon without a right names its own journals only in part. The harness compares those and notes the rest; the takeover reads both disks whole.
 - That a power-off fits into the time of a battery. `-remaining` begins no step whose own limit does not fit, but a call may last longer than that number by its last report (two times `limits.observe`), and the drain takes as long as it takes.
