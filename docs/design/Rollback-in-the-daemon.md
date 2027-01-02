@@ -337,6 +337,10 @@ Openly, with the slice that builds it (M7):
   A second rollback to the same set, with `--supersede` and `--served`, went through (2 min 34 s), and what the first new volume wrote counted as lost.
 - **A takeover behind it,** with A's power cut and a real broker: `FINISHED` 57 s after the command, and C's mount went on.
 
+`TestLabRollbackTransactionsThreeVMs` is the same with `all_origin_transactions` ([part 24](../spec/Transactions/24-a-set-with-transactions.md)): 13 min on `1ddf13bf1`, 2027-01-01. The last change
+before the set is a transaction. The new volume has the files of the set and not the move behind it; the first `homelabfs transaction` of before the rollback, given once more, does nothing (`rolled_back`); new ones go,
+also behind a takeover. Commit 2 min 21 s after the first statement, the takeover 1 min 37 s. Its first run, on `c904b28e5`, failed at `rollback-state`: no volume that had decided a transaction could be stated.
+
 Not shown there: a power cut in the middle of a rollback (each step is cut in two in one process only) and a second pool. Two rollbacks to one set, never to two sets.
 
 Each slice is off by itself: nothing calls it, or a key that is off by default. R3 is the exception: it is on for the lab mount of all-origin volumes, which is
