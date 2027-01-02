@@ -11,7 +11,7 @@
 #   NewPartner                                         46 minutes, with two whole takeovers
 #   NewPartnerTransactions                             34 minutes, the same with transactions on the volume
 #   ThirdGivenUp                                       37 min, with two whole takeovers and transactions
-#   ThirdDiesUnderMounts                               20 minutes, with a whole takeover, under the mounts of the Rocky VM r0
+#   ThirdDiesUnderMounts                               17 minutes, with a whole takeover, under the mounts of the Rocky VM r0
 #   NewDisk                                            32 minutes, with two whole takeovers; each node loses its disk once
 #   NewDiskInATakeover                                 17 minutes, with a whole takeover behind one that is lost with the disk of C
 #   AllRestart TakeoverRace                            30 and 13 minutes, with a whole takeover each

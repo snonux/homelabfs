@@ -46,7 +46,7 @@ write holds the slot most of its time. Then:
 
 - C has only lost its network: all go on by themselves once it is back.
 - A daemon that is **stopped** ends its write first, so the others go on at once.
-- C has lost its power: writers at A and B wait until an operator ends that slot: one command at A [gives C up](../spec/Takeover/25-a-third-node-given-up.md), and both mounts go on. Reads go on, at A
+- C has lost its power: writers at A and B wait until an operator ends that slot: one command at A [gives C up](../spec/Takeover/25-a-third-node-given-up.md), and both mounts go on (in VMs: row `ThirdDiesUnderMounts`, 4.5 minutes behind the loss). Reads go on, at A
   each behind the writers' tries of up to 5 s. One call of a client at A can get `NFS3ERR_IO` after 30 s: the one whose change was done and whose sync met the held
   slot. B then leaves that call, as nobody waits for its answer.
 
