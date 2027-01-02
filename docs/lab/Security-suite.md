@@ -11,7 +11,7 @@ the real mesh with its keys, routes and filter rules is not here.
 
 ## The answer, 2026-12-29 and 30
 
-All parts held: `interface-key` in run `20261230-r6`, `stateful` and `stateful-six` in run `20270101-r5`, the others in run `20261229-r10`. Each knock that reached the port
+All ten parts held in one run, `20270102-r1` (87 minutes without KVM). The numbers below are of the first runs that held (`20261230-r6` for `interface-key`, `20270101-r5` for the two `stateful` parts, else `20261229-r10`), where the last one is not named. Each knock that reached the port
 is in the security log of the node that refused it.
 
 | Part | Verdict | Seen |
@@ -19,7 +19,7 @@ is in the security log of the node that refused it.
 | `outsiders` | HELD | the port is open on the tunnel address alone; no outsider gets a session. TCP is refused from the LAN, the wire and the uplink; WireGuard drops a source that is not the sender's; the foreign WireGuard peer reaches the port and gets an EOF |
 | `tunnel-loss` | HELD, with the filter below | sessions end, nothing in clear, no other address; they return when `wg0` does, also after it was destroyed. **Without the filter, n1 sends in clear through its default route** once `wg0` is gone: about 110 packets in 45 s, 26 of them with data in one run and none in two others |
 | `routes-moved` | HELD, with the filter | sessions end, nothing in clear. **Without it both nodes go on in clear over the private wire** (50 to 90 packets with data at each) |
-| `stateful`, `stateful-six` | HELD, with the filter below | beside rules that keep state the `block` lines **alone** let 237 (IPv6: 350) packets with data go in clear over the private wire, and 126 (62) through the default route once `wg0` was gone, 26 (25) with data. With the two `pass` lines, or with the host's own rules bound to `wg0`: none of any kind, in both cases. Sessions came back each time, and pf had bound every open connection to `wg0` |
+| `stateful`, `stateful-six` | HELD, with the filter below | beside rules that keep state the `block` lines **alone** let 237 (IPv6: 350) packets with data go in clear over the private wire, and 126 (62) through the default route once `wg0` was gone, 26 (25) with data (in the last run 275 and 322; 80 and 48, none with data). With the two `pass` lines, or with the host's own rules bound to `wg0`: none of any kind, in both cases. Sessions came back each time, and pf had bound every open connection to `wg0` |
 | `interface-key` | HELD, **without the filter** | after a loss of `wg0` or a moved route no packet with data in clear later than 2 s. In the 2 s: none when idle; under load 4 packets with 2.5 KB, the last after 0.2 s (in run `20261230-r4` 9 and 4 packets at two nodes, 8.3 KB, 0.4 s). **The same load without the key: about 60 packets with data later than 2 s after `wg0` was gone, 460 to 660 at each node with the routes moved.** The log has each loss and return, all are READY again by themselves, and it is silent while all is well, over IPv4 and IPv6. A start without `wg0` is refused and leaves nothing |
 | `locked-key` | HELD | the daemon refuses both starts and leaves nothing on the plain parent of the dataset. The wrong key opens nothing; with the right one all 9 journals come back byte-equal |
 | `replay` | HELD | n0 refuses the lifetime of the snapshot from n1's own address, and takes the present one. The rolled back daemon gets no session, and neither n0 nor n1 is READY |

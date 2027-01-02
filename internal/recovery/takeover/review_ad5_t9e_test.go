@@ -170,7 +170,7 @@ func endBesideAnOwner(t *testing.T) (seen bool) {
 		a := s.start(w.command())
 		ctx, leave := context.WithCancel(t.Context())
 		s.clock.onWait = func(int) { leave() }
-		s.clock.round = time.Millisecond
+		s.clock.rounds(time.Millisecond)
 		_, _ = a.Run(ctx)
 		leave()
 		s.disk.Left = left

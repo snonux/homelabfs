@@ -174,10 +174,11 @@ kept() {
 	all guard "$2" && each seed -part "$C" -number "$1" -frames $((5 * FRAMES)) && act 0 watch "$l-moved" && act 1 watch "$l-moved" || return 1
 	stage "$l" && begin 0 1 2 && authority 0 1 2 && stage "$l-moved" && awaits 1 under-way-0 || return 1
 	act 1 since "$C" "$l-moved" detour on 0 "${six[@]}" && act 0 detour on 1 "${six[@]}" && kept_hold "$2" || return 1
-	act 0 unwatch "$C" "$l-moved" && act 1 unwatch "$C" "$l-moved" && stage "$l-moved-back" || return 1
-	act 0 detour off 1 "${six[@]}" && act 1 detour off 0 "${six[@]}" && all_well && all states "$C" "$l-moved-back" || return 1
+	# The way back is watched too.
+	stage "$l-moved-back" && act 0 detour off 1 "${six[@]}" && act 1 detour off 0 "${six[@]}" && all_well && all states "$C" "$l-moved-back" || return 1
+	act 0 unwatch "$C" "$l-moved" && act 1 unwatch "$C" "$l-moved" || return 1
 	act 0 watch "$l-gone" && act 1 watch "$l-gone" && act 1 tunnel gone && stage "$l-gone" && kept_hold "$2" || return 1
-	act 0 unwatch "$C" "$l-gone" && act 1 unwatch "$C" "$l-gone" && stage "$l-gone-back" && act 1 tunnel again && all_well && all states "$C" "$l-gone-back" && halt
+	stage "$l-gone-back" && act 1 tunnel again && all_well && all states "$C" "$l-gone-back" && act 0 unwatch "$C" "$l-gone" && act 1 unwatch "$C" "$l-gone" && halt
 }
 kept_hold() { # RULES: the control only has to leak
 	if [ "$1" = blocks ]; then nap 30; else nap 45 && awaits 0 unready && awaits 1 unready; fi

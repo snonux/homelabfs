@@ -147,7 +147,11 @@ func (w *keptWorld) payload(s record.OriginStream, n uint64, by record.Launch) a
 
 func (w *keptWorld) appends() {
 	w.t.Helper()
-	s := w.streams[w.r.IntN(4)]
+	w.appendsTo(w.streams[w.r.IntN(4)])
+}
+
+func (w *keptWorld) appendsTo(s record.OriginStream) {
+	w.t.Helper()
 	for range 1 + w.r.IntN(6) {
 		n := uint64(len(w.frames[s])) + 1
 		by := record.Launch{Node: s.Origin, Incarnation: planID(byte(80 + w.r.IntN(3)))}
@@ -173,10 +177,15 @@ func (w *keptWorld) unlink(s record.OriginStream, name string) {
 // trims releases one instance or more, as retention.Trim leaves it.
 func (w *keptWorld) trims() {
 	w.t.Helper()
-	s := w.streams[w.r.IntN(4)]
+	w.releases(w.streams[w.r.IntN(4)])()
+}
+
+// releases is a trim of s up to the last file that it takes. The journal hears of it by the end that it gives.
+func (w *keptWorld) releases(s record.OriginStream) (reopens func()) {
+	w.t.Helper()
 	sealed := slices.DeleteFunc(w.srcs[s].Instances(), func(i segment.OriginInstance) bool { return !i.Sealed })
 	if len(sealed) == 0 {
-		return
+		return func() {}
 	}
 	last := sealed[w.r.IntN(len(sealed))]
 	other := w.streams[(slices.Index(w.streams, s)+1)%4]
@@ -187,6 +196,7 @@ func (w *keptWorld) trims() {
 	w.must(err)
 	_, err = f.WriteAt(w.t.Context(), anchor, 0)
 	w.must(errors.Join(err, f.Sync(w.t.Context()), f.Close()))
+	w.srcs[s].Releases(last.Last + 1)
 	for _, i := range sealed {
 		if i.Index > last.Index {
 			break
@@ -196,8 +206,11 @@ func (w *keptWorld) trims() {
 		}
 		w.unlink(s, fmt.Sprintf("x%020d.seal", i.Index))
 	}
-	w.must(w.srcs[s].Reopen(w.t.Context()))
 	w.first[s] = last.Last + 1
+	return func() {
+		w.t.Helper()
+		w.must(w.srcs[s].Reopen(w.t.Context()))
+	}
 }
 
 func (w *keptWorld) sealHash(s record.OriginStream, index int) record.Hash {
