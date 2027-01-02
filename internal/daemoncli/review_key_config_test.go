@@ -21,6 +21,7 @@ func TestReviewKeyTakesOnlyTheseKeys(t *testing.T) {
 		"all_origin_replication_interface", "all_origin_security_log", "metrics",
 		"all_origin_takeover", // with readiness and etcd
 		"all_origin_nameless_end",
+		"all_origin_snapshot_holder", "all_origin_restored",
 		// they need another key
 		"all_origin_emergency_boot_gate", "all_origin_emergency_control", "all_origin_emergency_launch_id", "all_origin_emergency_apply", // all_origin_emergency
 		"all_origin_snapshot_signer",                                    // all_origin_snapshot_holder
