@@ -44,7 +44,8 @@ type voice struct {
 	at    uint64              // the slot of the last start that it keeps; it has those before too
 	noted record.Hash         // the start that A named as agreed in the last question that it answered
 	asked keepstore.KeptStart // the one that A asks for
-	since time.Time           // since when
+	named record.Hash         // the agreed one that this question names
+	since time.Time           // since when A asks for that and names this
 	told  time.Time           // when A asked last
 	said  *record.Hash        // what it said of it. The first word stands
 	below uint64              // it needs nothing of a slot before this one any more (OrderStartProven.Below)
@@ -125,7 +126,7 @@ func (s *startRound) voiceOf(node record.UUID, x startState) *voice {
 	return v
 }
 
-// question is what A asks node for now, nil for nothing, and for how long node has left that start unanswered. It is
+// question is what A asks node for now, nil for nothing, and for how long node has left that question unanswered, if it lacks a start. It is
 // the start behind the last one that the node has. If it has yet to say that it noted the agreed one, A asks for the last one that it has
 // again: that needs no frame, and B may get the frames of the next one only once its pin goes by what all agree on after this word.
 // If it has all, A tells it of the agreed one (or B of what it may forget) with the newest start again.
@@ -136,7 +137,7 @@ func (s *startRound) question(node record.UUID, x startState, now time.Time) (as
 	if v.differs() || len(x.kept) == 0 {
 		return nil, 0
 	}
-	i := slices.IndexFunc(x.kept, func(k keepstore.KeptStart) bool { return k.Serial > v.at })
+	i, owing := slices.IndexFunc(x.kept, func(k keepstore.KeptStart) bool { return k.Serial > v.at }), false
 	if i < 0 {
 		i = len(x.kept) - 1
 		if v.noted == x.agreed.Digest && (node != s.partner && !s.answers || s.belowOf(node, v) >= x.kept[i].Serial) || now.Sub(v.told) < startRetry {
@@ -146,13 +147,16 @@ func (s *startRound) question(node record.UUID, x startState, now time.Time) (as
 		if has := slices.IndexFunc(x.kept, func(k keepstore.KeptStart) bool { return k.Serial == v.at }); has >= 0 && v.noted != x.agreed.Digest {
 			i = has
 		}
-		if v.asked.Digest == x.kept[i].Digest {
-			owes = now.Sub(v.since)
-		}
+		owing = true
 	}
 	k := x.kept[i]
 	if v.asked.Digest != k.Digest {
 		v.asked, v.since, v.said = k, now, nil
+	} else if v.named != x.agreed.Digest { // it answered this one, perhaps long ago, and now A asks for its note
+		v.since = now
+	}
+	if v.named = x.agreed.Digest; owing {
+		owes = now.Sub(v.since)
 	}
 	v.told = now
 	ask = &record.OrderStart{Serial: k.Serial, Digest: k.Digest}
