@@ -243,23 +243,8 @@ func readHandover(ctx context.Context, r io.Reader, authority record.Hash, take 
 	if in.err != nil {
 		return out, in.err
 	}
-	line := []record.Hash{authority}
-	named := record.Hash{}
-	if t := out.takeover; t != nil {
-		before, of, err := t.Lineage()
-		if err != nil {
-			return out, err
-		}
-		if of != authority {
-			return out, fmt.Errorf("%w: they are of authority %x, and this is %x", ErrHandover, of[:4], authority[:4])
-		}
-		line, named = append(before, of), t.Start
-	}
 	if count == 0 {
-		if out.takeover == nil || named != (record.Hash{}) {
-			return handover{}, fmt.Errorf("%w: the start is missing", ErrHandover)
-		}
-		return out, nil
+		return out, belongs(out.takeover, nil, record.Hash{}, authority)
 	}
 	used := map[string]bool{}
 	start, images, err := starts.assemble(nil, frame, func(name string) ([]byte, error) {
@@ -279,15 +264,102 @@ func readHandover(ctx context.Context, r io.Reader, authority record.Hash, take 
 	if err != nil {
 		return handover{}, err
 	}
-	if len(k.line) > len(line) || !slices.Equal(k.line, line[:len(k.line)]) {
-		return handover{}, fmt.Errorf("%w: the start speaks of other authorities than the evidence", ErrHandover)
-	}
-	if len(k.line) < len(line) && start.Digest != named {
-		return handover{}, fmt.Errorf("%w: the evidence names another start", ErrHandover)
+	if err := belongs(out.takeover, &k, start.Digest, authority); err != nil {
+		return handover{}, err
 	}
 	out.start, out.images = start, images
 	return out, nil
 }
+
+// belongs is whether the evidence and the start, either of them nil if it is not there, are what Give writes for authority.
+func belongs(t *origintxn.Takeover, k *keptStart, digest, authority record.Hash) error {
+	line, named := []record.Hash{authority}, record.Hash{}
+	if t != nil {
+		before, of, err := t.Lineage()
+		if err != nil {
+			return err
+		}
+		if of != authority {
+			return fmt.Errorf("%w: they are of authority %x, and this is %x", ErrHandover, of[:4], authority[:4])
+		}
+		line, named = append(before, of), t.Start
+	}
+	switch {
+	case k == nil && (t == nil || named != record.Hash{}):
+		return fmt.Errorf("%w: the start is missing", ErrHandover)
+	case k == nil:
+	case len(k.line) > len(line) || !slices.Equal(k.line, line[:len(k.line)]):
+		return fmt.Errorf("%w: the start speaks of other authorities than the evidence", ErrHandover)
+	case len(k.line) < len(line) && digest != named:
+		return fmt.Errorf("%w: the evidence names another start", ErrHandover)
+	}
+	return nil
+}
+
+// Handed reads the evidence and the frame of the start in what Give wrote for authority, for whoever only asks what they name: nothing is kept,
+// and of the files of the start no more is read than that the sum is right. t is nil without evidence, and start, whose
+// operations stay out, without a start.
+func Handed(ctx context.Context, raw []byte, authority record.Hash) (t *origintxn.Takeover, start *record.MixedClosureCheckpoint, _ error) {
+	in := &handoverReader{ctx: ctx, r: bufio.NewReader(bytes.NewReader(raw)), sum: sha256.New()}
+	size := int64(len(raw))
+	if string(in.some(int64(len(handoverMagic)), size)) != handoverMagic && in.err == nil {
+		in.err = fmt.Errorf("%w: another form", ErrHandover)
+	}
+	var out handover
+	in.evidence(in.number(), &out, func(r io.Reader, n int64) (t origintxn.Takeover, err error) {
+		if n > size {
+			return t, fmt.Errorf("%w: a length of %d is more than there is", ErrHandover, n)
+		}
+		all := make([]byte, n)
+		if _, err := io.ReadFull(r, all); err != nil {
+			return t, fmt.Errorf("%w: they end too early", ErrHandover)
+		}
+		return decodeTakeover(all)
+	})
+	var frame []byte
+	count := in.number()
+	for i := int64(0); i < count && in.err == nil; i++ {
+		if part := in.some(in.number(), size); i == 0 {
+			frame = part
+		}
+	}
+	want := in.sum.Sum(nil)
+	if got := in.some(sha256.Size, sha256.Size); in.err == nil && (!bytes.Equal(got, want)) {
+		in.err = fmt.Errorf("%w: the sum at the end is another one", ErrHandover)
+	}
+	if _, err := in.r.ReadByte(); in.err == nil && !errors.Is(err, io.EOF) {
+		in.err = fmt.Errorf("%w: there is more behind the end", ErrHandover)
+	}
+	if in.err == nil {
+		start, in.err = startOf(out.takeover, frame, count > 0, authority)
+	}
+	if in.err != nil {
+		return nil, nil, fmt.Errorf("keepstore: %w", in.err)
+	}
+	return out.takeover, start, nil
+}
+
+func startOf(t *origintxn.Takeover, frame []byte, there bool, authority record.Hash) (*record.MixedClosureCheckpoint, error) {
+	if !there {
+		return nil, belongs(t, nil, record.Hash{}, authority)
+	}
+	m, err := record.DecodeMixedClosureCheckpoint(frame)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrHandover, err)
+	}
+	digest, err := record.MixedClosureCheckpointDigest(m)
+	if err != nil {
+		return nil, err
+	}
+	k, err := keptOf(origintxn.Start{Checkpoint: m, Digest: digest})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrHandover, err)
+	}
+	return &m, belongs(t, &k, digest, authority)
+}
+
+// IsHandover is whether raw begins as what Give writes.
+func IsHandover(raw []byte) bool { return bytes.HasPrefix(raw, []byte(handoverMagic)) }
 
 // handoverReader reads up to the first error. A length is no reason to ask for that much memory before the bytes came.
 type handoverReader struct {
