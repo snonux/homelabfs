@@ -176,11 +176,10 @@ Now A fills its copy itself (`copy_fill.go`, under [D2](../spec/Replication-prot
 
 - **When.** A checkpoint pass finds the copy behind. Without a session with the origin it fills at once, else after 3 s without progress.
 - **From what.** The `FrameStore` (writes), the memory role (syncs) and the origin's own receiver checkpoints, which stand between the
-  writes. An origin sends them as PROGRESS before each DURABLE (`own_frames.go`), and the frame of a Sync that lost its session before its CANCEL. A keeps what its copy lacks: at most 512, or 512 KiB, of a journal, and 8 journals.
+  writes. An origin sends them, the releases of its trims and an opening that its receiver wrote, as PROGRESS before each DURABLE (`own_frames.go`), and the frame of a Sync that lost its session before its CANCEL. A keeps what its copy lacks: at most 512, or 512 KiB, of a journal, and 8 journals.
 - **No copy yet**: A fills before it lists the copies. If a takeover began the journal, A knows frame 1 by its hash in the manifest.
 - **If one is missing** nothing is written, and `last_pass` names the frame and its node; only a takeover helps then. That can be a frame that A
-  refused, a checkpoint before A's first bulk connection to that launch (about a second), or, before its delivery, an opening written since the
-  session began or the release of a trim. An origin that stops before A knows of any frame still ends the writes.
+  refused, or a frame of these kinds before A's first bulk connection to that launch (about a second). An origin that stops before A knows of any frame still ends the writes.
 - **Stopped in the middle**, the copy is a beginning of the journal, and the next pass goes on.
 
 A node that stops in order also sends what it has then and waits for the word of the copies, for at most 3 s (`handOver`). A crash does not need

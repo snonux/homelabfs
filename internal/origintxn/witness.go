@@ -160,7 +160,7 @@ func (c *lineage) survey(in RecoverInput, out *selection.Input) (map[record.UUID
 	for _, node := range c.authority.Admitted {
 		i := slices.IndexFunc(out.Disks, func(d selection.Disk) bool { return d.Node == node })
 		switch {
-		case c.lost && node == c.authority.Sequencer.Node, c.lostB && node == c.authority.OwnerPartner.Node: // its node can have a journal of a later authority
+		case c.lost && node == c.authority.Sequencer.Node, c.givenUp != nil && node == *c.givenUp: // its node can have a journal of a later authority
 			gone[node] = true
 		case c.certified[node]: // it has a sealed disk, see certifiable
 			if err := c.whole(out.Disks[i]); err != nil {

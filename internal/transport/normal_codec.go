@@ -298,6 +298,8 @@ func validateNormalBody(f Frame) error {
 		valid = valid || f.Kind == Progress || f.Kind == StatusReply
 	case record.NormalRecovery:
 		valid = valid || f.Kind == StatusReply
+	case record.SourceRelease, record.OriginOpen: // only for who fills a copy from its memory (normalnode/own_frames.go)
+		valid = valid || f.Kind == Progress
 	}
 	if !valid {
 		return fmt.Errorf("normal message/body kind mismatch")

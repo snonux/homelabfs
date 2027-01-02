@@ -27,7 +27,7 @@ import (
 
 func (h *heldNode) facts(n *Node) takeover.Facts {
 	h.t.Helper()
-	f, err := n.ownFacts(h.t.Context())
+	f, err := n.ownFacts(h.t.Context(), record.Launch{})
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -329,11 +329,11 @@ func TestOwnFactsAtADiskThatHangs(t *testing.T) {
 	n.journal, n.takeover.looks.grace = &reviewT3Disk{Backend: sim, look: func(string) error { <-free; return nil }}, 20*time.Millisecond
 	ctx, end := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer end()
-	f, err := n.ownFacts(ctx)
+	f, err := n.ownFacts(ctx, record.Launch{})
 	if err != nil || ctx.Err() != nil || !slices.Equal(factNames(f), []string{takeover.BlockCannotServe, BlockDiskHangs, BlockRetirement}) || f.Room || len(f.Members) != 0 {
 		t.Fatalf("%+v %v", f, err)
 	}
-	if _, err := n.ownFacts(t.Context()); !errors.Is(err, ErrPlanHangs) || !errors.Is(err, takeover.ErrLookRuns) {
+	if _, err := n.ownFacts(t.Context(), record.Launch{}); !errors.Is(err, ErrPlanHangs) || !errors.Is(err, takeover.ErrLookRuns) {
 		t.Fatal(err)
 	}
 	if m := n.tellFacts(t.Context(), record.Launch{Node: id(3), Incarnation: id(31)}); m.State != record.FactsBusy || m.By != n.repl.local {
@@ -343,7 +343,7 @@ func TestOwnFactsAtADiskThatHangs(t *testing.T) {
 	if err := n.takeover.looks.end(time.Now().Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.ownFacts(t.Context()); err == nil || errors.Is(err, ErrPlanHangs) || errors.Is(err, takeover.ErrLookRuns) {
+	if _, err := n.ownFacts(t.Context(), record.Launch{}); err == nil || errors.Is(err, ErrPlanHangs) || errors.Is(err, takeover.ErrLookRuns) {
 		t.Fatalf("behind the end: %v", err)
 	}
 }

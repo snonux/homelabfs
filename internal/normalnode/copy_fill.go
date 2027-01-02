@@ -44,7 +44,7 @@ const (
 	goneLimit = 2 * time.Second
 )
 
-// keptProgress has the receiver checkpoints that came as PROGRESS and that this node's copy
+// keptProgress has the receiver checkpoints and releases that came as PROGRESS and that this node's copy
 // of their journal does not have yet. They lie between the frames of the writes, and nothing
 // else brings them outside of a delivery. Its lock is a leaf (progressTable).
 type keptProgress struct {

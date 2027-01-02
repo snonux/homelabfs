@@ -151,6 +151,8 @@ type TrimConfig struct {
 	// WriteRelease runs write, which appends a new release to Own, or refuses before it: then
 	// nothing is written, Own stays usable and the next trim tries again. nil always runs it.
 	WriteRelease func(write func() error) error
+	// Wrote gets each release that Own took, before any later frame of Own. It must not wait.
+	Wrote func(ref record.NormalRef, frame []byte)
 }
 
 // TrimResult reports one trim. Through is the released prefix (0: nothing

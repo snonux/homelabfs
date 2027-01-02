@@ -24,11 +24,11 @@ func (n *Node) fenced() (*fenceSide, error) {
 	return n.takeover.fence, nil
 }
 
-// TakeoverRuns is exclusion.Config.Runs at this node: the launches with a join record at one of the two nodes that stay, B and C, or A and C if this
-// is A. The third one is not asked, as it can be gone for good, and no launch of it had a right before one of the two had its record. Nor is one
-// without a copy: two of the three with one had its record before it had a right (brings). It is an error if one of the two does not say all that it has.
-func (n *Node) TakeoverRuns(r TakeoverRoute) func(context.Context, record.NormalAuthority) ([]exclusion.Run, error) {
-	return func(ctx context.Context, a record.NormalAuthority) ([]exclusion.Run, error) {
+// TakeoverRuns is exclusion.Config.Runs at this node: the launches with a join record at one of the two nodes of the pair, this one and another. The third
+// one is not asked, as it can be gone for good, and no launch of it had a right before one of the two had its record. Nor is one without a copy: two of
+// the three with one had its record before it had a right (brings). It is an error if one of the two does not say all that it has.
+func (n *Node) TakeoverRuns(r TakeoverRoute) func(context.Context, record.NormalAuthority, [2]record.Launch) ([]exclusion.Run, error) {
+	return func(ctx context.Context, a record.NormalAuthority, launches [2]record.Launch) ([]exclusion.Run, error) {
 		f, err := n.fenced()
 		if err != nil {
 			return nil, err
@@ -37,17 +37,13 @@ func (n *Node) TakeoverRuns(r TakeoverRoute) func(context.Context, record.Normal
 		if err != nil {
 			return nil, err
 		}
-		lost := a.Sequencer.Node
-		if lost == f.self.Node { // it leads only an attempt that replaces its partner
-			lost = a.OwnerPartner.Node
-		}
 		if err := takeover.KnowsCopies(a); err != nil {
 			return nil, err
 		}
-		pair := slices.DeleteFunc(slices.Clone(a.Volumes[0].Replicas), func(node record.UUID) bool { return node == lost })
+		pair := slices.DeleteFunc(slices.Clone(a.Volumes[0].Replicas), func(node record.UUID) bool { return node != launches[0].Node && node != launches[1].Node })
 		self := slices.Index(pair, f.self.Node)
 		if len(pair) != 2 || self < 0 {
-			return nil, errors.New("normalnode: this node is not one of the two that a takeover of this authority leaves")
+			return nil, errors.New("normalnode: this node is not one of two nodes of this authority that the attempt leaves")
 		}
 		all, err := f.joins.Joins(ctx, hash)
 		if err != nil {

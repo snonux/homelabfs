@@ -16,7 +16,7 @@ import (
 
 // Ended implements takeover.Exclusion.
 func (e *Excluder) Ended(ctx context.Context, a record.NormalAuthority, pair [2]record.Launch) ([]record.Launch, error) {
-	runs, err := e.runs(ctx, a)
+	runs, err := e.runs(ctx, a, pair)
 	if err != nil {
 		return nil, takeover.WaitFor("discovery", err)
 	}
