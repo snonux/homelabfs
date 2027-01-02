@@ -240,7 +240,7 @@ They are parts that run only if `--parts` names them, and only with a plan that 
 | `row-slow-replica` | `SlowReplica` | each read and write of C's disk waits for a second |
 | `row-full-disk` | `FullDisk` | a dataset that reserves the room of the pool |
 | `row-broken-disk` | `BrokenDisk` | each read and write of the disk fails, and ZFS stops the pool |
-| `row-slow-pair` | `SlowPair` | as `row-slow-replica`, at A, then at B |
+| `row-slow-pair` | `SlowPair` | the same at A, then at B, with 0.3 seconds |
 
 - **The test is the same program as in the VMs.** It runs on the workstation, reaches the guests by `tools/lab/native-suite-way.sh` in the place of `vm.sh`, and has
   the etcd in itself. The guests reach that through a tunnel of ssh, as they have no way out. The way knows no start, stop or cut of a guest, and the

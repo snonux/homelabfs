@@ -645,7 +645,7 @@ func TestLabRowSlowReplicaThreeVMs(t *testing.T) {
 	}
 	before := [3]int{memory(0), memory(1), memory(2)}
 	peak := before
-	x.slows(2, rowSlowDisk)
+	x.slows(2, rowSlowDisk, guestSlow)
 	began, most := time.Now(), uint64(0)
 	for time.Since(began) < 4*time.Minute {
 		x.goesOn(1, 4)
@@ -658,7 +658,7 @@ func TestLabRowSlowReplicaThreeVMs(t *testing.T) {
 	if most < rowBehind {
 		t.Errorf("the slow disk did not make C lag")
 	}
-	x.slows(2, 0)
+	x.slows(2, 0, 0)
 	for _, m := range []int{1, 2} {
 		x.goesOn(m, vmFiles)
 		x.rowsGoOn(m, 3)

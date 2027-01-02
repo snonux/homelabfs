@@ -20,6 +20,8 @@ const (
 	// guestSlow is how long each read and write takes on a slow disk there. The layer under the pool delays each one and does not count them,
 	// as the throttle of a VM does, and ZFS has several at once, so it is more than 1/rowSlowDisk of a second.
 	guestSlow = time.Second
+	// guestSlowPair is the same at A and at B, where each write of all nodes waits several times: with a second one takes a quarter of a minute.
+	guestSlowPair = 300 * time.Millisecond
 )
 
 func standing() bool { return os.Getenv(guestsWay) != "" }
@@ -82,8 +84,9 @@ func (v *labVMs) brings(e *etcdMembers) {
 	}
 }
 
-// slows lets the disk of the pool of m do only so many reads and writes in a second; 0 is no limit.
-func (x *takeoverVMs) slows(m, each int) {
+// slows lets the disk of the pool of m do only so many reads and writes in a second; 0 is no limit. On a guest that stands already each takes
+// that delay instead.
+func (x *takeoverVMs) slows(m, each int, delay time.Duration) {
 	x.t.Helper()
 	if !standing() {
 		if err := x.fences.SlowDisk(x.t.Context(), x.names[m], each); err != nil {
@@ -95,5 +98,5 @@ func (x *takeoverVMs) slows(m, each int) {
 		x.on(m, nil, "gnop configure -q 0 -x 0 "+rowNop)
 		return
 	}
-	x.on(m, nil, fmt.Sprintf("gnop configure -d %d -q 100 -x 100 %s", guestSlow.Milliseconds(), rowNop))
+	x.on(m, nil, fmt.Sprintf("gnop configure -d %d -q 100 -x 100 %s", delay.Milliseconds(), rowNop))
 }

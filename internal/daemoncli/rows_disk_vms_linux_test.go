@@ -339,7 +339,7 @@ func TestLabRowSlowPairThreeVMs(t *testing.T) {
 	before := count()
 	for _, m := range []int{0, 1} {
 		fast := syncs(m)
-		x.slows(m, rowSlowDisk)
+		x.slows(m, rowSlowDisk, guestSlowPair)
 		n, slow := count(), syncs(m)
 		t.Logf("the disk of %s is slow: 20 small writes take %v, and %v before. The clients of B and C got %v confirmations in %v, and %v before", x.names[m], slow, fast, n[1:], long, before[1:])
 		if slow < fast+2*time.Second {
@@ -361,7 +361,7 @@ func TestLabRowSlowPairThreeVMs(t *testing.T) {
 			x.rowsGoOn(client, 3)
 		}
 		x.rowsHold(2, 1)
-		x.slows(m, 0)
+		x.slows(m, 0, 0)
 	}
 	x.until("nothing blocks a takeover", x.unblocked)
 	x.endsWhole(first)
