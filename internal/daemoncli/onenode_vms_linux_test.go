@@ -187,7 +187,11 @@ func (p *vmHarness) manifest(run byte, gone int) powercycle.Manifest {
 		x.next = 3 - x.at - x.lost
 		for _, mount := range p.mounts {
 			if mount.volume == v {
-				m.Targets = append(m.Targets, several(p.client(mount, gone < 0 || gone != c && mount.at != c, on), x))
+				t := several(p.client(mount, gone < 0 || gone != c && mount.at != c, on), x)
+				if gone >= 0 {
+					t.Node = p.id(mount.at)
+				}
+				m.Targets = append(m.Targets, t)
 			}
 		}
 		runs := "p=$(cat " + x.dir + "/pid) && ps -p $p -o comm= | grep -q ^daemon-with"
@@ -250,7 +254,6 @@ func (p *vmHarness) client(c vmMount, moves bool, on func(name, text string) []s
 	dir, linux := x.dir+"/"+c.name, x.names[3]
 	t := powercycle.Target{Name: c.target(x.takeoverVMs), Kind: powercycle.Client, Commands: map[string][]string{
 		powercycle.Observe: on(linux, "if grep -q ' "+dir+" nfs ' /proc/mounts; then echo up mounted; else echo down; fi")}} // without a call to the server
-	t.Node = p.id(c.at)
 	if !moves {
 		return t
 	}
@@ -431,13 +434,45 @@ func TestLabOneNodeAwayThreeVMs(t *testing.T) {
 	p.ends()
 }
 
+// The manifests of these tests pass the checks of hfs-lab, for each node and each state of the roles. This needs no VM.
+func TestTheManifestsForTheVMs(t *testing.T) {
+	for volumes := 1; volumes <= 2; volumes++ {
+		for shift := range volumes { // of the roles of the second one
+			for gone := shift - 1; gone < 3; gone++ { // a power-off is only for the same roles
+				p := &vmHarness{t: t}
+				for v := range volumes {
+					x := &takeoverVMs{labVMs: &labVMs{labProcesses: &labProcesses{catchUpCluster: &catchUpCluster{serveCluster: &serveCluster{t: t, configs: make([]Config, 3)}}}, volume: uuidN(byte(7 + v)), port: 7640 + 10*v, dir: "/x/v" + itoa(v)}}
+					for m := range 3 {
+						host := (m + shift*v) % 3
+						x.names[m], x.configs[m].NodeID = "n"+itoa(host), uuidN(byte(60+host)).String()
+					}
+					p.all = append(p.all, &vmPower{takeoverVMs: x})
+					p.roles = append(p.roles, [3]int{shift * v, shift*v + 1, (shift*v + 2) % 3})
+					at := p.roles[v][2]
+					if at == gone { // the third node goes only with no client of its own
+						at = p.roles[v][1]
+					}
+					p.mounts = append(p.mounts, vmMount{v, "c", at})
+				}
+				if m := p.manifest(byte(230+gone), gone); len(m.Targets) != 4+4*volumes {
+					t.Errorf("%d volumes without %d: %d targets", volumes, gone, len(m.Targets))
+				}
+			}
+		}
+	}
+}
+
 // twoVolumes are two volumes with a daemon each on the three VMs, and a mount of the Linux client at the C of each. The second one has its A on
-// the second VM, its B on the third one and its C on the first.
-func twoVolumes(t *testing.T) *vmHarness {
+// the second VM, its B on the third one and its C on the first, or all as the first one has it.
+func twoVolumes(t *testing.T, same bool) *vmHarness {
 	t.Helper()
 	t.Setenv("MEM", "2560")
 	t.Setenv("SSH_PATIENCE", "30")
 	p := &vmHarness{t: t, roles: [][3]int{{0, 1, 2}, {1, 2, 0}}, mounts: []vmMount{{0, "c", 2}, {1, "c", 0}}}
+	shift := 1
+	if same {
+		shift, p.roles[1], p.mounts[1].at = 0, p.roles[0], 2
+	}
 	volumes := []record.UUID{uuidN(7), uuidN(8)}
 	for v, id := range volumes {
 		x := &takeoverVMs{at: 2, lost: 0, next: 1, volumes: volumes, memory: "500MiB", runs: byte(30 * v), labVMs: newLabVMs(t, func(c *Config, listen string) {
@@ -451,7 +486,7 @@ func twoVolumes(t *testing.T) *vmHarness {
 			first := p.all[0]
 			x.fences, x.found, x.etcd, x.bin = first.fences, first.found, first.etcd, first.bin
 			for m := range x.configs {
-				host := (m + v) % 3
+				host := (m + shift) % 3
 				x.names[m], x.addresses[m], x.nodeIDs[m] = first.names[host], first.addresses[host], first.configs[host].NodeID
 			}
 		}
@@ -483,11 +518,15 @@ func twoVolumes(t *testing.T) *vmHarness {
 
 // Two volumes are on the same three guests, with their roles on other nodes. The second VM goes, where one of them has its partner and the other one
 // its sequencer: both are taken over, and the guest ends once. Then the first VM goes, in the same way. Behind that both volumes have the same roles
-// on the same nodes, and only then a power-off takes them together, with one cold start of each.
+// on the same nodes, and only then a power-off takes them together, with one cold start of each. HFS_ONLY_POWER=1 has the same roles from the
+// beginning and no node away, which takes half an hour and not two.
 func TestLabTwoVolumesPowerThreeVMs(t *testing.T) {
-	p := twoVolumes(t)
-	p.away(221, 1, "stop "+p.daemon(0, 1), "start "+p.daemon(0, 1))
-	p.away(222, 0, "takeover "+p.daemon(1, p.roles[1][0]), "")
+	only := os.Getenv("HFS_ONLY_POWER") != ""
+	p := twoVolumes(t, only)
+	if !only {
+		p.away(221, 1, "stop "+p.daemon(0, 1), "start "+p.daemon(0, 1))
+		p.away(222, 0, "takeover "+p.daemon(1, p.roles[1][0]), "")
+	}
 	if p.roles[0] != p.roles[1] {
 		t.Fatalf("the roles are %v", p.roles)
 	}
