@@ -9,6 +9,8 @@ import (
 
 	"git.buetow.org/homelabfs/internal/checkpoint/startproof"
 	"git.buetow.org/homelabfs/internal/fsapi"
+	"git.buetow.org/homelabfs/internal/journal/record"
+	"git.buetow.org/homelabfs/internal/origintxn"
 )
 
 // A's tries lack C's last frames again and again, as on a slow machine whose C is only on its way back. Until that stood for the time that a
@@ -57,7 +59,7 @@ func TestAFullViewWaitsForACopyThatIsBehind(t *testing.T) {
 func TestWhenTriesExpectNoRoom(t *testing.T) {
 	const patience = time.Minute
 	none := fmt.Errorf("%w: here", startproof.ErrNoPlace)
-	slot := func(n int) error { return fmt.Errorf("slot %d: %w", n, fsapi.Unavailable) }
+	slot := func(n uint64) error { return lacking{n, fmt.Errorf("slot %d: %w", n, fsapi.Unavailable)} }
 	broken := errors.New("a disk that fails")
 	over, end := context.WithCancel(t.Context())
 	end()
@@ -73,7 +75,8 @@ func TestWhenTriesExpectNoRoom(t *testing.T) {
 		"the same frames":      {{0, on, slot(7), none, false, false}, {time.Second, on, slot(7), none, false, true}, {58 * time.Second, on, slot(7), none, false, true}, {time.Second, on, slot(7), none, true, true}, {time.Second, on, nil, nil, false, false}},
 		"other frames":         {{0, on, slot(7), none, false, false}, {patience, on, slot(8), none, false, false}, {time.Second, on, slot(8), none, false, true}, {patience, on, slot(8), none, true, true}, {time.Second, on, slot(9), none, false, false}},
 		"an open transaction":  {{0, on, slot(7), none, false, false}, {patience, on, nil, none, false, false}, {time.Second, on, slot(7), none, false, false}},
-		"a failure":            {{0, on, nil, broken, false, true}, {time.Second, on, nil, broken, false, true}, {patience, on, nil, fsapi.Unavailable, true, true}, {time.Second, on, slot(7), none, false, false}},
+		"a failure":            {{0, on, nil, broken, false, true}, {time.Second, on, nil, broken, false, true}, {patience, on, nil, fsapi.Unavailable, true, true}, {time.Second, on, nil, nil, false, false}},
+		"failures and a lack":  {{0, on, slot(7), none, false, false}, {30 * time.Second, on, nil, broken, false, true}, {30 * time.Second, on, slot(7), none, true, true}, {time.Second, on, nil, broken, true, true}, {time.Second, on, slot(8), none, false, false}},
 		"the end of the round": {{0, on, nil, broken, false, true}, {patience, over, nil, context.Canceled, false, true}, {time.Second, on, nil, broken, true, true}, {time.Second, over, nil, context.Canceled, true, true}},
 	} {
 		s, now := &startRound{}, time.Now()
@@ -83,5 +86,84 @@ func TestWhenTriesExpectNoRoom(t *testing.T) {
 				t.Errorf("%s, try %d: %v, and no room to expect: %v", what, i, err, s.stuck.Load())
 			}
 		}
+	}
+}
+
+type reviewBadTakeovers struct{}
+
+func (reviewBadTakeovers) Load(context.Context, record.Hash) (origintxn.Takeover, bool, error) {
+	return origintxn.Takeover{}, false, errors.New("the store of takeovers cannot be read")
+}
+
+// Each try of A fails for good, before it reads a frame.
+func TestAFullViewEndsToWaitForTriesThatFail(t *testing.T) {
+	w := newBelowWorld(t, 7931, 6)
+	edit := w.edit
+	w.edit = func(m int, s *startsConfig) {
+		edit(m, s)
+		if s.pause = 100 * time.Millisecond; m == roleA {
+			s.takeovers = reviewBadTakeovers{}
+		}
+	}
+	w.serve()
+	w.readyChecked()
+	hash := review6bHash(t, w.authority)
+	n, full, code := 0, time.Time{}, fsapi.Errno(0)
+	w.until("a long time of a full view", func() bool {
+		if s := w.asks(fmt.Sprint("fill ", n)).status(); s.Denied != nil {
+			if code = fsapi.Errno(s.Denied.Code); full.IsZero() {
+				full = time.Now()
+			}
+		}
+		n++
+		return !full.IsZero() && time.Since(full) > 3*time.Second
+	})
+	if w.nodes[roleA].r.roomBelowStarts(hash) || code != fsapi.NoSpace {
+		t.Errorf("3 s of failed tries with a patience of 100 ms, and A still expects room; a client is told %v", code)
+	}
+}
+
+// Two streams are missing whole. The error names one of them, by the order of a map.
+func TestALackIsTheSameWhateverItsText(t *testing.T) {
+	w := newBelowWorld(t, 7932, 10)
+	w.serveBelow(1)
+	for range 4 {
+		w.more()
+		w.room(5)
+	}
+	w.more()
+	c := w.svc[roleA]
+	r := c.current()
+	p, err := c.startProver(t.Context(), r, w.authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frames := p.frames
+	p.frames = func(ctx context.Context, a record.NormalAuthority, start *origintxn.Start, through uint64) (streamFrames, error) {
+		out, err := frames(ctx, a, start, through)
+		for i := range out.journals {
+			if out.journals[i].Node != w.nodes[roleA].launch.Node {
+				out.journals[i].Frames = nil
+			}
+		}
+		return out, err
+	}
+	base, ok := p.starts.Agreed()
+	if !ok {
+		t.Fatal("no agreed start")
+	}
+	texts := map[string]int{}
+	s, now, stuck := &startRound{}, time.Now(), 0
+	for range 90 {
+		_, short, err := p.make(t.Context(), w.authority, base.Digest)
+		texts[fmt.Sprint(short, " / ", errors.Is(err, startproof.ErrNoPlace))]++
+		now = now.Add(time.Second)
+		_ = s.found(t.Context(), short, err, now, time.Minute)
+		if s.stuck.Load() {
+			stuck++
+		}
+	}
+	if stuck != 30 {
+		t.Errorf("of 90 tries a second apart that lack the same, in %d texts, %d expect no room", len(texts), stuck)
 	}
 }

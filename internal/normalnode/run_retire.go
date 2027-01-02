@@ -49,7 +49,8 @@ func (s *startRound) retireDue(at keepstore.KeptStart, hash record.Hash, now tim
 // retireBelow is A's: the view gives up what the agreed start at covers.
 func (c *CatchUp) retireBelow(ctx context.Context, r *catchUpRound, at keepstore.KeptStart) error {
 	s := r.starts
-	s.again = time.Now().Add(startRetry)
+	now := time.Now()
+	s.again = now.Add(startRetry)
 	cl, err := c.repl.roles.closureFor(at.Authority)
 	if err != nil {
 		return err
@@ -63,18 +64,19 @@ func (c *CatchUp) retireBelow(ctx context.Context, r *catchUpRound, at keepstore
 	case err == nil:
 		s.retired, s.keeps = at.Serial, time.Time{}
 		s.stuck.Store(false)
+		s.holds.Store(false)
 		return damage // of a later slot: the next turn meets it
 	case ctx.Err() != nil: // the round ends, and no try of it says more
 		return err
 	case errors.Is(err, errContradiction):
 		s.broken = err
-		s.stuck.Store(true)
+		s.holds.Store(true)
 	default: // the next try may do it
 		if s.keeps.IsZero() {
-			s.keeps = time.Now()
+			s.keeps = now
 		}
-		if time.Since(s.keeps) >= cmp.Or(c.roles.runs.starts.pause, startPause) {
-			s.stuck.Store(true)
+		if now.Sub(s.keeps) >= cmp.Or(c.roles.runs.starts.pause, startPause) {
+			s.holds.Store(true)
 		} else if errors.Is(err, errKept) {
 			return nil
 		}
@@ -226,7 +228,7 @@ func (r *Replication) roomBelowStarts(hash record.Hash) bool {
 		return false
 	}
 	s := starts.round.Load()
-	return s != nil && s.hash == hash && !s.stuck.Load()
+	return s != nil && s.hash == hash && !s.stuck.Load() && !s.holds.Load()
 }
 
 // lastSlot is RunGateConfig.StopAt, asked under the same lock.
