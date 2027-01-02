@@ -46,8 +46,8 @@ func (r *vmRollback) cutsIn(id byte, m int, cut func()) *evidenceSet {
 	cut()
 	t.Logf("the power went %v after the request of the set", time.Since(began).Round(time.Second/10))
 	<-asked
-	_, _ = io.Copy(io.Discard, out) //nolint:errcheck // the VM may be gone
-	_ = c.Wait()                    //nolint:errcheck // the same
+	_, _ = io.Copy(io.Discard, out)
+	_ = c.Wait() // its VM is off
 	return set
 }
 
@@ -100,6 +100,7 @@ func TestLabRollbackSetCutThreeVMs(t *testing.T) {
 	if st := r.phase(whole.id, "RELEASED"); *st.Outcome != "CAPTURED" {
 		t.Fatalf("%+v", st)
 	}
+	r.discardAs(whole.id, "CAPTURED") // a volume keeps two sets, and the packed one is among them
 	t.Log("the next set is whole")
 
 	r.moves(1, 4, "behind-the-cut", "moved-last")

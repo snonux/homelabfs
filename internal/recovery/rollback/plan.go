@@ -345,7 +345,7 @@ func (p *planning) written() error {
 		}
 		for i, s := range p.Statements {
 			if s.Node != x.Last.Creator.Node || !slices.Contains(s.Launches, x.Last.Creator.Incarnation) || p.isGone(p.wholes[i]) ||
-				slices.ContainsFunc(s.Streams, func(own StatedStream) bool { return !own.Copy && own.Stream == x.Stream }) || p.cleared(s, x.Stream) || s.lacks(x) {
+				slices.ContainsFunc(s.Streams, func(own StatedStream) bool { return !own.Copy && own.Stream == x.Stream }) || p.cleared(s, x.Stream) || s.Filled.Lacks(x.Last.Creator.Incarnation, x.Stream, p.authorityOf) {
 				continue
 			}
 			return fmt.Errorf("%w: node %s wrote journal %s in epoch %d, another node has a copy of it, and the statement of its directory does not have it. Its journals are not whole", fsapi.Stale, s.Node, x.Stream.Journal, x.Stream.Epoch)
@@ -354,9 +354,11 @@ func (p *planning) written() error {
 	return nil
 }
 
-// lacks: the launch that wrote the journal had a disk that is lost, and disk-fill did not bring it, so nobody can have taken it away since.
-func (s Statement) lacks(x StatedStream) bool {
-	return s.Filled != nil && slices.Contains(s.Filled.Launches, x.Last.Creator.Incarnation) && !slices.Contains(s.Filled.Journals, x.Stream.Journal)
+func (p *planning) authorityOf(h record.Hash) *record.NormalAuthority {
+	if i := slices.Index(p.hashes, h); i >= 0 {
+		return &p.ends[i]
+	}
+	return nil
 }
 
 func (p *planning) cleared(s Statement, stream record.OriginStream) bool {

@@ -123,7 +123,7 @@ func (p *planning) vanished() error {
 	switch {
 	case !slices.Contains(p.set.Admitted, p.Gone):
 		return fmt.Errorf("%w: node %s is none of this volume", fsapi.NotFound, p.Gone)
-	case len(p.agreed.Supersedes) > len(p.takeovers): // also one that only a mark knows, as etcd is an older one
+	case len(p.earlier) > 0: // one that only a mark knows, as etcd is an older one, has no plan to compare. Its new directories need their statements all the same
 		return fmt.Errorf("%w: this plan supersedes a rollback. Give the plan of that one too, which says what was on the disk of node %s", fsapi.Invalid, p.Gone)
 	}
 	here := func(l record.Launch) bool {

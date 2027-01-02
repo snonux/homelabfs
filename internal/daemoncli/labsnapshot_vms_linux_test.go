@@ -617,7 +617,7 @@ func (s *vmSnapshots) release(user string, call admin.BackupReleaseCall) admin.R
 		s.t.Fatal(err)
 	}
 	var r admin.Response
-	out := s.on(0, bytes.NewReader(append(raw, '\n')), "chroot -u "+user+" / nc -w 60 -U "+s.dir+"/control/"+serveAdminSocket)
+	out := s.on(s.leads, bytes.NewReader(append(raw, '\n')), "chroot -u "+user+" / nc -w 60 -U "+s.dir+"/control/"+serveAdminSocket)
 	if err := json.Unmarshal(out, &r); err != nil {
 		s.t.Fatalf("%v: %q", err, out)
 	}
@@ -661,9 +661,10 @@ func (s *vmSnapshots) refused(what string, r admin.Response, reason string) {
 }
 
 // discard gives up the incomplete set: only with the words of an approval.
-func (s *vmSnapshots) discard(set record.UUID) {
+func (s *vmSnapshots) discard(set record.UUID) { s.discardAs(set, "INCOMPLETE") }
+
+func (s *vmSnapshots) discardAs(set record.UUID, outcome string) {
 	s.t.Helper()
-	outcome := "INCOMPLETE"
 	call := admin.BackupReleaseCall{Request: s.releaseRequest(set, admin.BackupDiscard, func(r *admin.BackupReleaseRequest) { r.Outcome = &outcome })}
 	s.refused("a DISCARD without an approval", s.release("root", call), barrier.RefuseApproval)
 	call.Confirm = admin.BackupReleaseConfirmText(admin.BackupDiscard, set.String(), call.Request)

@@ -39,6 +39,14 @@ func rvHold(t *testing.T, l *coldAgain) {
 			return err == nil && slices.Contains(s.Cleared, h) && rollback.Wrote(a, stream)
 		})
 	}
+	of := func(hash record.Hash) *record.NormalAuthority {
+		for _, a := range ends {
+			if h, err := record.NormalAuthorityHash(a); err == nil && h == hash {
+				return &a
+			}
+		}
+		return nil
+	}
 	for at, from := range all {
 		for _, c := range from.Streams {
 			if !c.Copy || c.Last == nil || c.Last.Kind == record.NormalLossRecoveryKind {
@@ -46,7 +54,7 @@ func rvHold(t *testing.T, l *coldAgain) {
 			}
 			for m, s := range all {
 				if s.Node != c.Last.Creator.Node || !slices.Contains(s.Launches, c.Last.Creator.Incarnation) || cleared(s, c.Stream) ||
-					s.Filled != nil && slices.Contains(s.Filled.Launches, c.Last.Creator.Incarnation) && !slices.Contains(s.Filled.Journals, c.Stream.Journal) ||
+					s.Filled.Lacks(c.Last.Creator.Incarnation, c.Stream, of) ||
 					slices.ContainsFunc(s.Streams, func(own rollback.StatedStream) bool { return !own.Copy && own.Stream == c.Stream }) {
 					continue
 				}

@@ -83,9 +83,9 @@ The tests are in `daemoncli/review_or3_txn_lab_linux_test.go`. **All five are cu
 | | What was found | Cure |
 | --- | --- | --- |
 | 1 | The VM test of a cut wanted pins for a set that ended before its `CUT`, so all behind it was not seen, and a page said that it was | The test, and a run to its end before the page says so |
-| 2 | Behind `disk-fill --new-disk` of a partner that never served, no rollback could be planned: the plan missed a journal of the authority before, which the fill does not bring | The statement says what `disk-fill` recorded (`Filled`), and the plan leaves those out |
+| 2 | Behind `disk-fill --new-disk` of a partner that never served, no rollback could be planned: the plan missed a journal of the authority before, which the fill does not bring | The statement says what `disk-fill` recorded (`Filled`), and the plan leaves those out. The second look: a launch has one ID of its journal under each authority, and a fill that is given again recorded some launches before. So the mark names all launches of the lost disk, and each journal counts with its authority |
 | 3 | A rollback that supersedes one of rule 3 could miss the statement of the new disk without a word | The lost directory does not count as one that has to be there (`Uncounted`) |
-| 4 | With an etcd from before an earlier rollback, `--gone` alone was taken beside it | Refused by the marks too |
+| 4 | With an etcd from before an earlier rollback, `--gone` alone is taken beside it, and the page said that it is refused | The page. A refusal was tried, and the second look found that it led in a circle; no harm was found in the way as it is |
 | 5 | `keepstore.Handed` took evidence without the start that it names, which `Take` refuses | Both use one check (`belongs`) |
 | 6 | A later fill of the same disk without `--new-disk` overwrites the mark, and then `rollback-state` refuses as before | Open, fails closed |
 | 7 | The pages did not say that the command cannot check whether a takeover could still begin, nor that `takeover-base --new-disk` is refused behind a rollback | The pages |

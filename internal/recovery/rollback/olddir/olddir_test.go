@@ -448,7 +448,10 @@ func TestANewDiskLacksAJournalOfTheLostOne(t *testing.T) {
 		"a new one":              {`{"new_disk":true,"launches":["LAUNCH"]}`, false},
 		"a new one, given twice": {`{"new_disk":true,"launches_without_a_frame":["LAUNCH"]}`, false},
 		"of another launch":      {`{"new_disk":true,"launches":["` + id(50).String() + `"]}`, true},
-		"it was brought":         {`{"new_disk":true,"launches":["LAUNCH"],"journals":[{"journal":"` + id(46).String() + `","ends":1}]}`, true},
+		"it was brought":         {`{"authority":"AUTHORITY","new_disk":true,"launches":["LAUNCH"],"journals":[{"journal":"` + id(46).String() + `","ends":1}]}`, true},
+		"another authority":      {`{"authority":"OTHER","new_disk":true,"launches":["LAUNCH"],"journals":[{"journal":"` + id(46).String() + `","ends":1}]}`, false},
+		"of one nobody has":      {`{"authority":"` + strings.Repeat("77", 32) + `","new_disk":true,"launches_of_the_lost_disk":["LAUNCH"],"journals":[{"journal":"` + id(46).String() + `","ends":1}]}`, true},
+		"recorded before":        {`{"new_disk":true,"launches_of_the_lost_disk":["LAUNCH"]}`, false},
 		"nothing of it":          {`{"new_disk":true,"launches":["LAUNCH"],"journals":[{"journal":"` + id(46).String() + `","ends":0}]}`, false},
 	} {
 		d := small(t)
@@ -464,7 +467,11 @@ func TestANewDiskLacksAJournalOfTheLostOne(t *testing.T) {
 		}
 		promised(t, d, a, hash, 1)
 		if x.mark != "" {
-			if err := os.WriteFile(filepath.Join(d.Control, cluster.FillDoneName), []byte(strings.ReplaceAll(x.mark, "LAUNCH", s.Launches[0].String())), 0o600); err != nil {
+			_, _, here := authority(t, 3)
+			_, raw, other := authority(t, 4)
+			mark := strings.NewReplacer("LAUNCH", s.Launches[0].String(), "AUTHORITY", hex.EncodeToString(here[:]), "OTHER", hex.EncodeToString(other[:])).Replace(x.mark)
+			if err := errors.Join(os.WriteFile(filepath.Join(d.Control, cluster.FillDoneName), []byte(mark), 0o600),
+				os.WriteFile(d.Authority+".successor-"+hex.EncodeToString(other[:]), raw, 0o600)); err != nil {
 				t.Fatal(err)
 			}
 		}

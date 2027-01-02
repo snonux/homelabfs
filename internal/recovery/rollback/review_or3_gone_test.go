@@ -1,7 +1,6 @@
 package rollback
 
 import (
-	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -183,7 +182,8 @@ func TestRvGoneBegunAgain(t *testing.T) {
 	})
 }
 
-// Etcd is from before the L2 of an earlier rollback. Only the marks of the shut know that one. The design says that such a plan is refused without its plan.
+// Etcd is from before the L2 of an earlier rollback. Only the marks of the shut know that one, so nothing can be compared with
+// its plan: such a plan is refused, and the word alone is taken. What that rollback made on the lost node needs its statement all the same.
 func TestRvGoneWithAnOlderEtcd(t *testing.T) {
 	w := rvPartnerGone(t)
 	early := w.memory.SaveRevision()
@@ -193,9 +193,22 @@ func TestRvGoneWithAnOlderEtcd(t *testing.T) {
 	if err := w.memory.RestoreRevision(early); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := MakePlan(t.Context(), w.etcd, rvGone(w, id(62), id(60))); !errors.Is(err, fsapi.Invalid) {
-		t.Errorf("a plan that supersedes a rollback, without the plan of that one: %v", err)
+	in := rvGone(w, id(62), id(60))
+	in.Replaced = first.Planned
+	_, err := MakePlan(t.Context(), w.etcd, in)
+	wants(t, "with the plan that etcd does not know", err, fsapi.NotFound)
+	in.Replaced = Planned{}
+	all := w.old
+	w.old = slices.DeleteFunc(slices.Clone(all), func(d *oldDirectory) bool { return slices.Contains(d.statement.Launches, id(42)) })
+	_, err = MakePlan(t.Context(), w.etcd, rvGone(w, id(62), id(60)))
+	wants(t, "a new directory of then has no statement", err, fsapi.NotFound)
+	w.old = all
+	second := w.approved(in)
+	w.dir += "-2"
+	if _, err := w.ends(second, nil); err != nil {
+		t.Fatal(err)
 	}
+	w.over(second)
 }
 
 // The new disk of the node was made by disk-fill, which records the launch of the lost disk in it (behind the commit of a takeover that served nobody,
@@ -204,17 +217,21 @@ func TestRvGoneWithAnOlderEtcd(t *testing.T) {
 // the lost launch is in the statement of the new disk, so the word of a person is refused.
 func TestRvGoneFilledDisk(t *testing.T) {
 	for name, x := range map[string]struct {
-		gone, brought bool
-		want          error
-	}{"no word": {}, "gone": {gone: true, want: fsapi.NotFound}, "brought, and lost since": {brought: true, want: fsapi.Stale}} {
+		gone    bool
+		brought string // under which authority the journals of these IDs were brought
+		want    error
+	}{"no word": {}, "gone": {gone: true, want: fsapi.NotFound}, "brought, and lost since": {brought: "set", want: fsapi.Stale},
+		"brought under the authority of now": {brought: "next"}, // a launch has the same ID of its journal under each
+		"of one that nobody has":             {brought: "?", want: fsapi.Stale}} {
 		t.Run(name, func(t *testing.T) {
-			w, _ := lostDisk(t)
+			w, next := lostDisk(t)
+			under := map[string]record.Hash{"set": hashOf(t, w.set), "next": hashOf(t, next), "?": {0x77}}[x.brought]
 			w.old[0].statement.Launches = []record.UUID{id(31), id(35)} // 31 is that of the lost disk
 			w.old[0].statement.Kept = w.old[1].statement.Kept
 			fill := &StatedFill{Launches: []record.UUID{id(31)}}
-			if x.brought {
+			if x.brought != "" {
 				for _, s := range append(slices.Clone(w.old[1].statement.Streams), w.old[2].statement.Streams...) {
-					fill.Journals = append(fill.Journals, s.Stream.Journal)
+					fill.Journals = append(fill.Journals, StatedBrought{under, s.Stream.Journal})
 				}
 			}
 			w.old[0].statement.Filled = fill
