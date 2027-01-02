@@ -152,17 +152,7 @@ func TestLabRowSharedMountsThreeVMs(t *testing.T) {
 	x.newGuests()
 	x.put(3, "shared.py", strings.NewReader(sharedMount))
 	var unknown atomic.Int64 // errors of a program at A
-	in := func(m, n int) *sharedClient {
-		does := x.sharedLine(3, "exec python3 "+x.dir+"/shared.py "+x.dir+"/"+x.names[m])
-		return sharedAt("mount", m, n, true, func(c sharedCall) sharedAnswer {
-			a := does(c)
-			if m == 0 && a.Code == "error" && strings.HasPrefix(a.Text, "[Errno 5]") && c.Do != "lookup" && c.Do != "read" {
-				a.Code = "doubt"
-				unknown.Add(1)
-			}
-			return a
-		})
-	}
+	in := func(m, n int) *sharedClient { return x.sharedIn(m, n, x.dir+"/"+x.names[m], &unknown) }
 	for m := range 3 {
 		x.logged(m, labReady)
 		x.on(3, nil, "mkdir "+x.dir+"/"+x.names[m]+" && mount -t nfs -o "+labMountOptions+" "+x.addresses[m]+":/ "+x.dir+"/"+x.names[m])
@@ -184,6 +174,21 @@ func TestLabRowSharedMountsThreeVMs(t *testing.T) {
 		t.Error("a call at B or C was in doubt")
 	}
 	x.on(3, nil, "umount "+x.dir+"/"+x.names[1]+" "+x.dir+"/"+x.names[2])
+}
+
+// sharedIn is a program in dir, a mount of node m. One at A can get an error for a call that went by way of another node
+// (docs/design/Lab-mount-without-C.md): nobody can say what became of it. unknown counts these.
+func (x *takeoverVMs) sharedIn(m, n int, dir string, unknown *atomic.Int64) *sharedClient {
+	x.t.Helper()
+	does := x.sharedLine(3, "exec python3 "+x.dir+"/shared.py "+dir)
+	return sharedAt("mount", m, n, true, func(c sharedCall) sharedAnswer {
+		a := does(c)
+		if m == 0 && a.Code == "error" && strings.HasPrefix(a.Text, "[Errno 5]") && c.Do != "lookup" && c.Do != "read" {
+			a.Code = "doubt"
+			unknown.Add(1)
+		}
+		return a
+	})
 }
 
 // Real daemons, and NFS calls without a kernel at all three at once.
