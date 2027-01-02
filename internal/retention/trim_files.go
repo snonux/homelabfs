@@ -307,6 +307,16 @@ func (t *trim) findRelease(ctx context.Context, want releaseFrame) (found releas
 			found, ok = newest.releaseFrame, true
 		}
 	}
+	if t.cfg.Scan != nil {
+		for _, ref := range []record.NormalRef{found.ref, newest.ref} {
+			if ref == (record.NormalRef{}) {
+				continue
+			}
+			if _, err := t.cfg.Own.Read(ctx, ref); err != nil {
+				return releaseFrame{}, newest, false, err
+			}
+		}
+	}
 	return found, newest, ok, nil
 }
 

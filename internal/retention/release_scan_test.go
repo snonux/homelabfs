@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"os"
 	"reflect"
+	"slices"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -139,6 +141,74 @@ func TestTrimIgnoresAScanOfAnotherStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	if res, err := Trim(f.ctx, cfg); err != nil || res.Through != 6 || !res.Reused {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
+
+// A release that is damaged between the scan and the trim is not used, and nothing is unlinked.
+func TestTrimRefusesAReleaseDamagedBehindTheScan(t *testing.T) {
+	f := newMovedFixture(t)
+	f.blockers = nil
+	cfg := f.config(f.sim)
+	var err error
+	if cfg.Scan, err = ScanReleases(f.ctx, f.src, trimStream); err != nil {
+		t.Fatal(err)
+	}
+	before := f.list(segment.OriginDirectory(trimStream))
+	name := segment.OriginDirectory(trimStream) + "/" + segmentFrameName(f.releases(f.src)[0].Sequence)
+	file, err := f.sim.Open(f.ctx, name, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteAt(f.ctx, []byte{0xff, 0xff, 0xff}, 60); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := Trim(f.ctx, cfg); err == nil || len(res.Reclaimed) != 0 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if after := f.list(segment.OriginDirectory(trimStream)); !slices.Equal(before, after) {
+		t.Fatalf("%v, and before %v", after, before)
+	}
+}
+
+// openFS calls each before it opens a file to read it.
+type openFS struct {
+	segment.Backend
+	each *func()
+}
+
+func (b openFS) Open(ctx context.Context, name string, flag int, perm fs.FileMode) (vfs.File, error) {
+	if each := *b.each; each != nil && flag == os.O_RDONLY {
+		*b.each = nil // not for the files that each itself opens
+		each()
+		*b.each = each
+	}
+	return b.Backend.Open(ctx, name, flag, perm)
+}
+
+// Writers that go on beside a scan do not keep it reading: it ends at the end that it found. The trim reads the rest.
+func TestAScanEndsBesideAWriter(t *testing.T) {
+	f := newMovedFixture(t)
+	f.blockers = nil
+	var each func()
+	f.src = f.open(openFS{f.sim, &each})
+	end := f.src.Next()
+	each = func() {
+		if n := f.src.Next(); n < end+20 {
+			f.appendThrough(n) // one more for each frame that the scan reads
+		}
+	}
+	scan, err := ScanReleases(f.ctx, f.src, trimStream)
+	each = nil
+	if err != nil || scan.cursor.Position().Sequence != end-1 || f.src.Next() < end+5 {
+		t.Fatalf("the scan ended at %d, not at %d, and the stream at %d: %v", scan.cursor.Position().Sequence, end-1, f.src.Next(), err)
+	}
+	cfg := f.config(f.sim)
+	cfg.Scan = scan
+	if res, err := Trim(f.ctx, cfg); err != nil || res.Through != 6 || !res.Reused || scan.cursor.Position().Sequence+1 != f.src.Next() {
 		t.Fatalf("%+v %v", res, err)
 	}
 }
