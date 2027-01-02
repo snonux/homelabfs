@@ -5,6 +5,7 @@ package daemoncli
 // A second takeover (task ad5, T14): B, which serves behind the first one, is lost too. C and A, which came back, go on.
 
 import (
+	"slices"
 	"testing"
 
 	"git.buetow.org/homelabfs/internal/journal/record"
@@ -18,6 +19,7 @@ func (x *activated) behind() *proof {
 	p := x.p
 	c := *p.catchUpCluster
 	s := *p.serveCluster
+	s.configs, s.serves, s.done, s.cancels, s.logs = slices.Clone(s.configs), slices.Clone(s.serves), slices.Clone(s.done), slices.Clone(s.cancels), slices.Clone(s.logs)
 	c.serveCluster, c.auth = &s, x.asks[2].Authority
 	q := &proof{catchUpCluster: &c, e: p.e, ctl: p.ctl, revision: p.revision, granted: int64(x.asks[2].Activation.Revision), hash: x.asks[2].Hash, stop: make(chan struct{}), turned: p.turned + 1, often: p.often, past: append([]record.Hash{p.hash}, p.past...)}
 	for m := range 3 {
