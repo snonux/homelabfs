@@ -167,6 +167,7 @@ func (c *Controller) look(ctx context.Context, cmd Command, own record.UUID) (s 
 	// After the nodes, or a promise of a later attempt would look like an old copy of etcd.
 	s.etcd = ReadEtcd(ctx, c.cfg.Etcd, s.volume())
 	l = append(l, s.etcd.Blocks(s.authority, cmd.Authority, here.Registry)...)
+	l.policyAdmits(cmd.Admit, s.authority, s.etcd)
 	if s.etcd.Err == nil {
 		err = errors.Join(c.kept(ctx, &l, s), c.committedBefore(ctx, &l, s, here, there), c.restored(ctx, &l, s, here, there), c.live(ctx, &l, &s, cmd, own, there))
 	}

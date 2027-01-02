@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"git.buetow.org/homelabfs/internal/cluster"
+	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/recovery/resolved"
 )
@@ -55,5 +57,40 @@ func TestWhoMayBeTakenIn(t *testing.T) {
 	}
 	if resolved.MayAdmit(a, d) != nil {
 		t.Error("the authority of the test takes nobody")
+	}
+}
+
+// Nothing changes the policy later, so it has to name the node before the command is taken.
+func TestThePolicyNamesWhoIsTakenIn(t *testing.T) {
+	w := newWorld(t)
+	a := w.nodes[id(nodeC)].facts.Authority
+	d := id(44)
+	with := func(nodes ...record.UUID) Etcd {
+		var p coord.Policy
+		for _, n := range nodes {
+			p.Registry.Nodes = append(p.Registry.Nodes, cluster.Node{ID: n, Admission: cluster.Admitted})
+		}
+		return Etcd{Policy: &coord.Snapshot{Policy: p}}
+	}
+	candidate := with(append(slices.Clone(a.Admitted), d)...)
+	candidate.Policy.Policy.Registry.Nodes[3].Admission = cluster.Pending
+	for name, x := range map[string]struct {
+		admit record.UUID
+		etcd  Etcd
+		want  int
+	}{
+		"it does":                {d, with(append(slices.Clone(a.Admitted), d)...), 0},
+		"nobody asks":            {record.UUID{}, with(a.Admitted...), 0},
+		"three nodes":            {d, with(a.Admitted...), 1},
+		"another one":            {d, with(append(slices.Clone(a.Admitted), id(45))...), 1},
+		"and another one":        {d, with(append(slices.Clone(a.Admitted), d, id(45))...), 1},
+		"not admitted there":     {d, candidate, 1},
+		"no policy, said before": {d, Etcd{}, 0},
+	} {
+		var l lines
+		l.policyAdmits(x.admit, a, x.etcd)
+		if len(l) != x.want || x.want == 1 && l[0].Name != BlockAdmit {
+			t.Errorf("%s: %+v", name, l)
+		}
 	}
 }

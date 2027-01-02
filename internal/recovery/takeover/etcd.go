@@ -148,12 +148,7 @@ func (l *lines) policy(p coord.Policy, a record.NormalAuthority, registry uint64
 	if p.Registry.Revision != registry {
 		l.add(BlockRegistry, "a person: find out which of the two is wrong; "+noRaise, "the policy has registry revision %d, this node has %d", p.Registry.Revision, registry)
 	}
-	var admitted []record.UUID
-	for _, n := range p.Registry.Nodes {
-		if n.Admission == cluster.Admitted {
-			admitted = append(admitted, n.ID)
-		}
-	}
+	admitted := admittedBy(p)
 	set := sameNodes(admitted, a.Admitted) || hasSpare(admitted, a.Admitted)
 	for _, v := range a.Volumes {
 		i := slices.IndexFunc(p.Registry.Volumes, func(w cluster.Volume) bool { return w.ID == v.Volume })
@@ -174,6 +169,15 @@ func (l *lines) policy(p coord.Policy, a record.NormalAuthority, registry uint64
 	if !set {
 		l.add(BlockSet, "none: the first version does not change the set of nodes", "the nodes of the policy are not those of the authority")
 	}
+}
+
+func admittedBy(p coord.Policy) (admitted []record.UUID) {
+	for _, n := range p.Registry.Nodes {
+		if n.Admission == cluster.Admitted {
+			admitted = append(admitted, n.ID)
+		}
+	}
+	return admitted
 }
 
 // hasSpare: the policy has one node more than the three of the authority. Its place is prepared, and it has no right before an authority admits it
