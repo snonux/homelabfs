@@ -58,7 +58,7 @@ func newGateLab(t *testing.T) *gateLab {
 func (l *gateLab) open() *gateLab {
 	l.t.Helper()
 	l.runGated(proofOptions())
-	for m := range l.lives {
+	for m := range l.serves {
 		l.lives[m] = append(l.lives[m], launchOf(l.serves[m]))
 	}
 	if s := l.gate(0); s.State != etcdgate.Unconfirmed {
