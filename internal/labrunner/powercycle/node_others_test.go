@@ -222,6 +222,51 @@ func unknown(name string) func(Target) (string, error) {
 	}
 }
 
+// The broker stops the guest for the attempt of an earlier call. Until it is down, it answers nothing about its daemon, and the next call waits for that.
+func TestTheGuestIsOnItsWayDown(t *testing.T) {
+	for _, gone := range []string{nodeA, nodeB} {
+		for _, late := range []time.Duration{20 * time.Second, time.Hour} {
+			t.Run(fmt.Sprint(daemons[gone], " ", late), func(t *testing.T) {
+				x := newTrio(t, gone, 2)
+				ctx, cancel := context.WithCancel(t.Context())
+				x.after = func(_ Target, op string) error {
+					if op == Takeover {
+						cancel()
+					}
+					return nil
+				}
+				if rep, err := x.runner().Down(ctx); err == nil || rep.Phase != Recovering || x.attempt == "" {
+					t.Fatal(rep, err)
+				}
+				began := x.now
+				x.after, x.seeing = nil, func(d Target) (string, error) {
+					switch {
+					case x.now.Sub(began) >= late:
+						return "", nil
+					case d.Name == daemons[gone]:
+						return "", errors.New("connection reset by peer")
+					case d.Name == guests[gone]:
+						return "up " + guestID(fmt.Sprint(d.Name, "-", 1)), nil
+					}
+					return "", nil
+				}
+				if late == time.Hour {
+					rep, err := x.runner().Down(t.Context())
+					fails(t, rep, err, ErrWaiting, "it has to be down until the pair has taken over")
+					if took := x.now.Sub(began); took < seconds(x.m.Limits.Guest) || took > seconds(x.m.Limits.Guest)+time.Minute {
+						t.Errorf("it gave up after %s", took)
+					}
+					return
+				}
+				x.down(x.runner())
+				if n := strings.Count(x.order(), Takeover); n != 1 {
+					t.Errorf("%d takeovers: %s", n, x.order())
+				}
+			})
+		}
+	}
+}
+
 // A stop shows no effect in time, a client comes back, and then the daemon ends all the same. It gets no role again, so the run goes on.
 func TestAStopThatComesLate(t *testing.T) {
 	for _, gone := range []string{nodeA, nodeB} {

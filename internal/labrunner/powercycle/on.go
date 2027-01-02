@@ -171,8 +171,12 @@ func (r *Runner) takes(ctx context.Context) error {
 	if err := r.pairLives(ctx); err != nil {
 		return err
 	}
-	switch s := r.observe(ctx, sequencer); {
-	case !s.known: // as while the broker stops its guest
+	var s seen // its guest may be on its way down, by the broker for an attempt that began already, and then nobody answers for a while
+	if _, err := r.until(ctx, r.left(r.Manifest.Limits.Guest), func() bool { s = r.observe(ctx, sequencer); return s.known || r.changed != nil }); err != nil {
+		return err
+	}
+	switch {
+	case !s.known:
 		return fmt.Errorf("%w: %s is %s; it has to be down until the pair has taken over", ErrWaiting, sequencer.Name, s)
 	case s.up:
 		return fmt.Errorf("%w: %s is %s; it stays down until the pair has taken over", ErrOperator, sequencer.Name, s)

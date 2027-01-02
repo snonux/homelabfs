@@ -35,3 +35,6 @@ Six more changes of single lines that no test saw have one now.
 
 **Found by the second run in VMs:** one plan had not read every frame in its time, and the harness ended with `WAITING`, before anything was stopped. It asks again now (`TestAPlanThatNeedsASecondLook`). And the file that a person writes for the first question of an attempt, with `stop false`, serves for the stop too
 if it names the same launch. So the harness ends the call at any file for the launch of a guest that has to run on, and the runbook has a person compare each one (`TestNoApprovalForAGuestThatStays`).
+
+**Found by the first run with two volumes:** the harness was ended behind its second takeover and started again while the broker, for the first one, stopped the guest. Nobody answered there for some seconds, and the call ended with `WAITING` at once. It was safe, as the same call again goes on. Now it
+asks again for as long as a guest may take to end (`TestTheGuestIsOnItsWayDown`).
