@@ -351,6 +351,10 @@ Openly, with the slice that builds it (M7):
 before the set is a transaction. The new volume has the files of the set and not the move behind it; the first `homelabfs transaction` of before the rollback, given once more, does nothing (`rolled_back`); new ones go,
 also behind a takeover. Commit 2 min 21 s after the first statement, the takeover 1 min 37 s. Its first run, on `c904b28e5`, failed at `rollback-state`: no volume that had decided a transaction could be stated.
 
+`TestLabRollbackSetCutThreeVMs` (18 min on `b51c071d7`, 2027-01-02): the power goes as soon as the first file of the start that a set needs is on a disk. First that of A: C takes over, the set ends `INCOMPLETE`, and every transaction is there.
+Then that of all three nodes, in a set that B takes. No takeover begins (such a volume has no cold start), and the volume goes back to the packed set, 1 min 44 s after the first statement. Its first runs found that `rollback-state` could not
+read the base of a takeover with transactions.
+
 Not shown there: a power cut in the middle of a rollback (each step is cut in two in one process only) and a second pool. Two rollbacks to one set, never to two sets.
 
 Each slice is off by itself: nothing calls it, or a key that is off by default. R3 is the exception: it is on for the lab mount of all-origin volumes, which is
