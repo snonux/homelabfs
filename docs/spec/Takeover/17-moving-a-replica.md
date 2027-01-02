@@ -140,11 +140,10 @@ A run of the [transaction service](14-the-rights-of-a-serving-node.md#the-transa
 
 ## Where the code knows three nodes only
 
-**The order of the work** is in [A fourth node](../../design/Fourth-node.md) since 2027-01-01. Built since then: a first authority of four nodes, its formation, and a takeover of it. A takeover asks the fourth node for nothing.
+**The order of the work** is in [A fourth node](../../design/Fourth-node.md) since 2027-01-01. Built since then: a first authority of four nodes, its formation, and a takeover of it, behind which the fourth node serves again. A takeover asks the fourth node for nothing.
 
 What is left, found by reading, beside N3 to N6 and N9:
 
-- *A fourth node that serves behind a takeover:* `normalnode/successor_roles.go` knows only the pair.
 - *Around it:* the lab mount (`lab_origin.go`, `lab_endpoint.go`), `disk-fill`, the rollback plan, the emergency registry, and the runner of the smoke tests.
 
 *The size of it:* five messages with both their sides, sessions for a node outside of S, records with another R(V), these places, a model check of the messages, and a suite with four VMs. That is a project of weeks with its reviews, and not of days. It was judged so on 2027-01-01, with the first version due on 2027-01-05.
