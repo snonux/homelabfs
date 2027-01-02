@@ -32,7 +32,7 @@ const (
 )
 
 // TakeoverRequest is what the operator names. Attempt is only for an end; LostNode, Authority, Supersede,
-// OnB, Cold, Recorded, OwnerStays and Admit are only for a start, NodeGone for that and, with one node, for the floors, Etcd (its ID, 16 hexadecimal digits) and Revision only for an accept, NewGuests only for the floors, NewDisk only for the base. ExpectedNode has to be the node that is asked.
+// OnB, Cold, Recorded, OwnerStays, Admit and CopyTo are only for a start, NodeGone for that and, with one node, for the floors, Etcd (its ID, 16 hexadecimal digits) and Revision only for an accept, NewGuests only for the floors, NewDisk only for the base. ExpectedNode has to be the node that is asked.
 type TakeoverRequest struct {
 	Version      int      `json:"version"`
 	Operation    string   `json:"operation"`
@@ -51,6 +51,7 @@ type TakeoverRequest struct {
 	Recorded     bool     `json:"stops_recorded,omitempty"`
 	OwnerStays   bool     `json:"owner_stays,omitempty"`
 	Admit        string   `json:"admit,omitempty"`
+	CopyTo       string   `json:"copy_to,omitempty"`
 	NewDisk      bool     `json:"new_disk,omitempty"`
 }
 
@@ -81,6 +82,7 @@ type TakeoverAudit struct {
 	Recorded   bool     `json:"stops_recorded,omitempty"`
 	OwnerStays bool     `json:"owner_stays,omitempty"`
 	Admit      string   `json:"admit,omitempty"`
+	CopyTo     string   `json:"copy_to,omitempty"`
 	NewDisk    bool     `json:"new_disk,omitempty"`
 }
 
@@ -150,10 +152,12 @@ func decodeTakeover(raw []byte) (r TakeoverRequest, err error) {
 	need := []string{r.ExpectedNode, r.Volume}
 	switch r.Operation {
 	case OpTakeoverStart:
-		exact = append(exact, "lost_node", "authority", "supersede", "node_gone", "on_b", "cold", "stops_recorded", "owner_stays", "admit")
+		exact = append(exact, "lost_node", "authority", "supersede", "node_gone", "on_b", "cold", "stops_recorded", "owner_stays", "admit", "copy_to")
 		need = append(need, r.LostNode, r.Authority)
-		if r.Admit != "" {
-			need = append(need, r.Admit)
+		for _, node := range []string{r.Admit, r.CopyTo} {
+			if node != "" {
+				need = append(need, node)
+			}
 		}
 	case OpEtcdAccept:
 		exact, need = append(exact, "etcd", "revision"), append(need, r.Etcd)
@@ -181,7 +185,7 @@ func decodeTakeover(raw []byte) (r TakeoverRequest, err error) {
 
 func (s *Server) auditTakeover(ctx context.Context, p Peer, r TakeoverRequest, outcome string) error {
 	return s.config.Audit(ctx, Event{Time: time.Now().UTC(), Peer: p, NodeID: s.config.NodeID, VolumeID: s.config.VolumeID, Generation: s.config.Generation, Operation: r.Operation, Outcome: outcome, ExpectedNode: r.ExpectedNode,
-		Takeover: &TakeoverAudit{Volume: r.Volume, Attempt: r.Attempt, LostNode: r.LostNode, Authority: r.Authority, Supersede: r.Supersede, NodeGone: r.NodeGone, OnB: r.OnB, Cold: r.Cold, Etcd: r.Etcd, Revision: r.Revision, NewGuests: r.NewGuests, Recorded: r.Recorded, OwnerStays: r.OwnerStays, Admit: r.Admit, NewDisk: r.NewDisk}})
+		Takeover: &TakeoverAudit{Volume: r.Volume, Attempt: r.Attempt, LostNode: r.LostNode, Authority: r.Authority, Supersede: r.Supersede, NodeGone: r.NodeGone, OnB: r.OnB, Cold: r.Cold, Etcd: r.Etcd, Revision: r.Revision, NewGuests: r.NewGuests, Recorded: r.Recorded, OwnerStays: r.OwnerStays, Admit: r.Admit, CopyTo: r.CopyTo, NewDisk: r.NewDisk}})
 }
 
 // ErrTakeoverUnknown: the command was sent, and no answer came. It may have done all that it was to do.

@@ -13,6 +13,21 @@ import (
 
 const needsPlace = "nothing for this cluster if its place was not prepared: the static cluster file, the policy in etcd and the allowlist of the fence broker have to name the node since before the first start (authority-first --spare), and none of them is changed for it later. Else see to what that node has. The same command without --admit takes nobody in"
 
+func (cmd Command) change() resolved.Change {
+	return resolved.Change{Admit: cmd.Admit, CopyTo: cmd.CopyTo}
+}
+
+// copiesTo is what stands against moving the copy of the lost node. Nobody asks the node that gets it: behind the commit it comes as a node on a new
+// disk does, and until it has all frames the volume has two copies, as behind every takeover.
+func (l *lines) copiesTo(cmd Command, a record.NormalAuthority) {
+	if cmd.CopyTo == (record.UUID{}) {
+		return
+	}
+	if err := resolved.MayCopyTo(a, cmd.change()); err != nil {
+		l.add(BlockCopyTo, "name the admitted node that keeps no copy, or one that the same command takes in (--admit), or give the command without --copy-to", "%v", err)
+	}
+}
+
 // admits is what stands against taking node in. Both nodes of the pair check the successor by what they have themselves, and that would be behind
 // the close, with the volume stopped. So each has to say before that it knows the node, and a build from before this says nothing.
 func (l *lines) admits(node record.UUID, a record.NormalAuthority, pair ...Facts) {

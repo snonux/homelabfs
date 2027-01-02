@@ -16,8 +16,13 @@ func (h *history) allTo(from, to int) {
 }
 
 // goneWorld is a run at whose end the disks of O, which keeps no copy, and of gone are not there. gone is A, whose own clients never
-// came, or B beside an A that lives and has in memory what it selected. second is the rule of O, that B or C confirms each choice before it goes to A.
+// came, or B or C beside an A that lives and has in memory what it selected. second is the rule of O, that B or C confirms each choice before it goes to A.
 func goneWorld(t testing.TB, seed uint64, gone, last, steps int, second bool) *history {
+	return goneWorldOf(t, seed, gone, last, steps, second, true)
+}
+
+// goneWorldOf is goneWorld, and without fills A brings nothing to its disk before the survey.
+func goneWorldOf(t testing.TB, seed uint64, gone, last, steps int, second, fills bool) *history {
 	h := newHistory(t, seed)
 	h.second = second
 	does := func(origin, steps int) {
@@ -32,10 +37,12 @@ func goneWorld(t testing.TB, seed uint64, gone, last, steps int, second bool) *h
 		does(nB+h.r.IntN(nO), 5)
 	}
 	does(last, steps)
-	if gone == nB { // fillsLost: A brings its own copies up to the last choice that it selected, from its memory
+	if gone != nA { // it lives, and its journal is on its disk before it reports
 		h.sync(nA)
+	}
+	if stays := nB + nC - gone; gone != nA && fills { // fillsLost: A brings its own copies up to the last choice that it selected, from its memory
 		for _, w := range h.writes {
-			for w.origin != nA && w.origin != nC && (w != h.writes[len(h.writes)-1] || steps >= 4) && uint64(len(h.nodes[nA].copies[w.origin])) < w.choice {
+			for w.origin != nA && w.origin != stays && (w != h.writes[len(h.writes)-1] || steps >= 4) && uint64(len(h.nodes[nA].copies[w.origin])) < w.choice {
 				h.copyTo(w.origin, nA, false)
 			}
 		}
@@ -78,7 +85,7 @@ func (h *history) givesUp(gone int) (Attempt, []Report) {
 		h.t.Fatal(err)
 	}
 	b := Both{Reports: out, Basis: BasisOf(proven)}
-	if node, beside := b.Basis.GaveUpBeside(h.auth); len(b.Basis.GivenUp) != 2 || beside != (gone == nB) || beside && node != launchOf(nB).Node {
+	if node, beside := b.Basis.GaveUpBeside(h.auth); len(b.Basis.GivenUp) != 2 || beside != (gone != nA) || beside && node != launchOf(gone).Node {
 		h.t.Fatalf("%+v of %+v", b.Basis, proven)
 	}
 	if err := b.Check(h.auth, h.promise()); err != nil {
@@ -96,10 +103,10 @@ func (h *history) shown(w *write) bool {
 	return w.choice > 0 && (has(h.nodes[w.origin].journal) || slices.ContainsFunc(h.nodes[:], func(n node) bool { return has(n.copies[w.origin]) }))
 }
 
-// Without O, and without A or B, there is always a cut. Each write has the outcome that a disk shows, and none that was selected is left out.
+// Without O, and without A, B or C, there is always a cut. Each write has the outcome that a disk shows, and none that was selected is left out.
 func TestWithoutTheNodeThatKeepsNoCopy(t *testing.T) {
 	t.Parallel()
-	for _, gone := range []int{nA, nB} {
+	for _, gone := range []int{nA, nB, nC} {
 		acked, open, unseen := 0, 0, 0
 		everyGone(t, gone, true, func(name string, h *history, steps int) {
 			a, reports := h.givesUp(gone)
@@ -195,22 +202,67 @@ func TestWhatANodeWithoutACopyNeeds(t *testing.T) {
 	}
 }
 
-// Beside a fourth node only B is given up by an A that stays. The disk of C can have the only second copy of a choice of O.
-func TestTheThirdNodeIsNotGivenUpBesideAFourth(t *testing.T) {
+// Beside an A that stays B or C is given up together with O, and the disk of that node can have the only second copy of a choice of O. So A brings the
+// journals of both to its disk first. If it did not, no write that a client was told of is lost all the same: the attempt waits.
+func TestTheSequencerBringsTheJournalsFirst(t *testing.T) {
 	t.Parallel()
-	h := goneWorld(t, 3, nB, nC, 5, true)
-	a, reports := h.givesUp(nB)
-	a.Authority.OwnerPartner = launchOf(nC) // so the node that is gone has no role
-	var said []record.OriginCloseReport
-	for _, r := range reports {
-		said = append(said, r.Records...)
+	for _, gone := range []int{nB, nC} {
+		waits := 0
+		for seed := range uint64(40) {
+			for last := nB; last < nodes; last++ {
+				h := goneWorldOf(t, seed, gone, last, 5, true, false)
+				a, reports := h.givesUp(gone)
+				d, err := decides(t, a, reports)
+				if err != nil || !d.Ready() {
+					waits++
+					continue
+				}
+				for _, w := range h.writes {
+					at := slices.IndexFunc(d.Cut, func(s selection.Slot) bool { return s.Serial == w.serial })
+					if w.acked && (at < 0 || d.Cut[at].Outcome != selection.OutcomeCommit) {
+						t.Fatalf("without node %d, seed %d, last through %d: slot %d is lost", gone, seed, last, w.serial)
+					}
+				}
+			}
+		}
+		t.Logf("without node %d: %d of %d wait", gone, waits, 40*(nodes-nB))
+		if waits == 0 {
+			t.Fatal("the histories do not show what the fill is for")
+		}
 	}
-	missing := []record.Launch{launchOf(nB), launchOf(nO)}
-	if _, err := LostPartner(a, missing, said); err == nil {
-		t.Fatal("it is given up")
-	}
-	a.Authority.Admitted = slices.DeleteFunc(slices.Clone(a.Authority.Admitted), func(n record.UUID) bool { return n == launchOf(nO).Node })
-	if _, err := LostPartner(a, missing[:1], said); err != nil {
-		t.Fatal("without the fourth node it can be: ", err)
+}
+
+// What giving a node up beside an A that stays needs of O: that its launch is over, and that it keeps no copy. And only one node with a copy is given up.
+func TestWhatAThirdNodeBesideAFourthNeeds(t *testing.T) {
+	t.Parallel()
+	for _, gone := range []int{nB, nC} {
+		h := goneWorld(t, 3, gone, nO, 5, true)
+		a, reports := h.givesUp(gone)
+		var said []record.OriginCloseReport
+		for _, r := range reports {
+			said = append(said, r.Records...)
+		}
+		missing := []record.Launch{launchOf(gone), launchOf(nO)}
+		if _, err := LostPartner(a, missing, said); err != nil {
+			t.Fatal(err)
+		}
+		alive := a
+		alive.Excluded = slices.DeleteFunc(slices.Clone(a.Excluded), func(l record.Launch) bool { return l.Node == launchOf(nO).Node })
+		if _, err := LostPartner(alive, missing, said); err == nil {
+			t.Fatalf("without node %d: a node without a copy that may live is given up", gone)
+		}
+		copies := a
+		copies.Authority.Volumes = slices.Clone(a.Authority.Volumes)
+		copies.Authority.Volumes[0].Replicas = append(slices.Clone(a.Authority.Volumes[0].Replicas), launchOf(nO).Node)
+		if _, err := LostPartner(copies, missing, said); err == nil {
+			t.Fatalf("without node %d: two nodes with a copy are given up", gone)
+		}
+		other := launchOf(nB + nC - gone)
+		both := a
+		both.Excluded = append(slices.Clone(a.Excluded), other)
+		rest := slices.DeleteFunc(slices.Clone(said), func(r record.OriginCloseReport) bool { return r.Origin.Node == other.Node })
+		if _, err := LostPartner(both, append(slices.Clone(missing), other), rest); err == nil {
+			t.Fatal("B and C are given up together")
+		}
 	}
 }

@@ -101,7 +101,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/205.md) · needs `9d5`, `ad5`
 
 - State: Driver and judge done ([run sheet](docs/lab/Native-suite.md)); its 8 parts held on three FreeBSD VMs. With writing clients, a takeover and a resync, seventeen rows have tests that run in VMs (`tools/cloud/rows.sh`): all of R, F and D04 and D05 but F01's own (`tools/cloud/takeover.sh`), each within the limits that the run sheet names.
-- Next: Of F05 a fourth node is left (`nr3`); a dead one comes back on a new disk (row `NewDisk`). The last step is the lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md). That f2 is out is stated there by `facts --no-target`.
+- Next: Of F05 a run with four VMs is left (`n15`, [slice 6](docs/design/Fourth-node.md#slice-6)); a dead node comes back on a new disk (row `NewDisk`). The last step is the lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md). That f2 is out is stated there by `facts --no-target`.
 
 ## 2. One server: features that are built and wait for their last proof
 
@@ -176,15 +176,15 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/n15.md) · needs `205`
 
-- State: **If B is lost, C becomes the partner of the A that runs** (`takeover-start --owner-stays`, [Takeover part 23](docs/spec/Takeover/23-a-new-partner.md), off by default, 2026-12-31; with transactions on the volume too since 2027-01-01), by the steps of a takeover and with its pause. That is all that three nodes need. A move to a fourth node is not wired: A can stop its new grants and answer `I6` (`Replication.Quiesce`), and nobody asks it. The conditions are in the last table of [Takeover part 17](docs/spec/Takeover/17-moving-a-replica.md#conditions-for-n15); N1, N2, N7 and N8 are kept, the last three in the library.
-- Next: A fourth node, in the [slices of its design page](docs/design/Fourth-node.md), with `nr3`: slices 1 to 5 are built (`authority-first --d`, a write of D waits for the disk of B or C, a takeover of four nodes, D serves behind it, the lab mount at D, and `takeover-start --admit`, which takes D in while the volume runs if its place was prepared; 2027-01-02), next is slice 6: move a copy to D. Smaller: ask the broker before D2 whether the allowlist of the nodes is its own. Behind them N3 to N6 and N9, and the [places that know three nodes only](docs/spec/Takeover/17-moving-a-replica.md#where-the-code-knows-three-nodes-only). Judged 2027-01-01: weeks of work, not before 2027-01-05. A dead node does not need it.
+- State: **If B is lost, C becomes the partner of the A that runs** (`takeover-start --owner-stays`, [Takeover part 23](docs/spec/Takeover/23-a-new-partner.md), off by default, 2026-12-31; with transactions on the volume too since 2027-01-01), by the steps of a takeover and with its pause. That is all that three nodes need. **A copy moves to a fourth node** by a takeover too (`takeover-start --copy-to`, [slices 1 to 6](docs/design/Fourth-node.md), off by default, 2027-01-02), if that node's place was prepared at the first start. The way without a pause is not wired: A can stop its new grants and answer `I6` (`Replication.Quiesce`), and nobody asks it. Its conditions are in the last table of [Takeover part 17](docs/spec/Takeover/17-moving-a-replica.md#conditions-for-n15); N1, N2, N7 and N8 are kept, the last three in the library.
+- Next: A run of four nodes in VMs; the lab has no fourth guest. Smaller: ask the broker before D2 whether the allowlist of the nodes is its own; what is [open](docs/design/Fourth-node.md#open) there. The way without a pause (N3 to N6 and N9) is weeks of work and nothing waits for it.
 
 ### nr3: Admit a new node and change a replica set
 
 [notes](docs/todo-notes/nr3.md) · needs `n15`
 
 - State: Specified and modelled ([part 3](docs/spec/Takeover/03-fr3-promotion-and-admission.md#joint-node-and-replica-set-admission-nr3), and [part 17](docs/spec/Takeover/17-moving-a-replica.md) beside the rules of a takeover). An unwired controller and its simulations exist (`internal/recovery/placement`); no daemon calls them. **A dead disk is replaced without them** (2027-01-01, off by default): the node keeps its ID and comes back on a new, empty disk, by `takeover-base --new-disk` or `disk-fill --new-disk` ([part 24](docs/spec/Takeover/24-a-new-disk.md)).
-- Next: A fourth node with an ID of its own, by the [slices](docs/design/Fourth-node.md) (1 to 5 are built), with `n15`; conditions N1 to N9 of part 17. Smaller, of part 24: a new guest or host, which needs a new store of the broker. N2, N7 and N8 are kept in the unwired code since 2026-12-27; the table there says what the wiring still owes them.
+- Next: With `n15`: a fourth node is taken in and gets a copy by a takeover ([slices 1 to 6](docs/design/Fourth-node.md), 2027-01-02). To take a node out of the authority is open. Smaller, of part 24: a new guest or host, which needs a new store of the broker. N2, N7 and N8 are kept in the unwired code since 2026-12-27; the table there says what the wiring still owes them.
 
 ### o15: Security: event log, recovery level for admins, tests SEC01, 03, 09, 10
 

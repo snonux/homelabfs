@@ -281,7 +281,7 @@ can start a second time. With `--ordered` all four nodes give their attestation 
 
 `--spare NODE` in place of `--d` only prepares the place of a fourth node, with both `authority-first` and
 `authority-register`: the registry has four nodes, the authority admits A, B and C, and `takeover-start --admit NODE`
-can take that node in [later](../design/Fourth-node.md#slice-5). A daemon whose registry has four admitted nodes does not
+can take that node in [later](../design/Fourth-node.md#slice-5), and `--copy-to NODE` gives it a copy. A daemon whose registry has four admitted nodes does not
 start with a key that such a volume cannot have.
 
 ### The first authority of an ordered formation

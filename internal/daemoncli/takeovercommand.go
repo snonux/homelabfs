@@ -26,7 +26,7 @@ stopped, move
 
 const takeoverStartHelp = `usage: homelabfs takeover-start --config FILE --volume UUID --lost-node UUID --authority HASH
                                [--supersede UUID]... [--node-gone UUID]... [--on-b]
-                               [--cold] [--stops-recorded] [--admit UUID]
+                               [--cold] [--stops-recorded] [--admit UUID] [--copy-to UUID]
        homelabfs takeover-start --owner-stays, with the same options, on A if one other node is lost
 
 Begins the takeover of the role of A, which is lost, at the daemon of this node. Give it on C, the
@@ -72,6 +72,10 @@ Every try leaves lines in the audit of the daemon, also a refused one. See below
              (authority-first --spare), else it is refused, with nothing stopped. Then give the node the
              files of takeover-base --new-disk, and start its daemon. The node that is given up
              keeps copies only from then on, as behind every takeover.
+--copy-to    the copy of the lost node goes to this node, which is the fourth one and has none, or the one that
+             --admit takes in. The lost node stays admitted and keeps no copy from then on. Until the other node has
+             its files (takeover-base) and all frames, the volume has two copies: see first that it runs.
+             It serves no clients until a later takeover.
 ` + olderBuildHelp
 
 const takeoverEndHelp = `usage: homelabfs takeover-end --config FILE --volume UUID --attempt UUID
@@ -141,6 +145,7 @@ func runTakeoverStart(ctx context.Context, args []string, output, stderr io.Writ
 	f.BoolVar(&r.Cold, "cold", false, "all daemons were down, that of B too, and the fence broker can prove each end")
 	f.BoolVar(&r.OwnerStays, "owner-stays", false, "this node is A and lives, and one other node is lost")
 	f.Func("admit", "a node to take in, whose place is prepared", onceFlag(&r.Admit, "admit"))
+	f.Func("copy-to", "the node that gets the copy of the lost one", onceFlag(&r.CopyTo, "copy-to"))
 	f.BoolVar(&r.Recorded, "stops-recorded", false, "the fence broker recorded the stop of each guest that was started again")
 	if err := f.Parse(args); err != nil {
 		return err

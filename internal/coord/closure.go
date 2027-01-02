@@ -142,6 +142,7 @@ type ActivateRequest struct {
 	Authority, Manifest string
 	Sequencer, Partner  Launch
 	Activations         []MemberRevision
+	Copies              []fsapi.UUID // the nodes with a copy by that authority, if they can be others than the members of the policy
 }
 
 // ActivatedClosure is the result of one activation transaction.
@@ -542,7 +543,7 @@ func (c *Client) activateTxn(s Snapshot, record AttemptRecord, req ActivateReque
 		if expected.Volume != m.Volume || expected.Revision < 0 {
 			return ActivatedClosure{}, nil, nil, fmt.Errorf("activation revisions must match members")
 		}
-		if _, err := s.Policy.candidate(Request{Volume: m.Volume, Owner: req.Sequencer.Node}); err != nil {
+		if err := s.Policy.activates(m.Volume, req); err != nil {
 			return ActivatedClosure{}, nil, nil, err
 		}
 		g := Grant{Format: 1, Cluster: c.cluster, Volume: m.Volume, Owner: req.Sequencer.Node, Incarnation: req.Sequencer.Incarnation, History: m.History, PolicyRevision: a.PolicyRevision}

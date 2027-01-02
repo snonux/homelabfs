@@ -132,12 +132,20 @@ func TestNobodyWaitsForTheFourthNodeBehindATakeover(t *testing.T) {
 		gone []record.Launch
 		want []record.UUID
 	}{{nil, []record.UUID{id(5)}}, {[]record.Launch{launch(5), launch(2)}, []record.UUID{id(5), id(2)}}, {[]record.Launch{launch(4)}, []record.UUID{id(5)}}} {
-		if got := goneOf(a, c.gone); !slices.Equal(got, c.want) {
+		if got := goneOf(a, a, c.gone); !slices.Equal(got, c.want) {
 			t.Errorf("behind %v nobody waits for %v, want %v", c.gone, got, c.want)
 		}
 	}
+	moved := a // the copy of 3 goes to 5, which an earlier takeover stopped or which never ran
+	moved.Volumes = slices.Clone(a.Volumes)
+	moved.Volumes[0].Replicas = []record.UUID{id(2), id(4), id(5)}
+	for _, gone := range [][]record.Launch{nil, {launch(3)}, {launch(3), launch(5)}} {
+		if got := goneOf(a, moved, gone); !slices.Equal(got, []record.UUID{id(3), id(5)}) {
+			t.Errorf("behind %v and with a new copy nobody waits for %v", gone, got)
+		}
+	}
 	a.Admitted = a.Admitted[:3]
-	if got := goneOf(a, nil); len(got) != 0 {
+	if got := goneOf(a, a, nil); len(got) != 0 {
 		t.Errorf("of three nodes: %v", got)
 	}
 }

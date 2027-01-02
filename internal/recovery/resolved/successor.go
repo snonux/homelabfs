@@ -16,12 +16,19 @@ var ErrSuccessor = errors.New("resolved: not the successor of this attempt")
 // reserved with it, the two nodes that reported, and the fences by which the lost one is over: that is A, or B or the third node if A stays in its launch. The setting and the manifest version stay. Whoever
 // installs it builds it by this too, as the recovery on both disks names it.
 func Successor(old record.NormalAuthority, p record.TransitionPromise, configuration record.UUID, pair [2]record.Launch, fences []record.Hash) (record.NormalAuthority, error) {
-	return SuccessorWith(record.UUID{}, old, p, configuration, pair, fences)
+	return SuccessorWith(Change{}, old, p, configuration, pair, fences)
 }
 
-// SuccessorWith is Successor, and takes the node admit in beside those of old, zero for none (docs/design/Fourth-node.md, slice 5). That node
-// keeps no copy, and the successor names no launch of it.
-func SuccessorWith(admit record.UUID, old record.NormalAuthority, p record.TransitionPromise, configuration record.UUID, pair [2]record.Launch, fences []record.Hash) (none record.NormalAuthority, err error) {
+// Change is what a successor changes of the nodes of the authority before it, each zero for nothing (docs/design/Fourth-node.md, slices 5 and 6).
+type Change struct {
+	// Admit is taken in beside the nodes of before. The successor names no launch of it, and it keeps no copy unless it is CopyTo too.
+	Admit record.UUID
+	// CopyTo keeps a copy from now on, in the place of the node that the successor gives up. That one stays admitted and keeps none.
+	CopyTo record.UUID
+}
+
+// SuccessorWith is Successor with the change ch.
+func SuccessorWith(ch Change, old record.NormalAuthority, p record.TransitionPromise, configuration record.UUID, pair [2]record.Launch, fences []record.Hash) (none record.NormalAuthority, err error) {
 	hash, err := record.NormalAuthorityHash(old)
 	switch {
 	case err != nil:
@@ -49,12 +56,17 @@ func SuccessorWith(admit record.UUID, old record.NormalAuthority, p record.Trans
 	if len(next.FenceLineage) <= len(old.FenceLineage) {
 		return none, fmt.Errorf("%w: nothing new shows that the lost node is over", ErrSuccessor)
 	}
-	if admit != (record.UUID{}) {
-		if err := MayAdmit(old, admit); err != nil {
+	if ch.Admit != (record.UUID{}) {
+		if err := MayAdmit(old, ch.Admit); err != nil {
 			return none, fmt.Errorf("%w: %w", ErrSuccessor, err)
 		}
-		next.Admitted = append(slices.Clone(old.Admitted), admit)
-		slices.SortFunc(next.Admitted, func(x, y record.UUID) int { return bytes.Compare(x[:], y[:]) })
+		next.Admitted = sorted(append(slices.Clone(old.Admitted), ch.Admit))
+	}
+	if ch.CopyTo != (record.UUID{}) {
+		if err := MayCopyTo(old, ch); err != nil {
+			return none, fmt.Errorf("%w: %w", ErrSuccessor, err)
+		}
+		next.Volumes[0].Replicas = sorted([]record.UUID{pair[0].Node, pair[1].Node, ch.CopyTo})
 	}
 	raw, err := record.EncodeNormalAuthority(next)
 	if err != nil {
@@ -78,18 +90,48 @@ func MayAdmit(a record.NormalAuthority, node record.UUID) error {
 	return nil
 }
 
-// Admits is the node that next has and old has not, zero for none. More than one is an error.
-func Admits(old, next record.NormalAuthority) (node record.UUID, err error) {
-	for _, n := range next.Admitted {
+// MayCopyTo is why ch.CopyTo cannot get the copy of the node that a takeover of a gives up, nil if it can: it is the one node that is admitted, or
+// taken in by the same change, and keeps none.
+func MayCopyTo(a record.NormalAuthority, ch Change) error {
+	on, _ := a.Runs()
+	switch node := ch.CopyTo; {
+	case len(a.Volumes) != 1 || len(a.Volumes[0].Replicas) != 3:
+		return errors.New("a copy moves only if one volume has three")
+	case slices.Contains(a.Volumes[0].Replicas, node):
+		return fmt.Errorf("node %s has a copy already", node)
+	case !node.Valid() || node != ch.Admit && !slices.Contains(a.Admitted, node):
+		return fmt.Errorf("node %s is not admitted, and the command does not take it in", node)
+	case on:
+		return errors.New("the volume has transactions, and those know three nodes only")
+	}
+	return nil
+}
+
+func sorted(nodes []record.UUID) []record.UUID {
+	slices.SortFunc(nodes, func(x, y record.UUID) int { return bytes.Compare(x[:], y[:]) })
+	return nodes
+}
+
+// ChangeOf is what next changes. That one is gone, or something else is otherwise, the hash shows.
+func ChangeOf(old, next record.NormalAuthority) (ch Change, err error) {
+	if ch.Admit, err = added(old.Admitted, next.Admitted); err == nil {
+		ch.CopyTo, err = added(old.Volumes[0].Replicas, next.Volumes[0].Replicas)
+	}
+	return ch, err
+}
+
+// added is the node of now that is not in before, zero for none. More than one is an error.
+func added(before, now []record.UUID) (node record.UUID, err error) {
+	for _, n := range now {
 		switch {
-		case slices.Contains(old.Admitted, n):
+		case slices.Contains(before, n):
 		case node != (record.UUID{}):
-			return node, fmt.Errorf("%w: it takes more than one node in", ErrSuccessor)
+			return node, fmt.Errorf("%w: it takes more than one node in, or moves more than one copy", ErrSuccessor)
 		default:
 			node = n
 		}
 	}
-	return node, nil // one that is gone is seen by the hash
+	return node, nil
 }
 
 // CheckSuccessor holds next against what a node knows by itself: the authority, its promise, and which two launches reported. spare is the
@@ -99,17 +141,17 @@ func CheckSuccessor(old, next record.NormalAuthority, p record.TransitionPromise
 	if pair != reporters && pair != [2]record.Launch{reporters[1], reporters[0]} {
 		return fmt.Errorf("%w: it names other launches than those that reported", ErrSuccessor)
 	}
-	if len(next.Volumes) != 1 || !record.InheritsFences(next, old) {
+	if len(old.Volumes) != 1 || len(next.Volumes) != 1 || !record.InheritsFences(next, old) {
 		return fmt.Errorf("%w: other volumes, or a fence is lost", ErrSuccessor)
 	}
-	admit, err := Admits(old, next)
-	if err == nil && admit != (record.UUID{}) && admit != spare {
-		err = fmt.Errorf("%w: it takes node %s in, and here none or another one has a place prepared", ErrSuccessor, admit)
+	ch, err := ChangeOf(old, next)
+	if err == nil && ch.Admit != (record.UUID{}) && ch.Admit != spare {
+		err = fmt.Errorf("%w: it takes node %s in, and here none or another one has a place prepared", ErrSuccessor, ch.Admit)
 	}
 	if err != nil {
 		return err
 	}
-	want, err := SuccessorWith(admit, old, p, next.Volumes[0].Configuration, pair, next.FenceLineage)
+	want, err := SuccessorWith(ch, old, p, next.Volumes[0].Configuration, pair, next.FenceLineage)
 	if err != nil {
 		return err
 	}

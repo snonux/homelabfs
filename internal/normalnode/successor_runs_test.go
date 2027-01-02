@@ -100,7 +100,7 @@ func (x *choosingRuns) serves(asks [2]ActivatedSuccessor) (old *Replication, err
 		if err != nil {
 			return nil, err
 		}
-		if k.gone = goneOf(asks[i].Authority, gone); len(k.gone) != 1 || k.gone[0] != x.lostLaunch().Node || !k.began() || k.image() == nil {
+		if k.gone = goneOf(x.node[i].authority, asks[i].Authority, gone); len(k.gone) != 1 || k.gone[0] != x.lostLaunch().Node || !k.began() || k.image() == nil {
 			return nil, fmt.Errorf("node %d begins without %v, began %v", i, k.gone, k.began())
 		}
 		k.before = []record.Hash{asks[i].Predecessor}

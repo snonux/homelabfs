@@ -219,6 +219,11 @@ func (x *takeoverVMs) rowsOpen(m int) (open []string) {
 	return open
 }
 
+// eachSum behind a find on a guest gives a line "SUM *FILE" for each file. Not with sha256(1): on FreeBSD 15.1 a helper hands it its files,
+// some 128 at a time, and for some lengths and numbers of names the helper gives up. Then one file is an "Invalid argument" and no more
+// is read, though all are whole on the disk (docs/todo-notes/br3.md, 2027-01-02). openssl(1) opens its files itself.
+const eachSum = " -exec openssl dgst -sha256 -r {} +"
+
 // copied is how many bytes of the journals of node of are in its copies on the disk of node at.
 func (x *takeoverVMs) copied(of, at int) (bytes int) {
 	x.t.Helper()

@@ -214,11 +214,7 @@ func (f planFacts) lost() record.UUID {
 func (f planFacts) placeBlocks(l *planLines) {
 	a := f.authority
 	if f.self.Node == a.Sequencer.Node && !f.ownerStays() {
-		needs := "give it on one of the other two nodes. If another node is the lost one and this one is well, name that here"
-		if len(a.Admitted) > 3 {
-			needs = "give it on another node with a copy. If B is the lost one and this one is well, name B here: with four nodes admitted only that one can be given up beside A"
-		}
-		l.add(BlockOnA, needs, "this node is A, the one that a takeover replaces")
+		l.add(BlockOnA, "give it on one of the other two nodes with a copy. If another node with a copy is the lost one and this one is well, name that here", "this node is A, the one that a takeover replaces")
 	}
 	if !slices.Contains(a.Admitted, f.self.Node) {
 		l.add(BlockNotInS, "give it on a node of the authority", "this node is not one of the admitted nodes")
