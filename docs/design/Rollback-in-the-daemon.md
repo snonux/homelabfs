@@ -150,6 +150,9 @@ If it then names an authority that may have served, stop: somebody wrote to the 
 statement of the last time (an abandoned new directory needs none), and `rollback-plan` also `--gone NODE --superseded-plan PLAN`, with `PLAN` (or `RUN`) of that last rollback. The text to type then ends with
 `and the disk of NODE is gone`. Type it only if that is so, and never start a daemon on that disk again. One node at most ([why](#a-disk-that-is-lost)).
 
+**The partner's disk died, and then the sequencer's daemon ended too:** no takeover begins any more. Give the node a new disk by `takeover-base --new-disk` ([steps 2 and 3](../spec/Takeover/24-a-new-disk.md#for-the-operator)), start its daemon once and
+stop it, then steps 1 to 8 with `rollback-plan --gone NODE` and no `--superseded-plan`. The text to type ends with the same words.
+
 ## As built with R6
 
 Where the text above was silent, *decided under the owner's delegation, the safest default each time; the owner may override*:
@@ -172,7 +175,7 @@ Where the text above was silent, *decided under the owner's delegation, the safe
 - **`rollback-install`** needs the daemon to run, on a directory with exactly the one launch that the order names. View, record and authority are never replaced: the same bytes are fine, others are refused. The authority comes by a rename, so
   a crash leaves no second name.
 - **`all_origin_restored` in the identity files** of format 2, required, and the same on all three: a forgotten key is seen before `L2` and not behind it.
-- **Each launch that something names** has to be in a statement: roles in authorities and in etcd, creators of journals, and each launch that a join record names. For a lost disk there are [two ways](#a-disk-that-is-lost).
+- **Each launch that something names** has to be in a statement: roles in authorities and in etcd, creators of journals, and each launch that a join record names. For a lost disk there are [three ways](#a-disk-that-is-lost).
 
 ## The restored authority
 
@@ -263,7 +266,7 @@ One that ended before that of the set needs none. Slots of an authority that not
 
 ## A disk that is lost
 
-There are two ways to know, without its directory, that a launch is over. The plan, the terms and `rollback-approve` name each such launch openly.
+There are three ways to know, without its directory, that a launch is over. The plan, the terms and `rollback-approve` name each such launch openly.
 
 **1. A takeover has ended it.** A node lost its disk and came back behind a takeover, and journals and authorities still name its old launch. The plan takes it as over if and only if every place that names it is an
 authority that ended before the active one. Its proof in the loss plan is the hash of the active authority, which etcd names. *Why:* a takeover commits only when each launch that joined
@@ -285,7 +288,14 @@ Such a directory gets no shut and no retirement, and nothing of it is kept. The 
 - If something names a launch of that node that the statement does not have, a daemon ran there since. That is refused as in rule 1.
 - If the disk turns up again, `rollback-state` still works on it, and a later rollback can name and shut it. Until then keep every daemon off it.
 
-An abandoned **new** directory of that node may be gone as well, without a statement, if the superseded rollback was not committed: a daemon forms only once etcd names its authority, so it never served. If it was committed, it may have
+**3. A person says so, and no takeover can begin any more** (2027-01-02, off as all of this). The partner's disk died, and then the launch of the sequencer ended too: each takeover is refused, as the lost disk alone could know
+of a write that a client was told of ([Takeover, part 24](../spec/Takeover/24-a-new-disk.md#what-it-does-not-cover)). `rollback-plan --gone NODE` without `--superseded-plan` takes the launches of that **one** node as over if
+each authority that names them, and did not end before the active one, has its *sequencer* in a statement. The proof is the hash of the active authority, and the words are those of rule 2. *Why it is safe:* every commit and every
+read goes through that one launch, which has ended, as its statement holds the lifetime lock, and its directory gets shut. A takeover takes the disks of two nodes, and both others get shut, so nothing else of them may be gone.
+If the lost disk turns up again, its daemon can do nothing alone. The plan is refused if a sequencer has no statement, if nothing of the node is gone, for
+a journal of an unknown authority, and for a plan that supersedes a rollback (then rule 2). What only the lost disk had is in no count of lost writes. The node needs a statement all the same: of a *new* disk, that was started once.
+
+An abandoned **new** directory of that node (rule 2) may be gone as well, without a statement, if the superseded rollback was not committed: a daemon forms only once etcd names its authority, so it never served. If it was committed, it may have
 served, and the way on is a takeover. An old directory that is lost behind the commit needs nothing: it was shut and retired.
 
 **What stays stuck,** as nobody can prove more: two nodes lost behind `L2`; the superseded plan lost too (so keep `PLAN` and `RUN` on two hosts); a disk lost behind `L2` and an etcd from before it. The words are in the plan and in the text of
@@ -294,7 +304,7 @@ served, and the way on is a takeover. An old directory that is lost behind the c
 ## What is refused
 
 A set that is not `CAPTURED` and released. More than one volume in the closure. A set with transactions for nodes without them, or the other way round. A node whose old
-directory cannot be read whole, or is gone but for the two cases [above](#a-disk-that-is-lost): its launches have no proof, and a rollback without them needs the broker (not in this
+directory cannot be read whole, or is gone but for the three cases [above](#a-disk-that-is-lost): its launches have no proof, and a rollback without them needs the broker (not in this
 version). Two daemons on one of the old directories. An emergency. A set of another cluster or closure, or one whose epoch is not below that of the **new** authority (M5).
 `all_origin_restored` without `all_origin_etcd_gate`, or with `all_origin_nfs_lab_restart` until its tests exist: C comes back by a takeover.
 
@@ -353,4 +363,4 @@ off by default itself. R2, R4, R5 and R6 get an independent review.
 3. **Nothing on the old disks changes before the approval,** so there is no way back to build, and none to get wrong.
 4. **The commit is etcd's,** and the nodes have everything on disk before it, as at `I3` and `I4` of a takeover.
 5. **No node may be missing.** A rollback is no emergency; a volume with a lost node is taken over first and its third node brought back. The launches of the lost disk are over by then
-   ([rule 1](#a-disk-that-is-lost)). Only behind `L2`, where no takeover is possible, one node may be missing (rule 2).
+   ([rule 1](#a-disk-that-is-lost)). Only where no takeover is possible one node may be missing: behind `L2` (rule 2), or with the partner's disk and the sequencer's launch both gone (rule 3).
