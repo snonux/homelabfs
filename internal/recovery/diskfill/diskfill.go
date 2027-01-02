@@ -80,6 +80,7 @@ type Held struct {
 	last      *disk            // Input.Starts, without its journals
 	floors    map[floor]uint64 // see earlier
 	marked    []record.UUID    // the same
+	placed    []record.UUID    // starts that the fill that did not end wanted to give a place in the chain
 	brings    []string         // the files that a new disk gets from A's, by their paths there
 
 	step func(string) error // of a test: it runs behind each write

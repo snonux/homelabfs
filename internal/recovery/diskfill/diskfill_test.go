@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -729,7 +730,7 @@ func TestStartsThatDoNotFit(t *testing.T) {
 		want string
 	}{
 		"another way": {func(w *world) { w.chain("older", 23, 26); w.chain("c", 23, 24) }, "went different ways"},
-		"shorter":     {func(w *world) { w.chain("older", 23, 26); w.chain("c", 23) }, "went different ways"},
+		"shorter":     {func(w *world) { w.chain("older", 23, 26); w.chain("c", 23) }, "no disk of it that is named knows the starts"},
 		"a gap": {func(w *world) {
 			w.chain("older", 23)
 			w.chain("c", 23, 24, 25)
@@ -740,16 +741,11 @@ func TestStartsThatDoNotFit(t *testing.T) {
 			w.chain("c", 23)
 			w.launch("c", nodeC, 25)
 			w.launch("c", nodeC, 26)
-		}, "it has 3 starts, and its chain 1"},
-		"a start without a place here, and a longer chain there": {func(w *world) {
-			w.chain("older", 23)
-			w.launch("older", nodeC, 26)
-			w.chain("c", 23, 24)
-		}, "a start that is not in its chain"},
+		}, "no disk of it that is named knows the starts"},
 		"a start that it does not know": {func(w *world) {
 			w.chain("older", 23)
 			w.chain("c", 23)
-		}, "does not know the starts"},
+		}, "no disk of it that is named knows the starts"},
 		"an answer": {func(w *world) {
 			w.chain("older", 23)
 			w.chain("c", 23, 24)
@@ -782,7 +778,7 @@ func TestStartsThatDoNotFit(t *testing.T) {
 			w.chain("older", 23, 24)
 			w.chain("c", 23, 24)
 			w.ok(os.Remove(filepath.Join(w.dirs["older"], "launch-order-v1", "00000001-"+id(23).String())))
-		}, "no whole chain"},
+		}, "that of this disk is not whole"},
 		"a chain that only it has": {func(w *world) { w.chain("c", 23, 24) }, "from within the first start"},
 		"a promise": {func(w *world) {
 			w.chain("older", 23)
@@ -845,6 +841,12 @@ func TestOrdinaryStartsNeedNoPlace(t *testing.T) {
 			w.chain("c", 23)
 			plain(w, "c", 24, 26)
 		}, nil, false, 2, []byte{23, 24, 25, 26}},
+		"before a longer chain": {func(w *world) {
+			w.chain("older", 23)
+			plain(w, "older", 26)
+			w.chain("c", 23, 24, 25)
+		}, nil, false, 1, []byte{23, 24, 25, 26}},
+		"on a disk without a chain": {func(w *world) { w.chain("older", 23); plain(w, "c", 23, 24) }, nil, false, 1, []byte{23, 24}},
 		"on two disks": {func(w *world) {
 			w.chain("older", 23)
 			w.chain("c", 23)
@@ -974,7 +976,8 @@ func TestAStoppedFillForgetsNoStart(t *testing.T) {
 	}
 }
 
-// The last start on the damaged disk was cut off before it had its place in the chain, and the one before had told nobody of itself.
+// The last start on the damaged disk has no place in the chain, and the one before had told nobody of itself. The last one gets none here either: nobody
+// says that it was the last, and an ordinary start goes on without it.
 func TestTheLastStartsOfADamagedDiskWereAlone(t *testing.T) {
 	w := newWorld(t)
 	w.usual()
@@ -989,8 +992,8 @@ func TestTheLastStartsOfADamagedDiskWereAlone(t *testing.T) {
 	if err != nil || len(p.Joins) != 1 || p.NoStarts || !slices.Equal(p.Launches, []record.UUID{id(24), id(25)}) {
 		t.Fatalf("%+v, %v", p, err)
 	}
-	if now := w.files("older"); now["launch-order-v1/00000003-"+id(25).String()] == "" {
-		t.Error("the last start has no place")
+	if now := w.files("older"); now["launch-order-v1/00000002-"+id(24).String()] == "" || now["launch-order-v1/00000003-"+id(25).String()] != "" || now["incarnations/"+id(25).String()+".json"] == "" {
+		t.Errorf("the last starts: %v", slices.Sorted(maps.Keys(now)))
 	}
 	if p, err := w.fill(in, nil); err != nil || !p.Empty() || !p.NoStarts {
 		t.Fatalf("again: %+v, %v", p, err)

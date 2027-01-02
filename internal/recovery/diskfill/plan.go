@@ -690,46 +690,41 @@ func (h *Held) launches(ctx context.Context, w *walk, p *Plan) error {
 	return nil
 }
 
-// chain finds the missing starts of a node whose first start was an ordered one. Only another disk of the node knows their order. If one has them all, each
-// gets its place behind the others. But a restart with all_origin_takeover is an ordinary one, which has no place in the chain and needs none. So
-// otherwise they are only recorded. Every start that anybody knows has to be on a disk of this node.
+// chain finds the missing starts of a node whose first start was an ordered one. Each has to be known by another disk of the node that is named.
+// One with a place in the chain there gets it here. A restart with all_origin_takeover is an ordinary start, without a place, and is only recorded.
 func (h *Held) chain(ctx context.Context, p *Plan) error {
 	self := cluster.Identity{Cluster: h.in.Cluster, Node: h.in.Node}
+	mine, err := cluster.ReadStarts(ctx, h.disks[0].control, self)
+	if err != nil {
+		return refused("this node keeps its starts as a chain (--ordered), and that of this disk is not whole. Take another older disk: %w", err)
+	}
 	var reasons error
+	var later cluster.Later
+	plain := map[record.UUID]bool{}
 	for _, d := range h.ofThisNode() {
-		later, err := cluster.LaterLaunches(ctx, h.disks[0].control, d.control, self)
+		theirs, err := cluster.ReadStarts(ctx, d.control, self)
+		if err != nil { // it can be the last trace of a start
+			return refused("this node keeps its starts as a chain (--ordered), and that of %s is not whole: %w", d.name, err)
+		}
+		l, rest, err := mine.Later(theirs)
 		if err != nil {
 			reasons = errors.Join(reasons, fmt.Errorf("%s: %w", d.name, err))
 			continue
 		}
-		lacks := slices.DeleteFunc(slices.Clone(p.Launches), func(id record.UUID) bool { return starts(later, id) })
-		if len(lacks) > 0 {
-			reasons = errors.Join(reasons, fmt.Errorf("%s does not know the starts %s", d.name, lacks))
-			continue
-		}
-		p.later = later
-		return nil
-	}
-	var later cluster.Later
-	named := map[record.UUID]bool{} // starts without a place on the other disks
-	for _, d := range h.ofThisNode() {
-		l, others, err := cluster.ChainAndOthers(ctx, h.disks[0].control, d.control, self)
-		if err != nil {
-			continue // it is among the reasons
-		}
-		maps.Copy(named, others)
+		maps.Copy(plain, rest)
 		if len(l.Starts) > len(later.Starts) {
 			later = l
 		}
 	}
-	if slices.ContainsFunc(p.Launches, func(id record.UUID) bool { return !named[id] && !starts(later, id) }) {
-		return refused("this node keeps its starts as a chain (--ordered), and this disk lacks some that other disks know (%s). Name the disk that it ran on last by --own, or by --starts if its journals are damaged%s", p.Launches, because(reasons))
+	lacks := slices.DeleteFunc(slices.Clone(p.Launches), func(id record.UUID) bool { return plain[id] || starts(later, id) })
+	switch {
+	case len(lacks) == 0:
+	case len(h.ofThisNode()) == 0:
+		return refused("this node keeps its starts as a chain (--ordered), and this disk lacks some that other disks know (%s). Name the disk that it ran on last by --own, or by --starts if its journals are damaged", lacks)
+	default:
+		return refused("this node keeps its starts as a chain (--ordered), and no disk of it that is named knows the starts %s. Name the one that does by --own, or by --starts if its journals are damaged%s", lacks, because(reasons))
 	}
-	_, others, err := cluster.ChainAndOthers(ctx, h.disks[0].control, h.disks[0].control, self)
-	if err != nil {
-		return refused("the starts of this disk are no whole chain (--ordered). Take another older disk%s", because(errors.Join(reasons, err)))
-	}
-	if p.Begun && slices.ContainsFunc(h.marked, func(id record.UUID) bool { return others[id] && !named[id] && !starts(later, id) }) {
+	if slices.ContainsFunc(h.placed, func(id record.UUID) bool { return mine.Others[id] && !plain[id] && !starts(later, id) }) {
 		return refused("the fill that was stopped began to bring the starts of another disk, and none that is named now has them all. Name it again, by --own or --starts. "+
 			"If it is gone, begin anew with the same older disk as it was before the fill%s", because(reasons))
 	}

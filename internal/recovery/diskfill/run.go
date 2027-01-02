@@ -35,6 +35,7 @@ type mark struct {
 	Disks     []string      `json:"disks"`
 	Journals  []markJournal `json:"journals"`
 	Launches  []string      `json:"launches,omitempty"`
+	Placed    []string      `json:"launches_with_a_place,omitempty"` // those of Launches that get one in the chain
 	Silent    []string      `json:"launches_without_a_frame,omitempty"`
 	NewDisk   bool          `json:"new_disk,omitempty"`
 	Lost      []string      `json:"launches_of_the_lost_disk,omitempty"` // of a new disk, also those that a run before this one recorded; cluster.FilledLost reads them
@@ -63,6 +64,15 @@ func (h *Held) mark(p Plan) ([]byte, error) {
 	}
 	for _, id := range p.Launches {
 		m.Launches = append(m.Launches, id.String())
+	}
+	placed := slices.Clone(h.placed) // a fill that was stopped twice has to keep the first ones
+	for _, one := range p.later.Starts {
+		placed = append(placed, one.Incarnation)
+	}
+	for _, id := range placed {
+		if text := id.String(); !slices.Contains(m.Placed, text) {
+			m.Placed = append(m.Placed, text)
+		}
 	}
 	if h.in.NewDisk {
 		for _, id := range slices.Concat(h.marked, p.Launches) {
@@ -106,7 +116,7 @@ func (h *Held) beganNew() (bool, error) {
 // It also keeps the starts that those brought, or wanted to bring: a disk that knew of one can be gone or not be named now.
 func (h *Held) earlier(ctx context.Context) (map[floor]uint64, error) {
 	out := map[floor]uint64{}
-	h.marked = nil
+	h.marked, h.placed = nil, nil
 	for _, name := range []string{cluster.FillBegunName, cluster.FillDoneName} {
 		raw, err := os.ReadFile(filepath.Join(h.in.Control, name))
 		if errors.Is(err, fs.ErrNotExist) {
@@ -122,12 +132,14 @@ func (h *Held) earlier(ctx context.Context) (map[floor]uint64, error) {
 		if err != nil {
 			return nil, refused("%s of an earlier fill: %w", name, err)
 		}
-		for _, text := range m.Launches {
+		for i, text := range slices.Concat(m.Launches, m.Placed) {
 			id, err := fsapi.ParseUUID(text)
 			if err != nil {
 				return nil, refused("%s of an earlier fill: %w", name, err)
 			}
-			h.marked = append(h.marked, id)
+			if h.marked = append(h.marked, id); i >= len(m.Launches) && name == cluster.FillBegunName {
+				h.placed = append(h.placed, id)
+			}
 		}
 		if m.Authority != hex.EncodeToString(h.hash[:]) {
 			continue // a takeover came since, and its journals are other ones

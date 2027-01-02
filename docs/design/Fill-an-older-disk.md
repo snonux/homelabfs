@@ -102,10 +102,15 @@ that start, and a node with `--ordered` keeps its starts as a chain, in which no
 1. Stop C. **Keep the damaged disk,** or a copy of its control directory. `normal-journal` is not needed there.
 2. Put the older disk in its place, both datasets of one moment, and fill it with `--starts DIR`, where `DIR` is the damaged one.
 
-Of that disk no journal is read, damaged or whole. It gives the starts, and its join records. Its chain has to be that of the older disk, or go on, or end before it. (If the file of a place is there and not whole, the fill is refused.)
-**A start without a place in the chain** is the rule with `all_origin_takeover`: only the first start has `--ordered-formation-dir`, and each restart is an ordinary one. Such starts are recorded without a place, on
-whichever disk of this node they are, and the next ordinary start goes on. (*2027-01-02:* from 2027-01-01 on a fill was refused if the older disk itself had one, which `TestLabOlderDiskThreeVMs` found.) What it
+Of that disk no journal is read, damaged or whole. It gives the starts, and its join records. What it
 ran under (the authority) is compared as of any other disk. Each frame of C that a certificate names still has to be on one of the other disks.
+
+**The chain of starts.** With `all_origin_takeover` only the first start has `--ordered-formation-dir`. Each restart is an ordinary one: it has a record, but no place in the chain, and nothing under that key asks for one. So:
+- every start that a disk, a join record, a grant of A or the mark of an earlier fill names has to be on a disk of C that is named, or the fill is refused;
+- a start with a place there gets it here too (a node that once ran with `--ordered-restart-port` has more than one). All others are only recorded, also behind an ordinary start on this disk. The next ordinary start goes on; an ordered one is refused;
+- a chain that is not whole refuses the fill, on this disk and on each that is named: the place can be the last trace of a start. Two chains that went different ways give each other nothing.
+
+*2027-01-02.* Since 2027-01-01 a fill was refused if the older disk itself had an ordinary start behind it, which `TestLabOlderDiskThreeVMs` found. A single start without a place was then taken for one that was cut off, and got one; the [review](../reviews/REVIEW-jr3-ordinary-starts.md) showed where that led.
 
 **If C gave its word to a takeover there, and the older disk does not have that, the fill is refused:** a promise, an answer to any step, a report that it sealed. Such a word can rest on the damaged journals. **Never leave `--starts` out because it was
 refused, and always name that disk if C was started on it:** without it the command cannot know. Two things of the damaged disk are neither compared nor told: what C did there as the *controller* of a takeover (`asks-v1`, `transition-v1`), and its floors
@@ -114,7 +119,7 @@ refused, and always name that disk if C was started on it:** without it the comm
 A fill that was stopped needs the same disk again. Its mark names the starts that it wanted to bring, so none is forgotten. If that disk is gone by then, begin anew from the
 same snapshot, as the older disk was before the fill.
 
-An undamaged disk is named by `--own` and not by `--starts`, as its frames count; the order of the starts is taken from it too. The disk of `--starts` has to be writable, or a copy, for its lock.
+An undamaged disk is named by `--own` and not by `--starts`, as its frames count, and its starts too. The disk of `--starts` has to be writable, or a copy, for its lock.
 
 ## The pictures
 
@@ -153,7 +158,7 @@ Each with nothing written:
   [a takeover leaves it out](../spec/Takeover/13-building-the-messages.md#an-end-that-was-never-written). But if A or B has the beginning of that frame as well, C once had all of it, and the disk is refused;
 - a frame that is named and on none of the disks (`ErrMissing`), or a grant to a start whose journal is nowhere;
 - a takeover against this authority that A or B answered and this disk does not know: C may have answered it on a newer disk, and that one is to be filled. If it is gone for good, C gets a new one: `--new-disk` [goes on](../spec/Takeover/24-a-new-disk.md#a-disk-that-is-lost-within-a-takeover), up to `I1` of that takeover;
-- transactions (`all_origin_transactions`, or a frame of one), `all_origin_nfs_lab_restart`, `all_origin_restored`, a start that is missing on a node with `--ordered`, if no `--own` or `--starts` disk knows it, and two chains of starts that went different ways;
+- transactions (`all_origin_transactions`, or a frame of one), `all_origin_nfs_lab_restart`, `all_origin_restored`, a start that is missing on a node with `--ordered`, if no `--own` or `--starts` disk knows it, and a chain of starts that is not whole;
 - A or B as the node to fill ([their way](#the-disk-of-the-partner-or-of-the-sequencer));
 - too little room: what is missing and 64 MiB.
 
@@ -168,7 +173,7 @@ Each with nothing written:
 ## Tests
 
 - `internal/recovery/diskfill`: a stop behind each write and the command given again; the fill from A and B alone; a journal of several segments; half a frame; about 30 refusals; older pictures the second time; a start without a journal;
-  the chain of a damaged disk, with a stop behind each write (`TestTheStartsOfADamagedDisk`), what of it is refused (`TestStartsThatDoNotFit`), and ordinary starts on any of the disks (`TestOrdinaryStartsNeedNoPlace`).
+  the chain of a damaged disk, with a stop behind each write (`TestTheStartsOfADamagedDisk`), what of it is refused (`TestStartsThatDoNotFit`), and ordinary starts on any of the disks (`TestOrdinaryStartsNeedNoPlace`, and the attacks of the review, `TestReview*`, with random disks, stops and second fills).
 - With real daemons (`internal/daemoncli`): `TestAnOlderDiskIsFilledAndComesBack` (step 4 of [`S01`](../spec/Simulation/05-placement-and-snapshots.md#s01-restore-one-old-replica-versus-intentional-whole-closure-rollback)),
   `TestTheDiskFromBeforeADamageIsFilled`, `TestADiskThatCRanOnByMistakeIsFilled`, `TestTheDiskFromBeforeAMistakeIsFilled`. Each ends with C back over a takeover, every answered write read there, and a new snapshot set that restores.
   Behind a takeover: `TestAThirdNodeIsFilled`, up to a second takeover that it leads, and `TestAPartnerIsNotFilled`. A cut within a write: `TestCIsGoneInTheMiddleOfAWrite`.
