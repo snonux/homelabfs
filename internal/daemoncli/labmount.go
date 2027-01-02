@@ -127,18 +127,19 @@ func labWaitsFor(c Config) (labState, error) {
 	return labAgain, nil
 }
 
-// seesCopies corrects what labWaitsFor said of a node behind a takeover. It read the file of the first authority, and since then the copy of one node can
-// have moved to the fourth one (docs/design/Fourth-node.md, slice 6).
+// seesCopies corrects what labWaitsFor said at the start, for a node beside the pair of a takeover. That one read the file of the first authority, and
+// since then the copy of one node can have moved to the fourth one (docs/design/Fourth-node.md, slice 6). Or the daemon ran before the files of
+// takeover-base came.
 func (l *labNFS) seesCopies(client *normalnode.Client, log *slog.Logger) {
-	if l.waits != labBehind && l.waits != labDBehind {
-		return
+	if l.waits == labStarts {
+		return // it is no start behind another one
 	}
-	none, known := client.KeepsNoCopy()
+	beside, none := client.BesideThePair()
 	now := labBehind
 	if none {
 		now = labDBehind
 	}
-	if !known || now == l.waits || !l.facts.state.CompareAndSwap(int32(l.waits), int32(now)) {
+	if !beside || now == l.waits || !l.facts.state.CompareAndSwap(int32(l.waits), int32(now)) {
 		return
 	}
 	l.waits = now
