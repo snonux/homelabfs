@@ -53,8 +53,12 @@ func TestReviewTxLedger(t *testing.T) {
 	l.stopOne(0)
 	attempt := l.begins(2)
 	l.approves(l.waitsForAPerson(), attempt)
+	most := 5 * time.Minute
+	if proofRace { // it was at V1, the last step, after 5 minutes on a loaded machine (2027-01-02)
+		most = 20 * time.Minute
+	}
 	var c *admin.TakeoverController
-	for end := time.Now().Add(5 * time.Minute); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(most); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		if c = l.controller(2); c.Over {
 			break
 		}
