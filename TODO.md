@@ -251,15 +251,15 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/jr3.md) · needs `205`, `br3`
 
-- State: Each row of R and F has a test in VMs ([run sheet](docs/lab/Native-suite.md#8-rows-in-vms)), and `tools/cloud/takeover_times.py` gives the time of each part. They ran one by one, on several commits. Clients at B and C, and mounts at all three nodes, change the same names, and `sim.CheckConcurrentHistory` judges each history of all of them (audit, D5).
-- Next: All of them on one commit (`tools/cloud/rows.sh` and `takeover.sh`), and the times from that. Then the lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md).
+- State: Done in VMs. Each row of R and F has a test ([run sheet](docs/lab/Native-suite.md#8-rows-in-vms)). All of `tools/cloud/rows.sh` and `takeover.sh` ran on one commit, 35 of 39 passed, and the other four behind their cures ([results and times](docs/todo-notes/jr3.md)). Clients at B and C, and mounts at all three nodes, change the same names, and `sim.CheckConcurrentHistory` judges each history of all of them (audit, D5).
+- Next: The lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md).
 
 ### aw3: Transactions
 
 **lab** · [notes](docs/todo-notes/aw3.md) · needs `jr3`
 
-- State: The suite of `u15` beside two mounts, and a takeover in the middle of a transaction (`TestLabTakeoverTransactionsCutThreeVMs`), passed in VMs.
-- Next: Once more in the run of `jr3`, then the lab. It also needed `9w3`, now in a [later version](#6-a-later-version): this covers transactions within one volume only.
+- State: Done in VMs. The suite of `u15` beside two mounts, and takeovers in the middle of a transaction and under a mount with transactions, passed on the commit of `jr3`.
+- Next: The lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md). It also needed `9w3`, now in a [later version](#6-a-later-version): this covers transactions within one volume only.
 
 ### cb5: Snapshot barrier S01 and S02
 

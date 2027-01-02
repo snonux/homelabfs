@@ -29,3 +29,68 @@ task database until 2026-12-27, oldest first. An older note can be outdated by a
   - To see that the oracle would find a fault, each history without a call in doubt is also given to it with its last look at a name made wrong. It refuses 3 to 8 of 11 to 14. In the others another order explains even that, or there are too many orders to try.
   - Seen in VMs: with C cut off in the middle of calls one call of a program at A ended as an error, as the [design](../design/Lab-mount-without-C.md) says, and the history was right with it done or not. No other program got one.
   - Left: A has no calls of its own (by design), so its mount shows only what B or C does for it. Transactions are not in these histories.
+- **2027-01-02** Done in VMs only (Paul, 2026-12-31), as one suite: every test that `tools/cloud/rows.sh` and `tools/cloud/takeover.sh` had then, on one commit (`4a942aa50`, the tree of PR 189), one after the other, in 21 hours. Which test shows which row:
+  | Row | Tests |
+  |---|---|
+  | R01, R02 | `LaggingSuccessor`; `TestLabTakeoverThreeVMs`; `TestLabTakeoverTransactionsCutThreeVMs` |
+  | R03 | `PartnerStops`, `PartnerRestarts`, `NewPartner`, `NewPartnerTransactions` |
+  | R04 | `LaggingSuccessor` |
+  | R05 | `SlowReplica`, `ResyncInterrupted`, `OldOwnerReturns` |
+  | R06 | `ThreeVolumes` |
+  | R07 | `OldOwnerReturns`, `TestLabTakeoverTwiceThreeVMs` |
+  | R08 | `LostHistory` |
+  | R09 | `AllRestart`, `TestLabTakeoverColdThreeVMs`, `TestLabTakeoverSuccessorColdThreeVMs` |
+  | R10 | `PartnerDies`, `TestLabTakeoverControllerDiesThreeVMs`, `TestLabTakeoverCommitThreeVMs`; each step only in one process |
+  | F01 | `TestLabTakeoverCutOffThreeVMs` |
+  | F02 | `PausedOwner` |
+  | F03, F04 | `EtcdAndLinks` |
+  | F05 | `TakeoverRace`, `NewPartner`, `NewDisk`, `NewDiskInATakeover`; no fourth node |
+
+  **35 of 39 passed there, and the transaction suite of `aw3`.** Four were red, and passed behind their cures, one after the other on `c258ae601` (as merged with PR 235): `Twice` 22 min, `FullDisk` 19, `SlowPair` 27, `OlderDisk` 16. Two takeovers in a row took 221 s and 475 s there; the first one 389 s before PR 193.
+  - `TestLabOlderDiskThreeVMs`: *a fault of `disk-fill`*, since PR 189. It refused an older disk on which C had been started again in the ordinary way. Nothing was lost by it. Cured with PR 235 ([review](../reviews/REVIEW-jr3-ordinary-starts.md)).
+  - `TestLabTakeoverTwiceThreeVMs`, `FullDisk`: the test asked in the second in which a session began anew, and took `UNAVAILABLE` for an end. They ask again now (PR 201, PR 213).
+  - `SlowPair`: one call of `sha256` over 11,000 files said `Invalid argument` for one that was whole, a fault of FreeBSD 15.1 ([br3](br3.md)). The tests use `openssl` since PR 231.
+
+  Not in this run, as they came later: `ThirdGivenUp`, `ThirdDiesUnderMounts`, `SharedNames`, `SharedMounts`, the upgrades and the rollbacks with transactions. Each passed by itself on a later commit.
+
+  The times of each takeover that ended, by `tools/cloud/takeover_times.py` from those logs, in emulated VMs without KVM. The commit is older than PR 193, which reads a journal once in a takeover and not at each question; with about 540 writes it then took 8 min 30 s and not 18 min 39 s. The loss of A was noticed after 59 to 62 seconds.
+
+  | Test | noticed | reserve, stop the pair | fence | survey and fill | choose the last slot | prepare the successor | install | serve | of the fence, a person | all |
+  |---|---|---|---|---|---|---|---|---|---|---|
+  | AllRestart | - | 2 s | 87 s | 234 s | 135 s | 253 s | 607 s | 219 s | 28 s | 1537 s |
+  | DamagedJournal | - | 3 s | 92 s | 213 s | 115 s | 231 s | 494 s | 154 s | 29 s | 1302 s |
+  | LaggingSuccessor | - | 5 s | 43 s | 233 s | 146 s | 291 s | 579 s | 208 s | 21 s | 1505 s |
+  | NewDisk | - | 9 s | 67 s | 53 s | 36 s | 74 s | 148 s | 55 s | 36 s | 442 s |
+  | NewDisk | - | 5 s | 43 s | 134 s | 105 s | 211 s | 381 s | 161 s | 17 s | 1040 s |
+  | NewDiskInATakeover | - | 13 s | 89 s | 73 s | 44 s | 109 s | 236 s | 60 s | 26 s | 624 s |
+  | NewPartner | - | 13 s | 99 s | 135 s | 97 s | 199 s | 376 s | 134 s | 49 s | 1053 s |
+  | NewPartner | - | 5 s | 45 s | 227 s | 146 s | 325 s | 668 s | 210 s | 18 s | 1626 s |
+  | NewPartnerTransactions | - | 6 s | 97 s | 106 s | 54 s | 111 s | 273 s | 83 s | 47 s | 730 s |
+  | NewPartnerTransactions | - | 12 s | 41 s | 207 s | 80 s | 163 s | 444 s | 129 s | 20 s | 1076 s |
+  | OldOwnerReturns | - | 6 s | 41 s | 104 s | 73 s | 155 s | 302 s | 124 s | 19 s | 805 s |
+  | OldOwnerReturns | - | 6 s | 51 s | 252 s | 181 s | 381 s | 685 s | 242 s | 21 s | 1798 s |
+  | PartnerRestarts | - | 6 s | 87 s | 426 s | 225 s | 531 s | 1046 s | 386 s | 27 s | 2707 s |
+  | PausedOwner | - | 5 s | 318 s | 125 s | 88 s | 191 s | 348 s | 123 s | 271 s | 1198 s |
+  | TakeoverRace | - | 0 s | 24 s | 119 s | 87 s | 175 s | 307 s | 107 s | 7 s | 819 s |
+  | ThreeVolumes | - | 6 s | 46 s | 187 s | 115 s | 207 s | 476 s | 179 s | 19 s | 1216 s |
+  | TakeoverCold | - | 1 s | 33 s | 61 s | 33 s | 61 s | 131 s | 45 s | 27 s | 365 s |
+  | TakeoverCommit/I4 | - | 0 s | 57 s | 11 s | 9 s | 16 s | 26 s | 0 s | 10 s | 119 s |
+  | TakeoverCommit/V1 | - | 0 s | 53 s | 11 s | 6 s | 16 s | 25 s | 3 s | 9 s | 114 s |
+  | TakeoverControllerDies | - | 7 s | 65 s | 68 s | 36 s | 78 s | 150 s | 57 s | 27 s | 461 s |
+  | TakeoverCutOff | 61.9 s | 5 s | 79 s | 48 s | 29 s | 64 s | 129 s | 50 s | 26 s | 404 s |
+  | TakeoverHostCut | - | 0 s | 32 s | 61 s | 30 s | 63 s | 136 s | 50 s | 24 s | 372 s |
+  | TakeoverMount | - | 8 s | 61 s | 23 s | 13 s | 30 s | 58 s | 38 s | 32 s | 231 s |
+  | TakeoverMountBack/C | - | 1 s | 109 s | 23 s | 16 s | 27 s | 64 s | 22 s | 44 s | 262 s |
+  | TakeoverMountBack/all | - | 0 s | 36 s | 36 s | 11 s | 24 s | 70 s | 40 s | 28 s | 217 s |
+  | TakeoverMountDaemonsBack | - | 5 s | 39 s | 46 s | 17 s | 37 s | 84 s | 23 s | 30 s | 251 s |
+  | TakeoverMountTransactions | - | 7 s | 61 s | 40 s | 20 s | 40 s | 81 s | 24 s | 30 s | 273 s |
+  | OlderPartnerDisk | - | 1 s | 106 s | 65 s | 44 s | 80 s | 173 s | 90 s | 42 s | 559 s |
+  | OlderPartnerDisk | - | 7 s | 37 s | 151 s | 99 s | 190 s | 469 s | 165 s | 17 s | 1118 s |
+  | PowerCycle | - | 2 s | 96 s | 66 s | 31 s | 52 s | 177 s | 45 s | 16 s | 469 s |
+  | Rollback | - | 7 s | 23 s | 12 s | 9 s | 15 s | 25 s | 32 s | 7 s | 123 s |
+  | TakeoverSet | - | 5 s | 40 s | 62 s | 36 s | 71 s | 153 s | 52 s | 20 s | 419 s |
+  | TakeoverSuccessorCold | - | 5 s | 45 s | 47 s | 30 s | 62 s | 121 s | 50 s | 17 s | 360 s |
+  | TakeoverSuccessorCold | - | 2 s | 41 s | 163 s | 89 s | 179 s | 412 s | 130 s | 27 s | 1016 s |
+  | TakeoverTransactionsCut | - | 7 s | 59 s | 48 s | 24 s | 43 s | 105 s | 28 s | 28 s | 314 s |
+  | TakeoverTwice | 60.0 s | 4 s | 44 s | 55 s | 29 s | 63 s | 146 s | 48 s | 17 s | 389 s |
+  | Takeover | 59.4 s | 6 s | 43 s | 56 s | 35 s | 72 s | 137 s | 50 s | 17 s | 399 s |

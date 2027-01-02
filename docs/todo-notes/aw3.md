@@ -17,3 +17,5 @@ task database until 2026-12-27, oldest first. An older note can be outdated by a
 - **2026-12-14** see C3 in [common notes](common.md)
 - **2026-12-17** see C8 in [common notes](common.md)
 - **2026-12-23** see C1 in [common notes](common.md)
+- **2027-01-02** In VMs, both on `4a942aa50` (the tree of PR 189) in the run of [jr3](jr3.md): `tools/cloud/transactions.sh`, 19 of 27 cases beside two mounts and the four of `EXDEV`, 66 min. The same 8 as before are skipped, each with its reason ([u15](u15.md)).
+  `TestLabTakeoverTransactionsCutThreeVMs` (13 min) and `TestLabTakeoverMountTransactionsThreeVMs` (12 min) passed too. Left: the lab, by [runbook 02](../lab/Runbooks/02-three-nodes.md).
