@@ -89,56 +89,55 @@ func OrdersLaunches(ctx context.Context, disk vfs.Discovery) (bool, error) {
 	return err == nil, err
 }
 
-// Later are the starts that the chain of a disk lacks, oldest first.
+// Starts are those that a control directory records. A chain gives the order of the first ones, if the node was formed with --ordered. An ordinary start
+// has no place in it, and with all_origin_takeover each restart is one.
+type Starts struct {
+	chain  []Identity
+	Others map[fsapi.UUID]bool // have no place in the chain
+}
+
+// ReadStarts reads the starts of the node self, which needs no incarnation. Its error is of a chain that is not whole.
+func ReadStarts(ctx context.Context, disk *vfs.OS, self Identity) (s Starts, err error) {
+	s.chain, s.Others, err = launchChain(ctx, disk, self)
+	for _, one := range s.chain {
+		delete(s.Others, one.Incarnation)
+	}
+	return s, err
+}
+
+// Later are starts that the chain of a disk lacks, oldest first.
 type Later struct {
 	Starts []Identity
 	before Identity // the last one in the chain of the disk, if there is one
 	number int      // the place of the first one in the chain
 }
 
-// LaterLaunches compares two directories of the node self that keep their starts as a chain, for disk-fill. The chain of disk has to be the beginning
-// of that of last, which has to be whole. self needs no incarnation.
-func LaterLaunches(ctx context.Context, disk, last *vfs.OS, self Identity) (l Later, err error) {
-	whole, ids, err := launchChain(ctx, last, self)
-	if err != nil {
-		return l, err
+// Later gives the starts that the chain of another disk of the node has behind this one. The two went no different ways. Behind an ordinary start
+// here nothing gets a place any more, and rest are then all those that the other disk has without one or that get none here.
+func (s Starts) Later(other Starts) (l Later, rest map[fsapi.UUID]bool, err error) {
+	n := len(s.chain)
+	if m := min(n, len(other.chain)); !slices.Equal(s.chain[:m], other.chain[:m]) {
+		return l, nil, errors.New("the two chains of starts went different ways")
 	}
-	if len(ids) != len(whole) {
-		without := maps.Clone(ids)
-		for _, one := range whole {
-			delete(without, one.Incarnation)
+	rest = maps.Clone(other.Others)
+	if len(other.chain) <= n {
+		return l, rest, nil
+	}
+	next := other.chain[n:]
+	if len(s.Others) > 1 || len(s.Others) == 1 && !s.Others[next[0].Incarnation] { // the one can be of a fill that was stopped between its two records
+		for _, one := range next {
+			rest[one.Incarnation] = true
 		}
-		if len(without) != 1 || len(ids) != len(whole)+1 {
-			return l, fmt.Errorf("it has %d starts, and its chain %d", len(ids), len(whole))
-		}
-		for id := range without { // the last one was cut off before it got its place
-			whole = append(whole, Identity{Cluster: self.Cluster, Node: self.Node, Incarnation: id})
-		}
+		return l, rest, nil
 	}
-	mine, ids, err := launchChain(ctx, disk, self)
-	if err != nil {
-		return l, err
+	l = Later{Starts: next, number: n + 1}
+	if n > 0 {
+		l.before = s.chain[n-1]
 	}
-	if len(mine) > len(whole) || !slices.Equal(mine, whole[:len(mine)]) {
-		return l, errors.New("the chain of starts there is not a longer one than this disk has: the two went different ways")
-	}
-	l = Later{Starts: whole[len(mine):], number: len(mine) + 1}
-	for _, one := range mine {
-		delete(ids, one.Incarnation)
-	}
-	if len(l.Starts) > 0 {
-		delete(ids, l.Starts[0].Incarnation) // of a fill that was stopped between its two records
-	}
-	if len(ids) > 0 {
-		return l, errors.New("this disk has a start that is not in its chain")
-	}
-	if len(mine) > 0 {
-		l.before = mine[len(mine)-1]
-	}
-	return l, nil
+	return l, rest, nil
 }
 
-// launchChain reads the chain of starts, and the starts that have a record. What a stopped fill did not publish does not count.
+// launchChain reads the chain of starts, and all the starts that have a record. What a stopped fill did not publish does not count.
 func launchChain(ctx context.Context, disk *vfs.OS, self Identity) (chain []Identity, ids map[fsapi.UUID]bool, err error) {
 	published := func(dir string) ([]vfs.Entry, error) {
 		all, err := listBounded(ctx, disk, dir, 4097)
@@ -157,6 +156,9 @@ func launchChain(ctx context.Context, disk *vfs.OS, self Identity) (chain []Iden
 		ids[id] = true
 	}
 	entries, err := published(orderDir)
+	if errors.Is(err, fs.ErrNotExist) { // a new disk, or a node without --ordered
+		return nil, ids, nil
+	}
 	if err != nil {
 		return nil, nil, err
 	}

@@ -3,11 +3,9 @@ package canary
 import (
 	"errors"
 	"os"
-	"path/filepath"
 	"slices"
 	"time"
 
-	"git.buetow.org/homelabfs/internal/labrunner"
 	"git.buetow.org/homelabfs/internal/labrunner/powercycle"
 )
 
@@ -80,22 +78,25 @@ func (r *Runner) power() Case {
 	if r.Site.Power == nil {
 		return c
 	}
-	var s powercycle.State
-	if err := labrunner.ReadJSON(filepath.Join(r.Site.Power.StateDir, "power.json"), &s); err != nil {
+	s, err := powercycle.ReadState(r.Site.Power.StateDir)
+	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			c.Result, c.Why = Incomplete, err.Error()
 		}
 		return c
 	}
+	drained, unclean := s.Drain()
 	switch {
 	case s.Run != r.Site.derived("power"):
 		c.Why = "that state is of another run"
 	case s.Manifest != r.state.Values["power_manifest"]:
 		c.Result, c.Why = Incomplete, "that power-off had another manifest than the one that this tool wrote"
-	case len(s.Unclean) != 0:
-		c.Result, c.Why = Fail, "this was no clean power-off: "+s.Unclean[0]
+	case len(unclean) != 0:
+		c.Result, c.Why = Fail, "this was no clean power-off: "+unclean[0]
 	case !s.Done || s.Phase != powercycle.Serving || len(s.Verified) == 0:
 		c.Result, c.Why = Incomplete, "it is at "+string(s.Phase)
+	case !drained || s.Parts[r.Site.Volume] == nil:
+		c.Result, c.Why = Incomplete, "nothing says that every write was on three disks"
 	default:
 		c.Result, c.Ended = Pass, s.Since
 		c.Shows = "clients, daemons, etcd and guests ended in order with every write on three disks, started again in order, and a client found all that was confirmed to it"

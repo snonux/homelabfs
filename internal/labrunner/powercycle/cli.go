@@ -13,9 +13,9 @@ import (
 	"git.buetow.org/homelabfs/internal/labrunner"
 )
 
-const usage = "usage: hfs-lab {power-check|power-off|power-on|power-status} -manifest FILE [-sha256 HASH] [-remaining DURATION] [-again NAME,...]"
+const usage = "usage: hfs-lab {power-check|power-off|power-on|node-down|node-up|power-status} -manifest FILE [-sha256 HASH] [-remaining DURATION] [-again NAME,...]"
 
-// CLI is the part of hfs-lab for a power-off in order. Nothing calls it by itself.
+// CLI is the part of hfs-lab for a power-off in order, and for the maintenance of one node. Nothing calls it by itself.
 func CLI(ctx context.Context, args []string, out, stderr io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(usage)
@@ -23,7 +23,7 @@ func CLI(ctx context.Context, args []string, out, stderr io.Writer) error {
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	path := flags.String("manifest", "", "the reviewed manifest")
-	hash := flags.String("sha256", "", "what power-check printed when a person reviewed it (power-off and power-on)")
+	hash := flags.String("sha256", "", "what power-check printed when a person reviewed it (for all that changes anything)")
 	remaining := flags.Duration("remaining", 0, "a shorter time for this call, as of a battery")
 	again := flags.String("again", "", "names of targets that a person looked at, whose steps are tried again")
 	if err := flags.Parse(args[1:]); err != nil {
@@ -56,15 +56,11 @@ func CLI(ctx context.Context, args []string, out, stderr io.Writer) error {
 	case "power-status":
 		r.Again = nil
 		rep, err = r.Look(ctx)
-	case "power-off", "power-on":
+	case "power-off", "power-on", "node-down", "node-up":
 		if *hash != is {
 			return fmt.Errorf("the manifest has SHA-256 %s, and not the one that was reviewed", is)
 		}
-		if args[0] == "power-off" {
-			rep, err = r.Off(ctx)
-		} else {
-			rep, err = r.On(ctx)
-		}
+		rep, err = map[string]func(context.Context) (Report, error){"power-off": r.Off, "power-on": r.On, "node-down": r.Down, "node-up": r.Back}[args[0]](ctx)
 	default:
 		return errors.New(usage)
 	}

@@ -690,39 +690,50 @@ func (h *Held) launches(ctx context.Context, w *walk, p *Plan) error {
 	return nil
 }
 
-// chain finds the missing starts of a node that keeps them as a chain. Only another disk of the node knows their order, and only if its chain is the one
-// of this disk and goes on. Every start that anybody knows has to be there.
+// chain finds the missing starts of a node whose first start was an ordered one. Each has to be known by another disk of the node that is named.
+// One with a place in the chain there gets it here. A restart with all_origin_takeover is an ordinary start, without a place, and is only recorded.
 func (h *Held) chain(ctx context.Context, p *Plan) error {
+	self := cluster.Identity{Cluster: h.in.Cluster, Node: h.in.Node}
+	mine, err := cluster.ReadStarts(ctx, h.disks[0].control, self)
+	if err != nil {
+		return refused("this node keeps its starts as a chain (--ordered), and that of this disk is not whole. Take another older disk: %w", err)
+	}
 	var reasons error
+	var later cluster.Later
+	plain := map[record.UUID]bool{}
 	for _, d := range h.ofThisNode() {
-		later, err := cluster.LaterLaunches(ctx, h.disks[0].control, d.control, cluster.Identity{Cluster: h.in.Cluster, Node: h.in.Node})
+		theirs, err := cluster.ReadStarts(ctx, d.control, self)
+		if err != nil { // it can be the last trace of a start
+			return refused("this node keeps its starts as a chain (--ordered), and that of %s is not whole: %w", d.name, err)
+		}
+		l, rest, err := mine.Later(theirs)
 		if err != nil {
 			reasons = errors.Join(reasons, fmt.Errorf("%s: %w", d.name, err))
 			continue
 		}
-		lacks := slices.DeleteFunc(slices.Clone(p.Launches), func(id record.UUID) bool {
-			return slices.ContainsFunc(later.Starts, func(l cluster.Identity) bool { return l.Incarnation == id })
-		})
-		if len(lacks) > 0 {
-			reasons = errors.Join(reasons, fmt.Errorf("%s does not know the starts %s", d.name, lacks))
-			continue
-		}
-		p.later = later
-		return nil
-	}
-	if len(p.Launches) == 0 { // each start has its record. Has each its place, too?
-		l, err := cluster.LaterLaunches(ctx, h.disks[0].control, h.disks[0].control, cluster.Identity{Cluster: h.in.Cluster, Node: h.in.Node})
-		switch {
-		case err == nil && len(l.Starts) == 0:
-			return nil
-		case p.Begun:
-			return refused("the fill that was stopped began to bring the starts of another disk, and none that is named now has them all. Name it again, by --own or --starts. "+
-				"If it is gone, begin anew with the same older disk as it was before the fill%s", because(errors.Join(reasons, err)))
-		default:
-			return refused("the starts of this disk are no whole chain (--ordered), and no start goes on there. The last one was perhaps cut off. Take another older disk%s", because(errors.Join(reasons, err)))
+		maps.Copy(plain, rest)
+		if len(l.Starts) > len(later.Starts) {
+			later = l
 		}
 	}
-	return refused("this node keeps its starts as a chain (--ordered), and this disk lacks some that other disks know (%s). Name the disk that it ran on last by --own, or by --starts if its journals are damaged%s", p.Launches, because(reasons))
+	lacks := slices.DeleteFunc(slices.Clone(p.Launches), func(id record.UUID) bool { return plain[id] || starts(later, id) })
+	switch {
+	case len(lacks) == 0:
+	case len(h.ofThisNode()) == 0:
+		return refused("this node keeps its starts as a chain (--ordered), and this disk lacks some that other disks know (%s). Name the disk that it ran on last by --own, or by --starts if its journals are damaged", lacks)
+	default:
+		return refused("this node keeps its starts as a chain (--ordered), and no disk of it that is named knows the starts %s. Name the one that does by --own, or by --starts if its journals are damaged%s", lacks, because(reasons))
+	}
+	if slices.ContainsFunc(h.placed, func(id record.UUID) bool { return mine.Others[id] && !plain[id] && !starts(later, id) }) {
+		return refused("the fill that was stopped began to bring the starts of another disk, and none that is named now has them all. Name it again, by --own or --starts. "+
+			"If it is gone, begin anew with the same older disk as it was before the fill%s", because(reasons))
+	}
+	p.later = later
+	return nil
+}
+
+func starts(l cluster.Later, id record.UUID) bool {
+	return slices.ContainsFunc(l.Starts, func(one cluster.Identity) bool { return one.Incarnation == id })
 }
 
 func because(err error) string {

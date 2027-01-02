@@ -3,6 +3,7 @@ package powercycle
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,6 +36,8 @@ const (
 const (
 	maxTries = 3 // of one step without its effect, over all calls
 	maxSteps = 4096
+
+	stateVersion = 2 // 1 knew one volume only
 )
 
 // Done is one command that had an effect. Ended is zero until its effect was seen: whoever finds it so looks first.
@@ -58,18 +61,46 @@ type State struct {
 	Steps    []Done    `json:"steps"`
 	// Ran is what each daemon and guest was at the beginning: its launch or process, which must not come again.
 	Ran map[string]string `json:"ran,omitempty"`
-	// Cut is there once the drain was complete. Unclean says why the stop is no clean one all the same.
-	Cut     *Cut     `json:"cut,omitempty"`
-	Unclean []string `json:"unclean,omitempty"`
 	// Now is the launch of each guest behind the power-off.
 	Now map[string]string `json:"now,omitempty"`
-	// Before is the attempt that the leader knew at the beginning, and Attempt the one of the cold start.
-	Before   string   `json:"before,omitempty"`
-	Attempt  string   `json:"attempt,omitempty"`
-	Verified []string `json:"verified,omitempty"`
-	Notes    []string `json:"notes,omitempty"`
+	// Parts are the volumes, by their IDs.
+	Parts    map[string]*Part `json:"volumes"`
+	Verified []string         `json:"verified,omitempty"`
+	Notes    []string         `json:"notes,omitempty"`
 	// Done is there once the last look of STOPPED or SERVING has passed.
 	Done bool `json:"done,omitempty"`
+}
+
+// ReadState is the state in dir, for a tool that reports on a run and does nothing to it. One of another version is refused: what it says elsewhere
+// would be missed.
+func ReadState(dir string) (s State, err error) {
+	path := filepath.Join(dir, "power.json")
+	if err := labrunner.ReadJSON(path, &s); err != nil {
+		return State{}, err
+	}
+	if s.Version != stateVersion {
+		return State{}, fmt.Errorf("%s has version %d, and this build reads %d", path, s.Version, stateVersion)
+	}
+	return s, nil
+}
+
+// Drain says whether the drain of every volume was complete, and why the stop was no clean one all the same.
+func (s State) Drain() (all bool, unclean []string) {
+	all = len(s.Parts) != 0
+	for _, id := range slices.Sorted(maps.Keys(s.Parts)) {
+		part := s.Parts[id]
+		if part == nil {
+			all = false
+			continue
+		}
+		all = all && part.Cut != nil && len(part.Unclean) == 0
+		for _, text := range part.Unclean {
+			if !slices.Contains(unclean, text) {
+				unclean = append(unclean, text)
+			}
+		}
+	}
+	return all, unclean
 }
 
 // ErrOther is a state that belongs to another manifest.
@@ -103,10 +134,17 @@ func openStore(m Manifest, now time.Time, create bool) (*store, error) {
 	err = labrunner.ReadJSON(s.path, &s.State)
 	switch {
 	case errors.Is(err, os.ErrNotExist) && create:
-		s.State = State{Version: 1, Manifest: hash, Run: m.Run, Phase: Planned, Since: now, Ran: map[string]string{}, Now: map[string]string{}}
+		s.State = State{Version: stateVersion, Manifest: hash, Run: m.Run, Phase: Planned, Since: now, Ran: map[string]string{}, Now: map[string]string{}, Parts: map[string]*Part{}}
+		for _, id := range m.volumes() {
+			s.Parts[id] = &Part{}
+		}
 		err = s.save()
-	case err == nil && (s.Version != 1 || s.Manifest != hash || s.Run != m.Run):
+	case err == nil && s.Version != stateVersion:
+		err = fmt.Errorf("%s has version %d, and this build writes %d: go on with the build that began the run", s.path, s.Version, stateVersion)
+	case err == nil && (s.Manifest != hash || s.Run != m.Run):
 		err = fmt.Errorf("%w: %s", ErrOther, s.path)
+	case err == nil && slices.ContainsFunc(m.volumes(), func(id string) bool { return s.Parts[id] == nil }):
+		err = fmt.Errorf("%s does not have every volume", s.path)
 	}
 	if err != nil {
 		return nil, errors.Join(err, lock.Close())

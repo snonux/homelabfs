@@ -196,6 +196,7 @@ LIVE = [
         ("docs/Lab-runner.md", "Plan-bound lab runner (hfs-lab)."),
         ("docs/Canary-exercises.md", "Deploy, fence, power-cycle, restore and remove a disposable volume (hfs-lab canary-run)."),
         ("docs/Power-cycle-harness.md", "Power a disposable cluster off and on in order (hfs-lab power-off, power-on)."),
+        ("docs/One-node-away.md", "Maintain one node while the others serve (hfs-lab node-down, node-up)."),
         ("docs/FreeBSD-test-lab.md", "Disposable three-VM FreeBSD lab, memory admission and cleanup."),
         ("docs/Prepared-lab-preflight.md", "Prepared lab admission driver."),
         ("docs/Live-smoke-runner.md", "Stage 2 live smoke runner (hfs-smoke-driver)."),
