@@ -45,9 +45,8 @@ func mountTransactions(t *testing.T, o serveOptions) (*labMounts, *txnCluster) {
 	return x, s
 }
 
-// comesAgain is what a client hears while the nodes agree on the next start. With -race that takes longer than the minute behind which A says that
-// there is no room (part 15 of the transactions, item 5).
-func comesAgain(st uint32) bool { return st == nfsJukebox || proofRace && st == nfsNoSpace }
+// comesAgain is what a client hears while the nodes agree on the next start, also if that takes minutes with -race (part 15 of the transactions, item 5).
+func comesAgain(st uint32) bool { return st == nfsJukebox }
 
 // changesOver is a number of changes that takes n starts, or fewer with -race.
 func changesOver(n int) int {

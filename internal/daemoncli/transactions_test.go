@@ -61,11 +61,9 @@ func (s *catchUpCluster) waitsLonger() {
 	}
 }
 
-// inDoubt: a session ended while the write was on its way, which only a machine with the race detector is slow enough for (patient). Or B needed
-// more than the minute that A gives it for a start (startPause), and a full view then says NO_SPACE until the start is there. Each write here can be done again.
-func inDoubt(err error) bool {
-	return proofRace && (errors.Is(err, fsapi.IO) || errors.Is(err, fsapi.NoSpace))
-}
+// inDoubt: a session ended while the write was on its way, which only a machine with the race detector is slow enough for (patient). Each write
+// here can be done again.
+func inDoubt(err error) bool { return proofRace && errors.Is(err, fsapi.IO) }
 
 func txnServeOptions() serveOptions {
 	o := retentionServeOptions

@@ -131,8 +131,8 @@ func (w *mix6f1) roomy() {
 			newest, _ := cl.published.Newest()
 			w.mu.Lock()
 			defer w.mu.Unlock()
-			w.t.Fatalf("no room behind %s: %d claims, newest %d, last start %d, agreed %d, retired %d, stuck %v, broken %v, lack %q, held %d; %s", strings.Join(w.log, ", "), len(cl.view.Claims()),
-				newest.Slot.Serial, last.Serial, at.Serial, s.retired, s.stuck.Load(), s.broken, s.lack, len(cl.recipient.Settled()), strings.Join(slices.Compact(w.reports[roleA]), "\n"))
+			w.t.Fatalf("no room behind %s: %d claims, newest %d, last start %d, agreed %d, retired %d, stuck %v %v, broken %v, lack %d, held %d; %s", strings.Join(w.log, ", "), len(cl.view.Claims()),
+				newest.Slot.Serial, last.Serial, at.Serial, s.retired, s.stuck.Load(), s.holds.Load(), s.broken, s.lack, len(cl.recipient.Settled()), strings.Join(slices.Compact(w.reports[roleA]), "\n"))
 		}
 		return len(w.closure().view.Claims()) <= 5
 	})

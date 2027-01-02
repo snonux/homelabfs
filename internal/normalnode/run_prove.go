@@ -65,13 +65,21 @@ type streamFrames struct {
 	upTo     uint64
 }
 
+// lacking is why no start lies at slot or behind it.
+type lacking struct {
+	slot uint64
+	error
+}
+
+func (l lacking) Unwrap() error { return l.error }
+
 // make is A's part: it makes and keeps the next start of a, the authority that runs, at the newest slot
 // that gives one, and at most maxStartSlots behind the start base, zero for the first baseline. startproof.ErrNoPlace:
 // there is none. Of the starts of a itself base has to be the last one that is kept, and the store
 // refuses any other. The first start of a may go on from an earlier one than the last, and it has to
 // where another node lacks that.
 //
-// short names the lowest slot above the start, or above the last one if err is ErrNoPlace, that is not
+// short is a lacking: it names the lowest slot above the start, or above the last one if err is ErrNoPlace, that is not
 // whole on this disk (fsapi.Unavailable). At a slot that A is still in that is as it should be. If it
 // stays the same while the slots go on, a frame is missing here for good, and no start behind it will
 // ever be made. It is also there if none of the slots that are read at once gives a start, and
@@ -104,7 +112,7 @@ func (p *startProver) make(ctx context.Context, a record.NormalAuthority, base r
 	}
 	defer func() {
 		if errors.Is(err, startproof.ErrNoPlace) && short == nil && more {
-			short = fmt.Errorf("no place for a start from slot %d to %d, and more is not read at once", below+1, max(top, below+1))
+			short = lacking{below + 1, fmt.Errorf("no place for a start from slot %d to %d, and more is not read at once", below+1, max(top, below+1))}
 		}
 	}()
 	err = fmt.Errorf("%w: no slot behind the last start", startproof.ErrNoPlace)
@@ -125,7 +133,7 @@ func (p *startProver) make(ctx context.Context, a record.NormalAuthority, base r
 			return out, short, err // a volume has no slot up to here, so it has none at a lower one
 		case errors.Is(err, startproof.ErrNoPlace):
 		case errors.Is(err, fsapi.Unavailable):
-			short = fmt.Errorf("slot %d: %w", k, err)
+			short = lacking{k, fmt.Errorf("slot %d: %w", k, err)}
 			err = fmt.Errorf("%w: %w", startproof.ErrNoPlace, err)
 		default:
 			return out, short, err

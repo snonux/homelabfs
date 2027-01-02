@@ -125,28 +125,30 @@ func (s *startRound) voiceOf(node record.UUID, x startState) *voice {
 	return v
 }
 
-// question is what A asks node for now, nil for nothing, and whether node has left a start unanswered for longer than patience. It is
+// question is what A asks node for now, nil for nothing, and for how long node has left that start unanswered. It is
 // the start behind the last one that the node has. If it has yet to say that it noted the agreed one, A asks for the last one that it has
 // again: that needs no frame, and B may get the frames of the next one only once its pin goes by what all agree on after this word.
 // If it has all, A tells it of the agreed one (or B of what it may forget) with the newest start again.
-func (s *startRound) question(node record.UUID, x startState, now time.Time, patience time.Duration) (ask *record.OrderStart, late bool) {
+func (s *startRound) question(node record.UUID, x startState, now time.Time) (ask *record.OrderStart, owes time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v := s.voiceOf(node, x)
 	if v.differs() || len(x.kept) == 0 {
-		return nil, false
+		return nil, 0
 	}
 	i := slices.IndexFunc(x.kept, func(k keepstore.KeptStart) bool { return k.Serial > v.at })
 	if i < 0 {
 		i = len(x.kept) - 1
 		if v.noted == x.agreed.Digest && (node != s.partner && !s.answers || s.belowOf(node, v) >= x.kept[i].Serial) || now.Sub(v.told) < startRetry {
-			return nil, false
+			return nil, 0
 		}
 	} else {
 		if has := slices.IndexFunc(x.kept, func(k keepstore.KeptStart) bool { return k.Serial == v.at }); has >= 0 && v.noted != x.agreed.Digest {
 			i = has
 		}
-		late = v.asked.Digest == x.kept[i].Digest && now.Sub(v.since) > patience
+		if v.asked.Digest == x.kept[i].Digest {
+			owes = now.Sub(v.since)
+		}
 	}
 	k := x.kept[i]
 	if v.asked.Digest != k.Digest {
@@ -160,7 +162,7 @@ func (s *startRound) question(node record.UUID, x startState, now time.Time, pat
 	if x.agreed.Digest != (record.Hash{}) {
 		ask.Agreed = &x.agreed.Digest
 	}
-	return ask, late
+	return ask, owes
 }
 
 // belowOf is the last Below of node, whose voice is v. Under s.mu.
@@ -316,9 +318,8 @@ func (c *CatchUp) stepStarts(ctx context.Context, r *catchUpRound, a record.Norm
 	case len(differing) > 0: // no more for as long as this authority lasts
 	case pair.Digest != last.Digest:
 		c.runStart(ctx, r, func(ctx context.Context) error {
-			if c.askForStart(ctx, s, s.partner, x) {
-				s.stuck.Store(true) // until a start gives room (retireBelow)
-			}
+			_, room := cfg.patience()
+			s.stuck.Store(c.askForStart(ctx, s, s.partner, x) >= room)
 			return nil
 		})
 	default:
@@ -418,24 +419,24 @@ func (r *catchUpRound) behind(a record.NormalAuthority, at keepstore.KeptStart) 
 	return pinnedBytes(r.own.OriginSource, from(r.own.Stream())), all
 }
 
-// askForStart asks node for the next start that it lacks. A question is not acknowledged, so each step asks again. late: it has
-// not answered for long.
-func (c *CatchUp) askForStart(ctx context.Context, s *startRound, node record.UUID, x startState) (late bool) {
-	ask, late := s.question(node, x, time.Now(), cmp.Or(c.roles.runs.starts.pause, startPause))
+// askForStart asks node for the next start that it lacks. A question is not acknowledged, so each step asks again. owes is
+// for how long it has not answered.
+func (c *CatchUp) askForStart(ctx context.Context, s *startRound, node record.UUID, x startState) (owes time.Duration) {
+	ask, owes := s.question(node, x, time.Now())
 	if ask == nil {
 		if len(x.kept) > 0 && len(s.differing()) == 0 {
 			c.o.Report("start of a recovery", node, nil)
 		}
-		return false
+		return 0
 	}
 	err := fmt.Errorf("%w: no session", ErrNotReady)
 	if l, ok := c.repl.auth.Expected(node); ok {
 		err = c.transport.carrier.controlTo(ctx, l, *ask)
 	}
-	if late {
+	if says, _ := c.roles.runs.starts.patience(); owes > says {
 		c.o.Report("start of a recovery", node, errors.Join(fmt.Errorf("WAITING(start): the node has not made the start at slot %d yet, so nothing behind the last start that all nodes have leaves the disks", ask.Serial), err))
 	}
-	return late
+	return owes
 }
 
 // partnerLet is A's: once B says that it let go what lies below the start pair, that room is free again (RunGate).

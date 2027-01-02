@@ -39,6 +39,9 @@ const (
 	// startPause is the time after a try of A that gave no start, and that after which a node which
 	// does not answer is reported. A node that could not make A's start waits up to that before it reads all again.
 	startPause = time.Minute
+	// roomPauses is how many such pauses a full view waits for a start, or for the room below one, before it says that there is none. A B
+	// that works on a start says nothing, as one that is away, and on a busy machine it once took more than one pause for 60 slots.
+	roomPauses = 5
 	// startRetry is the first such wait of a node. Each is twice the one before: a copy is often only a little behind.
 	startRetry = time.Second
 	// startBytes bounds what a node reads of one stream for one start. All of it is in RAM. It is the same on
@@ -100,6 +103,12 @@ func (c *startsConfig) dropOld(ctx context.Context, hash record.Hash) error {
 	return nil
 }
 
+// patience: says is the time after which A reports what it waits for, and room that after which a full view expects no more room.
+func (c *startsConfig) patience() (says, room time.Duration) {
+	says = cmp.Or(c.pause, startPause)
+	return says, roomPauses * says
+}
+
 // startRound is what one round of the catch-up knows of the starts.
 type startRound struct {
 	hash    record.Hash
@@ -108,7 +117,8 @@ type startRound struct {
 	run     *resyncRun  // the latest one, or nil. Of the goroutine of the steps
 	asks    *resyncRun  // of A: the latest questions to the nodes that are not B. As run
 	next    time.Time   // no try of A before it. Of that goroutine too
-	lack    string      // of makeStart: what the last try found missing
+	lack    uint64      // of makeStart: the latest slot that a try since the last start lacked frames of, or 0
+	lacks   time.Time   // since when no try got further, or zero
 	// failed is the start that the last try of a node that is not A failed at, and wait the time from there to next.
 	failed record.Hash
 	wait   time.Duration
@@ -121,7 +131,8 @@ type startRound struct {
 	broken  error
 	made    time.Time     // when A last tried to make one
 	counted uint64        // of let, what A's Machine knows
-	stuck   atomic.Bool   // the last step to a start, or below one, failed: a full view may expect no room
+	stuck   atomic.Bool   // no step to a start went well for long, or none can: a full view may expect no room
+	holds   atomic.Bool   // nor may it then: for long nothing below the last start could go, or never can (retireBelow)
 	stopAt  atomic.Uint64 // no run of A goes beyond this slot, 0: not known yet (RunGateConfig.StopAt)
 	wanted  atomic.Uint64 // the slot at which a snapshot set waits for a start, 0: none did (run_snapshot.go)
 
@@ -203,31 +214,53 @@ func (c *CatchUp) crowded(last keepstore.KeptStart, hash record.Hash) bool {
 
 // makeStart is A's: the next start, from the last one that A and B keep.
 func (c *CatchUp) makeStart(ctx context.Context, r *catchUpRound, a record.NormalAuthority) error {
+	began := time.Now()
+	_, patience := c.roles.runs.starts.patience()
 	p, err := c.startProver(ctx, r, a)
 	if err != nil {
-		return err
+		return r.starts.found(ctx, nil, err, began, patience)
 	}
 	base, _ := p.starts.Agreed()
 	if last, _ := p.starts.Last(); last.Authority == r.starts.hash {
 		base = last
 	}
 	_, short, err := p.make(ctx, a, base.Digest)
-	before := r.starts.lack
-	r.starts.lack = ""
 	if err == nil {
 		r.starts.next = time.Time{} // the next one may be due already
 	}
-	if !errors.Is(err, startproof.ErrNoPlace) {
-		r.starts.stuck.Store(err != nil)
+	return r.starts.found(ctx, short, err, began, patience)
+}
+
+// found takes what a try of A that began at now gave. A full view waits on until no try got further for patience: the copies of a node
+// that is back, or a busy disk, can take longer than the second between two tries. Further is a later slot that frames are missing of.
+// A try that failed in another way changes nothing of that, and one that the end of the round cut off says nothing.
+func (s *startRound) found(ctx context.Context, short, err error, now time.Time, patience time.Duration) error {
+	var at lacking
+	again := false
+	switch {
+	case err != nil && ctx.Err() != nil:
 		return err
+	case err != nil && !errors.Is(err, startproof.ErrNoPlace):
+	case err != nil && errors.As(short, &at):
+		if again = s.lack > 0 && at.slot <= s.lack; !again {
+			s.lacks = time.Time{}
+		}
+		s.lack = max(s.lack, at.slot)
+	default: // a start, or a transaction is open, or a volume has no slot yet
+		s.lack, s.lacks = 0, time.Time{}
+		s.stuck.Store(false)
+		return nil
 	}
-	if short == nil {
-		return nil // a transaction is open, or a volume has no slot yet
+	if s.lacks.IsZero() {
+		s.lacks = now
 	}
-	if r.starts.lack = short.Error(); r.starts.lack != before {
+	s.stuck.Store(now.Sub(s.lacks) >= patience)
+	switch {
+	case at.slot == 0:
+		return err
+	case !again:
 		return nil // the slot is not over, or a copy is a little behind
 	}
-	r.starts.stuck.Store(true)
 	return fmt.Errorf("no start for want of frames on this disk, and none at the last try: %w", short)
 }
 

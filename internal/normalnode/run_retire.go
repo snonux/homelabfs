@@ -1,7 +1,6 @@
 package normalnode
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -49,7 +48,8 @@ func (s *startRound) retireDue(at keepstore.KeptStart, hash record.Hash, now tim
 // retireBelow is A's: the view gives up what the agreed start at covers.
 func (c *CatchUp) retireBelow(ctx context.Context, r *catchUpRound, at keepstore.KeptStart) error {
 	s := r.starts
-	s.again = time.Now().Add(startRetry)
+	now := time.Now()
+	s.again = now.Add(startRetry)
 	cl, err := c.repl.roles.closureFor(at.Authority)
 	if err != nil {
 		return err
@@ -62,21 +62,23 @@ func (c *CatchUp) retireBelow(ctx context.Context, r *catchUpRound, at keepstore
 	switch {
 	case err == nil:
 		s.retired, s.keeps = at.Serial, time.Time{}
+		s.lack, s.lacks = 0, time.Time{} // there is room now, so a later lack counts anew
 		s.stuck.Store(false)
+		s.holds.Store(false)
 		return damage // of a later slot: the next turn meets it
-	case errors.Is(err, errKept):
+	case ctx.Err() != nil: // the round ends, and no try of it says more
+		return err
+	case errors.Is(err, errContradiction):
+		s.broken = err
+		s.holds.Store(true)
+	default: // the next try may do it
 		if s.keeps.IsZero() {
-			s.keeps = time.Now()
+			s.keeps = now
 		}
-		if time.Since(s.keeps) < cmp.Or(c.roles.runs.starts.pause, startPause) {
-			return nil // the next try may do it
+		says, room := c.roles.runs.starts.patience()
+		if s.holds.Store(now.Sub(s.keeps) >= room); errors.Is(err, errKept) && now.Sub(s.keeps) < says {
+			return nil
 		}
-		s.stuck.Store(true)
-	default:
-		if errors.Is(err, errContradiction) {
-			s.broken = err
-		}
-		s.stuck.Store(true)
 	}
 	return err
 }
@@ -217,7 +219,7 @@ func (c *closure) giveUpBelow(ctx context.Context, b *belowStart) error {
 }
 
 // roomBelowStarts reports whether a full view of A may expect room from the next start. The Machine
-// asks it under A's stream lock. It is false where no start is made or the last step to one failed,
+// asks it under A's stream lock. It is false where no start is made, or for long no step to one went well,
 // as with a B that does not answer.
 func (r *Replication) roomBelowStarts(hash record.Hash) bool {
 	starts := r.roles.cfg.runs.starts
@@ -225,7 +227,7 @@ func (r *Replication) roomBelowStarts(hash record.Hash) bool {
 		return false
 	}
 	s := starts.round.Load()
-	return s != nil && s.hash == hash && !s.stuck.Load()
+	return s != nil && s.hash == hash && !s.stuck.Load() && !s.holds.Load()
 }
 
 // lastSlot is RunGateConfig.StopAt, asked under the same lock.
