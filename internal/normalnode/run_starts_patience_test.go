@@ -77,6 +77,7 @@ func TestWhenTriesExpectNoRoom(t *testing.T) {
 		"an open transaction":  {{0, on, slot(7), none, false, false}, {patience, on, nil, none, false, false}, {time.Second, on, slot(7), none, false, false}},
 		"a failure":            {{0, on, nil, broken, false, true}, {time.Second, on, nil, broken, false, true}, {patience, on, nil, fsapi.Unavailable, true, true}, {time.Second, on, nil, nil, false, false}},
 		"failures and a lack":  {{0, on, slot(7), none, false, false}, {30 * time.Second, on, nil, broken, false, true}, {30 * time.Second, on, slot(7), none, true, true}, {time.Second, on, nil, broken, true, true}, {time.Second, on, slot(8), none, false, false}},
+		"back and forth":       {{0, on, slot(7), none, false, false}, {time.Second, on, slot(8), none, false, false}, {30 * time.Second, on, slot(7), none, false, true}, {30 * time.Second, on, slot(8), none, true, true}},
 		"the end of the round": {{0, on, nil, broken, false, true}, {patience, over, nil, context.Canceled, false, true}, {time.Second, on, nil, broken, true, true}, {time.Second, over, nil, context.Canceled, true, true}},
 	} {
 		s, now := &startRound{}, time.Now()

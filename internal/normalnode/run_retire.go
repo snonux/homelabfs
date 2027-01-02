@@ -63,6 +63,7 @@ func (c *CatchUp) retireBelow(ctx context.Context, r *catchUpRound, at keepstore
 	switch {
 	case err == nil:
 		s.retired, s.keeps = at.Serial, time.Time{}
+		s.lack, s.lacks = 0, time.Time{} // there is room now, so a later lack counts anew
 		s.stuck.Store(false)
 		s.holds.Store(false)
 		return damage // of a later slot: the next turn meets it

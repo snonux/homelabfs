@@ -108,7 +108,7 @@ type startRound struct {
 	run     *resyncRun  // the latest one, or nil. Of the goroutine of the steps
 	asks    *resyncRun  // of A: the latest questions to the nodes that are not B. As run
 	next    time.Time   // no try of A before it. Of that goroutine too
-	lack    uint64      // of makeStart: the slot that the last try which found one lacked frames of, or 0
+	lack    uint64      // of makeStart: the latest slot that a try since the last start lacked frames of, or 0
 	lacks   time.Time   // since when no try got further, or zero
 	// failed is the start that the last try of a node that is not A failed at, and wait the time from there to next.
 	failed record.Hash
@@ -235,7 +235,7 @@ func (s *startRound) found(ctx context.Context, short, err error, now time.Time,
 		if again = s.lack > 0 && at.slot <= s.lack; !again {
 			s.lacks = time.Time{}
 		}
-		s.lack = at.slot
+		s.lack = max(s.lack, at.slot)
 	default: // a start, or a transaction is open, or a volume has no slot yet
 		s.lack, s.lacks = 0, time.Time{}
 		s.stuck.Store(false)
