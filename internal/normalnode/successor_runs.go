@@ -146,6 +146,8 @@ func (n *Node) lacksForRuns() error {
 		return fmt.Errorf("%w: transactions without the store of what a successor began from", ErrServeNotBuilt)
 	case !runs.ownWrites || !runs.othersWrites:
 		return fmt.Errorf("%w: transactions whose recovery does not read ordinary writes, and the successor begins with one", ErrServeNotBuilt)
+	case n.repl.snapshot != nil && runs.starts == nil:
+		return fmt.Errorf("%w: transactions beside the snapshot barrier without the starts that a set is cut at", ErrServeNotBuilt)
 	}
 	_, installed, _, _ := n.repl.installedAt()
 	if err := roles.secondErrBehind(installed); err != nil {

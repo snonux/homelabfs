@@ -373,6 +373,9 @@ func (s *roleState) machineWithRuns(a record.NormalAuthority, c *closure, m sequ
 	if s.cfg.room == nil {
 		return fmt.Errorf("normalnode: runs without the room of A's disk, which the client path with its free space has: %w", fsapi.Unsupported)
 	}
+	if s.order.repl.snapshot != nil && s.cfg.runs.starts == nil {
+		return fmt.Errorf("normalnode: runs beside the snapshot barrier without the starts that a set is cut at: %w", fsapi.Unsupported)
+	}
 	begins, err := s.beginning(a)
 	if err != nil {
 		return err
