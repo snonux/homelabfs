@@ -15,13 +15,17 @@ import (
 // The origin forgets behind the answer (review of ed3d1bde9). The gate of C shuts and opens and the session is lost, again and again, while
 // clients change names and sync. Each answer is true, also one that comes while a doubt ends beside it, and in the end nothing is kept.
 func TestReviewA2ForgetBehindTheAnswer(t *testing.T) {
-	w := newTakeoverMount(t, 77200)
+	// Nothing retires here, and a change takes a place in the view each time that A began it, also where a cut left it without
+	// effect. So a cut costs one place at most, and their number follows the work that is done (cuts below), not the time.
+	limits := ledgerLimits(2000)
+	limits.Versions, limits.Claims, limits.MaxClaimBytes = 120, 120, 16<<10 // together no more memory than before
+	w := newTakeoverMountLimited(t, 77200, limits)
 	repl, c := w.nodes[roleC].r, w.clients[roleC]
 	g := &EtcdGate{node: w.hosts[roleC], changed: make(chan struct{})}
 	repl.etcdGate = g
 	hash := repl.hashNow()
 	g.Open(hash)
-	const rounds = 24 // of two changes: nothing retires here, and the view has room for 64
+	const rounds = 24 // of two changes
 	var begun atomic.Int64
 	var clients sync.WaitGroup
 	var changes, again, most atomic.Int64
@@ -52,14 +56,15 @@ func TestReviewA2ForgetBehindTheAnswer(t *testing.T) {
 		})
 	}
 	rng := rand.New(rand.NewPCG(77200, 1))
-	flaps := 0
+	flaps, cuts := 0, 0
 	done := make(chan struct{})
 	go func() { clients.Wait(); close(done) }()
 	for over := false; !over; flaps++ {
 		time.Sleep(time.Duration(rng.IntN(30)) * time.Millisecond)
 		g.Close()
 		time.Sleep(time.Duration(rng.IntN(10)) * time.Millisecond)
-		if rng.IntN(2) == 0 {
+		if rng.IntN(2) == 0 && int64(cuts) < 12+changes.Load()*2/3 { // up to 60, and 48 changes
+			cuts++
 			w.away(roleC, w.ac)
 			w.net.settle()
 			w.ac = w.net.open(roleA, roleC)
@@ -81,7 +86,7 @@ func TestReviewA2ForgetBehindTheAnswer(t *testing.T) {
 		t.Fatal(s.Code)
 	}
 	ops := reflect.ValueOf(o).Elem().FieldByName("ops").Len()
-	t.Logf("%d changes and syncs, %d asked again, %d flaps, up to %d in doubt, %d operations kept", changes.Load(), again.Load(), flaps, most.Load(), ops)
+	t.Logf("%d changes and syncs, %d asked again, %d flaps with %d cuts, up to %d in doubt, %d operations kept", changes.Load(), again.Load(), flaps, cuts, most.Load(), ops)
 	if ops > 1 || most.Load() == 0 {
 		t.Error("operations stay, or none was in doubt")
 	}

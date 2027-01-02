@@ -72,6 +72,7 @@ type fenceSide struct {
 	confirmed map[record.Hash]bool
 	next      map[record.Hash]joinTry
 	shut      map[record.Hash]error  // see shutOut
+	first     map[record.Hash]bool   // see isFirst
 	told      map[record.Launch]bool // launches without a record here that a controller was told of while they could still join
 }
 
@@ -92,7 +93,7 @@ func (n *Node) startFence(ctx context.Context, root *vfs.OS, of record.UUID, o *
 	}
 	id, g := n.lifetime.Identity(), o.Fence.Guest
 	f := &fenceSide{cluster: of, self: record.Launch{Node: id.Node, Incarnation: id.Incarnation}, guest: g, allow: allow, askTime: n.askTime, pause: pause,
-		route: TakeoverRoute{Dial: n.dialNode, NewID: randomAsk}, closed: n.closedToJoins, starts: func(ctx context.Context) ([]record.UUID, error) { return cluster.Launches(ctx, root) }, place: make(chan struct{}, 1), confirmed: map[record.Hash]bool{}, next: map[record.Hash]joinTry{}, shut: map[record.Hash]error{}, told: map[record.Launch]bool{}}
+		route: TakeoverRoute{Dial: n.dialNode, NewID: randomAsk}, closed: n.closedToJoins, starts: func(ctx context.Context) ([]record.UUID, error) { return cluster.Launches(ctx, root) }, place: make(chan struct{}, 1), confirmed: map[record.Hash]bool{}, next: map[record.Hash]joinTry{}, shut: map[record.Hash]error{}, first: map[record.Hash]bool{}, told: map[record.Launch]bool{}}
 	switch {
 	case o.FrontEnd:
 		return nil, errors.New("normalnode: a join record cannot say which views a mounted front end has: no fence broker beside one")
@@ -255,8 +256,7 @@ func (f *fenceSide) brings(ctx context.Context, a record.NormalAuthority, by rec
 	if err := takeover.KnowsCopies(a); err != nil {
 		return err
 	}
-	// The daemon launch is its own serving generation: it is fixed before any right, no other launch has it, and it ends with this one.
-	j := participant.Join{Authority: by, Daemon: f.self, Guest: f.guest, Generation: f.self.Incarnation}
+	j := f.record(by)
 	if err := f.joins.Keep(ctx, j, nil); err != nil { // no right comes of it alone
 		return err
 	}
@@ -294,6 +294,12 @@ func (f *fenceSide) brings(ctx context.Context, a record.NormalAuthority, by rec
 		}
 	}
 	return all
+}
+
+// record is the join record of this launch. The launch is its own serving generation: it is fixed before any right, no other launch has it, and it
+// ends with this one.
+func (f *fenceSide) record(by record.Hash) participant.Join {
+	return participant.Join{Authority: by, Daemon: f.self, Guest: f.guest, Generation: f.self.Incarnation}
 }
 
 // goes runs one for each node by itself: the slower one is not waited for, and goes on.
