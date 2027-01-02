@@ -328,7 +328,7 @@ func TestReviewT9EachTimeoutHasItsName(t *testing.T) {
 		"the emergency look at D2":  {emergency(3, ErrEmergencyUnknown), reasonUnknown},
 		"the emergency look at D3":  {emergency(4, late), reasonUnknown},
 		"etcd, two reads later":     {func(_ *world, s *seat) { etcdLate(s, 5, late) }, BlockEtcdAnswer},
-		"the answer to a D3 from C": {func(w *world, s *seat) { s.clock.round = 100 * time.Millisecond; silentOnce(w, s) }, "no-answer:" + id(nodeC).String()},
+		"the answer to a D3 from C": {func(w *world, s *seat) { s.clock.rounds(100 * time.Millisecond); silentOnce(w, s) }, "no-answer:" + id(nodeC).String()},
 		"etcd, the read before":     {func(_ *world, s *seat) { etcdLate(s, 2, late) }, BlockEtcdAnswer},
 		"etcd, as D2 is verified":   {func(_ *world, s *seat) { etcdLate(s, 3, late) }, BlockEtcdAnswer},
 		"etcd, one read later":      {func(_ *world, s *seat) { etcdLate(s, 4, late) }, BlockEtcdAnswer},

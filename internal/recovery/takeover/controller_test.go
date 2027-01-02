@@ -497,7 +497,7 @@ func TestRepliesToAnAsk(t *testing.T) {
 func TestARoundOfAsksEnds(t *testing.T) {
 	w := newWorld(t)
 	s := w.atB()
-	s.clock.round = 30 * time.Millisecond
+	s.clock.rounds(30 * time.Millisecond)
 	a := s.start(w.command())
 	w.nodes[id(nodeC)].reply = func(participant.Request) any { return errors.New("cut") }
 	s.clock.onWait = func(n int) {
@@ -721,7 +721,7 @@ func TestD2IsMadeOnce(t *testing.T) {
 func TestAStandNamesWhoMayHaveStopped(t *testing.T) {
 	w := newWorld(t)
 	s := w.atB()
-	s.clock.round = 50 * time.Millisecond
+	s.clock.rounds(50 * time.Millisecond)
 	a := s.start(w.command())
 	w.nodes[id(nodeC)].reply = func(participant.Request) any { return errors.New("the line is cut") }
 	ctx, leave := context.WithCancel(t.Context())
