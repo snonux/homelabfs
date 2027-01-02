@@ -144,7 +144,8 @@ func TestRvTxnSetsUnderLoad(t *testing.T) {
 		})
 	}
 	service := s.x.x.service()
-	work.Go(func() {
+	var mover sync.WaitGroup
+	mover.Go(func() {
 		for from := range moves {
 			to := "moved-" + from
 			n.mu.Lock()
@@ -172,7 +173,7 @@ func TestRvTxnSetsUnderLoad(t *testing.T) {
 			}
 		}
 	})
-	stop := sync.OnceFunc(func() { cancel(); time.Sleep(200 * time.Millisecond); close(moves); work.Wait() })
+	stop := sync.OnceFunc(func() { cancel(); work.Wait(); close(moves); mover.Wait() })
 	defer stop()
 	for id := byte(0xe1); id < 0xe5; id++ {
 		time.Sleep(700 * time.Millisecond)

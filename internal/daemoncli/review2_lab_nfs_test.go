@@ -163,6 +163,12 @@ func TestReview2ListenerFailsWhileServing(t *testing.T) {
 		l.served <- net.ErrClosed
 		l.mu.Unlock()
 		x.await("both ends' word", func() bool { return rv2Told(x, 0) && rv2Told(x, 2) })
+		// The true end comes too when the daemon stops. With room for one, close, which puts back what it took, would wait for ever.
+		l.mu.Lock()
+		first := l.served
+		l.served = make(chan error, 2)
+		l.served <- <-first
+		l.mu.Unlock()
 		for _, r := range []*rlnClient{a, c} {
 			if st, _, err := r.call(100003, 7, rlnWrite(fh, 0, []byte("late"))); err == nil || st == 0 {
 				t.Errorf("a WRITE after the end: %d %v", st, err)
