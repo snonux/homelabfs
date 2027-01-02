@@ -349,6 +349,37 @@ func TestTheWordOfANoteNeedsNoLaterStart(t *testing.T) {
 	}
 }
 
+// B proved a start long ago. Only now all agree on it, as C took its time, and A has made the next one: B owes its note since now, and not
+// since A asked for that start. Else A says at once that a full view gets no room (TestReview9nCComesBackFromFarBehind, 2027-01-02).
+func TestANodeOwesItsNoteSinceAllAgree(t *testing.T) {
+	b, hash, now := record.UUID{2}, record.Hash{9}, time.Now()
+	k := func(n byte) keepstore.KeptStart {
+		return keepstore.KeptStart{Authority: hash, Serial: uint64(n), Digest: record.Hash{n}}
+	}
+	s := &startRound{hash: hash, partner: b}
+	x := startState{kept: []keepstore.KeptStart{k(1), k(2)}, agreed: k(1)}
+	asks := func(after time.Duration, serial uint64, owes time.Duration) *record.OrderStart {
+		t.Helper()
+		now = now.Add(after)
+		ask, got := s.question(b, x, now)
+		if ask == nil || ask.Serial != serial || got != owes {
+			t.Fatalf("A asks for %+v, which is owed for %v", ask, got)
+		}
+		return ask
+	}
+	answers := func(ask *record.OrderStart) {
+		s.voices[b].heard(record.OrderStartProven{Serial: ask.Serial, Digest: ask.Digest, Agreed: ask.Agreed})
+	}
+	answers(asks(0, 1, 0)) // its note of the first one
+	asks(time.Second, 2, 0)
+	answers(asks(time.Second, 2, time.Second))
+	x = startState{kept: append(x.kept, k(3)), agreed: k(2)}
+	asks(10*time.Minute, 2, 0)
+	answers(asks(time.Minute, 2, time.Minute))
+	asks(time.Second, 3, 0)
+	asks(6*time.Minute, 3, 6*time.Minute)
+}
+
 // C is cut off right behind the answer to a write of its own, before the others have its last frames. A start needs them, so A and B agree on
 // none behind that slot, and A says so by name: it takes what its view has room for, and no more until C is back. Nothing is lost. In a daemon A passes
 // C's frames on, so that it does not come to this (run_gone.go; part 18, item 8). Nobody does that here.
