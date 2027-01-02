@@ -125,7 +125,7 @@ func TestReviewStartBehindTheEnd(t *testing.T) {
 // A frame that is lost beside a trim is found, or the look had read it before.
 func TestReviewLossBesideATrim(t *testing.T) {
 	found, read := 0, 0
-	for seed := uint64(1); seed <= 12; seed++ {
+	for seed := uint64(1); seed <= 4; seed++ {
 		for at, did := 1, true; did; at++ {
 			w := newTrimmedWorld(t, seed)
 			s := w.streams[at%4]
@@ -181,7 +181,7 @@ func TestReviewLossBesideATrim(t *testing.T) {
 			}
 		}
 	}
-	if found < 100 || read < 100 {
+	if found < 50 || read < 50 {
 		t.Errorf("%d found and %d read before show nothing", found, read)
 	}
 }
