@@ -69,6 +69,7 @@ const (
 	BlockOlderBuild       = "OLDER_BUILD"
 	BlockNoSelected       = "NEEDS_OPERATOR(no-selected-slot)"
 	BlockAdmit            = "NODE_NOT_ADMITTED"
+	BlockCopyTo           = "COPY_NOT_MOVED"
 	BlockKept             = "REGISTRY_BEHIND_KEPT"
 	BlockNotLive          = "NAMED_ATTEMPT_NOT_LIVE"
 	BlockOtherNode        = "ATTEMPT_OF_ANOTHER_NODE"

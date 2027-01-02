@@ -133,7 +133,11 @@ func (a *Attempt) activateRequest(r transition.Request) (q coord.ActivateRequest
 		return q, err
 	}
 	hash, err := record.ManifestHash(m)
-	return coord.ActivateRequest{Attempt: a.id, Authority: hex.EncodeToString(m.Successor[:]), Manifest: hex.EncodeToString(hash[:]), Sequencer: coord.Launch(m.Sequencer), Partner: coord.Launch(m.Partner),
+	var copies []record.UUID // a takeover may have moved one since the policy was written (Command.CopyTo)
+	if from := a.choice.from; from != nil && len(from.Successor.Volumes) == 1 {
+		copies = from.Successor.Volumes[0].Replicas
+	}
+	return coord.ActivateRequest{Attempt: a.id, Copies: copies, Authority: hex.EncodeToString(m.Successor[:]), Manifest: hex.EncodeToString(hash[:]), Sequencer: coord.Launch(m.Sequencer), Partner: coord.Launch(m.Partner),
 		Activations: []coord.MemberRevision{{Volume: a.seen.volume(), Revision: a.seen.etcd.Activation.Revision}}}, err
 }
 

@@ -101,16 +101,17 @@ func TestANewPartnerBesideTransactions(t *testing.T) {
 	}
 }
 
-// The third node can be given up by an A that stays, but not with a fourth node admitted, and that one neither. B can, with both.
+// The third node can be given up by an A that stays, and B can, also beside a fourth node. That one cannot: it keeps no copy, and each attempt gives it up.
 func TestWhoIsGivenUpBesideAFourthNode(t *testing.T) {
 	a := record.NormalAuthority{Sequencer: launch(nodeA, lifeA), OwnerPartner: launch(nodeB, lifeB), Admitted: []record.UUID{id(nodeA), id(nodeB), id(nodeC)}}
+	a.Volumes = []record.NormalVolume{{Replicas: a.Admitted}}
 	four := a
 	four.Admitted = append(slices.Clone(a.Admitted), id(9))
 	for _, c := range []struct {
 		a    record.NormalAuthority
 		lost byte
 		want []string
-	}{{a, nodeB, nil}, {a, nodeC, nil}, {a, 9, []string{BlockLostNotB}}, {four, nodeB, nil}, {four, nodeC, []string{BlockLostNotB}}, {four, 9, []string{BlockLostNotB}}} {
+	}{{a, nodeB, nil}, {a, nodeC, nil}, {a, 9, []string{BlockLostNotB}}, {four, nodeB, nil}, {four, nodeC, nil}, {four, 9, []string{BlockLostNotB}}} {
 		var l lines
 		l.ownerStays(Command{LostNode: id(c.lost), OwnerStays: true}, c.a, a.Sequencer)
 		if got := names(&Refused{Lines: l}); !slices.Equal(got, c.want) {

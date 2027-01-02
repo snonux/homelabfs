@@ -281,6 +281,12 @@ func testClosureValidation(t *testing.T, f fixture) {
 		func(r *ActivateRequest) { r.Manifest = strings.ToUpper(hash(0xc3)) },
 		func(r *ActivateRequest) { r.Activations = r.Activations[:1] },
 		func(r *ActivateRequest) { r.Attempt = id(77) },
+		func(r *ActivateRequest) { r.Copies = []fsapi.UUID{r.Partner.Node, id(8)} }, // the sequencer keeps no copy
+		func(r *ActivateRequest) { r.Copies = []fsapi.UUID{r.Sequencer.Node, id(8)} },
+		func(r *ActivateRequest) { r.Copies = []fsapi.UUID{r.Sequencer.Node, r.Partner.Node, id(11)} }, // unknown node
+		func(r *ActivateRequest) {
+			r.Copies, r.Sequencer.Node = []fsapi.UUID{r.Sequencer.Node, r.Partner.Node}, id(8)
+		},
 	}
 	for i, mutate := range badActivate {
 		req := activateRequest(x)

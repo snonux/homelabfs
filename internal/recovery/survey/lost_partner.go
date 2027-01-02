@@ -47,9 +47,10 @@ func (a Attempt) lostPartner(said []record.OriginCloseReport) error {
 		return fmt.Errorf("%w: no launch of a node beside the sequencer is given up", ErrNotProven)
 	}
 	given := gone != partner.Node // the authority names no launch of another node
-	// A fourth node without a copy can stay away too, but only beside the loss of B. The disk of the third node can have the only second copy of a
-	// choice of it, and nobody has shown that A brings all of these.
-	spares := func(n record.UUID) bool { return gone == partner.Node && a.noCopy(n) }
+	// A fourth node without a copy stays away too. The disk of the node that is given up, B or the third one, can have the only second copy of a choice
+	// of it. The sequencer has that choice in its memory, and brought each one that it selected to its own disk before it promised (normalnode,
+	// keptByLost). If one is missing all the same, its slot is a contradiction, and the attempt waits (selection.FrontierNoCopy).
+	spares := a.noCopy
 	for _, e := range a.Equivalents {
 		switch {
 		case e.Proof == selection.FrontierNoCopy && spares(e.Missing.Node) && slices.Contains(a.Excluded, e.Missing):

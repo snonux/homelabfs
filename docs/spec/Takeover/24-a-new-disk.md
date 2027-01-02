@@ -8,7 +8,7 @@
 
 ## Why the ID stays
 
-A volume with a dead node has two copies, and bears no second loss. To move that copy to a *fourth node* with an ID of its own is `PLACEMENT`, behind an `ADMIT` ([part 3](03-fr3-promotion-and-admission.md#joint-node-and-replica-set-admission-nr3), [part 17](17-moving-a-replica.md)): five new messages, sessions with a node outside of S, and records with another replica set.
+A volume with a dead node has two copies, and bears no second loss. To move that copy to a *fourth node* with an ID of its own is `PLACEMENT`, behind an `ADMIT` ([part 3](03-fr3-promotion-and-admission.md#joint-node-and-replica-set-admission-nr3), [part 17](17-moving-a-replica.md)): five new messages, sessions with a node outside of S, and records with another replica set. *(Since 2027-01-02 [a takeover can do it](../../design/Fourth-node.md#slice-6) without these, if the place of the node was prepared at the first start.)*
 **Decided: a machine or a disk that replaces a dead one takes over its ID.** The sets S and R(V) stay what they are, so nobody has to admit anything, and each rule of a takeover holds as it is. A fourth node is needed only to have four, or to take a healthy node out.
 
 What makes it safe is that **an ID gives no right**. Each right belongs to a launch. The ones of the lost disk are over, by a stop of the broker or by the end that a takeover proves, and the new disk starts as a new launch, like any restart.
@@ -105,7 +105,7 @@ New datasets have other GUIDs. So the allowlist of the next [snapshot set](../Ba
 - **A new host, a new guest or a new virtual disk, for the broker.** Its allowlist names the guest's UUID, its datasets and its disks on the host. Another one of these is [a new store of the broker](21-a-node-that-comes-back.md#a-lost-floor-and-a-new-key-of-the-broker), with the volume out of use meanwhile. So as long as the guest stays and only what is *in* it is made anew, the volume goes on; else it does not.
 - **C with transactions.** Its disk cannot be filled. Since 2027-01-01 A and B [give it up](25-a-third-node-given-up.md) by one command, and behind that it comes back on a new disk as A or B would (`takeover-base --new-disk`).
 - **Two disks lost at once.** With A's and B's both gone, what A certified last is gone: [accepted loss](04-rc14-rc15-rc04-accept-loss.md).
-- **A fourth node,** see [part 17](17-moving-a-replica.md#conditions-for-n15).
+- **A machine with an ID of its own,** see [a fourth node](../../design/Fourth-node.md#slice-6).
 
 ## What shows it
 

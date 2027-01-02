@@ -54,7 +54,7 @@ func TestTheFirstLaunchOfTheFourthNode(t *testing.T) {
 func TestWhichLaunchOfTheFourthNodeAsks(t *testing.T) {
 	a := newFenceWorldOf(t, 2, 3, 4, 5).host(2).auth
 	r := &Replication{local: a.Sequencer, roles: &roleState{}, hash: record.Hash{1}, authority: &a}
-	r.roles.inherited.Store(&succession{hash: r.hash, gone: goneOf(a, []record.Launch{{Node: id(2), Incarnation: id(92)}})})
+	r.roles.inherited.Store(&succession{hash: r.hash, gone: goneOf(a, a, []record.Launch{{Node: id(2), Incarnation: id(92)}})})
 	planned := errors.New("planned")
 	s := &SessionCarrier{repl: r, planner: func(context.Context, record.NormalControl) (Planning, error) { return Planning{}, planned }}
 	asks := func(node, launch byte, want error) {

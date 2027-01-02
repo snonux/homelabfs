@@ -77,6 +77,34 @@ func (p Policy) validateRecovery(registry *cluster.Registry) error {
 }
 
 func (p Policy) candidate(req Request) (cluster.Volume, error) {
+	v, err := p.admitted(req)
+	if err != nil || slices.ContainsFunc(v.Members, func(m cluster.Member) bool { return m.Node == req.Owner }) {
+		return v, err
+	}
+	return v, ErrDenied
+}
+
+// activates is candidate for the sequencer and the partner of a closure that is activated. copies are the nodes with a copy by its authority, which
+// both nodes of the pair checked. Each of them has to be admitted here. Without them only a member counts.
+func (p Policy) activates(volume fsapi.UUID, req ActivateRequest) error {
+	if len(req.Copies) == 0 {
+		_, err := p.candidate(Request{Volume: volume, Owner: req.Sequencer.Node})
+		return err
+	}
+	if !slices.Contains(req.Copies, req.Sequencer.Node) || !slices.Contains(req.Copies, req.Partner.Node) {
+		return ErrDenied
+	}
+	for _, node := range req.Copies {
+		if _, err := p.admitted(Request{Volume: volume, Owner: node}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// admitted is candidate without the question whether the owner is a member. The members are the nodes with a copy under the first authority, and a
+// takeover can give one of these copies to another admitted node (docs/design/Fourth-node.md, slice 6). Who keeps one then is in the authority.
+func (p Policy) admitted(req Request) (cluster.Volume, error) {
 	if p.Mode != Normal {
 		return cluster.Volume{}, ErrDenied
 	}
@@ -92,10 +120,5 @@ func (p Policy) candidate(req Request) (cluster.Volume, error) {
 	if !ok {
 		return v, ErrDenied
 	}
-	for _, member := range v.Members {
-		if member.Node == req.Owner {
-			return v, nil
-		}
-	}
-	return v, ErrDenied
+	return v, nil
 }

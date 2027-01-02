@@ -207,7 +207,7 @@ func (a *Attempt) choiceOf(ctx context.Context) (q record.ReportChoice, err erro
 		fences = append(fences, e.Digest)
 	}
 	configuration := record.UUID(a.reserved.Attempt.Reserved[0].History.Configuration)
-	if q.Successor, err = resolved.SuccessorWith(a.cmd.Admit, a.seen.authority, p, configuration, a.seen.pair, fences); err != nil {
+	if q.Successor, err = resolved.SuccessorWith(a.cmd.change(), a.seen.authority, p, configuration, a.seen.pair, fences); err != nil {
 		err = person("successor-authority", err)
 	}
 	return q, err

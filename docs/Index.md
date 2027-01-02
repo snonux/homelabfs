@@ -52,7 +52,7 @@
 - [docs/design/Core-client-receipts.md](design/Core-client-receipts.md) (M): 9d5 slice 6c6 (off): how a volume gets past 460 mutations: the receipt floor, formats, bounds, cost; the space of files without a name (tg5).
 - [docs/design/Takeover-in-the-daemon.md](design/Takeover-in-the-daemon.md) (M): Design (ad5, partly built, off): a new sequencer after A is lost, in the real daemon: steps, crashes, safety, restarts.
 - [docs/design/Rollback-in-the-daemon.md](design/Rollback-in-the-daemon.md) (M): or3 (built, off): a volume goes back to a snapshot set.
-- [docs/design/Fourth-node.md](design/Fourth-node.md) (M): n15/nr3 (slices 1 to 5 built): a fourth node, and the order in which it is built.
+- [docs/design/Fourth-node.md](design/Fourth-node.md) (M): n15/nr3 (slices 1 to 6 built): a fourth node, how it is taken in, and how a copy moves to it.
 - [docs/design/Fill-an-older-disk.md](design/Fill-an-older-disk.md) (M): cb5 (built, off): a node back on an older disk, by `disk-fill`.
 - [docs/design/Torn-tail-repair.md](design/Torn-tail-repair.md) (M): 9c5 (built): when half a frame at the journal's end may be cut, by an offline operator command; conditions, proof, steps, tests.
 - [docs/design/Emergency-EW1b-plan.md](design/Emergency-EW1b-plan.md) (M): Plan for EW1b (e65): emergency wiring into the daemon, off by default; commits, rules, crash points, lab E02-E04 needs, open questions.
