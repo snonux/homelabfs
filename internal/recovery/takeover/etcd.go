@@ -154,7 +154,7 @@ func (l *lines) policy(p coord.Policy, a record.NormalAuthority, registry uint64
 			admitted = append(admitted, n.ID)
 		}
 	}
-	set := sameNodes(admitted, a.Admitted)
+	set := sameNodes(admitted, a.Admitted) || hasSpare(admitted, a.Admitted)
 	for _, v := range a.Volumes {
 		i := slices.IndexFunc(p.Registry.Volumes, func(w cluster.Volume) bool { return w.ID == v.Volume })
 		if i < 0 {
@@ -174,6 +174,12 @@ func (l *lines) policy(p coord.Policy, a record.NormalAuthority, registry uint64
 	if !set {
 		l.add(BlockSet, "none: the first version does not change the set of nodes", "the nodes of the policy are not those of the authority")
 	}
+}
+
+// hasSpare: the policy has one node more than the three of the authority. Its place is prepared, and it has no right before an authority admits it
+// (docs/design/Fourth-node.md, slice 5).
+func hasSpare(policy, authority []record.UUID) bool {
+	return len(authority) == 3 && len(policy) == 4 && !slices.ContainsFunc(authority, func(n record.UUID) bool { return !slices.Contains(policy, n) })
 }
 
 func sameNodes(a, b []record.UUID) bool {

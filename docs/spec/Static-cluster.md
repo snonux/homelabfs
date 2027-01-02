@@ -279,6 +279,11 @@ mount, a takeover, transactions, retirement and checkpoints are refused beside i
 can start a second time. With `--ordered` all four nodes give their attestation and receipt, and
 `authority-register` writes the four nodes and the three copies to etcd.
 
+`--spare NODE` in place of `--d` only prepares the place of a fourth node, with both `authority-first` and
+`authority-register`: the registry has four nodes, the authority admits A, B and C, and `takeover-start --admit NODE`
+can take that node in [later](../design/Fourth-node.md#slice-5). A daemon whose registry has four admitted nodes does not
+start with a key that such a volume cannot have.
+
 ### The first authority of an ordered formation
 
 The daemons of an [ordered first launch](Replication-protocol-W1-config.md#ordered-first-launch) need

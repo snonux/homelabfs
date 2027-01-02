@@ -74,7 +74,7 @@ func (x *orderedFirst) startAll(edit func(m int, c *Config, o *serveOptions)) {
 		x.dirs[m] = o.formationDir
 		if m == x.other {
 			x.child = startTakeoverFirstChild(t, *c, o.formationDir)
-		} else {
+		} else if m < len(x.admitted()) {
 			x.startOne(m, o)
 		}
 		x.files[m] = filepath.Join(filepath.Dir(x.dst), "node"+itoa(m))
