@@ -186,9 +186,7 @@ func randomStarts(t *testing.T, rounds int) {
 		had := map[string][]byte{}
 		for _, name := range []string{"older", "c", "c2"} {
 			chain := []byte{23}
-			for _, l := range []byte{24, 25}[:r.Intn(3)] {
-				chain = append(chain, l)
-			}
+			chain = append(chain, []byte{24, 25}[:r.Intn(3)]...)
 			w.chain(name, chain...)
 			had[name] = slices.Clone(chain)
 			about += fmt.Sprintf("%s %v", name, chain)
