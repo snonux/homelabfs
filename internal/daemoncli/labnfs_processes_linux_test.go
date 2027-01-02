@@ -27,8 +27,8 @@ type labProcesses struct {
 	leads int // the node that is A: 0, but behind a takeover
 	*catchUpCluster
 	bin     string
-	daemons [3]*exec.Cmd
-	exits   [3]chan error
+	daemons [4]*exec.Cmd // the last one is of a fourth node
+	exits   [4]chan error
 }
 
 func labBuild(t *testing.T) string {
@@ -82,7 +82,7 @@ func startLabProcesses(t *testing.T) *labProcesses {
 		p.launch(m)
 	}
 	t.Cleanup(func() {
-		for m := range p.daemons {
+		for m := range p.configs {
 			_ = p.daemons[m].Process.Kill() // of a test that failed
 			if t.Failed() {
 				t.Logf("daemon %d:\n%s", m, p.logs[m].String())

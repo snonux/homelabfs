@@ -30,7 +30,7 @@ const vmStep = 3 * time.Minute
 // configs name paths on the VMs until fetch.
 type labVMs struct {
 	*labProcesses
-	names     [4]string // A, B, C, client
+	names     [4]string // A, B, C, and the client or a fourth node
 	addresses [4]string
 	dir       string // this run's folder, on every VM; kept
 	logsIn    string // the folder of the daemons' logs; "" is dir
@@ -46,7 +46,7 @@ type labVMs struct {
 	daemon    string                                 // another program than homelabfs replication-serve, or ""
 	volume    record.UUID
 	port      int       // of the replication
-	nodeIDs   [3]string // that the nodes have already, as they have another volume too; or ""
+	nodeIDs   [4]string // that the nodes have already, as they have another volume too; or ""
 	also      []string  // the other volumes' first authorities, files on A's VM
 }
 
@@ -152,8 +152,13 @@ func newLabVMs(t *testing.T, export func(*Config, string)) *labVMs {
 	if len(names) != 4 {
 		t.Skip("HFS_M1_VMS does not name four VMs (A, B, C, client): run tools/cloud/three-nodes.sh")
 	}
+	if labNodes == 4 { // D in the place of the client
+		if names[3] = os.Getenv("HFS_M1_FOURTH"); names[3] == "" {
+			t.Skip("HFS_M1_FOURTH does not name the VM of a fourth node: run tools/cloud/rows.sh FourthNode")
+		}
+	}
 	v := &labVMs{export: export, names: [4]string(names), volume: uuidN(7), port: 7640, dir: "/" + rowPool() + "/m1-" + time.Now().UTC().Format("20060102-150405"),
-		labProcesses: &labProcesses{catchUpCluster: &catchUpCluster{serveCluster: placesFor(t, 3)}}}
+		labProcesses: &labProcesses{catchUpCluster: &catchUpCluster{serveCluster: placesFor(t, labNodes)}}}
 	if standing() {
 		v.logsIn = path.Join(os.Getenv(guestsLogs), path.Base(v.dir))
 	}
@@ -393,7 +398,7 @@ func (v *labVMs) builds() {
 	if v.ordered() {
 		kind = "--ordered "
 	}
-	for m, node := range []string{"a", "b", "c"} {
+	for m, node := range []string{"a", "b", "c", "d"}[:len(v.configs)] {
 		v.on(m, nil, "for i in $(jot 120); do test -S "+v.dir+"/control/"+serveAdminSocket+" && exit 0; sleep 1; done; exit 1")
 		v.on(m, nil, "mkdir -m 700 "+v.dir+"/exchange"+v.given(v.dir+"/exchange"))
 		file := "exchange/" + node + ".identity"

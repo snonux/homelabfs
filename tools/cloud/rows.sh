@@ -14,6 +14,7 @@
 #   ThirdDiesUnderMounts                               17 minutes, with a whole takeover, under the mounts of the Rocky VM r0
 #   NewDisk                                            32 minutes, with two whole takeovers; each node loses its disk once
 #   NewDiskInATakeover                                 17 minutes, with a whole takeover behind one that is lost with the disk of C
+#   FourthNode                                         with two whole takeovers, on a fourth FreeBSD VM, n3; 9 GB of memory
 #   AllRestart TakeoverRace                            30 and 13 minutes, with a whole takeover each
 #   ThreeVolumes                                       62 minutes, with a whole takeover; 3 GB of memory for each VM
 #                                                      (HFS_ROWS_FULL_SPEED=1: its clients write without a pause)
@@ -30,7 +31,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 readonly VM=tools/cloud/vm.sh
 export MEM=${MEM:-2048} TB=${TB:-256}
-readonly ALL="EtcdAndLinks LostHistory PartnerDies SlowReplica ResyncInterrupted LaggingSuccessor PausedOwner OldOwnerReturns PartnerStops PartnerRestarts NewPartner NewPartnerTransactions ThirdGivenUp ThirdDiesUnderMounts NewDisk NewDiskInATakeover AllRestart TakeoverRace ThreeVolumes FullDisk BrokenDisk SlowPair DamagedJournal SharedNames SharedMounts"
+readonly ALL="EtcdAndLinks LostHistory PartnerDies SlowReplica ResyncInterrupted LaggingSuccessor PausedOwner OldOwnerReturns PartnerStops PartnerRestarts NewPartner NewPartnerTransactions ThirdGivenUp ThirdDiesUnderMounts NewDisk NewDiskInATakeover FourthNode AllRestart TakeoverRace ThreeVolumes FullDisk BrokenDisk SlowPair DamagedJournal SharedNames SharedMounts"
 [ $# -gt 0 ] || read -ra all <<<"$ALL"
 [ $# -gt 0 ] || set -- "${all[@]}"
 [ -z "$(printf '%s\n' "$@" | sort | uniq -d)" ] || { echo "a name is there twice"; exit 2; }
@@ -48,16 +49,21 @@ for v in "n0 freebsd 2400" "n1 freebsd 2401" "n2 freebsd 2402" "r0 rocky 2404"; 
 	read -r name kind port <<<"$v"
 	$VM address "$name" >/dev/null 2>&1 || $VM make "$kind" "$name" "$port"
 done
-for n in n0 n1 n2; do # the first start of a new VM is two, which the fence host cannot do
+fourth=
+if [[ " $* " == *" FourthNode "* ]]; then
+	fourth=n3
+	$VM address n3 >/dev/null 2>&1 || $VM make freebsd n3 2403
+fi
+for n in n0 n1 n2 $fourth; do # the first start of a new VM is two, which the fence host cannot do
 	[ -e "${HFS_VMS:-$HOME/hfs-vms}/$n/seeded" ] || { $VM start "$n" 7>&- && $VM stop "$n"; }
 done
-if $VM list | grep '^\(n[012]\|r0\) .* running$'; then
+if $VM list | grep '^\(n[0123]\|r0\) .* running$'; then
 	echo "these VMs run: stop them first ($VM stop NAME)"
 	exit 2
 fi
 
 log=$(mktemp "${TMPDIR:-/tmp}/rows.XXXX")
 names=$(IFS='|'; echo "$*")
-HFS_M1_VMS="n0 n1 n2 r0" go test -count=1 -timeout 660m -v -run "^TestLabRow($names)ThreeVMs\$" ./internal/daemoncli 2>&1 7>&- | tee "$log"
+HFS_M1_FOURTH=$fourth HFS_M1_VMS="n0 n1 n2 r0" go test -count=1 -timeout 660m -v -run "^TestLabRow($names)ThreeVMs\$" ./internal/daemoncli 2>&1 7>&- | tee "$log"
 [ "$(grep -cE "^--- PASS: TestLabRow($names)ThreeVMs" "$log")" = $# ] || { echo "NOT GREEN, log $log"; exit 1; }
 echo "PASS, log $log"

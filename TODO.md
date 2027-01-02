@@ -101,7 +101,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/205.md) · needs `9d5`, `ad5`
 
 - State: Driver and judge done ([run sheet](docs/lab/Native-suite.md)); its 8 parts held on three FreeBSD VMs. With writing clients, a takeover and a resync, seventeen rows have tests that run in VMs (`tools/cloud/rows.sh`): all of R, F and D04 and D05 but F01's own (`tools/cloud/takeover.sh`), each within the limits that the run sheet names.
-- Next: Of F05 a run with four VMs is left (`n15`, [slice 6](docs/design/Fourth-node.md#slice-6)); a dead node comes back on a new disk (row `NewDisk`). The last step is the lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md). That f2 is out is stated there by `facts --no-target`.
+- Next: F05 has all its parts in VMs, the fourth node too (row `FourthNode`, 2027-01-02). The last step is the lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md). That f2 is out is stated there by `facts --no-target`.
 
 ## 2. One server: features that are built and wait for their last proof
 
@@ -177,7 +177,7 @@ None of them blocks M1. Do not wait for an answer; take the default.
 **lab** · [notes](docs/todo-notes/n15.md) · needs `205`
 
 - State: **If B is lost, C becomes the partner of the A that runs** (`takeover-start --owner-stays`, [Takeover part 23](docs/spec/Takeover/23-a-new-partner.md), off by default, 2026-12-31; with transactions on the volume too since 2027-01-01), by the steps of a takeover and with its pause. That is all that three nodes need. **A copy moves to a fourth node** by a takeover too (`takeover-start --copy-to`, [slices 1 to 6](docs/design/Fourth-node.md), off by default, 2027-01-02), if that node's place was prepared at the first start. The way without a pause is not wired: A can stop its new grants and answer `I6` (`Replication.Quiesce`), and nobody asks it. Its conditions are in the last table of [Takeover part 17](docs/spec/Takeover/17-moving-a-replica.md#conditions-for-n15); N1, N2, N7 and N8 are kept, the last three in the library.
-- Next: A run of four nodes in VMs; the lab has no fourth guest. Smaller: ask the broker before D2 whether the allowlist of the nodes is its own; what is [open](docs/design/Fourth-node.md#open) there. The way without a pause (N3 to N6 and N9) is weeks of work and nothing waits for it.
+- Next: Four nodes ran in VMs (row `FourthNode` of `tools/cloud/rows.sh`, 2027-01-02); the lab has no fourth guest. Smaller: ask the broker before D2 whether the allowlist of the nodes is its own; what is [open](docs/design/Fourth-node.md#open) there. The way without a pause (N3 to N6 and N9) is weeks of work and nothing waits for it.
 
 ### nr3: Admit a new node and change a replica set
 
@@ -251,15 +251,15 @@ None of them blocks M1. Do not wait for an answer; take the default.
 
 **lab** · [notes](docs/todo-notes/jr3.md) · needs `205`, `br3`
 
-- State: Each row of R and F has a test in VMs ([run sheet](docs/lab/Native-suite.md#8-rows-in-vms)), and `tools/cloud/takeover_times.py` gives the time of each part. They ran one by one, on several commits. Clients at B and C, and mounts at all three nodes, change the same names, and `sim.CheckConcurrentHistory` judges each history of all of them (audit, D5).
-- Next: All of them on one commit (`tools/cloud/rows.sh` and `takeover.sh`), and the times from that. Then the lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md).
+- State: Done in VMs. Each row of R and F has a test ([run sheet](docs/lab/Native-suite.md#8-rows-in-vms)). All of `tools/cloud/rows.sh` and `takeover.sh` ran on one commit, 35 of 39 passed, and the other four behind their cures ([results and times](docs/todo-notes/jr3.md)). Clients at B and C, and mounts at all three nodes, change the same names, and `sim.CheckConcurrentHistory` judges each history of all of them (audit, D5).
+- Next: The lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md).
 
 ### aw3: Transactions
 
 **lab** · [notes](docs/todo-notes/aw3.md) · needs `jr3`
 
-- State: The suite of `u15` beside two mounts, and a takeover in the middle of a transaction (`TestLabTakeoverTransactionsCutThreeVMs`), passed in VMs.
-- Next: Once more in the run of `jr3`, then the lab. It also needed `9w3`, now in a [later version](#6-a-later-version): this covers transactions within one volume only.
+- State: Done in VMs. The suite of `u15` beside two mounts, and takeovers in the middle of a transaction and under a mount with transactions, passed on the commit of `jr3`.
+- Next: The lab, by [runbook 02](docs/lab/Runbooks/02-three-nodes.md). It also needed `9w3`, now in a [later version](#6-a-later-version): this covers transactions within one volume only.
 
 ### cb5: Snapshot barrier S01 and S02
 
