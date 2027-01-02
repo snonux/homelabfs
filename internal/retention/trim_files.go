@@ -310,6 +310,9 @@ func (t *trim) findRelease(ctx context.Context, want releaseFrame) (found releas
 		if err != nil {
 			return releaseFrame{}, newest, false, err
 		}
+		if ref.Kind != record.NormalSourceReleaseKind {
+			continue // the cursor decoded it already; a second time doubles the pause of whoever waits for this trim
+		}
 		r, err := record.DecodeNormal(b)
 		if err != nil {
 			continue
