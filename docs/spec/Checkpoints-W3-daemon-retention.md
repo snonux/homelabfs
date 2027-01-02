@@ -38,7 +38,10 @@ one minute) it:
    the eleven E4 floors and the highest sequence that may go: never beyond a
    floor, the safety window, the checkpoint cut or its contiguous archive;
 6. has the lease holder verify the archived bytes (`VerifyArchive`);
-7. inside `Exclusive` (no other append) runs `retention.Trim` (RC20), then
+7. reads its own stream for the releases in it (`retention.ScanReleases`), since
+   that takes seconds for a full journal, and every write of the node would wait;
+8. inside `Exclusive` (no other append) runs `retention.Trim` (RC20), which reads
+   only the frames that came since and the release that it goes by, then
    `OriginSource.Reopen` if the trim changed anything; the sender rescans from
    the new base.
 
