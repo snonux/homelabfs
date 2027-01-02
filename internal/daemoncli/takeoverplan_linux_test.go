@@ -29,6 +29,7 @@ import (
 	"git.buetow.org/homelabfs/internal/coord"
 	"git.buetow.org/homelabfs/internal/journal/record"
 	"git.buetow.org/homelabfs/internal/normalnode"
+	"git.buetow.org/homelabfs/internal/recovery/takeover"
 )
 
 type planLab struct {
@@ -142,11 +143,24 @@ func (l *planLab) named() []string {
 // plan runs the command at daemon m.
 func (l *planLab) plan(m int, args ...string) admin.TakeoverPlan {
 	l.t.Helper()
-	var out bytes.Buffer
-	err := Run(l.t.Context(), append([]string{"takeover-plan", "--config", configName(l.configs[m])}, args...), &out, io.Discard)
-	var p admin.TakeoverPlan
-	if e := json.Unmarshal(out.Bytes(), &p); e != nil {
-		l.t.Fatalf("daemon %d: %v, %v: %s", m, err, e, out.String())
+	var (
+		out bytes.Buffer
+		err error
+		p   admin.TakeoverPlan
+	)
+	for end := time.Now().Add(5 * time.Minute); ; time.Sleep(100 * time.Millisecond) {
+		out, p = bytes.Buffer{}, admin.TakeoverPlan{}
+		err = Run(l.t.Context(), append([]string{"takeover-plan", "--config", configName(l.configs[m])}, args...), &out, io.Discard)
+		if e := json.Unmarshal(out.Bytes(), &p); e != nil {
+			l.t.Fatalf("daemon %d: %v, %v: %s", m, err, e, out.String())
+		}
+		// With the race detector a loaded machine may not read all frames in the time of one look. The plan says so then, and goes on there.
+		late := func(b admin.PlanLine) bool {
+			return b.Name == takeover.BlockDiscovery && strings.HasPrefix(b.Needs, "make the plan again: it goes on")
+		}
+		if !proofRace || !slices.ContainsFunc(p.Blocks, late) || time.Now().After(end) {
+			break
+		}
 	}
 	if blocked := len(p.Blocks) > 0; blocked != errors.Is(err, errPlanBlocked) || blocked != (p.Verdict == admin.PlanBlocked) || (!blocked && err != nil) {
 		l.t.Fatalf("daemon %d: %d blocks, %s, but %v", m, len(p.Blocks), p.Verdict, err)

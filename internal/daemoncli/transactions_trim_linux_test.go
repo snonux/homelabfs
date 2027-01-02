@@ -54,8 +54,8 @@ func TestTheDaemonsTrimBelowTheirStarts(t *testing.T) {
 	l.trimmed(0, 1, 2)
 	for range 4 {
 		name = l.changes(name, 40)
-		if got := planNamesOf(l.plan(2, l.named()...).Blocks); len(got) != 0 {
-			t.Errorf("the plan has %v", got)
+		if got := l.plan(2, l.named()...).Blocks; len(got) != 0 {
+			t.Errorf("the plan has %+v", got)
 		}
 	}
 	last := l.moves(name, "at the end")
